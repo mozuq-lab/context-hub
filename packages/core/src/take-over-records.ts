@@ -19,7 +19,7 @@ import type { HubConfig } from './types.js';
 export interface TakenOverAction { inputId: string; scope?: string; text: string; fromKey: string; source: string }
 
 /**
- * AIの行を「自分の行動にする」で引き取ったとき、元の行に効いていた期日・見直す日・繰り返しと手間の目安、場所・道具の札、連絡待ちの印、「いつかやる」、手順、取りかかり中の印、
+ * AIの行を「やることに確定」で引き取ったとき、元の行に効いていた期日・見直す日・繰り返しと手間の目安、場所・道具の札、連絡待ちの印、「いつかやる」、手順、取りかかり中の印、
  * 先に済ませること（行動をプロジェクトに置くときだけ）を、行動の記録として写す（Writerロック内）。
  * 元の行と行動は置き場もキーも違うことがあり（別のプロジェクト・プロジェクト未定）、元の行の日付は作業要約が届くたびに別のキーの記録から引き継がれているため、
  * 読むたびに元の行をたどるのではなく、引き取った時点で効いている記録を行動の記録にする。
@@ -155,7 +155,7 @@ export async function assertTakeableRowLocked(config: HubConfig, vault: Vault, r
   if (!from?.key) return;
   if ((await readInputs(config)).some(i => i.id === from.input_id && i.kind === 'action')) return;
   const row = await findSourceRow(config, vault, from.key);
-  if (!row || row.item.input_id !== from.input_id || row.item.text !== from.text) throw new ItemTargetError({ code: 'item-missing' }, '次の一手にする行が一覧にありません（既に行動にしたか、整理し直された可能性があります）。再読込して確かめてください');
+  if (!row || row.item.input_id !== from.input_id || row.item.text !== from.text) throw new ItemTargetError({ code: 'item-missing' }, '次の一手にする行が一覧にありません（既に「やることに確定」したか、整理し直された可能性があります）。再読込して確かめてください');
   if (row.item.resolution) {
     const state = row.item.resolution.action === 'exclude' ? 'excluded' as const : 'resolved' as const;
     throw new ItemTargetError({ code: 'item-closed', state }, `この行は既に${state === 'excluded' ? '却下' : '完了'}しています。未解決へ戻してから操作してください`);

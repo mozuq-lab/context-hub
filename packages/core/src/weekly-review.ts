@@ -273,7 +273,7 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
     `${days === null ? '週次レビューの記録はまだありません' : `最後に見直した日: ${list.last_review!.on}（${days === 0 ? '今日' : `${days}日前`}）`}。上から順に確かめ、その場で判断してください。終えたら、アプリの「ふりかえり」の週次レビューで「見直した」と報告するか、\`ctx weekly-review done --confirm\`を使ってください。一覧はモデルを使わずに作っています。`, ''];
   const more = (shown: number, total: number) => total > shown ? [`   - ほか${total - shown}件（アプリの週次レビューで確認）`] : [];
   lines.push(`1. 確認待ち: 候補 ${list.inbox.candidates}件・作業記録の下書き ${list.inbox.drafts}件${list.inbox.candidates ? '（下の「確認待ちの候補」とHOMEで採用・却下する）' : ''}`);
-  lines.push(`2. プロジェクト未定の行動: 残っている行動 ${list.unassigned.actions}件・メモから出たタスクと提案 ${list.unassigned.suggestions}件（プロジェクトに移すか、行動にする・完了・却下を選ぶ）`);
+  lines.push(`2. プロジェクト未定の行動: 残っている行動 ${list.unassigned.actions}件・メモから出たタスクと提案 ${list.unassigned.suggestions}件（プロジェクトに移すか、「やることに確定」・完了・却下を選ぶ）`);
   const empty = list.projects.filter(p => p.next === 0 && p.waiting === 0), unread = list.projects.filter(p => p.next === null), hints = list.projects.reduce((n, p) => n + p.hints, 0);
   const lingNext = list.lingering.filter(r => r.section === 'next').length, lingOpen = list.lingering.length - lingNext;
   lines.push(`3. 進行中のプロジェクト: ${list.projects.length}件。次の一手がないもの ${empty.length}件・長く残っている項目 ${list.lingering_total}件（次の一手${list.next_stale_days}日以上・未解決${list.open_stale_days}日以上）・片付いたかも ${hints}件`);
