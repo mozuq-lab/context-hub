@@ -34,6 +34,7 @@ export * from './item-progress.js';
 export * from './item-somedays.js';
 export * from './item-steps.js';
 export * from './item-blocks.js';
+export * from './item-detail.js';
 export * from './day-closes.js';
 export * from './someday.js';
 export * from './weekly-review.js';
