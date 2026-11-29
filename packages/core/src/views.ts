@@ -9,7 +9,7 @@ import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
 import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonLabels, itemKey, nowItemsPath, readItemResolutions, type ItemSection, type NowItem } from './item-resolutions.js';
-import { effectiveSchedules, readItemSchedules, scheduleLabel } from './item-schedules.js';
+import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel } from './item-schedules.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
 import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
 import { effectiveProgress, progressLabel, readItemProgress } from './item-progress.js';
@@ -207,7 +207,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const progress = effectiveProgress((await readItemProgress(vault)).records, projectId, [...items.values()], resolved, config.timezone);
   for (const item of items.values()) {
     const s = scheduled.get(item.key), e = efforts.get(item.key), w = waits.get(item.key), d = somedays.get(item.key);
-    if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...(s.repeat ? { repeat: s.repeat } : {}) };
+    if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...listedRepeat(s.repeat) };
     if (e) item.effort = e;
     const t = contexts.get(item.key);
     if (t) item.contexts = t;
@@ -271,7 +271,11 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     } catch { conflict = true; }
     if (options.overwriteAuto) conflict = false;
   }
-  const meta = { ...oldMeta, schema_version: 1, project: projectId, generated_by: { model: 'deterministic-writer', prompt_version: 1 }, generated_at: generatedAt, last_evidence_at: [...evidence.map(e => e.input.occurred_at), ...actions.map(u => u.chain.root.occurred_at)].sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null, input_ids: [...evidence.map(({ input }) => input.id), ...actions.map(u => u.chain.root.id)], verified: false, generated_hash: `sha256:${hash(auto)}` };
+  // 定例の回を最後に完了した日時。メモを書かずに定例をこなしているプロジェクトを、HOME・週次レビュー・アプリが「停滞」としないために載せる。
+  // 完了した回のないプロジェクトには載せない（定例を使っていないプロジェクトのNOWを書き換えない）。見送りは数えない。統合元の回は、読み替えで統合先のものとして数える。
+  const lastOccurrence = await lastOccurrenceAt(vault, projectId);
+  const { last_occurrence_at: _previousOccurrence, ...keptMeta } = oldMeta;
+  const meta = { ...keptMeta, schema_version: 1, project: projectId, generated_by: { model: 'deterministic-writer', prompt_version: 1 }, generated_at: generatedAt, last_evidence_at: [...evidence.map(e => e.input.occurred_at), ...actions.map(u => u.chain.root.occurred_at)].sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null, input_ids: [...evidence.map(({ input }) => input.id), ...actions.map(u => u.chain.root.id)], verified: false, generated_hash: `sha256:${hash(auto)}`, ...(lastOccurrence ? { last_occurrence_at: lastOccurrence } : {}) };
   const content = markdown(meta, `${before}${autoStart}${auto}${autoEnd}${after}`);
   if (conflict) return { path: relative, conflict: await stashConflictLocked(vault, `NOW.${projectId}`, content) };
   await vault.write(relative, content);
@@ -292,11 +296,38 @@ export async function nowOutcomeOutdated(vault: Vault, project: Project): Promis
     return !region.auto.startsWith(`\n${outcomeSection(project.outcome)}# 現在地\n`);
   } catch { return false; }
 }
-/** NOW.mdの最終根拠日時。未生成・解析不能なら未定（HOME・ふりかえり・作業記録の下書きで共通）。 */
-export async function lastEvidenceAt(vault: Vault, projectId: string): Promise<string | undefined> {
-  const raw = await vault.read(`10_projects/${projectId}/NOW.md`); if (raw === undefined) return undefined;
-  try { const value = parseMarkdown(raw).meta.last_evidence_at; return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined; } catch { return undefined; }
+/** 定例の回を最後に完了した日時（記録から。統合元の回は統合先のものとして数え、見送りは数えない）。完了した回がなければundefined。 */
+async function lastOccurrenceAt(vault: Vault, projectId: string): Promise<string | undefined> {
+  return (await readItemOccurrences(vault)).records.filter(o => o.action === 'done' && o.project_id === projectId).map(o => o.created_at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
 }
+/**
+ * NOWのlast_occurrence_atが、定例の回の記録と合っていないか。この欄を書く前の版で作ったNOW（更新前に回を完了したプロジェクト）を
+ * cycleで作り直し、次の回を完了するまで「停滞」と出続けないようにする。統合・取り消しで読み替えが変わったときも合わせる。
+ * 自動領域が手で変えられたNOWは対象にしない（{@link nowOutcomeOutdated}と同じ）。
+ */
+export async function nowOccurrenceOutdated(vault: Vault, projectId: string): Promise<boolean> {
+  const raw = await vault.read(`10_projects/${projectId}/NOW.md`); if (raw === undefined) return false;
+  try {
+    const parsed = parseMarkdown(raw), region = autoRegion(parsed.text);
+    if (!region || parsed.meta.generated_hash !== `sha256:${hash(region.auto)}`) return false;
+    const written = parsed.meta.last_occurrence_at;
+    return (typeof written === 'string' ? written : undefined) !== await lastOccurrenceAt(vault, projectId);
+  } catch { return false; }
+}
+/**
+ * プロジェクトが最後に動いた日時（NOW.mdから読む）。evidenceは最終根拠、occurrenceは定例の回を最後に完了した日時、latestは新しいほう。
+ * 「停滞」と「最近動いた順」はlatestで判断する（メモを書かずに定例をこなしているプロジェクトを止まっているとしない）。未生成・解析不能なら空。
+ */
+export async function projectActivity(vault: Vault, projectId: string): Promise<{ evidence?: string; occurrence?: string; latest?: string }> {
+  const raw = await vault.read(`10_projects/${projectId}/NOW.md`); if (raw === undefined) return {};
+  try {
+    const meta = parseMarkdown(raw).meta, time = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined;
+    const evidence = time(meta.last_evidence_at), occurrence = time(meta.last_occurrence_at), latest = evidence && occurrence ? (Date.parse(occurrence) > Date.parse(evidence) ? occurrence : evidence) : evidence ?? occurrence;
+    return { ...(evidence ? { evidence } : {}), ...(occurrence ? { occurrence } : {}), ...(latest ? { latest } : {}) };
+  } catch { return {}; }
+}
+/** NOW.mdの最終根拠日時。未生成・解析不能なら未定（HOME・ふりかえり・作業記録の下書きで共通）。 */
+export async function lastEvidenceAt(vault: Vault, projectId: string): Promise<string | undefined> { return (await projectActivity(vault, projectId)).evidence; }
 
 export async function rebuildNow(config: HubConfig, projectId: string): Promise<{ path: string; conflict?: string }> {
   const vault = new Vault(config);

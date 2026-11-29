@@ -3,14 +3,14 @@ import { ulid } from 'ulid';
 import { clipText, listText } from './markdown-text.js';
 import { Vault } from './storage.js';
 import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { addDays, effectiveSchedules, readItemSchedules, scheduleBucket, scheduleDateSchema, todayIn, type ItemSchedule } from './item-schedules.js';
+import { addDays, awaitingRound, effectiveSchedules, readItemSchedules, repeatOfListed, scheduleBucket, scheduleDateSchema, todayIn, type ItemSchedule } from './item-schedules.js';
 import { WAITING_LONG_DAYS, waitingDays } from './item-waits.js';
 import { PROGRESS_STALE_DAYS, prerequisiteHold, progressStale } from './item-progress.js';
 import { SOMEDAY_REVIEW_DAYS, buildSomedayList, somedayStale } from './someday.js';
 import { buildReviewIndex } from './candidate-review.js';
 import { readGitDraftRecords } from './git-drafts.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { lastEvidenceAt } from './views.js';
+import { projectActivity } from './views.js';
 import { lifecycleOf } from './project-status.js';
 import { mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
@@ -78,9 +78,10 @@ const waitingSchema = itemRef.extend({ since: scheduleDateSchema, check: z.boole
 const progressStaleSchema = itemRef.extend({ since: scheduleDateSchema, updated: scheduleDateSchema, note: z.string().optional() }).strict();
 /**
  * 進行中のプロジェクト。nextは連絡待ち・「いつかやる」を除いた未完了の次の一手の数（項目一覧を読めないときはnull）、
- * waitingは連絡待ちの次の一手・未解決の数、hintsは「片付いたかも」の付いた項目の数。staleは最終根拠からretrieve.staleDaysを超えたもの。
+ * waitingは連絡待ちの次の一手・未解決の数、hintsは「片付いたかも」の付いた項目の数。staleは最終根拠からretrieve.staleDaysを超え、その間に定例の回の完了もないもの。
+ * last_occurrenceは定例の回を最後に完了した日時（完了した回のあるプロジェクトだけ）。
  */
-const projectSchema = z.object({ project_id: projectIdSchema, title: z.string(), area: z.string().optional(), next: z.number().int().nonnegative().nullable(), open: z.number().int().nonnegative().nullable(), waiting: z.number().int().nonnegative(), hints: z.number().int().nonnegative(), last_evidence: z.string().nullable(), stale: z.boolean() }).strict();
+const projectSchema = z.object({ project_id: projectIdSchema, title: z.string(), area: z.string().optional(), next: z.number().int().nonnegative().nullable(), open: z.number().int().nonnegative().nullable(), waiting: z.number().int().nonnegative(), hints: z.number().int().nonnegative(), last_evidence: z.string().nullable(), last_occurrence: z.string().optional(), stale: z.boolean() }).strict();
 /**
  * 領域ごとのまとめ。areaがnullは領域なし。active・paused・doneはその状態のプロジェクトの数（統合済みは数えない）、
  * last_evidenceは進行中・休止のプロジェクトの最終根拠の最も新しいもの。no_activeは進行中のプロジェクトが1つもないこと、
@@ -135,11 +136,11 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   const resolutions = await safe(() => readItemResolutions(vault), [] as Awaited<ReturnType<typeof readItemResolutions>>);
   const ref = (scope: string, i: NowItem): ItemRow => ({ scope, item_key: i.key, section: i.section, label: i.label, text: i.text });
   const rows: WeeklyReviewList['projects'] = [], stalled: z.infer<typeof progressStaleSchema>[] = [], lingering: z.infer<typeof lingeringSchema>[] = [], dated: z.infer<typeof datedSchema>[] = [], waiting: z.infer<typeof waitingSchema>[] = [];
-  /** 期日の区分。連絡待ち・「いつかやる」・見直す日まで休ませている項目は呼ぶ側で除く。 */
-  const addDated = (scope: string, i: NowItem, schedule: Pick<ItemSchedule, 'due' | 'review_after'> | undefined) => {
+  /** 期日の区分。連絡待ち・「いつかやる」・見直す日まで休ませている項目は呼ぶ側で除く。次の回を待っている定例（期日が今日より後）は、判断することがないので載せない。 */
+  const addDated = (scope: string, i: NowItem, schedule: Pick<ItemSchedule, 'due' | 'review_after' | 'repeat'> | undefined) => {
     if (!schedule?.due) return;
     const { bucket, hidden } = scheduleBucket(schedule, today);
-    if (!hidden && (bucket === 'overdue' || bucket === 'today' || bucket === 'week')) dated.push({ ...ref(scope, i), due: schedule.due, bucket, review_after: schedule.review_after });
+    if (!hidden && !awaitingRound(schedule, today) && (bucket === 'overdue' || bucket === 'today' || bucket === 'week')) dated.push({ ...ref(scope, i), due: schedule.due, bucket, review_after: schedule.review_after });
   };
   const addWaiting = (scope: string, i: NowItem, schedule: Pick<ItemSchedule, 'review_after'> | undefined) => {
     if (i.waiting) waiting.push({ ...ref(scope, i), since: i.waiting.since, check: schedule?.review_after != null && schedule.review_after <= today });
@@ -152,8 +153,9 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   const ordered: { row: WeeklyReviewList['projects'][number]; at: number }[] = [];
   for (const project of projects) {
     if (merged.has(project.id) || lifecycleOf(project) !== 'active') continue;
-    const last = await lastEvidenceAt(vault, project.id) ?? null, at = last ? Date.parse(last) : Number.NEGATIVE_INFINITY;
-    const stale = last !== null && now.getTime() - at > config.retrieve.staleDays * 86_400_000;
+    // 停滞と最近動いた順は、最終根拠と、定例の回を最後に完了した日時の新しいほうで判断する（HOMEと同じ）。
+    const activity = await projectActivity(vault, project.id), last = activity.evidence ?? null, at = activity.latest ? Date.parse(activity.latest) : Number.NEGATIVE_INFINITY;
+    const stale = activity.latest !== undefined && now.getTime() - at > config.retrieve.staleDays * 86_400_000;
     let list: NowItem[] | undefined;
     // NOWのないプロジェクトには次の一手がない。項目一覧を読めない（旧版・壊れた記録）ときは数えない。
     if (await vault.read(`10_projects/${project.id}/NOW.md`) === undefined) list = [];
@@ -176,7 +178,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
         if (!schedule && !i.progress && since !== undefined && waitingDays(since, today) >= (i.section === 'next' ? WEEKLY_NEXT_STALE_DAYS : WEEKLY_OPEN_STALE_DAYS)) lingering.push({ ...ref(project.id, i), since });
       }
     }
-    ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, stale }, at });
+    ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale }, at });
   }
   rows.push(...ordered.sort((a, b) => b.at - a.at || a.row.project_id.localeCompare(b.row.project_id)).map(x => x.row));
   // プロジェクト未定: 本人が追加した行動（期日・連絡待ちを付けられる）と、メモから出たAIの行。
@@ -185,7 +187,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
     for (const i of (await readNowItems(vault, UNASSIGNED_SCOPE))?.items ?? []) {
       if (i.resolution !== null || i.someday) continue;
       if (!i.action) { suggestions++; continue; }
-      const schedule = i.schedule ? { due: i.schedule.due, review_after: i.schedule.review_after } : undefined;
+      const schedule = i.schedule ? { due: i.schedule.due, review_after: i.schedule.review_after, repeat: repeatOfListed(i.schedule) } : undefined;
       if (i.waiting) { addWaiting(UNASSIGNED_SCOPE, i, schedule); continue; }
       actions++;
       addDated(UNASSIGNED_SCOPE, i, schedule);
@@ -198,12 +200,13 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   let areas: z.infer<typeof areaRowSchema>[] | undefined;
   const live = projects.filter(p => !merged.has(p.id));
   if (usesAreas(live)) {
-    const evidence = new Map<string, string | undefined>();
-    for (const p of live) if (lifecycleOf(p) !== 'done') evidence.set(p.id, await lastEvidenceAt(vault, p.id));
+    // 最終根拠（last_evidence）は入力の日時のまま示し、「静か」かどうかは定例の完了も含めた最後に動いた日時で判断する。
+    const evidence = new Map<string, string | undefined>(), moved = new Map<string, string | undefined>();
+    for (const p of live) if (lifecycleOf(p) !== 'done') { const activity = await projectActivity(vault, p.id); evidence.set(p.id, activity.evidence); moved.set(p.id, activity.latest); }
     areas = orderAreas(live.map(p => p.area), await readAreaVocabulary(vault)).map(area => {
       const members = live.filter(p => p.area === area), count = (s: string) => members.filter(p => lifecycleOf(p) === s).length;
-      const latest = (ids: Project[]) => ids.map(p => evidence.get(p.id)).filter((x): x is string => x !== undefined).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null;
-      const recent = latest(members.filter(p => lifecycleOf(p) !== 'done')), active = count('active'), activeLast = latest(members.filter(p => lifecycleOf(p) === 'active'));
+      const latest = (ids: Project[], times = evidence) => ids.map(p => times.get(p.id)).filter((x): x is string => x !== undefined).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null;
+      const recent = latest(members.filter(p => lifecycleOf(p) !== 'done')), active = count('active'), activeLast = latest(members.filter(p => lifecycleOf(p) === 'active'), moved);
       return { area: area ?? null, active, paused: count('paused'), done: count('done'), last_evidence: recent, no_active: active === 0, quiet: active > 0 && (activeLast === null || now.getTime() - Date.parse(activeLast) >= WEEKLY_AREA_QUIET_DAYS * 86_400_000) };
     });
   }
@@ -288,8 +291,13 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
     lines.push(...more(Math.min(DIGEST_ROWS, list.progress_stale.length), total).map(l => `  ${l}`));
   }
   const stale = list.projects.filter(p => p.stale);
-  lines.push(`4. 停滞しているプロジェクト: ${stale.length}件（最終根拠から${list.project_stale_days}日超。再開する・休止・完了を選ぶ）`);
-  for (const p of stale) lines.push(`   - [${listText(p.title)}](10_projects/${p.project_id}/project.md)${p.last_evidence ? `（最終根拠から${Math.max(0, Math.floor((now.getTime() - Date.parse(p.last_evidence)) / 86_400_000))}日）` : ''}`);
+  lines.push(`4. 停滞しているプロジェクト: ${stale.length}件（最終根拠から${list.project_stale_days}日超で、その間に定例の完了もない。再開する・休止・完了を選ぶ）`);
+  const daysFrom = (at: string) => Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / 86_400_000));
+  // 日数は、最終根拠と定例の完了の新しいほうから数える（停滞の判断と同じ）。
+  for (const p of stale) {
+    const routine = p.last_occurrence && (!p.last_evidence || Date.parse(p.last_occurrence) > Date.parse(p.last_evidence));
+    lines.push(`   - [${listText(p.title)}](10_projects/${p.project_id}/project.md)${routine ? `（定例の完了から${daysFrom(p.last_occurrence!)}日）` : p.last_evidence ? `（最終根拠から${daysFrom(p.last_evidence)}日）` : ''}`);
+  }
   const checks = list.waiting.filter(w => w.check).length, long = list.waiting.filter(w => waitingDays(w.since, today) >= WAITING_LONG_DAYS).length;
   lines.push(`5. 連絡待ち: ${list.waiting.length}件（見直す日が来た ${checks}件・${WAITING_LONG_DAYS}日以上 ${long}件。催促する・待つ・片付ける）`);
   for (const w of list.waiting.filter(w => w.check).slice(0, DIGEST_ROWS)) lines.push(`   - 見直す日が来た: ${place(w.scope, titles)} ${rowText(w)}（頼んでから${waitingDays(w.since, today)}日）`);

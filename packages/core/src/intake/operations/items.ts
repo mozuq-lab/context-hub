@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { inputIdSchema } from '../../capture.js';
 import { projectIdSchema } from '../../projects.js';
 import { exclusionNoteSchema, exclusionReasonSchema, itemActionSchema, itemKeySchema, itemScopeSchema, setItemResolution, UNASSIGNED_EXCLUSION_REASON, UNASSIGNED_SCOPE } from '../../item-resolutions.js';
-import { completeOccurrence, occurrenceActionSchema, occurrenceIdSchema, repeatRuleSchema, scheduleDateSchema, scheduleIdSchema, setItemSchedule } from '../../item-schedules.js';
+import { completeOccurrence, occurrenceActionSchema, occurrenceIdSchema, requestedRepeatSchema, scheduleDateSchema, scheduleIdSchema, setItemSchedule } from '../../item-schedules.js';
 import { dismissResolutionHint, hintDismissalIdSchema } from '../../resolution-hints.js';
 import { effortIdSchema, itemEffortSchema, setItemEffort } from '../../item-efforts.js';
 import { contextIdSchema, contextTagsSchema, setItemContexts } from '../../item-contexts.js';
@@ -35,9 +35,10 @@ export const itemHintDismiss = defineOperation({
 
 // 期日と見直す日は変更後の全体を送る。両方nullは日付を外す依頼。
 // repeat（定例の繰り返し）は省略すると今の繰り返しを保ち、nullで外す。繰り返しを知らない版のアプリの依頼で定例を外さないため。
+// repeatのweekdaysは、省略すると（毎週なら）今の曜日を保ち、nullで外す。曜日を知らない版のアプリが毎週のまま送り返しても曜日を外さないため。
 export const itemSchedule = defineOperation({
   operation: 'item-schedule',
-  request: z.object({ ...requestBase, operation: z.literal('item-schedule'), project_id: itemScopeSchema, item_key: itemKeySchema, due: scheduleDateSchema.nullable(), review_after: scheduleDateSchema.nullable(), repeat: repeatRuleSchema.nullable().optional(), confirmed: z.literal(true), text: z.string() }).strict().refine(v => !v.repeat || v.due !== null, '繰り返しには期日が必要です'),
+  request: z.object({ ...requestBase, operation: z.literal('item-schedule'), project_id: itemScopeSchema, item_key: itemKeySchema, due: scheduleDateSchema.nullable(), review_after: scheduleDateSchema.nullable(), repeat: requestedRepeatSchema.nullable().optional(), confirmed: z.literal(true), text: z.string() }).strict().refine(v => !v.repeat || v.due !== null, '繰り返しには期日が必要です'),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, scheduleId: scheduleIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemSchedule(config, { projectId: packet.project_id, itemKey: packet.item_key, due: packet.due, reviewAfter: packet.review_after, ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), source: packet.source, sourceEventId: id }),
 });

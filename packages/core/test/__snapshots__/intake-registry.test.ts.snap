@@ -75,7 +75,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "stale"
   ],
   "item_schedule_fields": [
-    "repeat"
+    "repeat",
+    "weekdays"
   ],
   "item_efforts": [
     "quick",
