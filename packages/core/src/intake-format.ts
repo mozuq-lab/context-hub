@@ -6,7 +6,7 @@ import { PROJECT_TERMS_MAX, PROJECT_TERM_CHARS, PROJECT_TITLE_CHARS } from './pr
 import { projectStatusSchema } from './project-status.js';
 import { areaSchema } from './areas.js';
 import { exclusionNoteSchema, exclusionReasonSchema, itemActionSchema, itemKeySchema, itemScopeSchema, UNASSIGNED_EXCLUSION_REASON, UNASSIGNED_SCOPE } from './item-resolutions.js';
-import { occurrenceActionSchema, repeatRuleSchema, scheduleDateSchema } from './item-schedules.js';
+import { occurrenceActionSchema, repeatRuleSchema, requestedRepeatSchema, scheduleDateSchema } from './item-schedules.js';
 import { calendarDateSchema } from './happened.js';
 import { itemEffortSchema } from './item-efforts.js';
 import { contextTagsSchema } from './item-contexts.js';
@@ -59,7 +59,8 @@ const projectStatus=z.object({...base,operation:z.literal('project-status'),proj
 const itemResolution=z.object({...base,operation:z.literal('item-resolution'),project_id:itemScopeSchema,item_key:itemKeySchema,action:itemActionSchema,reason:exclusionReasonSchema.optional(),note:exclusionNoteSchema.optional(),confirmed:z.literal(true),text:z.string()}).strict().refine(v=>v.action==='exclude'?v.reason!==undefined:v.reason===undefined&&v.note===undefined,'理由は誤りとして外すときだけ指定します').refine(v=>v.project_id!==UNASSIGNED_SCOPE||v.action!=='exclude'||v.reason===UNASSIGNED_EXCLUSION_REASON,'プロジェクト未定の行は、「もう古い」としてだけ外せます');
 // 期日と見直す日は変更後の全体を送る。両方nullは日付を外す依頼。
 // repeat（定例の繰り返し）は省略すると今の繰り返しを保ち、nullで外す。繰り返しを知らない版のアプリの依頼で定例を外さないため。
-const itemSchedule=z.object({...base,operation:z.literal('item-schedule'),project_id:itemScopeSchema,item_key:itemKeySchema,due:scheduleDateSchema.nullable(),review_after:scheduleDateSchema.nullable(),repeat:repeatRuleSchema.nullable().optional(),confirmed:z.literal(true),text:z.string()}).strict().refine(v=>!v.repeat||v.due!==null,'繰り返しには期日が必要です');
+// repeatのweekdaysは、省略すると（毎週なら）今の曜日を保ち、nullで外す。曜日を知らない版のアプリが毎週のまま送り返しても曜日を外さないため。
+const itemSchedule=z.object({...base,operation:z.literal('item-schedule'),project_id:itemScopeSchema,item_key:itemKeySchema,due:scheduleDateSchema.nullable(),review_after:scheduleDateSchema.nullable(),repeat:requestedRepeatSchema.nullable().optional(),confirmed:z.literal(true),text:z.string()}).strict().refine(v=>!v.repeat||v.due!==null,'繰り返しには期日が必要です');
 // 定例の今回を完了（done）・見送り（skip）。dueは本人が確認した回の期日で、今の期日と違えば受け付けない。
 const itemOccurrence=z.object({...base,operation:z.literal('item-occurrence'),project_id:itemScopeSchema,item_key:itemKeySchema,action:occurrenceActionSchema,due:scheduleDateSchema,confirmed:z.literal(true),text:z.string()}).strict();
 // 手間の目安。effortは変更後の目安で、nullは外す依頼。

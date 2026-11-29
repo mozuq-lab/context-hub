@@ -8,7 +8,8 @@ import { MockLlm } from '../src/llm.js';
 import { ingest, intakeFeatures } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { buildHistory } from '../src/history.js';
-import { buildWeeklyReview } from '../src/weekly-review.js';
+import { buildWeeklyReview, weeklyReviewDigestLines } from '../src/weekly-review.js';
+import { runCycle } from '../src/cycle.js';
 import { parseMarkdown } from '../src/storage.js';
 import { projectActivity, rebuildNow } from '../src/views.js';
 import { UNASSIGNED_SCOPE, readNowItems } from '../src/item-resolutions.js';
@@ -76,6 +77,8 @@ test('曜日の指定は、期日より後の指定した曜日の最初の日�
   // CLIの指定。平日はweekdays、曜日はコンマ区切り（順は問わない）。
   expect(parseRepeat('weekdays')).toEqual(weekdays);
   expect(parseRepeat('fri,mon,wed')).toEqual(mwf);
+  expect(parseRepeat(' Mon, Wed ,FRI')).toEqual(mwf);
+  expect(parseRepeat('Weekdays')).toEqual(weekdays);
   expect(parseRepeat('2w')).toEqual({ unit: 'week', every: 2 });
   expect(() => parseRepeat('mon,mon')).toThrow('曜日が重なっています');
   expect(() => parseRepeat('mon,holiday')).toThrow('曜日（weekdays・mon,wed,fri）');
@@ -110,9 +113,13 @@ test('曜日を指定した定例は、今回を完了すると次の指定し�
   // 期日だけを送る依頼（繰り返しを知らない版のアプリ）では、曜日も保つ。
   await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: '2026-12-01', reviewAfter: null, source: 'flutter' });
   expect((await item(vault, backup.key)).schedule).toMatchObject({ due: '2026-12-01', weekdays: [1, 3, 5] });
-  // 曜日のない毎週を送ると、曜日の指定を外す。
-  await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: '2026-12-01', reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli' });
+  // 曜日を知らない版のアプリは、一覧のrepeat（毎週）をそのまま送り返す。見直す日だけを変えても、曜日の指定は外さない。
+  await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: '2026-12-01', reviewAfter: '2026-11-25', repeat: { unit: 'week', every: 1 }, source: 'flutter' });
+  expect((await item(vault, backup.key)).schedule).toMatchObject({ due: '2026-12-01', review_after: '2026-11-25', repeat: { unit: 'week', every: 1 }, weekdays: [1, 3, 5] });
+  // 曜日を外して毎週にするときは、weekdays: nullを送る。
+  await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: '2026-12-01', reviewAfter: '2026-11-25', repeat: { unit: 'week', every: 1, weekdays: null }, source: 'cli' });
   expect((await item(vault, backup.key)).schedule).toEqual(expect.not.objectContaining({ weekdays: expect.anything() }));
+  expect((await item(vault, backup.key)).schedule).toMatchObject({ repeat: { unit: 'week', every: 1 } });
 
   // 受付ファイルの依頼と、行動の追加に添える繰り返しでも、曜日を受け付ける。
   const fields = { operation: 'item-schedule', source: 'flutter', project_id: 'hub', item_key: bill.key, due: '2026-11-30', review_after: null, confirmed: true };
@@ -120,10 +127,14 @@ test('曜日を指定した定例は、今回を完了すると次の指定し�
   await packet(config, { ...fields, repeat: { unit: 'week', every: 1, weekdays: [5, 1] } }, ''); expect((await ingest(config)).rejected).toBe(1);
   await packet(config, { ...fields, repeat: weekdays }, ''); expect((await ingest(config)).accepted).toBe(1);
   expect((await item(vault, bill.key)).schedule).toMatchObject({ due: '2026-11-30', repeat: { unit: 'week', every: 1 }, weekdays: [1, 2, 3, 4, 5] });
+  expect(await vault.read('10_projects/hub/NOW.md')).toContain('期日 2026-11-30（平日）');
+  // 受付ファイルでも、曜日の欄のない毎週は今の曜日を保ち（同じ日付として断る）、weekdays: nullで外す。
+  await packet(config, { ...fields, repeat: { unit: 'week', every: 1 } }, ''); expect((await ingest(config)).rejected).toBe(1);
+  await packet(config, { ...fields, repeat: { unit: 'week', every: 1, weekdays: null } }, ''); expect((await ingest(config)).accepted).toBe(1);
+  expect((await item(vault, bill.key)).schedule).toEqual(expect.not.objectContaining({ weekdays: expect.anything() }));
   await packet(config, { kind: 'action', due: '2026-11-21', repeat: { unit: 'week', every: 1, weekdays: [6, 7] } }, '洗濯をする'); expect((await ingest(config)).accepted).toBe(1);
   const laundry = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '洗濯をする')!;
   expect(laundry.schedule).toMatchObject({ due: '2026-11-21', repeat: { unit: 'week', every: 1 }, weekdays: [6, 7] });
-  expect(await vault.read('10_projects/hub/NOW.md')).toContain('期日 2026-11-30（平日）');
 });
 
 test('次の回を待っている定例は、HOMEと週次レビューの期日の欄に出さず件数にまとめ、期日が来た回だけを前に出す', async () => {
@@ -142,11 +153,12 @@ test('次の回を待っている定例は、HOMEと週次レビューの期日�
   // 期日が来た回と、単発の期日は、これまでどおり期日の欄に出る。
   expect(text).toContain('### 今日（1件）\n- 期日 2026-11-21（土日） — プロジェクト未定 次の一手: 本人が追加: 洗濯をする');
   expect(text).toContain('### 7日以内（1件）\n- 期日 2026-11-24 — [集約ツール](10_projects/hub/NOW.md) 未解決: 配布方法が決まっていない');
-  // 次の回を待っている定例（7日以内の毎週・平日と、先の毎月）は、期日の欄にもプロジェクトごとの一覧にも出さず、件数と最も近い回だけを示す。
+  // 次の回を待っている間隔の短い定例（毎週・平日）は、期日の欄にもプロジェクトごとの一覧にも出さず、件数と最も近い回だけを示す。
   expect(text).not.toContain('- 期日 2026-11-23');
   expect(text).not.toContain('  - バックアップを確かめる');
-  expect(text).not.toContain('  - 請求書を出す');
-  expect(text).toContain('定例（次の回を待っているもの）: 3件（最も近い回は2026-11-23。期日が来た回だけを上の欄に出します。');
+  expect(text).toContain('定例（次の回を待っているもの）: 2件（最も近い回は2026-11-23。期日が来た回だけを上の欄に出します。');
+  // 間隔の長い定例（毎月）は、ふつうの期日と同じく、先の期日はプロジェクトごとの一覧に載せる。
+  expect(text).toContain('  - 請求書を出す（期日 2026-12-20（毎月））');
   // NOWとプロジェクト未定の一覧には、定例も期日と一緒に残る。
   expect(await vault.read('10_projects/hub/NOW.md')).toMatch(/- バックアップを確かめる .+ — 期日 2026-11-23（毎週）/);
   expect(text).toContain('日報を書く（期日 2026-11-23（平日））');
@@ -159,13 +171,17 @@ test('次の回を待っている定例は、HOMEと週次レビューの期日�
   await completeOccurrence(config, { projectId: UNASSIGNED_SCOPE, itemKey: (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '洗濯をする')!.key, action: 'done', due: '2026-11-21', source: 'cli', now: clock });
   await rebuildDashboard(config, { now: clock });
   expect(await home(vault)).not.toContain('### 今日');
-  expect(await home(vault)).toContain('定例（次の回を待っているもの）: 4件（最も近い回は2026-11-22。');
+  expect(await home(vault)).toContain('定例（次の回を待っているもの）: 3件（最も近い回は2026-11-22。');
   await rebuildDashboard(config, { now: new Date('2026-11-23T03:00:00Z') });
   const monday = await home(vault);
   expect(monday).toContain('### 期限切れ（1件）\n- 期日 2026-11-22（土日） — プロジェクト未定');
   expect(monday).toContain('### 今日（2件）');
   expect(monday).toContain('- 期日 2026-11-23（毎週） — [集約ツール](10_projects/hub/NOW.md) 次の一手: バックアップを確かめる');
-  expect(monday).toContain('定例（次の回を待っているもの）: 1件（最も近い回は2026-12-20。');
+  expect(monday).not.toContain('定例（次の回を待っているもの）');
+  // 毎月の定例は、7日前から「7日以内」に出る。
+  await rebuildDashboard(config, { now: new Date('2026-12-15T03:00:00Z') });
+  expect(await home(vault)).toContain('- 期日 2026-12-20（毎月） — [集約ツール](10_projects/hub/NOW.md) 次の一手: 請求書を出す');
+  expect((await buildWeeklyReview(config, vault, new Date('2026-12-15T03:00:00Z'))).dated.map(d => d.text)).toContain('請求書を出す');
 });
 
 test('定例の回を完了しているプロジェクトは、新しいメモがなくても停滞としない（見送りと、古い完了は数えない）', async () => {
@@ -210,4 +226,31 @@ test('定例の回を完了しているプロジェクトは、新しいメモ�
   await rebuildDashboard(config, { now: clock });
   expect(await home(vault)).toContain('## 停滞しているプロジェクト（1件）');
   expect(await stale()).toBe(true);
+  // 週次レビューの要約は、日数を新しいほう（定例の完了）から数える。
+  expect(weeklyReviewDigestLines(await buildWeeklyReview(config, vault, clock), clock, config.timezone).join('\n')).toContain('[集約ツール](10_projects/hub/project.md)（定例の完了から20日）');
+});
+
+test('更新前の版のNOWにもcycleで定例の完了日時を足し、ふりかえりは定例をこなしたプロジェクトを動きのあったものとして示す', async () => {
+  // 最終根拠はふりかえりの期間（60日）より前。回の記録の日時は実際の時計で付く。
+  const clock = new Date(), evidence = new Date(clock.getTime() - 90 * DAY).toISOString();
+  const { config, vault, items } = await fixture(evidence);
+  const backup = items.find(i => i.text === 'バックアップを確かめる')!, path = '10_projects/hub/NOW.md';
+  const meta = async () => parseMarkdown((await vault.read(path))!).meta;
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: config.timezone }).format(clock);
+  await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: today, reviewAfter: null, repeat: { unit: 'day', every: 1 }, source: 'cli' });
+  await completeOccurrence(config, { projectId: 'hub', itemKey: backup.key, action: 'done', due: today, source: 'cli', now: clock });
+  const occurrence = (await readItemOccurrences(vault)).records.at(-1)!;
+  // この欄を書く前の版のNOWを再現する（自動領域はそのままなので、手で変えたNOWとしては扱わない）。
+  await vault.write(path, (await vault.read(path))!.replace(/^last_occurrence_at: .*\n/m, ''));
+  expect(await meta()).not.toHaveProperty('last_occurrence_at');
+  await runCycle(config, new MockLlm());
+  expect((await meta()).last_occurrence_at).toBe(occurrence.created_at);
+  expect(await home(vault)).not.toContain('## 停滞しているプロジェクト');
+  const review = (await vault.read('REVIEW.md'))!;
+  expect(review).not.toContain('## 動きのなかった進行中のプロジェクト');
+  expect(review).toContain('- 期間内に完了した定例の回: 1件（バックアップを確かめる）');
+  // 合っているNOWは作り直さない。
+  const before = await vault.read(path);
+  await runCycle(config, new MockLlm());
+  expect(await vault.read(path)).toBe(before);
 });

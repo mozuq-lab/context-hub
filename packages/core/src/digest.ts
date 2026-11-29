@@ -14,7 +14,7 @@ import { WAITING_LONG_DAYS, waitingDays } from './item-waits.js';
 import { PROGRESS_STALE_DAYS, prerequisiteHold, progressBeforeResolution, progressDetail, progressStale, readItemProgress } from './item-progress.js';
 import { buildSomedayList, somedayDigestLines } from './someday.js';
 import { buildWeeklyReview, weeklyReviewDigestLines } from './weekly-review.js';
-import { todayIn } from './item-schedules.js';
+import { readItemOccurrences, todayIn } from './item-schedules.js';
 import { dayClosesWithin, readDayCloses } from './day-closes.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import type { HubConfig, Input, ExtractedItem } from './types.js';
@@ -46,6 +46,8 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   const before = (iso: string) => Date.parse(iso) <= start.getTime();
   const vault = new Vault(config), projects = await readProjects(config), effective = await readEffectiveInputs(config), receipts = await readReceipts(config);
   const review = await buildReviewIndex(config), resolutions = await readItemResolutions(vault);
+  // 定例の回を完了した記録（統合元の回は統合先のものとして数える）。読めない記録はHOMEとdoctorが示すので、ここでは読み飛ばす。
+  const occurrences = (await readItemOccurrences(vault)).records.filter(o => o.action === 'done' && Date.parse(o.created_at) <= now.getTime());
   const units: Unit[] = effective.map(unit => ({ input: unit.chain.root, unit, projects: unit.receipt ? associatedProjects(unit.chain.root, unit.receipt, config) : unit.chain.root.project ? [unit.chain.root.project] : [] }));
   // 別の置き場へ移した行動（元の行動の入力ID→移した日時）。移した先の行動が引き継ぐので、元の置き場では追加・残りに数えない
   // （プロジェクト未定の欄では、期間内に移した件数だけを示す。移したのが今より後なら、まだ元の置き場の行動として数える）。
@@ -110,7 +112,9 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     const fresh = recent.filter(u => u.projects.includes(project.id));
     // 期間内の本人の完了・解決報告。最後の記録が解決のままのものだけを数える。
     const resolvedNow = activeResolutions(resolutions.filter(r => Date.parse(r.created_at) <= now.getTime()), project.id), inPeriod = [...resolvedNow.values()].filter(r => inWindow(r.created_at)), closed = inPeriod.filter(r => r.action === 'resolve'), excludedNow = inPeriod.filter(r => r.action === 'exclude');
-    if (!fresh.length && !closed.length && !excludedNow.length) { quiet.push(`- ${head}\n  - ${outcomeLine(project)}`); continue; }
+    // 期間内に完了した定例の回。メモを書かずに定例をこなしているプロジェクトも、動きのあったプロジェクトとして示す。
+    const routineDone = occurrences.filter(o => o.project_id === project.id && inWindow(o.created_at));
+    if (!fresh.length && !closed.length && !excludedNow.length && !routineDone.length) { quiet.push(`- ${head}\n  - ${outcomeLine(project)}`); continue; }
     // NOWと同じ基準で、発生日時の順に最新の作業要約を選ぶ。期間開始時点は、その時点までに届いていた入力だけで決める。
     const byOccurred = (a: Unit, b: Unit) => Date.parse(a.input.occurred_at) - Date.parse(b.input.occurred_at) || a.input.id.localeCompare(b.input.id);
     const summaries = mine.filter(u => u.input.kind === 'work-summary').sort(byOccurred);
@@ -135,6 +139,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
       out.push(`- 期間内に完了・解決と報告した項目: ${closed.length}件`);
       for (const r of closed.slice(-5).reverse()) out.push(`  - ${r.section === 'next' ? '完了' : '解決'}: ${clip(r.text)}（${label(r.created_at)} ${r.id}）`);
     }
+    if (routineDone.length) out.push(`- 期間内に完了した定例の回: ${routineDone.length}件（${[...new Set(routineDone.map(o => clip(o.text)))].slice(0, 3).join('、')}${new Set(routineDone.map(o => o.text)).size > 3 ? ' など' : ''}）`);
     // AIの読み違いなどとして外した項目は、完了・解決と分けて数える。
     if (excludedNow.length) {
       out.push(`- 期間内に誤りとして外した項目: ${excludedNow.length}件`);

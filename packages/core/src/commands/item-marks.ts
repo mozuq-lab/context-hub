@@ -33,9 +33,10 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
 const WEEKDAY_CODES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 /** 定例の繰り返しの指定。daily・weekly・monthly、N日・N週・Nか月ごと（例: 14d・2w・3m）、曜日（weekdaysは平日、またはmon,wed,friのようにコンマ区切り）。noneで外す。 */
 export function parseRepeat(value: string): RepeatRule | null {
+  value = value.trim().toLowerCase();
   if (value === 'none') return null;
   if (value === 'weekdays') return { unit: 'week', every: 1, weekdays: [1, 2, 3, 4, 5] };
-  const days = value.split(',').map(d => WEEKDAY_CODES.indexOf(d) + 1);
+  const days = value.split(',').map(d => WEEKDAY_CODES.indexOf(d.trim()) + 1);
   if (days.every(d => d > 0)) {
     if (new Set(days).size !== days.length) throw new Error('繰り返しの曜日が重なっています');
     return { unit: 'week', every: 1, weekdays: [...days].sort((a, b) => a - b) };
@@ -67,7 +68,9 @@ function scheduleCommand(item: Command, config: LoadConfig): void {
       const tag = rule === undefined ? 'keep' : rule === null ? 'none' : `${rule.every}${rule.unit}${rule.weekdays?.join('') ?? ''}`;
       const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
       const event = last && last.source === 'cli' && last.due === due && last.review_after === reviewAfter && last.source_event_id?.endsWith(`:${tag}`) ? last.source_event_id : `cli:${key}:schedule:${due ?? '-'}:${reviewAfter ?? '-'}:${last?.id ?? 'none'}:${tag}`;
-      const result = await setItemSchedule(c, { projectId: id, itemKey: key, due, reviewAfter, ...(opts.clear ? { repeat: null } : rule !== undefined ? { repeat: rule } : {}), source: 'cli', sourceEventId: event });
+      // CLIで指定した繰り返しはそのとおりにする（weeklyは曜日の指定も外す。欄を省くと、本体は今の曜日を保つため）。
+      const requested = rule && !rule.weekdays ? { ...rule, weekdays: null } : rule;
+      const result = await setItemSchedule(c, { projectId: id, itemKey: key, due, reviewAfter, ...(opts.clear ? { repeat: null } : requested !== undefined ? { repeat: requested } : {}), source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       const saved = (await readItemSchedules(vault)).records.find(r => r.id === result.scheduleId);
       output({ ...result, due, review_after: reviewAfter, repeat: saved?.repeat ? repeatLabel(saved.repeat) : null });
