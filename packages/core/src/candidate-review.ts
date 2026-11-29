@@ -4,7 +4,7 @@ import {unlink} from 'node:fs/promises';
 import {Vault,hash,parseMarkdown} from './storage.js';
 import {readCorrectionChains} from './corrections.js';
 import {readProjectCandidate,readProjectCoverage,readProjectDecision,UNREADABLE_DECISION_WARNING,type ProjectCoverageIndex} from './project-proposals.js';
-import {groupProposals,relatedProposals} from './project-proposal-groups.js';
+import {groupProposals,similarToProject} from './project-proposal-groups.js';
 import {readProjects} from './projects.js';
 import {readKnowledgeCandidate,reviewRead,unavailableCandidate} from './knowledge-candidates.js';
 import {projectProposalSchema} from './llm.js';
@@ -99,13 +99,14 @@ export async function readReviewCandidates(config:HubConfig,options:{now?:Date}=
   byId.get(group.representative.id)!.duplicates=group.duplicates.map(d=>d.id);
   for(const d of group.duplicates)byId.get(d.id)!.duplicateOf=group.representative.id;
  }
- // 既にあるプロジェクトと同じ対象を指すと見なせる確認待ちの案に、そのプロジェクトを添える。採用すると別のプロジェクトになるので、本人が同じものかを確かめられるようにする。
- // 統合済みのプロジェクトは示さない（名前は統合先が引き継ぐ）。定義を読めないときは添えない（doctorで示す）。
+ // 既にあるプロジェクトと似ている確認待ちの案に、そのプロジェクトを添える（similarToProject。案どうしをまとめる判定よりゆるい）。
+ // 採用すると別のプロジェクトになるので、本人が同じものかを確かめられるようにする。
+ // 統合済みのプロジェクトは示さない（名前とキーワードは統合先が別名・キーワードとして引き継ぐ）。定義を読めないときは添えない（doctorで示す）。
  try{
   const projects=(await readProjects(config)).filter(p=>!p.merged_into);
   for(const item of items){
    if(item.kind!=='project'||item.status!=='pending')continue;
-   const similar=projects.filter(p=>relatedProposals({title:item.title,aliases:item.aliases??[],keywords:item.keywords??[]},p)).map(p=>p.id).sort().slice(0,SIMILAR_PROJECTS_MAX);
+   const similar=projects.filter(p=>similarToProject({title:item.title,aliases:item.aliases??[],keywords:item.keywords??[]},p)).map(p=>p.id).sort().slice(0,SIMILAR_PROJECTS_MAX);
    if(similar.length)item.similarProjects=similar;
   }
  }catch{/* 上のとおり。 */}

@@ -189,3 +189,64 @@ test('プロジェクトを作った後・行動を保存する前に止まっ�
   expect(await createProject(config, request)).toMatchObject({ deduped: true });
   expect((await readInputs(config)).filter(i => i.project === id)).toHaveLength(1);
 });
+
+test('既に移した行動を指す作成依頼は断り、プロジェクトを作らない（プロジェクトにある行動も引き取れる）', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  await addProject(config, { id: 'house', title: '家のこと' });
+  const added = await capture(config, { source: 'cli', occurredAt: '2026-10-01T10:00:00Z', text: '引っ越しの準備を進める', kind: 'action', project: 'house' });
+  const key = itemKey('house', 'next', added.inputId, '引っ越しの準備を進める'), from = { action_text: '見積もりを頼む', action_from_input: added.inputId, action_from_text: '引っ越しの準備を進める', action_from_key: key };
+  // プロジェクトの次の一手にある行動も、新しいプロジェクトへ引き取れる。
+  await packet(config, { ...fields, title: '引っ越し', aliases: [], keywords: [], ...from }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  expect(await open(vault, 'house')).toEqual([]);
+  expect(await open(vault, id)).toMatchObject([{ text: '見積もりを頼む', action: { from: { input_id: added.inputId } } }]);
+  // 同じ行動を指す別の作成依頼（ほかの端末の古い一覧から）は、行動が一覧にないので断る。
+  const other = 'project-01jc3b7q8k9m0n1p2q3r4s5t7w';
+  const second = await packet(config, { ...fields, project_id: other, title: '引っ越し2', aliases: [], keywords: [], ...from }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  expect((await errorFor(vault, second.path))!.reason).toEqual({ code: 'item-missing' });
+  expect((await readProjects(config)).map(x => x.id).sort()).toEqual(['house', id].sort());
+});
+
+test('片付けた・一覧にないAIの行を指す作成依頼は断り、プロジェクトを作らない', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  await capture(config, { source: 'cli', occurredAt: new Date().toISOString(), text: '確定申告の準備を始める' });
+  await organize(config, new MockLlm([{ category: 'task', summary: '確定申告の準備を始める', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null }]));
+  await rebuildDashboard(config);
+  const [row] = await open(vault, UNASSIGNED_SCOPE);
+  const from = { action_text: '確定申告の準備を始める', action_from_input: row!.input_id, action_from_text: row!.text };
+  // 一覧にないキー・文面の違う行は、どの行かを確かめられないので断る。
+  for (const extra of [{ action_from_key: 'f'.repeat(64) }, { action_from_key: row!.key, action_from_text: '別の文面' }]) {
+    const missing = await packet(config, { ...fields, title: '確定申告', aliases: [], keywords: [], ...from, ...extra }, '');
+    expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+    expect((await errorFor(vault, missing.path))!.reason).toEqual({ code: 'item-missing' });
+    await rm(await vault.path('Input'), { recursive: true, force: true });
+  }
+  // ほかの端末で却下した行からは作らない。
+  await setItemResolution(config, { projectId: UNASSIGNED_SCOPE, itemKey: row!.key, action: 'exclude', reason: 'outdated', source: 'cli' });
+  const closed = await packet(config, { ...fields, title: '確定申告', aliases: [], keywords: [], ...from, action_from_key: row!.key }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  expect((await errorFor(vault, closed.path))!.reason).toEqual({ code: 'item-closed', state: 'excluded' });
+  expect(await readProjects(config)).toEqual([]);
+  expect(await readProjectCreations(vault)).toEqual([]);
+});
+
+test('作成の後に止まり、再送までに元の行動が片付いたときは、行動を足さずに作成を完了する', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const added = await capture(config, { source: 'cli', occurredAt: '2026-10-01T10:00:00Z', text: '引っ越しの準備を進める', kind: 'action' });
+  const key = itemKey(UNASSIGNED_SCOPE, 'next', added.inputId, '引っ越しの準備を進める');
+  const request = { projectId: id, title: '引っ越し', aliases: [], keywords: [], occurredAt: '2026-10-03T10:00:00Z', source: 'android-app', sourceEventId: 'REQ-1', firstAction: { text: '見積もりを頼む', from: { inputId: added.inputId, text: '引っ越しの準備を進める', key } } };
+  const create = Vault.prototype.create;
+  vi.spyOn(Vault.prototype, 'create').mockImplementation(async function (this: Vault, rel, text) { if (rel.startsWith('00_inbox/')) throw new Error('停止'); return create.call(this, rel, text); });
+  await expect(createProject(config, request)).rejects.toThrow('停止');
+  vi.restoreAllMocks();
+  await setItemResolution(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, action: 'resolve', source: 'cli' });
+  // プロジェクトは作成済みなので、依頼を断らずに完了する。片付いた行動を、新しいプロジェクトの行動として作り直さない。
+  const result = await createProject(config, request);
+  expect(result).toMatchObject({ projectId: id, deduped: true });
+  expect(result).not.toHaveProperty('firstActionInputId');
+  expect((await readProjects(config)).map(x => x.id)).toEqual([id]);
+  expect((await readInputs(config)).filter(i => i.project === id)).toEqual([]);
+  expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.items).toMatchObject([{ key, resolution: { source: 'cli' } }]);
+});
+

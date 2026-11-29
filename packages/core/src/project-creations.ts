@@ -3,6 +3,7 @@ import { ulid } from 'ulid';
 import { Vault, hash, markdown } from './storage.js';
 import { captureAndReflectLocked, captureLocked } from './capture.js';
 import { actionTextSchema, assertActionMeta } from './actions.js';
+import { ItemTargetError } from './item-resolutions.js';
 import { PROJECT_OUTCOME_CHARS, normalizeOutcome, overlappingProject, projectSchema, readProjects } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
 import { areaSchema } from './areas.js';
@@ -13,7 +14,9 @@ import type { HubConfig } from './types.js';
  * 名前・別名が既存のプロジェクトと重なる依頼は受け付けない。任意の最初のメモは作成後に同じプロジェクトの入力として保存する。
  * 任意の最初の次の一手（firstAction）は、作ったプロジェクトに本人が追加した行動として載せる。元の行（fromで指す、プロジェクト未定などの行）があれば、
  * 「プロジェクトへ移す」「自分の行動にする」と同じ形で引き取り、元の行に付けていた期日などを写して、元の行を元の置き場の一覧から外す。
- * 元の行動が片付いている・既に移している依頼は、プロジェクトを作る前に理由付きで断る（プロジェクトだけが残らない）。
+ * 元の行が片付いている・既に移している（行動にしている）・一覧にないときは、プロジェクトを作る前に理由付きで断る（プロジェクトだけを作らない）。
+ * 作成の後・行動の保存の前に止まり、再送までの間に元の行が片付いた・移されたときだけは、作成済みのプロジェクトを残し、行動を足さずに作成を完了する
+ * （元の行は本人が別に片付けているので、同じ行動を二重に作らない）。
  */
 export const newProjectIdSchema = z.string().regex(/^project-[0-9a-hjkmnp-tv-z]{26}$/);
 export const projectCreationIdSchema = z.string().regex(/^PCR-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -90,8 +93,12 @@ export async function createProject(config: HubConfig, request: ProjectCreateReq
       if (projects.some(p => p.id === r.projectId) || creations.some(c => c.project_id === r.projectId) || await vault.read(path) !== undefined) throw new ProjectCreateError({ code: 'project-exists' });
       const overlap = overlappingProject(fields, projects);
       if (overlap) throw new ProjectCreateError({ code: 'project-overlap', project_id: overlap.id });
-      // 引き取る元の行動は、プロジェクトを作る前に確かめる（片付けた・既に移した行動なら、何も作らずに理由付きで断る）。
-      if (actionMeta) { const { movedActionSourceLocked } = await import('./take-over-records.js'); await movedActionSourceLocked(config, vault, { source: r.source, ...(r.sourceEventId ? { sourceEventId: `${r.sourceEventId}:first-action` } : {}), meta: actionMeta }); }
+      // 引き取る元の行は、プロジェクトを作る前に確かめる（片付けた・既に移した・一覧にない行なら、何も作らずに理由付きで断る）。
+      if (actionMeta) {
+        const { movedActionSourceLocked, assertTakeableRowLocked } = await import('./take-over-records.js');
+        await movedActionSourceLocked(config, vault, { source: r.source, ...(r.sourceEventId ? { sourceEventId: `${r.sourceEventId}:first-action` } : {}), meta: actionMeta });
+        await assertTakeableRowLocked(config, vault, { meta: actionMeta });
+      }
       record = { schema_version: 1, id: `PCR-${ulid()}`, project_id: r.projectId, ...fields, project_hash: hash(content), ...(memo !== undefined ? { first_memo_hash: hash(memo) } : {}), ...(actionHash !== undefined ? { first_action_hash: actionHash } : {}), source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
       if (!await vault.create(`${creationDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('プロジェクト作成の記録が競合しました');
       if (!await vault.create(path, content)) throw new ProjectCreateError({ code: 'project-exists' });
@@ -101,7 +108,14 @@ export async function createProject(config: HubConfig, request: ProjectCreateReq
     const inputId = memo === undefined ? undefined : (await captureLocked(config, vault, { source: r.source, sourceEventId: `${r.sourceEventId ?? record.id}:first-memo`, text: memo, kind: 'memo', occurredAt: r.occurredAt, project: r.projectId })).inputId;
     // 最初の次の一手は、作ったプロジェクトの行動として同じロック内で保存し、NOWへ載せる（元の行があれば記録を写して一覧から外す）。
     // 作成の後・行動の保存の前に止まっても、同じ受付の再送で行動だけを保存する。
-    const actionId = action === undefined ? undefined : (await captureAndReflectLocked(config, vault, { source: r.source, sourceEventId: `${r.sourceEventId ?? record.id}:first-action`, text: action.text, kind: 'action', occurredAt: r.occurredAt, project: r.projectId, ...(actionMeta ? { meta: actionMeta } : {}) })).inputId;
+    let actionId: string | undefined;
+    if (action !== undefined) {
+      try { actionId = (await captureAndReflectLocked(config, vault, { source: r.source, sourceEventId: `${r.sourceEventId ?? record.id}:first-action`, text: action.text, kind: 'action', occurredAt: r.occurredAt, project: r.projectId, ...(actionMeta ? { meta: actionMeta } : {}) })).inputId; }
+      catch (error) {
+        // 作成の後に止まり、再送までの間に元の行動が片付いた・移されたときは、行動を足さずに作成を完了する（プロジェクトは作成済みで、元の行動は本人が別に片付けている）。
+        if (!(deduped && error instanceof ItemTargetError)) throw error;
+      }
+    }
     return { projectId: r.projectId, creationId: record.id, ...(inputId ? { firstMemoInputId: inputId } : {}), ...(actionId ? { firstActionInputId: actionId } : {}), deduped };
   });
 }
