@@ -148,13 +148,18 @@ test('CLIで本人の行動を次の一手に追加し、作業要約の次の�
  const again=JSON.parse((await cli(config,['item','add','hub','見積もりを取る','--event-id','e1','--confirm'])).out);
  expect(again).toMatchObject({inputId:first.inputId,deduped:true,itemKey:first.itemKey});
  expect((await cli(config,['item','add','hub','別の文面','--event-id','e1','--confirm'])).code).not.toBe(0);
- // 追加と一緒に期日と繰り返しを付ける（プロジェクト未定の定例）。繰り返しだけ・noneは断り、行動を保存しない。
- const routine=await cli(config,['item','add','_unassigned','ゴミを出す','--due','2026-12-01','--repeat','weekly','--confirm']);expect(routine.code).toBe(0);
+ // 追加と一緒に期日と繰り返しを付ける（プロジェクト未定の定例）。効いた期日と繰り返しを結果に示す。繰り返しだけは断り、行動を保存しない。
+ const routine=await cli(config,['item','add','_unassigned','ゴミを出す','--due','2026-12-01','--repeat','weekly','--event-id','routine-1','--confirm']);expect(routine.code).toBe(0);
+ expect(JSON.parse(routine.out)).toMatchObject({due:'2026-12-01',repeat:'毎週',deduped:false});
+ // 同じ受付IDの再送で別の期日を添えても、最初の期日のままであることが結果で分かる。
+ expect(JSON.parse((await cli(config,['item','add','_unassigned','ゴミを出す','--due','2026-12-05','--event-id','routine-1','--confirm'])).out)).toMatchObject({due:'2026-12-01',repeat:'毎週',deduped:true});
  const listed=(JSON.parse((await cli(config,['item','list','_unassigned'])).out) as {key:string;due:string|null;repeat:string|null}[]).find(i=>i.key===JSON.parse(routine.out).itemKey)!;
  expect(listed).toMatchObject({due:'2026-12-01',repeat:'毎週'});
  const lone=await cli(config,['item','add','_unassigned','水をやる','--repeat','daily','--confirm']);expect(lone.code).not.toBe(0);expect(lone.err).toContain('繰り返し（--repeat）には期日（--due）が必要です');
- expect((await cli(config,['item','add','_unassigned','水をやる','--due','2026-12-01','--repeat','none','--confirm'])).code).not.toBe(0);
+ expect((await cli(config,['item','add','_unassigned','水をやる','--repeat','none','--confirm'])).code).not.toBe(0);
  expect((await cli(config,['item','list','_unassigned'])).out).not.toContain('水をやる');
+ // noneは「繰り返しを付けない」（期日だけが付く）。
+ expect(JSON.parse((await cli(config,['item','add','_unassigned','水をやる','--due','2026-12-01','--repeat','none','--confirm'])).out)).toMatchObject({due:'2026-12-01',repeat:null});
 },30000);
 test('CLIで人を登録・変更・外し、変更と外すには確認したハッシュを求める',async()=>{
  const{root,config}=await setup();await cli(config,['init']);

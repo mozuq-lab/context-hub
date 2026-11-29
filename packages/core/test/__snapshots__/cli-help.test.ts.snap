@@ -431,7 +431,7 @@ Options:
   --effort <effort>   一緒に付ける手間の目安 (choices: "quick", "hour", "half-day")
   --context <tag>     一緒に付ける場所・道具の札（1つずつ指定。繰り返して複数可・8個まで。同じ受付IDの再送では最初の札のまま）
   --due <date>        一緒に付ける期日（YYYY-MM-DD。同じ受付IDの再送では最初の期日のまま）
-  --repeat <rule>     一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3mなど）。--dueが必要
+  --repeat <rule>     一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3mなど。noneは付けない）。--dueが必要
   --event-id <id>     再送判定用ID（付けると、途中で止まった追加を同じIDで再送しても重複しない）
   --confirm           文面を確認した本人による追加
   -h, --help          display help for command
