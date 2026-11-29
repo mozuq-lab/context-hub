@@ -482,6 +482,7 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
     "projectId": "project-<lid1>",
     "creationId": "PCR-<id1>",
     "firstMemoInputId": "IN-<id2>",
+    "firstActionInputId": "IN-<id3>",
     "deduped": false
   }
 }
