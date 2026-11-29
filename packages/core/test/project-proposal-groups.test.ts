@@ -6,10 +6,12 @@ import { defaultConfig } from '../src/config.js';
 import { Vault, hash } from '../src/storage.js';
 import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
-import { MockLlm } from '../src/llm.js';
-import { readProjects } from '../src/projects.js';
+import { MockLlm, buildOrganizePrompt } from '../src/llm.js';
+import { PromptTooLargeError } from '../src/infer.js';
+import { correctInput } from '../src/corrections.js';
+import { addProject, readProjects } from '../src/projects.js';
 import { decideProject, listProjectCandidates, type ProjectCandidate } from '../src/project-proposals.js';
-import { PROPOSAL_GROUP_MAX, groupProposals, relatedProposals } from '../src/project-proposal-groups.js';
+import { PROPOSAL_GROUP_MAX, RELATED_TITLE_SIMILARITY, groupProposals, relatedProposals, titleSimilarity } from '../src/project-proposal-groups.js';
 import { readReviewCandidates } from '../src/candidate-review.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { rebuildDigest } from '../src/digest.js';
@@ -58,6 +60,26 @@ describe('同じ対象を指すプロジェクト案の判定', () => {
     expect(relatedProposals(names('ベランダ家庭菜園'), names('栽培記録', ['家庭菜園']))).toBe(false);
     expect(relatedProposals(names('栽培記録', ['ベランダ家庭菜園']), names('家庭菜園'))).toBe(false);
     expect(relatedProposals(names('確定申告', ['アプリ開発']), names('家計簿', ['アプリ開発']))).toBe(true);
+  });
+
+  test('キーワードの大半が同じで名前も似ている案を、同じ対象と見なす', () => {
+    const keyed = (title: string, keywords: string[], aliases: string[] = []) => ({ title, aliases, keywords });
+    // 名前が1語だけ違い、キーワードが同じ案（同じ話のメモから別々にできた案）。
+    expect(relatedProposals(keyed('献立を決める相談アプリ', ['献立', '相談', '数タップ']), keyed('献立を決める独立アプリ', ['献立', '相談', '数タップ']))).toBe(true);
+    // キーワードは全角・半角と大文字・小文字の違いを区別しない。片方にだけある語が少しあってもよい。
+    expect(relatedProposals(keyed('献立を決める相談アプリ', ['Menu', '相談', '数タップ']), keyed('献立を決める独立アプリ', ['ｍｅｎｕ', '相談', '数タップ', '買い物']))).toBe(true);
+    // 共通のキーワードが1つだけ、または全体の6割に満たない案はまとめない。
+    expect(relatedProposals(keyed('献立を決める相談アプリ', ['献立']), keyed('献立を決める独立アプリ', ['献立']))).toBe(false);
+    expect(relatedProposals(keyed('英語学習アプリ', ['英語', '学習', 'アプリ']), keyed('中国語学習アプリ', ['中国語', '学習', 'アプリ']))).toBe(false);
+    // キーワードが同じでも、名前が似ていない案はまとめない。
+    expect(relatedProposals(keyed('献立を決める相談アプリ', ['献立', '相談', '数タップ']), keyed('週末の作り置き', ['献立', '相談', '数タップ']))).toBe(false);
+    // 名前が似ているだけの案はまとめない。
+    expect(relatedProposals(keyed('献立を決める相談アプリ', ['献立', '相談']), keyed('献立を決める独立アプリ', ['買い物', '在庫']))).toBe(false);
+    // キーワードを渡さない比較は、名前と別名だけで決まる。
+    expect(relatedProposals(names('献立を決める相談アプリ'), names('献立を決める独立アプリ'))).toBe(false);
+    expect(titleSimilarity('献立を決める相談アプリ', '献立を決める独立アプリ')).toBeGreaterThanOrEqual(RELATED_TITLE_SIMILARITY);
+    expect(titleSimilarity('献立', '献立')).toBe(1);
+    expect(titleSimilarity('菜', '菜')).toBe(0);
   });
 
   const item = (id: string, title: string, generatedAt: string, aliases: string[] = []) => ({ id, proposal: names(title, aliases), generatedAt });
@@ -138,6 +160,51 @@ describe('重複するプロジェクト案をまとめて確認する', () => {
     expect(review.get('家庭菜園の水やり自動化')).toMatchObject({ status: 'pending', duplicateOf: c.get('家庭菜園')!.candidateId });
     expect(review.get('読書記録')).not.toHaveProperty('duplicates');
     expect(review.get('読書記録')).not.toHaveProperty('duplicateOf');
+  });
+
+  test('名前が少し違いキーワードが同じ案も1件にまとめ、1回の判断でプロジェクトを1つだけ作る', async () => {
+    const { config } = await setup(), keywords = ['献立', '相談', '数タップ'];
+    for (const [i, title] of ['献立を決める相談アプリ', '献立を決める独立アプリ', '読書記録'].entries()) {
+      await capture(config, { source: 'cli', occurredAt: `2026-10-0${i + 1}T10:00:00Z`, text: `${title}について考えた` });
+      await organize(config, new MockLlm([{ ...proposing(title), project_proposal: { title, aliases: [], keywords: title === '読書記録' ? ['読書'] : keywords, rationale: `${title}の取り組みが書かれている` } }]));
+    }
+    // 同じ長さの名前なら古い案が代表になる。
+    const c = await byTitle(config), lead = c.get('献立を決める相談アプリ')!, other = c.get('献立を決める独立アプリ')!;
+    expect(lead).toMatchObject({ status: 'pending', duplicates: [other.candidateId] });
+    expect(other).toMatchObject({ status: 'pending', duplicateOf: lead.candidateId });
+    const review = new Map((await readReviewCandidates(config)).map(i => [i.title, i]));
+    expect(review.get('献立を決める相談アプリ')).toMatchObject({ status: 'pending', duplicates: [other.candidateId] });
+    expect(review.get('献立を決める独立アプリ')).toMatchObject({ status: 'pending', duplicateOf: lead.candidateId });
+    expect(review.get('読書記録')).not.toHaveProperty('duplicateOf');
+    await decideProject(config, request(lead, 'approve', [cover(other)]));
+    expect(await readProjects(config)).toMatchObject([{ id: lead.projectId, title: '献立を決める相談アプリ' }]);
+    expect((await byTitle(config)).get('献立を決める独立アプリ')).toMatchObject({ status: 'approved', coveredBy: lead.candidateId });
+  });
+
+  test('既にあるプロジェクトと似ている確認待ちの案に、似ているプロジェクトを添える', async () => {
+    const { config, vault } = await setup(), keywords = ['献立', '相談', '数タップ'];
+    await addProject(config, { id: 'kondate', title: '献立を決める相談アプリ', keywords });
+    await addProject(config, { id: 'garden', title: '家庭菜園' });
+    await addProject(config, { id: 'old-garden', title: '菜園の記録', merged_into: 'garden' });
+    for (const [i, [title, words]] of ([['献立を決める独立アプリ', keywords], ['ベランダ家庭菜園', []], ['菜園の記録と写真', []], ['読書記録', ['読書']]] as [string, string[]][]).entries()) {
+      await capture(config, { source: 'cli', occurredAt: `2026-10-0${i + 1}T10:00:00Z`, text: `${title}について考えた` });
+      await organize(config, new MockLlm([{ ...proposing(title), project_proposal: { title, aliases: [], keywords: words, rationale: `${title}の取り組みが書かれている` } }]));
+    }
+    const review = new Map((await readReviewCandidates(config)).map(i => [i.title, i]));
+    // 名前が少し違いキーワードが同じプロジェクトと、名前を含むプロジェクトを示す。採用はできる（確認待ちのまま）。
+    expect(review.get('献立を決める独立アプリ')).toMatchObject({ status: 'pending', similarProjects: ['kondate'] });
+    expect(review.get('ベランダ家庭菜園')).toMatchObject({ status: 'pending', similarProjects: ['garden'] });
+    // 統合済みのプロジェクトは示さない（統合先が名前を引き継ぐ）。
+    expect(review.get('菜園の記録と写真')).not.toHaveProperty('similarProjects');
+    expect(review.get('読書記録')).not.toHaveProperty('similarProjects');
+    await rebuildDashboard(config);
+    const home = (await vault.read('HOME.md'))!;
+    expect(home).toMatch(/- \[献立を決める独立アプリ\]\([^)]+\) — プロジェクト案（似たプロジェクト: 献立を決める相談アプリ） \/ 未承認/);
+    expect(home).toMatch(/- \[読書記録\]\([^)]+\) — プロジェクト案 \/ 未承認/);
+    // 判断した案には添えない。
+    const c = await byTitle(config);
+    await decideProject(config, request(c.get('ベランダ家庭菜園')!, 'reject'));
+    expect((await readReviewCandidates(config)).find(i => i.title === 'ベランダ家庭菜園')).not.toHaveProperty('similarProjects');
   });
 
   test('HOMEとふりかえりは、まとめた組を1件として数え、根拠のメモの件数を示す', async () => {
@@ -317,5 +384,74 @@ describe('重複するプロジェクト案をまとめて確認する', () => {
     expect(await ingest(config)).toMatchObject({ accepted: 1 });
     expect([...(await byTitle(config)).values()].map(x => x.status)).toEqual(['approved', 'approved']);
     expect((await byTitle(config)).get('ベランダ家庭菜園')!.coveredBy).toBe(main.candidateId);
+  });
+});
+
+describe('整理のときに確認待ちのプロジェクト案を見せる', () => {
+  const marker = '入力データ(JSON):\n';
+  const payload = (prompt: string) => JSON.parse(prompt.slice(prompt.lastIndexOf(marker) + marker.length)) as { pending_project_proposals?: { title: string; aliases: string[]; keywords: string[] }[] };
+  /** 渡した結果を順に返し、受け取った依頼を記録するモデル。 */
+  const recording = (results: OrganizeResult[]) => {
+    const prompts: string[] = [], mock = new MockLlm(results);
+    return { prompts, llm: { complete: async (prompt: string, opts: Parameters<MockLlm['complete']>[1]) => { prompts.push(prompt); return mock.complete(prompt, opts); } } };
+  };
+  const plain: OrganizeResult = { category: 'unclassified', summary: 'メモ', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null };
+  const withKeywords = (title: string, keywords: string[], aliases: string[] = []): OrganizeResult => ({ ...proposing(title, aliases), project_proposal: { title, aliases, keywords, rationale: `${title}の取り組みが書かれている` } });
+
+  test('確認待ちの案があれば、名前・別名・キーワードを新しい順に渡し、同じ取り組みなら同じ名前を使うよう伝える', async () => {
+    const { config } = await setup();
+    await capture(config, { source: 'cli', occurredAt: '2026-10-01T10:00:00Z', text: '家庭菜園を始めたい' });
+    const first = recording([withKeywords('家庭菜園', ['野菜', 'ベランダ'], ['菜園'])]);
+    await organize(config, first.llm);
+    // 確認待ちの案がないときは、欄も説明も足さない。
+    expect(payload(first.prompts[0]!).pending_project_proposals).toBeUndefined();
+    expect(first.prompts[0]).not.toContain('pending_project_proposals');
+    await capture(config, { source: 'cli', occurredAt: '2026-10-02T10:00:00Z', text: '読書の記録を付けたい' });
+    await organize(config, new MockLlm([withKeywords('読書記録', ['読書'])]));
+    await capture(config, { source: 'cli', occurredAt: '2026-10-03T10:00:00Z', text: 'ベランダで野菜を育てる計画の続き' });
+    const next = recording([withKeywords('家庭菜園', ['野菜'])]);
+    await organize(config, next.llm);
+    expect(payload(next.prompts[0]!).pending_project_proposals).toEqual([{ title: '読書記録', aliases: [], keywords: ['読書'] }, { title: '家庭菜園', aliases: ['菜園'], keywords: ['野菜', 'ベランダ'] }]);
+    expect(next.prompts[0]).toContain('pending_project_proposalsは、本人の確認を待っている新規プロジェクト案');
+    expect(next.prompts[0]).toContain('その案のtitleを一字一句そのままproject_proposal.titleに使う');
+    // 同じ名前で返った案は、確認待ちで1件にまとまる。
+    const c = (await listProjectCandidates(config)).filter(x => x.proposal.title === '家庭菜園');
+    expect(c.map(x => [x.status, x.duplicates?.length ?? 0, x.duplicateOf !== undefined]).sort()).toEqual([['pending', 0, true], ['pending', 1, false]]);
+  });
+
+  test('判断済みの案・古くなった案・このメモから前に作った案は渡さず、同じ名前の案は1件にして渡す', async () => {
+    const { config } = await setup();
+    const memo = await capture(config, { source: 'cli', occurredAt: '2026-09-01T10:00:00Z', text: '家庭菜園を始めたい' });
+    await organize(config, new MockLlm([proposing('家庭菜園')]));
+    await propose(config, ['読書記録', '旅行の計画', '散歩の記録']);
+    // 同じ名前の案が、別のメモからもう2件できる。
+    for (const day of ['05', '06']) {
+      await capture(config, { source: 'cli', occurredAt: `2026-10-${day}T10:00:00Z`, text: `家庭菜園の続き${day}` });
+      await organize(config, new MockLlm([proposing('家庭菜園')]));
+    }
+    const c = await byTitle(config);
+    await decideProject(config, request(c.get('読書記録')!, 'reject'));
+    await decideProject(config, request(c.get('旅行の計画')!, 'approve'));
+    // このメモを訂正すると、前に作った案は古い案になり、整理し直す。
+    await correctInput(config, memo.inputId, { source: 'cli', occurredAt: '2026-10-07T10:00:00Z', text: '家庭菜園はベランダで始めたい' });
+    const again = recording([plain]);
+    await organize(config, again.llm);
+    expect(payload(again.prompts[0]!).pending_project_proposals).toEqual([{ title: '家庭菜園', aliases: [], keywords: [] }, { title: '散歩の記録', aliases: [], keywords: [] }]);
+  });
+
+  test('確認待ちの案を足して依頼が上限を超えるときは、案を渡さずに整理する', async () => {
+    const { config } = await setup(); await propose(config, ['家庭菜園']);
+    await capture(config, { source: 'cli', occurredAt: '2026-10-02T10:00:00Z', text: '読書の記録を付けたい' });
+    const prompts: string[] = [];
+    const llm = { complete: async (prompt: string, opts: Parameters<MockLlm['complete']>[1]) => { prompts.push(prompt); if (prompt.includes('"pending_project_proposals"')) throw new PromptTooLargeError(); return new MockLlm([plain]).complete(prompt, opts); } };
+    expect(await organize(config, llm)).toMatchObject({ processed: 1, failed: 0 });
+    expect(prompts.map(p => p.includes('"pending_project_proposals"'))).toEqual([true, false]);
+  });
+
+  test('依頼の組み立ては、確認待ちの案を渡したときだけ欄と説明を足す', () => {
+    const input = { schema_version: 1 as const, id: 'IN-01JZ0000000000000000000000', kind: 'memo' as const, source: 'cli', source_event_id: 'e', occurred_at: '2026-10-01T00:00:00Z', received_at: '2026-10-01T00:00:00Z', origin: 'user-note' as const, text: 't', path: 'p' };
+    expect(buildOrganizePrompt(input, [])).not.toContain('pending_project_proposals');
+    const prompt = buildOrganizePrompt(input, [], false, undefined, [], [], undefined, [{ title: '家庭菜園', aliases: ['菜園'], keywords: ['野菜'] }]);
+    expect(payload(prompt).pending_project_proposals).toEqual([{ title: '家庭菜園', aliases: ['菜園'], keywords: ['野菜'] }]);
   });
 });
