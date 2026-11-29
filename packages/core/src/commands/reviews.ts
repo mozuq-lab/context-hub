@@ -16,6 +16,11 @@ export const registerSomeday: RegisterCommand = (program, config) => {
       const c = await config(), today = todayIn(c.timezone), list = await buildSomedayList(c, new Vault(c));
       output(list.entries.map(e => ({ ...e, stale: somedayStale(e, today) })));
     });
+  someday.command('closed').description('しまったアイデア（始めた・やめたアイデア）の一覧（しまった日の新しい順）。戻すときは someday idea <idea-id> reopen')
+    .action(async () => {
+      const c = await config();
+      output((await buildSomedayList(c, new Vault(c))).closed_ideas);
+    });
   somedayReviewCommands(someday, config);
 };
 

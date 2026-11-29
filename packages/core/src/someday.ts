@@ -198,7 +198,8 @@ const requestSchema = z.object({
 /**
  * アイデアを「いつかやる」に置く・見直す・始めた／やめたとしてしまう・しまったものを戻す、休止中のプロジェクトを「そのまま」と見直したことを記録する。
  * 判断した日は今日まで（端末とのタイムゾーンの違いを見込み、翌日までは受け付ける）。アイデアのファイルとproject.mdは書き換えない。
- * 端末からの依頼が今の状態と同じ（別の端末や二度押し）なら、記録を増やさずに受け付ける。CLIでは理由を示して断る。
+ * 受付IDのある依頼（端末・CLI）が今の状態と同じ（別の端末や二度押し、CLIの再実行）なら、記録を増やさずに受け付ける。
+ * 今の状態に合わない判断と、受付IDのない呼び出しの重ねた判断は、理由を示して断る。
  */
 export async function setSomedayReview(config: HubConfig, request: SomedayReviewRequest): Promise<SomedayReviewResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
@@ -210,12 +211,18 @@ export async function setSomedayReview(config: HubConfig, request: SomedayReview
     // 記録を増やさずに受け付けるときは、既にある記録のIDを返す（アプリはその記録の時刻で反映を確かめる）。
     const deduped = (reviewId: string) => result(reviewId, true);
     const { records } = await readSomedayReviews(vault);
+    // アイデアをしまう・戻す・置くと、似ているアイデアの候補に出すかどうかが変わる。次のHOMEの生成を待たずに索引へ映す。
+    // 索引を作り直せなくても、記録は残す（アイデアの問題は次のHOMEの生成とdoctorで示す）。
+    const rebuildLists = async (): Promise<void> => {
+      await rebuildSomedayLocked(config, vault, new Date(), undefined, true);
+      if (r.target === 'idea' && r.action !== 'keep') try { await (await import('./idea-links.js')).rebuildIdeaIndexLocked(config, vault); } catch { /* 次のHOMEの生成で作り直す。 */ }
+    };
     if (r.sourceEventId) {
       const previous = records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
         if (previous.target !== r.target || previous.target_id !== r.targetId || previous.action !== r.action || previous.on !== r.on) throw new Error('同じ受付IDで別の見直しが記録されています');
         // 記録の後、一覧を作り直す前に停止した場合に備えて作り直す。
-        await rebuildSomedayLocked(config, vault, new Date(), undefined, true);
+        await rebuildLists();
         return deduped(previous.id);
       }
     }
@@ -250,7 +257,7 @@ export async function setSomedayReview(config: HubConfig, request: SomedayReview
     }
     const record: SomedayReview = { schema_version: 1, id: `SDR-${ulid()}`, target: r.target, target_id: r.targetId, action: r.action, on: r.on, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
     if (!await vault.create(reviewPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('「いつかやる」の記録が競合しました');
-    await rebuildSomedayLocked(config, vault, new Date(), undefined, true);
+    await rebuildLists();
     return result(record.id, false);
   });
 }

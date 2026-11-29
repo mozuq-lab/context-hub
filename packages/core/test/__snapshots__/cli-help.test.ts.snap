@@ -919,10 +919,19 @@ Options:
 
 Commands:
   list                               「いつかやる」の一覧（最後に見直した日の古い順）
+  closed                             しまったアイデア（始めた・やめたアイデア）の一覧（しまった日の新しい順）。戻すときは
+                                     someday idea <idea-id> reopen
   idea [options] <idea-id> <action>  アイデアを「いつかやる」に置く（add）・見直したが今は始めない（keep）・始めたのでしまう（start。プロジェクトか行動は別に作る）・やめたのでしまう（drop）・しまったものをアイデアの一覧へ戻す（reopen）。start・dropは「いつかやる」に置いていないアイデアにも使える。しまったアイデアはアプリのアイデアの一覧と似ているアイデアの候補から外れる（検索には出る）。アイデアのファイルは書き換えない
   keep-project [options] <project>   休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。再開・完了はproject
                                      statusで切り替える
   help [command]                     display help for command
+",
+  "ctx someday closed": "Usage: ctx someday closed [options]
+
+しまったアイデア（始めた・やめたアイデア）の一覧（しまった日の新しい順）。戻すときは someday idea <idea-id> reopen
+
+Options:
+  -h, --help  display help for command
 ",
   "ctx someday idea": "Usage: ctx someday idea [options] <idea-id> <action>
 

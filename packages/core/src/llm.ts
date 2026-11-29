@@ -129,7 +129,7 @@ export function groundExtractedStatuses(input: Input, result: OrganizeResult): O
  */
 export const KNOWLEDGE_CANDIDATE_RULES = [
   'knowledge_candidateは、採用されると以後の作業でAIへ渡される「方針」の候補。本人が、これからの進め方・判断のしかたを決めたこと（「今後は〜する」「〜は使わない」「〜の方向で進める」「〜を優先する」など）を明言している場合だけ返す。kindはdecision（決めた方針）かpreference（続けて守りたい好み）にし、knowledgeは返さない。',
-  '次の内容ではknowledge_candidateをnullにする: 感想・気づき・価値観・一般論・持論、問い・思いつき・やりたいこと、出来事・事実・資料の要点、「暫定」「仮」「検討中」「案」と書かれた考え、何についての決めごとか読み取れないもの。迷ったらnullにする。',
+  '次の内容ではknowledge_candidateをnullにする: 感想・気づき・価値観・一般論・持論、問い・思いつき・やりたいこと、出来事・事実・資料の要点、「暫定」「仮」「検討中」「案」と書かれた考え、何についての決めごとか読み取れないもの。categoryがideaのときもnullにする。迷ったらnullにする。',
   'claimは、後からそれだけを読んで何についての方針か分かる1〜2文にし、source_textにない内容を足さない。rationaleには、方針と読んだ根拠（source_textのどの言い方か）を書く。',
 ] as const;
 

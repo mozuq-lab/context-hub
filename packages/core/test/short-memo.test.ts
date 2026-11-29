@@ -86,6 +86,19 @@ describe('短いメモは言い換えない', () => {
     expect(await vault.read(`90_system/candidates/CAN-${longFact.inputId.slice(3)}.md`)).toBeUndefined();
   });
 
+  test('アイデアと読んだメモからは、方針の候補を作らない（アイデアの一覧と重ねない）', async () => {
+    const { config, vault } = await setup();
+    const candidate = (category: 'idea' | 'decision-candidate') => paraphrase({ category, knowledge_candidate: { kind: 'decision', claim: '候補の主張', rationale: '理由' } });
+    const idea = await capture(config, { source: 'cli', text: '散歩の記録を地図に重ねたら面白そう', occurredAt: at });
+    const decision = await capture(config, { source: 'cli', text: '散歩の記録は地図に重ねて残すことに決めた', occurredAt: '2026-11-01T10:00:00+09:00' });
+    await organize(config, new MockLlm([candidate('idea'), candidate('decision-candidate')]));
+    expect((await receiptOf(vault, idea.inputId)).result.knowledge_candidate).toBeNull();
+    expect(await vault.read(`90_system/candidates/CAN-${idea.inputId.slice(3)}.md`)).toBeUndefined();
+    expect(await vault.read(`20_ideas/IDEA-${idea.inputId.slice(3)}.md`)).toBeDefined();
+    expect((await receiptOf(vault, decision.inputId)).result.knowledge_candidate).toMatchObject({ kind: 'decision' });
+    expect(await vault.read(`90_system/candidates/CAN-${decision.inputId.slice(3)}.md`)).toBeDefined();
+  });
+
   test('秘密情報らしい文字列を含む短いメモは、伏せ字にした本文を要約に使う', async () => {
     const { config, vault } = await setup();
     const saved = await capture(config, { source: 'cli', text: '検証環境の password=abcdef123456 を変える', occurredAt: at });

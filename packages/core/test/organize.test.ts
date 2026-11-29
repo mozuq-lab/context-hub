@@ -82,7 +82,7 @@ describe('整理の契約と安全な再処理', () => {
     const candidateId = `CAN-${saved.inputId.slice(3)}`; const listing = await listCandidates(config); expect(listing).toContain(saved.inputId);
     const candidateHash = listing.match(/ハッシュ: ([0-9a-f]{64})/)![1]!; await approve(config, candidateId, candidateHash,{scope:'global'}); expect(await vault.files('30_knowledge')).toHaveLength(1);
     const candidatePath = `90_system/candidates/${candidateId}.md`; const approvedContent = await vault.read(candidatePath); await rm(path.join(config.vaultPath, `90_system/receipts/${saved.inputId}.json`));
-    const rerun = await organize(config, new MockLlm([{ ...valid(), knowledge_candidate: { kind: 'decision', claim: '内容を勝手に変更', rationale: '再処理' } }]));
+    const rerun = await organize(config, new MockLlm([{ ...valid(), category: 'decision-candidate', knowledge_candidate: { kind: 'decision', claim: '内容を勝手に変更', rationale: '再処理' } }]));
     expect(await vault.read(candidatePath)).toBe(approvedContent); expect(rerun.conflicts).toHaveLength(1);
   });
   test('運用ログに件数を残し本文は複製しない', async () => {
@@ -114,18 +114,19 @@ describe('整理の契約と安全な再処理', () => {
     expect(await vault.read(`90_system/receipts/${saved.inputId}.json`)).toBeUndefined(); expect(await vault.files('20_ideas')).toHaveLength(1);
     vi.restoreAllMocks(); expect((await organize(config, new MockLlm())).processed).toBe(1); expect(await vault.files('20_ideas')).toHaveLength(1);
   });
-  test('派生生成後に停止してもjournalの同じ結果と日時で再開しモデルの別回答を混ぜない', async () => {
+  // アイデアと読んだメモからは方針の候補を作らないので、アイデアのファイルと候補のファイルは別々の結果で確かめる。
+  test.each([['アイデア', 'idea', null, '20_ideas/IDEA-'], ['方針の候補', 'decision-candidate', { kind: 'decision', claim: '最初の知識候補', rationale: '要検討' }, '90_system/candidates/CAN-']] as const)('派生生成後に停止してもjournalの同じ結果と日時で再開しモデルの別回答を混ぜない（%s）', async (_name, category, candidate, derived) => {
     const config = await setup(); const vault = new Vault(config);
     await addProject(config, { id: 'project-alpha', title: '最初のプロジェクト' }); await addProject(config, { id: 'project-beta', title: '後のプロジェクト' });
     const saved = await capture(config, { source: 'file', kind: 'work-summary', text: '## 現在地\n- [確認済み] 作業中', occurredAt: '2026-09-14T09:00:00+09:00' });
-    const first: OrganizeResult = { ...valid(), summary: '最初の整理結果', project_candidates: [{ id: 'project-alpha', confidence: 0.9 }], knowledge_candidate: { kind: 'decision', claim: '最初の知識候補', rationale: '要検討' }, extracted: { current: [{ text: '作業中', status: 'confirmed' }], next: [], open: [] } };
+    const first: OrganizeResult = { ...valid(), category, summary: '最初の整理結果', project_candidates: [{ id: 'project-alpha', confidence: 0.9 }], knowledge_candidate: candidate && { ...candidate }, extracted: { current: [{ text: '作業中', status: 'confirmed' }], next: [], open: [] } };
     const changed: OrganizeResult = { ...valid(), category: 'reference', summary: '変化した整理結果', project_candidates: [{ id: 'project-beta', confidence: 0.9 }] };
     const complete = vi.fn(async () => ({ text: JSON.stringify(complete.mock.calls.length === 1 ? first : changed) }));
     const receiptPath = `90_system/receipts/${saved.inputId}.json`; const journalPath = `90_system/receipts/pending/${saved.inputId}.json`; const write = Vault.prototype.write;
     vi.spyOn(Vault.prototype, 'write').mockImplementation(async function (this: Vault, relative, text) { if (relative === receiptPath) throw new Error('receipt直前停止'); return write.call(this, relative, text); });
     await expect(organize(config, { complete })).rejects.toThrow('receipt直前停止');
     const journalRaw = await vault.read(journalPath); expect(journalRaw).toBeDefined(); const journal = JSON.parse(journalRaw!);
-    const derivedPaths = [`20_ideas/IDEA-${saved.inputId.slice(3)}.md`, `90_system/candidates/CAN-${saved.inputId.slice(3)}.md`, '10_projects/project-alpha/NOW.md'];
+    const derivedPaths = [`${derived}${saved.inputId.slice(3)}.md`, '10_projects/project-alpha/NOW.md'];
     const before = await Promise.all(derivedPaths.map((file) => vault.read(file)));
     for (const content of before) expect(parseMarkdown(content!).meta.generated_at).toBe(journal.organized_at);
     expect(await vault.read(receiptPath)).toBeUndefined(); vi.restoreAllMocks();
@@ -152,7 +153,7 @@ describe('整理の契約と安全な再処理', () => {
   });
   test.each(['本文', 'メタデータ'])('journal保存後に原文の%sが変わると旧結果を新出典へ結合せず停止する', async (kind) => {
     const config = await setup(); const saved = await add(config, '変更前の原文'); const vault = new Vault(config); const original = (await vault.read(saved.path))!;
-    const result: OrganizeResult = { ...valid(), knowledge_candidate: { kind: 'decision', claim: '変更前からの候補', rationale: '未確認' } };
+    const result: OrganizeResult = { ...valid(), category: 'decision-candidate', knowledge_candidate: { kind: 'decision', claim: '変更前からの候補', rationale: '未確認' } };
     const receiptPath = `90_system/receipts/${saved.inputId}.json`; const journalPath = `90_system/receipts/pending/${saved.inputId}.json`; const write = Vault.prototype.write;
     vi.spyOn(Vault.prototype, 'write').mockImplementation(async function (this: Vault, relative, text) { if (relative === receiptPath) throw new Error('停止'); return write.call(this, relative, text); });
     await expect(organize(config, new MockLlm([result]))).rejects.toThrow('停止'); vi.restoreAllMocks();
