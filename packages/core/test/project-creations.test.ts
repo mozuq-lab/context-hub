@@ -5,7 +5,12 @@ import { Vault, parseMarkdown } from '../src/storage.js';
 import { addProject, readProjects } from '../src/projects.js';
 import { createProject, readProjectCreations } from '../src/project-creations.js';
 import { ingest, readIntakeReceipts, intakeErrorSchema, intakeErrorMessage } from '../src/intake.js';
-import { readInputs } from '../src/capture.js';
+import { capture, readInputs } from '../src/capture.js';
+import { organize } from '../src/organize.js';
+import { MockLlm } from '../src/llm.js';
+import { UNASSIGNED_SCOPE, itemKey, readNowItems, setItemResolution } from '../src/item-resolutions.js';
+import { setItemSchedule } from '../src/item-schedules.js';
+import { intakeFeatures } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
@@ -93,4 +98,94 @@ test('定義の書き込み前に止まった間に重なる名前のプロジ�
   await createProject(config, { ...request, projectId: 'project-01jc3b7q8k9m0n1p2q3r4s5t6w', aliases: [], sourceEventId: 'REQ-2' });
   await expect(createProject(config, request)).rejects.toMatchObject({ reason: { code: 'project-overlap', project_id: 'project-01jc3b7q8k9m0n1p2q3r4s5t6w' } });
   expect(await vault.read(`10_projects/${id}/project.md`)).toBeUndefined();
+});
+
+const open = async (vault: Vault, scope: string) => ((await readNowItems(vault, scope))?.items ?? []).filter(i => i.resolution === null);
+const errorFor = async (vault: Vault, path: string) => (await Promise.all((await vault.files('90_system/intake-errors')).map(async p => intakeErrorSchema.parse(JSON.parse((await vault.read(p))!))))).find(e => e.path === path);
+
+test('プロジェクト未定の行動からプロジェクトを作り、その行動を最初の次の一手として移す', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const added = await capture(config, { source: 'cli', occurredAt: '2026-10-01T10:00:00Z', text: '引っ越しの準備を進める', kind: 'action' });
+  const key = itemKey(UNASSIGNED_SCOPE, 'next', added.inputId, '引っ越しの準備を進める');
+  await setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, due: '2026-12-01', reviewAfter: null, source: 'cli' });
+  expect((await open(vault, UNASSIGNED_SCOPE)).map(i => i.key)).toEqual([key]);
+  const p = await packet(config, { ...fields, title: '引っ越し', aliases: [], keywords: [], action_text: '引っ越し業者に見積もりを頼む', action_from_input: added.inputId, action_from_text: '引っ越しの準備を進める', action_from_key: key }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  expect((await readProjects(config)).map(x => x.title)).toEqual(['引っ越し']);
+  const receipt = (await readIntakeReceipts(config)).find(r => r.request_id === p.requestId)!;
+  const actionId = (receipt.result as { firstActionInputId?: string }).firstActionInputId!;
+  expect((await readInputs(config)).find(i => i.id === actionId)).toMatchObject({ kind: 'action', project: id, text: '引っ越し業者に見積もりを頼む', source: 'quickadd', meta: { action_from_input: added.inputId, action_from_text: '引っ越しの準備を進める', action_from_key: key } });
+  // 元の行動はプロジェクト未定の一覧から外れ、付けていた期日は移した先の行動に引き継ぐ。
+  expect(await open(vault, UNASSIGNED_SCOPE)).toEqual([]);
+  expect(await open(vault, id)).toMatchObject([{ text: '引っ越し業者に見積もりを頼む', input_id: actionId, action: { from: { input_id: added.inputId } }, schedule: { due: '2026-12-01' } }]);
+  expect((await vault.read(`10_projects/${id}/NOW.md`))!).toContain('引っ越し業者に見積もりを頼む');
+  const [record] = await readProjectCreations(vault);
+  expect(record!.first_action_hash).toMatch(/^[a-f0-9]{64}$/);
+  // 同じ受付の再処理では、プロジェクトも行動も増やさない。
+  expect((await ingest(config)).deduped).toBeGreaterThanOrEqual(1);
+  expect((await readInputs(config)).filter(i => i.project === id)).toHaveLength(1);
+});
+
+test('AIが読み取ったプロジェクト未定の行からも、プロジェクトを作って行動にできる', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  // プロジェクト未定の一覧に載るのは最近のメモだけなので、今の日時で保存する。
+  await capture(config, { source: 'cli', occurredAt: new Date().toISOString(), text: '確定申告の準備を始める' });
+  await organize(config, new MockLlm([{ category: 'task', summary: '確定申告の準備を始める', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null }]));
+  await rebuildDashboard(config);
+  const [row] = await open(vault, UNASSIGNED_SCOPE);
+  expect(row).toMatchObject({ text: '確定申告の準備を始める' });
+  await packet(config, { ...fields, title: '確定申告', aliases: [], keywords: [], action_text: '確定申告の準備を始める', action_from_input: row!.input_id, action_from_text: row!.text, action_from_key: row!.key }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  expect(await open(vault, UNASSIGNED_SCOPE)).toEqual([]);
+  expect(await open(vault, id)).toMatchObject([{ text: '確定申告の準備を始める', action: { from: { input_id: row!.input_id } } }]);
+});
+
+test('元の行がなくても、最初の次の一手を書いてプロジェクトを作れる（最初のメモと一緒でもよい）', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const p = await packet(config, { ...fields, action_text: '苗を買いに行く' }, 'トマトの苗を植えたい');
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  const result = (await readIntakeReceipts(config)).find(r => r.request_id === p.requestId)!.result as { firstMemoInputId?: string; firstActionInputId?: string };
+  expect((await readInputs(config)).map(i => [i.id, i.kind, i.project]).sort()).toEqual([[result.firstMemoInputId, 'memo', id], [result.firstActionInputId, 'action', id]].sort());
+  expect(await open(vault, id)).toMatchObject([{ text: '苗を買いに行く', action: {} }]);
+  // 行動を添えられることを、端末へ伝える。
+  expect(intakeFeatures(config)).toMatchObject({ project_create_fields: ['first_action'] });
+});
+
+test('片付けた行動・形の合わない行動を添えた作成依頼は受け付けず、プロジェクトも作らない', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const added = await capture(config, { source: 'cli', occurredAt: '2026-10-01T10:00:00Z', text: '引っ越しの準備を進める', kind: 'action' });
+  const key = itemKey(UNASSIGNED_SCOPE, 'next', added.inputId, '引っ越しの準備を進める'), from = { action_from_input: added.inputId, action_from_text: '引っ越しの準備を進める', action_from_key: key };
+  // 元の行だけを添えた依頼、2行の行動、長すぎる行動は、受付の形式で断る。
+  for (const extra of [from, { action_text: '1行目\n2行目' }, { action_text: 'あ'.repeat(201) }, { action_text: '見積もりを頼む', action_from_input: added.inputId }]) {
+    await packet(config, { ...fields, ...extra }, '');
+    expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+    await rm(await vault.path('Input'), { recursive: true, force: true });
+  }
+  await setItemResolution(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, action: 'resolve', source: 'cli' });
+  const closed = await packet(config, { ...fields, action_text: '見積もりを頼む', ...from }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  expect((await errorFor(vault, closed.path))!.reason).toEqual({ code: 'item-closed', state: 'resolved' });
+  expect(await readProjects(config)).toEqual([]);
+  expect(await readProjectCreations(vault)).toEqual([]);
+});
+
+test('プロジェクトを作った後・行動を保存する前に止まっても、同じ受付IDの再送で行動を移す', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const added = await capture(config, { source: 'cli', occurredAt: '2026-10-01T10:00:00Z', text: '引っ越しの準備を進める', kind: 'action' });
+  const key = itemKey(UNASSIGNED_SCOPE, 'next', added.inputId, '引っ越しの準備を進める');
+  const request = { projectId: id, title: '引っ越し', aliases: [], keywords: [], occurredAt: '2026-10-03T10:00:00Z', source: 'android-app', sourceEventId: 'REQ-1', firstAction: { text: '見積もりを頼む', from: { inputId: added.inputId, text: '引っ越しの準備を進める', key } } };
+  const create = Vault.prototype.create;
+  vi.spyOn(Vault.prototype, 'create').mockImplementation(async function (this: Vault, rel, text) { if (rel.startsWith('00_inbox/')) throw new Error('停止'); return create.call(this, rel, text); });
+  await expect(createProject(config, request)).rejects.toThrow('停止');
+  vi.restoreAllMocks();
+  expect((await readProjects(config)).map(x => x.id)).toEqual([id]);
+  expect((await open(vault, UNASSIGNED_SCOPE)).map(i => i.key)).toEqual([key]);
+  // 同じ受付IDで別の行動を添えた依頼は、別の依頼として断る。
+  await expect(createProject(config, { ...request, firstAction: { text: '別の行動' } })).rejects.toThrow('同じ受付IDで別のプロジェクト作成');
+  expect(await createProject(config, request)).toMatchObject({ projectId: id, deduped: true, firstActionInputId: expect.stringMatching(/^IN-/) });
+  expect(await open(vault, UNASSIGNED_SCOPE)).toEqual([]);
+  expect(await open(vault, id)).toMatchObject([{ text: '見積もりを頼む' }]);
+  // もう一度送っても、行動は増えない。
+  expect(await createProject(config, request)).toMatchObject({ deduped: true });
+  expect((await readInputs(config)).filter(i => i.project === id)).toHaveLength(1);
 });
