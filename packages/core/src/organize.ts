@@ -77,9 +77,13 @@ async function classify(config: HubConfig, llm: LlmClient, input: Input, project
         result.project_candidates = [...byId].map(([id, confidence]) => ({ id, confidence }));
       }
       // 訂正のない短いメモは、モデルの言い換えではなく本人の言葉（モデルが見たのと同じ伏せ字の本文）を要約にする。
-      // 短いメモ1件を言い直しただけの恒久知識の候補は作らない。本人が明言した判断・好みの候補は残す。
       const own = shortMemoText(grounding);
-      if (own !== undefined) { result.summary = own; if (result.knowledge_candidate?.kind === 'knowledge') result.knowledge_candidate = null; }
+      if (own !== undefined) result.summary = own;
+      // 参考知識（knowledge）の候補は作らない。メモを言い直した知識は採用しても使い道がなく、資料の置き場は資料棚にある。
+      // 本人が明言した方針・好みの候補（decision・preference）だけを残す。人が作る候補（ctx propose）は今までどおり。
+      if (result.knowledge_candidate?.kind === 'knowledge') result.knowledge_candidate = null;
+      // アイデアと読んだメモ（思いつき・やりたいこと）は決めごとではない。方針の候補にすると、アイデアの一覧と同じ内容が並ぶだけなので作らない。
+      if (result.category === 'idea') result.knowledge_candidate = null;
       return typeof completion.model === 'string' && completion.model ? { result, model: completion.model } : { result };
     }
     catch (error) { if (!(error instanceof InvalidOrganizeOutput) || attempt === 1) throw error; }

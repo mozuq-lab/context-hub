@@ -92,7 +92,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   await writeReviewIndexLocked(vault,review);
   // 同じ対象を指す確認待ちのプロジェクト案は、代表の1件にまとめて数える。
   const candidates=review.items,pending=candidates.filter(c=>c.status==='pending'&&!c.duplicateOf),attention=candidates.filter(c=>c.status==='stale'||c.status==='unavailable'),history=candidates.filter(c=>c.status==='approved'||c.status==='rejected');
-  const labels={project:'プロジェクト案',knowledge:'知識',decision:'判断・方針',preference:'好み',unknown:'要確認'};
+  const labels={project:'プロジェクト案',knowledge:'知識',decision:'方針',preference:'好み',unknown:'要確認'};
   const titleOf=(id:string)=>plain(candidates.find(c=>c.id===id)?.title??id);
   // 代表の案には根拠のメモの件数（まとめた案の数＋1）とまとめた案の名前を、まとめて判断された案には代表の案の名前を添える。
   const groupNote=(c:ReviewCandidate)=>c.status==='pending'&&c.duplicates?.length?`（根拠のメモ${c.duplicates.length+1}件。まとめた案: ${c.duplicates.map(titleOf).join('、')}）`:'';
@@ -333,7 +333,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
    const {items,problems}=await policyReviewItems(config,vault,{now:clock,inputs:effective.map(u=>u.chain.root)}),due=items.filter(i=>i.due);
    for(const path of problems)errors.push(`- [方針の見直しの記録が不正です](${path})`);
    if(due.length){
-    const kindLabel={decision:'判断・方針',preference:'好み'} as const,titleOf=(id:string)=>plain(projects.find(p=>p.id===id)?.title??id);
+    const kindLabel={decision:'方針',preference:'好み'} as const,titleOf=(id:string)=>plain(projects.find(p=>p.id===id)?.title??id);
     const rows=due.slice(0,POLICY_REVIEW_ROWS).map(i=>`- [${clip(i.claim,80)}](${i.path}) — ${kindLabel[i.kind]} / ${i.projectId===null?'共通':titleOf(i.projectId)} / 採用 ${dateLabel(i.approvedAt,config.timezone).slice(0,10)}${i.confirmedAt?`・前回確かめた日 ${dateLabel(i.confirmedAt,config.timezone).slice(0,10)}`:''}（${i.days}日前）${i.newInputs?` / その後このプロジェクトを指定したメモ・作業要約 ${i.newInputs}件`:''} / ${i.knowledgeId} / hash ${i.hash}`);
     policyReviewSection=`\n\n## 見直す方針（${due.length}件）\n採用してから（または前回「まだ有効」と確かめてから）${policyReviewDays(config)}日を過ぎた方針です。AIへ渡し続けてよいかを確かめてください。日数が過ぎても方針は止めません。\n${rows.join('\n')}${due.length>POLICY_REVIEW_ROWS?`\n- ほか${due.length-POLICY_REVIEW_ROWS}件（\`ctx policy review\`で確認できます）`:''}\n\n続けるならアプリの採用履歴の「まだ有効」か\`ctx policy keep <ID> --hash <hash> --confirm\`、止めるなら適用停止、書き直すなら置き換える候補を\`ctx propose --supersedes <ID>\`で作ってください。`;
    }
