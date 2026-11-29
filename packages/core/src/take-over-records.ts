@@ -127,6 +127,24 @@ export async function movedActionSourceLocked(config: HubConfig, vault: Vault, r
   return item.key;
 }
 
+/**
+ * プロジェクトの作成に添えた最初の次の一手が引き取る行のうち、本人の行動でない行（AIが読み取った行）を、作成の前に確かめる（Writerロック内）。
+ * 項目キーで指された行が、今の一覧に同じ根拠・同じ本文で未解決のまま載っているときだけ受け付ける
+ * （ほかの端末で却下した行や、既に行動にして一覧から外れた行から、プロジェクトだけを作らない）。
+ * 本人の行動を指す依頼はmovedActionSourceLockedが確かめる。項目キーのない行（NOWの「提案」）は一覧から特定できないので確かめない。
+ */
+export async function assertTakeableRowLocked(config: HubConfig, vault: Vault, request: { meta?: Record<string, string> }): Promise<void> {
+  const from = actionSource({ kind: 'action', meta: request.meta });
+  if (!from?.key) return;
+  if ((await readInputs(config)).some(i => i.id === from.input_id && i.kind === 'action')) return;
+  const row = await findSourceRow(config, vault, from.key);
+  if (!row || row.item.input_id !== from.input_id || row.item.text !== from.text) throw new ItemTargetError({ code: 'item-missing' }, '次の一手にする行が一覧にありません（既に行動にしたか、整理し直された可能性があります）。再読込して確かめてください');
+  if (row.item.resolution) {
+    const state = row.item.resolution.action === 'exclude' ? 'excluded' as const : 'resolved' as const;
+    throw new ItemTargetError({ code: 'item-closed', state }, `この行は既に${state === 'excluded' ? '却下' : '完了'}しています。未解決へ戻してから操作してください`);
+  }
+}
+
 /** 元の行が載っている置き場と、その項目一覧。キーは置き場ごとに異なるので、見つかるのは1か所だけ。 */
 async function findSourceRow(config: HubConfig, vault: Vault, key: string): Promise<{ scope: string; items: NowItem[]; item: NowItem } | undefined> {
   for (const scope of [UNASSIGNED_SCOPE, ...(await readProjects(config)).map(p => p.id)]) {
