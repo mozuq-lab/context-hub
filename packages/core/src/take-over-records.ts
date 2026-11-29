@@ -5,7 +5,7 @@ import { readProjects, resolveProject } from './projects.js';
 import { readInputs } from './capture.js';
 import { actionSource } from './actions.js';
 import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemKey, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, effectiveSchedules, readItemSchedules, takeOverEvent, type ItemSchedule } from './item-schedules.js';
+import { effectiveItemRecords, effectiveSchedules, readItemSchedules, repeatForDue, repeatRuleSchema, scheduleDateSchema, takeOverEvent, type ItemSchedule, type RepeatRule } from './item-schedules.js';
 import { itemEffortSchema, readItemEfforts, type ItemEffort, type ItemEffortRecord } from './item-efforts.js';
 import { contextCleared, contextPath, contextTagsSchema, readItemContexts, type ItemContextRecord } from './item-contexts.js';
 import { readItemWaits, waitCleared, waitPath, type ItemWaitRecord } from './item-waits.js';
@@ -77,17 +77,23 @@ export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vaul
   }
 }
 
-/** 行動の追加に添えて付ける手間の目安と場所・道具の札（どちらも任意）。 */
-export const actionTagsSchema = z.object({ effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional() }).strict();
-/** 行動の追加に添えた手間の目安・札の記録の受付ID（行動の入力ID）。 */
+/**
+ * 行動の追加に添えて付ける手間の目安、場所・道具の札、期日、定例の繰り返し（どれも任意。繰り返しには期日が要る）。
+ * 繰り返しのnullは「付けない」（AIの行を行動にするときに、元の行の繰り返しを引き継がない）。省略は、元の行に繰り返しがあればそれを保つ。
+ */
+export const actionTagsSchema = z.object({ effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional() }).strict()
+  .refine(v => v.repeat === undefined || v.due !== undefined, '繰り返しには期日が必要です');
+/** 行動の追加に添えた手間の目安・札・日付の記録の受付ID（行動の入力ID）。 */
 const actionTagEvent = (inputId: string) => `action-add:${inputId}`;
 /**
- * 行動の追加に添えて本人が選んだ手間の目安と場所・道具の札を、追加した行動の記録として書く（Writerロック内。NOWの再生成の前に呼ぶ）。
+ * 行動の追加に添えて本人が選んだ手間の目安、場所・道具の札、期日と繰り返しを、追加した行動の記録として書く（Writerロック内。NOWの再生成の前に呼ぶ）。
  * 行動の項目キーは置き場・入力ID・本文で決まるので、NOWの再生成を待たずに書ける。
- * 同じ行動の再送では、元の行から写した記録を除き、その種類の記録が行動に1件でもあれば何もしない（先に書いた値や、その後に本人が付け直した値を、再送で戻さない）。
+ * 同じ行動の再送では、元の行から写した記録を除き、その種類の記録が行動に1件でもあれば何もしない（先に書いた値や、その後に本人が付け直した値・定例で進めた期日を、再送で戻さない）。
  * 元の行から写した記録は先に書かれていて、この記録が後から効く（写した記録は、元の行の記録を引き取った印として残す）。
+ * 期日は日付の全体のうち期日だけを置き換える。元の行の見直す日は保ち、繰り返しは添えなければ元の行のものを保つ（期日の依頼で繰り返しを省いたときと同じ。nullは付けない）。
+ * 元の行の日付は、一覧が行動に効かせるものと同じ決め方で探す（写した記録のほか、項目キーなしで引き取った同じ置き場の元の行の記録も、[from]からたどる）。
  */
-export async function writeActionTagsLocked(vault: Vault, action: { inputId: string; scope?: string; text: string; source: string; effort?: ItemEffort; contexts?: string[] }): Promise<void> {
+export async function writeActionTagsLocked(vault: Vault, action: { inputId: string; scope?: string; text: string; source: string; from?: { input_id: string; text: string; key?: string }; effort?: ItemEffort; contexts?: string[]; due?: string; repeat?: RepeatRule | null }): Promise<void> {
   const scope = action.scope ?? UNASSIGNED_SCOPE, event = actionTagEvent(action.inputId), now = new Date().toISOString();
   const base = { schema_version: 1 as const, project_id: scope, item_key: itemKey(scope, 'next', action.inputId, action.text), section: 'next' as const, text: action.text, input_id: action.inputId, source: action.source, source_event_id: event, created_at: now };
   if (action.effort !== undefined && !(await readItemEfforts(vault, { raw: true })).records.some(r => r.input_id === action.inputId && !r.source_event_id?.startsWith('take-over:'))) {
@@ -97,6 +103,17 @@ export async function writeActionTagsLocked(vault: Vault, action: { inputId: str
   if (action.contexts !== undefined && !(await readItemContexts(vault, { raw: true })).records.some(r => r.input_id === action.inputId && !r.source_event_id?.startsWith('take-over:'))) {
     const record: ItemContextRecord = { ...base, id: `CTX-${ulid()}`, contexts: action.contexts };
     if (!await vault.create(contextPath(record.id), JSON.stringify(sorted(record, contextOrder), null, 2) + '\n')) throw new Error('札の記録が競合しました');
+  }
+  if (action.due !== undefined) {
+    const mine = (await readItemSchedules(vault, { raw: true })).records.filter(r => r.input_id === action.inputId);
+    if (!mine.some(r => !r.source_event_id?.startsWith('take-over:'))) {
+      // 元の行から引き継ぐ日付。行動だけの一覧として読み、一覧と同じ規則（同じ入力の記録・引き取った元の行の記録のうち最新）で選ぶ。
+      const resolved = activeResolutions(await readItemResolutions(vault), scope);
+      const carried = effectiveSchedules((await readItemSchedules(vault)).records, scope, [{ key: base.item_key, section: 'next', text: action.text, resolution: null, input_id: action.inputId, action: action.from ? { from: action.from } : {} }], resolved).byKey.get(base.item_key);
+      const repeat = repeatForDue(carried, action.repeat, action.due);
+      const record: ItemSchedule = { ...base, id: `SCH-${ulid()}`, due: action.due, review_after: carried?.review_after ?? null, ...(repeat ? { repeat } : {}) };
+      if (!await vault.create(`90_system/item-schedules/${record.id}.json`, JSON.stringify(sorted(record, scheduleOrder), null, 2) + '\n')) throw new Error('日付の記録が競合しました');
+    }
   }
 }
 

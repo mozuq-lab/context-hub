@@ -5,11 +5,11 @@ import { addProject } from '../src/projects.js';
 import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
-import { ingest, readIntakeReceipts } from '../src/intake.js';
+import { ingest, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { doctor } from '../src/doctor.js';
-import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
-import { activeSchedules, addDays, readItemSchedules, scheduleBucket, scheduleDateSchema, setItemSchedule, todayIn } from '../src/item-schedules.js';
+import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
+import { activeSchedules, addDays, completeOccurrence, readItemSchedules, scheduleBucket, scheduleDateSchema, setItemSchedule, todayIn } from '../src/item-schedules.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 const summary = '## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n- [確認済み] 利用者に見せる\n- [確認済み] 名前を決める\n- [確認済み] 説明を書く\n## 未解決\n- 配布方法が決まっていない';
@@ -179,4 +179,112 @@ test('日付を外した項目が次の作業要約で別の項目に移って�
   // 外した後に付け直した期日は、引き継ぐ。
   const again = effectiveSchedules([...cleared, rec(3, 'K2', '2026-10-20')] as never, 'p', [item('K4')], new Set());
   expect(again.byKey.get('K4')?.due).toBe('2026-10-20');
+});
+
+test('行動の追加と一緒に期日と繰り返しを付けられ、再送で重ねず、進めた期日を再送で戻さない', async () => {
+  const { config, vault } = await fixture();
+  expect(intakeFeatures(config).action_fields).toEqual(['effort', 'contexts', 'due', 'repeat']);
+  // 受付ファイル1件で、プロジェクト未定の定例を登録する（追加の反映を待ってから期日を付け直さなくてよい）。
+  const weekly = { unit: 'week' as const, every: 1 };
+  const p = await packet(config, { kind: 'action', source: 'flutter-mac', due: '2026-12-01', repeat: weekly }, 'ゴミを出す');
+  expect(await ingest(config)).toMatchObject({ accepted: 1 });
+  const inputId = ((await readIntakeReceipts(config)).find(r => r.request_id === p.requestId)!.result as { inputId: string }).inputId;
+  const own = async () => (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.input_id === inputId)!;
+  expect((await own()).schedule).toMatchObject({ due: '2026-12-01', review_after: null, repeat: weekly });
+  const mine = async () => (await readItemSchedules(vault, { raw: true })).records.filter(r => r.input_id === inputId);
+  expect(await mine()).toHaveLength(1);
+  expect((await mine())[0]).toMatchObject({ project_id: UNASSIGNED_SCOPE, item_key: (await own()).key, section: 'next', text: 'ゴミを出す', source: 'flutter-mac', source_event_id: `action-add:${inputId}` });
+  // 同じ受付の再送（受領記録の前に止まった）では、記録を重ねない。
+  const resend = () => capture(config, { source: 'flutter-mac', sourceEventId: p.requestId, kind: 'action', occurredAt: new Date().toISOString(), text: 'ゴミを出す', due: '2026-12-01', repeat: weekly });
+  expect(await resend()).toMatchObject({ inputId, deduped: true });
+  expect(await mine()).toHaveLength(1);
+  // 今回を完了して進めた期日を、追加の再送で元の回へ戻さない。
+  await completeOccurrence(config, { projectId: UNASSIGNED_SCOPE, itemKey: (await own()).key, action: 'done', due: '2026-12-01', source: 'cli', now: new Date('2026-12-01T03:00:00Z') });
+  expect((await own()).schedule).toMatchObject({ due: '2026-12-08', repeat: weekly });
+  await resend();
+  expect((await own()).schedule).toMatchObject({ due: '2026-12-08', repeat: weekly });
+
+  // プロジェクトの行動にも付けられる。毎月の繰り返しは、付けた期日の日を覚える。
+  const monthly = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '請求書を出す', due: '2026-12-31', repeat: { unit: 'month', every: 1 } });
+  expect((await readNowItems(vault, 'hub'))!.items.find(i => i.input_id === monthly.inputId)!.schedule).toMatchObject({ due: '2026-12-31', repeat: { unit: 'month', every: 1, day: 31 } });
+  expect(await now(vault)).toMatch(/本人が追加: 請求書を出す [^\n]* — 期日 2026-12-31（毎月）\n/);
+  // 期日だけでもよい（繰り返しは付かない）。
+  const once = await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '牛乳を買う', due: '2026-11-03' });
+  const bought = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.input_id === once.inputId)!;
+  expect(bought.schedule).toMatchObject({ due: '2026-11-03', review_after: null });
+  expect(bought.schedule!.repeat ?? null).toBeNull();
+
+  // 繰り返しには期日が要る。実在しない日付・メモと作業要約には付けられず、断った行動は保存しない。
+  await expect(capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '水をやる', repeat: { unit: 'day', every: 1 } })).rejects.toThrow('繰り返しには期日が必要です');
+  await expect(capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '水をやる', due: '2026-02-30' })).rejects.toThrow();
+  await expect(capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '水をやる', due: '2026-12-01', repeat: { unit: 'week', every: 13 } })).rejects.toThrow();
+  expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.items.some(i => i.text === '水をやる')).toBe(false);
+  await expect(capture(config, { source: 'cli', kind: 'memo', occurredAt: '2026-11-02T00:00:00Z', text: 'メモ', due: '2026-12-01' })).rejects.toThrow('行動にだけ');
+  await packet(config, { kind: 'memo', project: 'hub', due: '2026-12-01' }, 'メモ'); expect((await ingest(config)).rejected).toBe(1);
+  await packet(config, { kind: 'action', repeat: { unit: 'day', every: 1 } }, '水をやる'); expect((await ingest(config)).rejected).toBe(1);
+});
+
+test('AIの行を行動にするときに期日を添えると、元の行の見直す日と繰り返しを保ち、期日だけを置き換える', async () => {
+  const { config, vault, items } = await fixture();
+  const show = items.find(i => i.text === '利用者に見せる')!, name = items.find(i => i.text === '名前を決める')!;
+  await setItemSchedule(config, { projectId: 'hub', itemKey: show.key, due: '2026-11-20', reviewAfter: '2026-11-10', repeat: { unit: 'month', every: 1 }, source: 'cli' });
+  await setItemSchedule(config, { projectId: 'hub', itemKey: name.key, due: null, reviewAfter: '2026-11-12', source: 'cli' });
+  const from = (i: typeof show) => ({ action_from_input: i.input_id, action_from_text: i.text, action_from_key: i.key });
+  const taken = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '利用者に見せる', meta: from(show), due: '2026-11-25' });
+  const dated = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '名前を決める', meta: from(name), due: '2026-11-30', repeat: { unit: 'week', every: 2 } });
+  const list = (await readNowItems(vault, 'hub'))!.items;
+  // 繰り返しを添えなければ元の行の繰り返しを保ち、毎月の日は新しい期日に合わせて覚え直す。
+  expect(list.find(i => i.input_id === taken.inputId)!.schedule).toMatchObject({ due: '2026-11-25', review_after: '2026-11-10', repeat: { unit: 'month', every: 1, day: 25 } });
+  expect(list.find(i => i.input_id === dated.inputId)!.schedule).toMatchObject({ due: '2026-11-30', review_after: '2026-11-12', repeat: { unit: 'week', every: 2 } });
+  // 追加で選んだ日付は、元の行から写した記録（引き取った印）より後に書く。
+  const raw = (await readItemSchedules(vault, { raw: true })).records.filter(r => r.input_id === taken.inputId);
+  expect(raw.map(r => r.due)).toEqual(['2026-11-20', '2026-11-25']);
+  expect(raw[0]!.source_event_id).toMatch(/^take-over:/);
+  expect(raw[1]!.source_event_id).toBe(`action-add:${taken.inputId}`);
+});
+
+test('項目キーなしでAIの行を行動にしても、期日を添えると元の行の見直す日と繰り返しを保つ。繰り返しのnullは付けない', async () => {
+  const { config, vault, items } = await fixture();
+  const show = items.find(i => i.text === '利用者に見せる')!, name = items.find(i => i.text === '名前を決める')!;
+  await setItemSchedule(config, { projectId: 'hub', itemKey: show.key, due: '2026-12-31', reviewAfter: '2026-11-10', repeat: { unit: 'month', every: 1 }, source: 'cli' });
+  await setItemSchedule(config, { projectId: 'hub', itemKey: name.key, due: '2026-11-20', reviewAfter: '2026-11-12', repeat: { unit: 'week', every: 1 }, source: 'cli' });
+  // 項目キーを添えない引き取り（CLIの--from・--from-text）では記録を写さないので、元の行の記録を、一覧と同じ規則でたどる。
+  const keyless = (i: typeof show) => ({ action_from_input: i.input_id, action_from_text: i.text });
+  const taken = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '利用者に見せる', meta: keyless(show), due: '2026-12-31' });
+  const list = async () => (await readNowItems(vault, 'hub'))!.items;
+  // 期日を変えずに繰り返しを省くと、毎月の覚えている日（31日）もそのまま保つ。
+  expect((await list()).find(i => i.input_id === taken.inputId)!.schedule).toMatchObject({ due: '2026-12-31', review_after: '2026-11-10', repeat: { unit: 'month', every: 1, day: 31 } });
+  expect((await readItemSchedules(vault, { raw: true })).records.filter(r => r.input_id === taken.inputId).map(r => r.source_event_id)).toEqual([`action-add:${taken.inputId}`]);
+  // 繰り返しにnullを添えると、元の行の繰り返しを引き継がない（見直す日は保つ）。
+  const once = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '名前を決める', meta: { ...keyless(name), action_from_key: name.key }, due: '2026-11-21', repeat: null });
+  const plain = (await list()).find(i => i.input_id === once.inputId)!.schedule!;
+  expect(plain).toMatchObject({ due: '2026-11-21', review_after: '2026-11-12' });
+  expect(plain.repeat ?? null).toBeNull();
+  // 受付ファイルでも、繰り返しのnullは期日と一緒にだけ受け付ける。
+  await packet(config, { kind: 'action', repeat: null }, '水をやる'); expect((await ingest(config)).rejected).toBe(1);
+  await packet(config, { kind: 'action', due: '2026-12-01', repeat: null }, '水をやる'); expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  const water = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '水をやる')!.schedule!;
+  expect(water.due).toBe('2026-12-01');
+  expect(water.repeat ?? null).toBeNull();
+});
+
+test('行動の追加の再送は、追加のときの日付の記録がなくても、その後に本人が付けた日付を戻さない', async () => {
+  const { config, vault } = await fixture();
+  // 最初の追加は、行動の入力を保存した後、日付の記録を書く前に止まったとする（期日を添えない追加で代える）。
+  const first = await capture(config, { source: 'flutter-mac', sourceEventId: 'REQ-1', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '請求書を出す' });
+  const own = async () => (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.input_id === first.inputId)!;
+  expect((await own()).schedule ?? null).toBeNull();
+  // その間に本人が日付を付け、定例の今回を完了して期日を進める。
+  await setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: (await own()).key, due: '2026-12-10', reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli' });
+  await completeOccurrence(config, { projectId: UNASSIGNED_SCOPE, itemKey: (await own()).key, action: 'done', due: '2026-12-10', source: 'cli', now: new Date('2026-12-10T03:00:00Z') });
+  expect((await own()).schedule).toMatchObject({ due: '2026-12-17', repeat: { unit: 'week', every: 1 } });
+  // 同じ受付の再送が期日を添えて届いても、行動に日付の記録があるので何も書かない（追加のときの記録があるかどうかでは決めない）。
+  const before = (await readItemSchedules(vault, { raw: true })).records.length;
+  expect(await capture(config, { source: 'flutter-mac', sourceEventId: 'REQ-1', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '請求書を出す', due: '2026-12-01', repeat: { unit: 'day', every: 1 } })).toMatchObject({ inputId: first.inputId, deduped: true });
+  expect((await readItemSchedules(vault, { raw: true })).records).toHaveLength(before);
+  expect((await own()).schedule).toMatchObject({ due: '2026-12-17', repeat: { unit: 'week', every: 1 } });
+  // 本人が日付を外した後の再送でも、付け直さない。
+  await setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: (await own()).key, due: null, reviewAfter: null, source: 'cli' });
+  await capture(config, { source: 'flutter-mac', sourceEventId: 'REQ-1', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '請求書を出す', due: '2026-12-01' });
+  expect((await own()).schedule ?? null).toBeNull();
 });

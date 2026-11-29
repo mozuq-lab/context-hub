@@ -31,7 +31,7 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
 }
 
 /** 定例の繰り返しの指定。daily・weekly・monthly、またはN日・N週・Nか月ごと（例: 14d・2w・3m）。noneで外す。 */
-function parseRepeat(value: string): RepeatRule | null {
+export function parseRepeat(value: string): RepeatRule | null {
   if (value === 'none') return null;
   const named: Record<string, RepeatRule> = { daily: { unit: 'day', every: 1 }, weekly: { unit: 'week', every: 1 }, monthly: { unit: 'month', every: 1 } };
   if (named[value]) return named[value]!;

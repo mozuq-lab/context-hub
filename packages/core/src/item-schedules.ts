@@ -50,6 +50,16 @@ export const itemScheduleSchema = z.object({
 export type ItemSchedule = z.infer<typeof itemScheduleSchema>;
 /** 記録の繰り返し（なければnull）。 */
 export const repeatOf = (schedule: Pick<ItemSchedule, 'repeat'>): ScheduleRepeat | null => schedule.repeat ?? null;
+/**
+ * 期日に付ける繰り返しを決める。currentは今その項目に効いている日付（なければundefined）、ruleは依頼の繰り返し（省略は今のものを保つ・nullは付けない）。
+ * 毎月の繰り返しは期日の日を覚え直す（期日を変えたときに付いていく）。期日を変えずに同じ間隔を送ったときは、覚えている日を保つ
+ * （31日の毎月が月末に丸められた期日のまま、日を30日に覚え直さない）。期日がなければ繰り返しは付かない。
+ */
+export function repeatForDue(current: Pick<ItemSchedule, 'due' | 'repeat'> | undefined, rule: RepeatRule | null | undefined, due: string | null): ScheduleRepeat | null {
+  const kept = current ? repeatOf(current) : null, next = rule === undefined ? kept : rule;
+  return !next || !due ? null : kept && current?.due === due && sameRule(kept, next) ? kept : scheduleRepeatFor(next, due);
+}
+/** 繰り返しの間隔が同じか（毎月の日は比べない）。 */
 const sameRule = (a: RepeatRule | null, b: RepeatRule | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every);
 const sameRepeat = (a: ScheduleRepeat | null, b: ScheduleRepeat | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && a.day === b.day);
 
@@ -274,8 +284,7 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
     if (clearing && !current) throw new Error('この項目に外す日付はありません');
     // 繰り返しは、省略なら今のものを保つ。毎月の繰り返しは期日の日を覚え直す（期日を変えたときに付いていく）。
     // 期日を変えずに同じ間隔を送ったときは、覚えている日を保つ（31日の毎月が月末に丸められた期日のまま、日を30日に覚え直さない）。
-    const kept = current ? repeatOf(current) : null, rule = r.repeat === undefined ? kept : r.repeat;
-    const repeat = !rule || !r.due ? null : kept && current?.due === r.due && sameRule(kept, rule) ? kept : scheduleRepeatFor(rule, r.due);
+    const kept = current ? repeatOf(current) : null, repeat = repeatForDue(current, r.repeat, r.due);
     if (current && current.due === r.due && current.review_after === r.reviewAfter && sameRepeat(kept, repeat)) throw new Error('この項目には既に同じ日付が付いています');
     // 引き継いだ日付を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = clearing && current && current.item_key !== r.itemKey ? current : item ?? orphan!;
