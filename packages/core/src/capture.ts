@@ -213,49 +213,54 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     return { inputId: meta.id, deduped: false, path, receivedAt: meta.received_at };
   }
 }
+/**
+ * 原文を保存し、一緒に行う反映（資料の記録、行動のNOW・プロジェクト未定の一覧への反映と、元の行の記録の引き継ぎ）まで行う。
+ * Writerロックを持つ呼び出し元から使う（capture、プロジェクトの作成に添えた最初の次の一手）。
+ */
+export async function captureAndReflectLocked(config: HubConfig, vault: Vault, request: CaptureRequest): Promise<CaptureResult> {
+  // 本人が追加した行動を指す行動（別の置き場へ移す依頼）は、元の行動を確かめてから保存する。
+  const movedKey = request.kind === 'action' ? await (await import('./take-over-records.js')).movedActionSourceLocked(config, vault, request) : undefined;
+  const saved = await captureLocked(config, vault, request);
+  // 資料として保存したメモは、資料の記録を一緒に書く（資料棚はcycleが作り直す）。再送では同じ受付IDの記録があれば書かない。
+  if (request.reference === true) {
+    const { writeReferenceMarkLocked } = await import('./reference-marks.js');
+    await writeReferenceMarkLocked(vault, { inputId: saved.inputId, action: 'add', title: request.referenceTitle ?? null, source: request.source, sourceEventId: request.sourceEventId ?? `capture:${saved.inputId}`, decidedAt: request.occurredAt });
+  }
+  // 行動はモデルの整理を待たずにNOWへ載せる。保存の後、NOWの再生成前に停止しても、同じイベントの再送で再生成だけを行う。
+  if (request.kind === 'action') {
+    // NOWの再生成はviews.tsに依存するため、循環を避けて遅延読込する。
+    const { rebuildNowLocked, rebuildNowsForInputLocked, readReceipts } = await import('./views.js');
+    // 再送のときにプロジェクトが統合済みになっていれば、行動が載る統合先のNOWを作り直す。プロジェクト未定の行動はどのNOWにも載らない。
+    const projects = await readProjects(config), target = request.project ? resolveProject(projects, request.project) : undefined, inputs = await readInputs(config), receipts = await readReceipts(config);
+    // AIの読み取りを行動にしたときは、元の行が載っているほかのプロジェクトのNOWと、プロジェクト未定の一覧からも外す。
+    const from = actionSource({ kind: 'action', meta: request.meta });
+    // 元の行に効いていた期日・手間の目安は、元の行が一覧から外れる前に行動の記録へ写す（再送では写した記録があれば何もしない）。
+    // 同じ出典・受付IDで別の入力が保存済みだった（受付IDの使い回し）ときは、その入力に記録を付けない。
+    const found = inputs.find(i => i.id === saved.inputId);
+    const action = found && found.kind === 'action' && (!saved.deduped || (found.text.trim() === request.text.trim() && found.project === request.project)) ? found : undefined;
+    const fromKey = movedKey ?? from?.key;
+    if (fromKey && action) {
+      const { carryTakenOverRecordsLocked } = await import('./take-over-records.js');
+      await carryTakenOverRecordsLocked(config, vault, { inputId: action.id, scope: target, text: action.text, fromKey, source: action.source });
+    }
+    // 追加と一緒に付けた手間の目安・札・期日と繰り返しは、行動の記録として書く（元の行から写した記録より後に書くので、こちらが効く）。
+    if (action && (request.effort !== undefined || request.contexts !== undefined || request.due !== undefined)) {
+      const { writeActionTagsLocked } = await import('./take-over-records.js');
+      await writeActionTagsLocked(vault, { inputId: action.id, scope: target, text: action.text, source: action.source, from: from ? { ...from, ...(fromKey ? { key: fromKey } : {}) } : undefined, effort: request.effort, contexts: request.contexts, due: request.due, repeat: request.repeat });
+    }
+    if (from) await rebuildNowsForInputLocked(vault, config, projects.map(p => p.id), from.input_id, target, inputs, receipts);
+    else if (target) await rebuildNowLocked(vault, config, target, inputs, receipts);
+    if (!target || from) {
+      const { rebuildUnassignedLocked } = await import('./unassigned-actions.js');
+      await rebuildUnassignedLocked(config, vault);
+    }
+  }
+  return saved;
+}
 export async function capture(config: HubConfig, request: CaptureRequest): Promise<CaptureResult> {
   const vault = new Vault(config);
   const started = Date.now();
-  const result = await vault.withLock(async () => {
-    // 本人が追加した行動を指す行動（別の置き場へ移す依頼）は、元の行動を確かめてから保存する。
-    const movedKey = request.kind === 'action' ? await (await import('./take-over-records.js')).movedActionSourceLocked(config, vault, request) : undefined;
-    const saved = await captureLocked(config, vault, request);
-    // 資料として保存したメモは、資料の記録を一緒に書く（資料棚はcycleが作り直す）。再送では同じ受付IDの記録があれば書かない。
-    if (request.reference === true) {
-      const { writeReferenceMarkLocked } = await import('./reference-marks.js');
-      await writeReferenceMarkLocked(vault, { inputId: saved.inputId, action: 'add', title: request.referenceTitle ?? null, source: request.source, sourceEventId: request.sourceEventId ?? `capture:${saved.inputId}`, decidedAt: request.occurredAt });
-    }
-    // 行動はモデルの整理を待たずにNOWへ載せる。保存の後、NOWの再生成前に停止しても、同じイベントの再送で再生成だけを行う。
-    if (request.kind === 'action') {
-      // NOWの再生成はviews.tsに依存するため、循環を避けて遅延読込する。
-      const { rebuildNowLocked, rebuildNowsForInputLocked, readReceipts } = await import('./views.js');
-      // 再送のときにプロジェクトが統合済みになっていれば、行動が載る統合先のNOWを作り直す。プロジェクト未定の行動はどのNOWにも載らない。
-      const projects = await readProjects(config), target = request.project ? resolveProject(projects, request.project) : undefined, inputs = await readInputs(config), receipts = await readReceipts(config);
-      // AIの読み取りを行動にしたときは、元の行が載っているほかのプロジェクトのNOWと、プロジェクト未定の一覧からも外す。
-      const from = actionSource({ kind: 'action', meta: request.meta });
-      // 元の行に効いていた期日・手間の目安は、元の行が一覧から外れる前に行動の記録へ写す（再送では写した記録があれば何もしない）。
-      // 同じ出典・受付IDで別の入力が保存済みだった（受付IDの使い回し）ときは、その入力に記録を付けない。
-      const found = inputs.find(i => i.id === saved.inputId);
-      const action = found && found.kind === 'action' && (!saved.deduped || (found.text.trim() === request.text.trim() && found.project === request.project)) ? found : undefined;
-      const fromKey = movedKey ?? from?.key;
-      if (fromKey && action) {
-        const { carryTakenOverRecordsLocked } = await import('./take-over-records.js');
-        await carryTakenOverRecordsLocked(config, vault, { inputId: action.id, scope: target, text: action.text, fromKey, source: action.source });
-      }
-      // 追加と一緒に付けた手間の目安・札・期日と繰り返しは、行動の記録として書く（元の行から写した記録より後に書くので、こちらが効く）。
-      if (action && (request.effort !== undefined || request.contexts !== undefined || request.due !== undefined)) {
-        const { writeActionTagsLocked } = await import('./take-over-records.js');
-        await writeActionTagsLocked(vault, { inputId: action.id, scope: target, text: action.text, source: action.source, from: from ? { ...from, ...(fromKey ? { key: fromKey } : {}) } : undefined, effort: request.effort, contexts: request.contexts, due: request.due, repeat: request.repeat });
-      }
-      if (from) await rebuildNowsForInputLocked(vault, config, projects.map(p => p.id), from.input_id, target, inputs, receipts);
-      else if (target) await rebuildNowLocked(vault, config, target, inputs, receipts);
-      if (!target || from) {
-        const { rebuildUnassignedLocked } = await import('./unassigned-actions.js');
-        await rebuildUnassignedLocked(config, vault);
-      }
-    }
-    return saved;
-  });
+  const result = await vault.withLock(() => captureAndReflectLocked(config, vault, request));
   if (!await logOperation(config, { op: 'capture', input_id: result.inputId, ms: Date.now() - started, counts: { deduped: Number(result.deduped) } })) process.stderr.write('警告: 運用ログを書き込めませんでした。原文は保存済みです。\n');
   return result;
 }
