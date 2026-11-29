@@ -14,10 +14,9 @@ import type { OrganizeResult } from '../src/types.js';
 // 入力の件数Nと候補・承認の件数Kが増えても、1回の操作で原文（00_inbox）を候補・承認ごとに読み直さないこと（読み取り回数で確かめる）。
 const roots:string[]=[];afterEach(async()=>{vi.restoreAllMocks();await Promise.all(roots.splice(0).map(p=>rm(p,{recursive:true,force:true})));});
 const N=12,K=6;
-const withKnowledge=(i:number):OrganizeResult=>({category:'unclassified',summary:`要約${i}`,project_candidates:[],next_action_suggestions:[],extracted:{current:[],next:[],open:[]},knowledge_candidate:{kind:'knowledge',claim:`主張${i}`,rationale:''},new_project_hint:null});
+const withKnowledge=(i:number):OrganizeResult=>({category:'unclassified',summary:`要約${i}`,project_candidates:[],next_action_suggestions:[],extracted:{current:[],next:[],open:[]},knowledge_candidate:{kind:'decision',claim:`主張${i}`,rationale:''},new_project_hint:null});
 async function filled(){
  const{config,vault}=await workflowSetup(roots);config.organize.maxItemsPerRun=50;
- // 短いメモからは恒久知識の候補を作らないため、候補を作るメモは長くする。
  for(let i=0;i<N;i++)await capture(config,{source:'cli',occurredAt:`2026-10-01T${String(i).padStart(2,'0')}:00:00Z`,text:`メモ${i}: ${'検証で分かった事実を残す。'.repeat(10)}`});
  await organize(config,new MockLlm(Array.from({length:K},(_,i)=>withKnowledge(i))),{limit:K});await organize(config,new MockLlm());
  return{config,vault};

@@ -310,26 +310,29 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item after <proje
 
 | | 項目 | 休止中のプロジェクト | アイデア |
 |---|---|---|---|
-| 始める | 元の欄へ戻す | 進行中にする（`project-status`） | 新しいプロジェクトにする（`project-create`）か、行動にする（#26）。一覧からは外す |
+| 始める | 元の欄へ戻す | 進行中にする（`project-status`） | 新しいプロジェクトにする（`project-create`）か、行動にする（#26）。始めた記録を残して、しまう |
 | そのまま | 見直した日だけを記録する | 見直した日だけを記録する | 見直した日だけを記録する |
-| やめる | 「もう古い」として外す（`item-resolution`の`exclude`） | 完了にする（`project-status`） | 一覧から外す記録だけを残す（アイデアのファイルは書き換えない） |
+| やめる | 「もう古い」として外す（`item-resolution`の`exclude`） | 完了にする（`project-status`） | やめた記録を残して、しまう（アイデアのファイルは書き換えない） |
 
 - 連絡待ちの項目は「いつかやる」へ移せません（先に印を外します）。「いつかやる」の項目にも連絡待ちの印は付けられません（先に戻します）。自分では進められない理由が違うためです。
 - 完了・解決した項目は移しも戻しもできません。未解決へ戻すと、片付ける前の状態のまま戻ります。作業要約が届いて根拠が変わっても、同じ欄・同じ本文の項目には引き継ぎます（期日と同じ規則）。AIの行を「自分の行動にする」で引き取ると、行動の記録として写します。本文が変わったかNOWから外れて引き継ぎ先がない記録は、黙って消さずにHOMEの「いつかやる」に「「いつかやる」から外れた項目」として示します。新しい項目を移し直し、古い記録は`ctx item someday <project> <key> --clear --confirm`で外します（外れた記録には外す操作だけを受け付けます）。AIが書いた行を長く置くときは、先に「自分の行動にする」で引き取ると言い回しの変化で外れません。別の端末が先に戻して移し直したなど、移した日が食い違う端末からの依頼は、理由（`someday-refused`の`changed`）を付けて断ります。
 - HOMEには「いつかやる（N件）」の欄を作り、種類ごとの件数と、30日以上見直していないもののうち古い5件を示します。全件と操作はアプリの「いつかやる」の画面で扱います。
 - ふりかえり（REVIEW.md）には「いつかやる」の欄を作り、件数と30日以上見直していない件数、古い5件を示します。プロジェクト未定の行動の「残っている行動」の件数には、「いつかやる」の行動を数えません（別に件数を添えます）。
-- アプリから今と同じ状態を重ねて依頼したとき（別の端末や二度押し）は、記録を増やさずに受け付けます。CLIでは理由を示して断ります。
+- **しまったアイデア**: 始めた・やめたアイデアは「しまったアイデア」になり、アプリのアイデアの一覧と、似ているアイデアの候補から外れます（アイデアが溜まり続けないようにするため）。「いつかやる」に置いていないアイデアも、アイデアの画面からそのまましまえます。しまったアイデアは戻せます（アイデアの一覧へ戻り、「いつかやる」には置きません）。アイデアのファイルと元のメモは書き換えず、検索・「記録に聞く」・束ねたアイデアは変わりません。この仕組みができる前に「いつかやる」で始めた・やめたアイデアも、しまったアイデアとして扱います。
+- 今と同じ状態を重ねて依頼したとき（別の端末や二度押し、CLIの再実行）は、記録を増やさずに受け付けます。今の状態に合わない判断（しまったアイデアを別の判断でもう一度しまう、しまっていないアイデアを戻す、など）は、理由を示して断ります。
+- しまう・戻すを受け付けると、`90_system/someday.json`と似ているアイデアの索引（`90_system/idea-index.json`）をその場で作り直します。しまったアイデアは`ctx someday closed`で一覧にできます。
+- しまったアイデアを戻した記録（`reopen`）は、この仕組みより前の本体とアプリでは読めません（「いつかやる」の記録の不正として示します）。本体を前の版へ戻すときは、戻した記録を先に確かめてください。
 
 ```sh
 node packages/core/dist/cli.js --config "<設定ファイル>" item someday <project-id> <key> --confirm          # 移す（移した日は今日）
 node packages/core/dist/cli.js --config "<設定ファイル>" item someday <project-id> <key> --keep --confirm   # そのまま（見直した日を今日にする）
 node packages/core/dist/cli.js --config "<設定ファイル>" item someday <project-id> <key> --clear --confirm  # 戻す（始める）
 node packages/core/dist/cli.js --config "<設定ファイル>" someday list                                       # 一覧（最後に見直した日の古い順）
-node packages/core/dist/cli.js --config "<設定ファイル>" someday idea <IDEA-…> add|keep|start|drop --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" someday idea <IDEA-…> add|keep|start|drop|reopen --confirm   # start・dropはしまう、reopenは戻す
 node packages/core/dist/cli.js --config "<設定ファイル>" someday keep-project <project-id> --confirm
 ```
 
-アプリの対応版では、項目は`operation: item-someday`の受付ファイル（`someday`に変更後の全体`{since, reviewed?}`、`null`で戻す）、アイデアと休止中のプロジェクトは`operation: someday-review`の受付ファイル（`target`は`idea`か`project`、`action`は`add`・`keep`・`start`・`drop`、プロジェクトは`keep`だけ、`on`は判断した日）として依頼します。日付は今日まで（端末とのタイムゾーンの違いを見込み、翌日までは受け付けます）。項目は指定ごとに`90_system/item-somedays/SMD-*.json`を残して項目ごとに最後の記録を有効とし、項目一覧（`90_system/now-items/`）の各項目にも`someday`（`id`・`since`・`reviewed`）として書きます。アイデアとプロジェクトは`90_system/someday-reviews/SDR-*.json`に残します。一覧はHOMEを作るたびと依頼を受け付けるたびに`90_system/someday.json`へ派生物として書き、アプリはこれを読みます。受け付けられない依頼（連絡待ちの項目を移す、置いていないアイデアを見直す、休止中でないプロジェクトを見直すなど）は理由付きで断ります（`someday-refused`）。読めない記録は一覧・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。見直していないとみなす日数は`intake-features.json`の`someday_review_days`で端末に伝えます。
+アプリの対応版では、項目は`operation: item-someday`の受付ファイル（`someday`に変更後の全体`{since, reviewed?}`、`null`で戻す）、アイデアと休止中のプロジェクトは`operation: someday-review`の受付ファイル（`target`は`idea`か`project`、`action`は`add`・`keep`・`start`・`drop`・`reopen`、プロジェクトは`keep`だけ、`on`は判断した日）として依頼します。`start`・`drop`は「いつかやる」に置いていないアイデアにも送れ、`reopen`はしまったアイデアを戻します（対応する本体は`intake-features.json`の`idea_close`で分かります）。日付は今日まで（端末とのタイムゾーンの違いを見込み、翌日までは受け付けます）。項目は指定ごとに`90_system/item-somedays/SMD-*.json`を残して項目ごとに最後の記録を有効とし、項目一覧（`90_system/now-items/`）の各項目にも`someday`（`id`・`since`・`reviewed`）として書きます。アイデアとプロジェクトは`90_system/someday-reviews/SDR-*.json`に残します。一覧はHOMEを作るたびと依頼を受け付けるたびに`90_system/someday.json`へ派生物として書き、アプリはこれを読みます。しまったアイデアは、同じファイルの`closed_ideas`（`idea_id`・`action`は`start`か`drop`・`on`はしまった日）に載せます。受け付けられない依頼（連絡待ちの項目を移す、置いていないアイデアを見直す、しまったアイデアをもう一度しまう、しまっていないアイデアを戻す、休止中でないプロジェクトを見直すなど）は理由付きで断ります（`someday-refused`）。読めない記録は一覧・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。見直していないとみなす日数は`intake-features.json`の`someday_review_days`で端末に伝えます。
 
 ### 期日をカレンダーに出す
 
