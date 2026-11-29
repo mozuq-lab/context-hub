@@ -11,7 +11,7 @@ import { stepsLabel } from '../item-steps.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { Vault } from '../storage.js';
 import { output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
-import { registerItemMarkCommands } from './item-marks.js';
+import { parseRepeat, registerItemMarkCommands } from './item-marks.js';
 
 /** item: NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、未解決へ戻す。印（期日・手間の目安など）はitem-marks.ts。 */
 export const registerItem: RegisterCommand = (program, config) => {
@@ -92,11 +92,16 @@ function addCommand(item: Command, config: LoadConfig): void {
     .option('--from-text <text>', '行動にする提案の本文（ラベルを除く）')
     .addOption(new Option('--effort <effort>', '一緒に付ける手間の目安').choices([...itemEfforts]))
     .option('--context <tag>', `一緒に付ける場所・道具の札（1つずつ指定。繰り返して複数可・${CONTEXT_TAGS_MAX}個まで。同じ受付IDの再送では最初の札のまま）`, (v: string, p: string[] | undefined) => [...(p ?? []), v])
+    .option('--due <date>', '一緒に付ける期日（YYYY-MM-DD。同じ受付IDの再送では最初の期日のまま）')
+    .option('--repeat <rule>', '一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3mなど）。--dueが必要')
     .option('--event-id <id>', '再送判定用ID（付けると、途中で止まった追加を同じIDで再送しても重複しない）')
     .requiredOption('--confirm', '文面を確認した本人による追加')
     .action(async (id, text, opts) => {
       const c = await config(), vault = new Vault(c);
       if (opts.fromKey !== undefined && (opts.from !== undefined || opts.fromText !== undefined)) throw new Error('--from-keyと--from・--from-textは同時に指定できません');
+      const rule = opts.repeat === undefined ? undefined : parseRepeat(opts.repeat);
+      if (rule === null) throw new Error('追加と一緒に付ける繰り返しにnoneは指定できません（付けないときは--repeatを省きます）');
+      if (rule !== undefined && opts.due === undefined) throw new Error('繰り返し（--repeat）には期日（--due）が必要です');
       if ((opts.from === undefined) !== (opts.fromText === undefined)) throw new Error('--fromと--from-textは組で指定してください');
       let from: { input_id: string; text: string; key?: string } | undefined = opts.from !== undefined ? { input_id: opts.from, text: opts.fromText } : undefined;
       if (opts.fromKey !== undefined) {
@@ -121,6 +126,8 @@ function addCommand(item: Command, config: LoadConfig): void {
         ...(from ? { meta: { action_from_input: from.input_id, action_from_text: from.text, ...(from.key ? { action_from_key: from.key } : {}) } } : {}),
         ...(opts.effort !== undefined ? { effort: opts.effort as ItemEffort } : {}),
         ...(opts.context !== undefined ? { contexts: opts.context as string[] } : {}),
+        ...(opts.due !== undefined ? { due: opts.due as string } : {}),
+        ...(rule ? { repeat: rule } : {}),
       });
       // 同じ受付IDの再送で、別の内容の入力が記録されていれば項目キーを示さない（--event-idを付けて再送すると重複しない）。
       const saved = (await readInputs(c)).find(i => i.id === result.inputId);

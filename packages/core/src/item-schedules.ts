@@ -50,7 +50,8 @@ export const itemScheduleSchema = z.object({
 export type ItemSchedule = z.infer<typeof itemScheduleSchema>;
 /** 記録の繰り返し（なければnull）。 */
 export const repeatOf = (schedule: Pick<ItemSchedule, 'repeat'>): ScheduleRepeat | null => schedule.repeat ?? null;
-const sameRule = (a: RepeatRule | null, b: RepeatRule | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every);
+/** 繰り返しの間隔が同じか（毎月の日は比べない）。 */
+export const sameRule = (a: RepeatRule | null, b: RepeatRule | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every);
 const sameRepeat = (a: ScheduleRepeat | null, b: ScheduleRepeat | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && a.day === b.day);
 
 const scheduleDir = '90_system/item-schedules';
