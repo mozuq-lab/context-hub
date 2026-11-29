@@ -152,7 +152,7 @@ describe('整理の契約と安全な再処理', () => {
   });
   test.each(['本文', 'メタデータ'])('journal保存後に原文の%sが変わると旧結果を新出典へ結合せず停止する', async (kind) => {
     const config = await setup(); const saved = await add(config, '変更前の原文'); const vault = new Vault(config); const original = (await vault.read(saved.path))!;
-    const result: OrganizeResult = { ...valid(), knowledge_candidate: { kind: 'knowledge', claim: '変更前からの候補', rationale: '未確認' } };
+    const result: OrganizeResult = { ...valid(), knowledge_candidate: { kind: 'decision', claim: '変更前からの候補', rationale: '未確認' } };
     const receiptPath = `90_system/receipts/${saved.inputId}.json`; const journalPath = `90_system/receipts/pending/${saved.inputId}.json`; const write = Vault.prototype.write;
     vi.spyOn(Vault.prototype, 'write').mockImplementation(async function (this: Vault, relative, text) { if (relative === receiptPath) throw new Error('停止'); return write.call(this, relative, text); });
     await expect(organize(config, new MockLlm([result]))).rejects.toThrow('停止'); vi.restoreAllMocks();

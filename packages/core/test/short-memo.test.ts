@@ -71,7 +71,7 @@ describe('短いメモは言い換えない', () => {
     expect((await receiptOf(vault, revision.inputId)).result.summary).toBe('訂正を反映した要約');
   });
 
-  test('短いメモからは恒久知識の候補を作らず、本人が明示した判断・好みの候補は残す', async () => {
+  test('参考知識の候補はメモの長さによらず作らず、本人が明示した方針・好みの候補は残す', async () => {
     const { config, vault } = await setup();
     const candidate = (kind: 'knowledge' | 'decision' | 'preference') => paraphrase({ category: 'unclassified', knowledge_candidate: { kind, claim: '候補の主張', rationale: '理由' } });
     const fact = await capture(config, { source: 'cli', text: '散歩は朝がよい', occurredAt: at });
@@ -82,7 +82,8 @@ describe('短いメモは言い換えない', () => {
     expect(await vault.read(`90_system/candidates/CAN-${fact.inputId.slice(3)}.md`)).toBeUndefined();
     expect((await receiptOf(vault, decision.inputId)).result.knowledge_candidate).toMatchObject({ kind: 'decision' });
     expect(await vault.read(`90_system/candidates/CAN-${decision.inputId.slice(3)}.md`)).toBeDefined();
-    expect((await receiptOf(vault, longFact.inputId)).result.knowledge_candidate).toMatchObject({ kind: 'knowledge' });
+    expect((await receiptOf(vault, longFact.inputId)).result.knowledge_candidate).toBeNull();
+    expect(await vault.read(`90_system/candidates/CAN-${longFact.inputId.slice(3)}.md`)).toBeUndefined();
   });
 
   test('秘密情報らしい文字列を含む短いメモは、伏せ字にした本文を要約に使う', async () => {
@@ -110,9 +111,13 @@ describe('短いメモは言い換えない', () => {
     expect((await readNowItems(vault, 'hub'))!.items.map(i => [i.key, i.resolution?.action])).toEqual([[item.key, 'exclude']]);
   });
 
-  test('整理の依頼は、言い換えを避けることと知識候補の条件を伝える', () => {
+  test('整理の依頼は、言い換えを避けることと方針の候補の条件を伝える', () => {
     const prompt = buildOrganizePrompt(memo('朝に散歩すると考えがまとまる'), []);
     expect(prompt).toContain('summaryはsource_textの言葉を保ち');
-    expect(prompt).toContain('source_textを言い換えただけの内容ではknowledge_candidateをnullにする');
+    expect(prompt).toContain('これからの進め方・判断のしかたを決めたこと');
+    expect(prompt).toContain('感想・気づき・価値観・一般論・持論');
+    expect(prompt).toContain('「暫定」「仮」「検討中」「案」と書かれた考え');
+    expect(prompt).toContain('{kind:decision|preference,claim:1000文字以内,rationale:1000文字以内}');
+    expect(prompt).not.toContain('kind:knowledge');
   });
 });
