@@ -65,7 +65,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" person remove tan
 
 ## 似ているアイデアを束ねる
 
-同じ思いつきを日を変えて何度もメモすると、`20_ideas/`に別々のアイデアが増えます。`cycle`（HOMEの生成）のたびに、アイデアの要約どうしの似ている度合いをAIを使わずに計算し（NFKCで正規化した文字bi-gramのDice係数。0.4以上を候補）、HOMEの「似ているアイデア」と`90_system/idea-index.json`（アプリが読む派生ファイル）に載せます。
+同じ思いつきを日を変えて何度もメモすると、`20_ideas/`に別々のアイデアが増えます。`cycle`（HOMEの生成）のたびに、アイデアの要約どうしの似ている度合いをAIを使わずに計算し（NFKCで正規化した文字bi-gramのDice係数。0.4以上を候補）、HOMEの「似ているアイデア」と`90_system/idea-index.json`（アプリが読む派生ファイル）に載せます。本人がしまった（始めた・やめた）アイデアは候補に出しません（[しまったアイデア](work-records.md)。束ねたものはそのままです）。
 
 ```sh
 node packages/core/dist/cli.js --config "<設定ファイル>" idea similar

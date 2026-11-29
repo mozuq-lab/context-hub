@@ -36,9 +36,10 @@ export interface NowItemSomeday { id: string; since: string; reviewed: string }
  * 「いつかやる」を受け付けられない理由。同じ内容で送り直しても結果は変わらないため、受付は再試行しない。
  * waiting: 連絡待ちの項目は移せない（先に印を外す） / someday: 「いつかやる」の項目には連絡待ちの印を付けられない（先に戻す） /
  * not-someday: 「いつかやる」にない項目は見直し・戻しができない / missing: アイデア・プロジェクトが見つからない /
- * not-listed: 「いつかやる」に置いていないアイデア / listed: 既に「いつかやる」に置いたアイデア / not-paused: 休止中でないプロジェクト。
+ * not-listed: 「いつかやる」に置いていないアイデア / listed: 既に「いつかやる」に置いたアイデア / not-paused: 休止中でないプロジェクト /
+ * closed: 既にしまった（始めた・やめた）アイデア / not-closed: しまっていないアイデアは戻せない。
  */
-export const somedayRefusalCauses = ['waiting', 'someday', 'not-someday', 'missing', 'not-listed', 'listed', 'not-paused', 'changed'] as const;
+export const somedayRefusalCauses = ['waiting', 'someday', 'not-someday', 'missing', 'not-listed', 'listed', 'not-paused', 'changed', 'closed', 'not-closed'] as const;
 export type SomedayReason = { code: 'someday-refused'; cause: typeof somedayRefusalCauses[number] };
 export class SomedayError extends Error {
   constructor(readonly reason: SomedayReason) {
@@ -56,6 +57,8 @@ export function somedayMessage(reason: SomedayReason): string {
     listed: 'このアイデアは既に「いつかやる」に置いています。',
     'not-paused': 'このプロジェクトは休止中ではありません。同期して一覧を確認し直してください。',
     changed: 'この項目は別の日に「いつかやる」へ移し直されています。同期して表示を確認し直してください。',
+    closed: 'このアイデアは既にしまっています。同期して表示を確認し直してください。',
+    'not-closed': 'このアイデアはしまっていません。同期して表示を確認し直してください。',
   }[reason.cause];
 }
 
