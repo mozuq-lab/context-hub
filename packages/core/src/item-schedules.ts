@@ -27,14 +27,20 @@ const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 /**
  * 定例の繰り返し。unitとeveryで間隔を決める（例: week・1は毎週、day・14は14日ごと）。期日のある項目にだけ付けられる。
  * dayは毎月の繰り返しで、本人が付けた期日の日（1〜31）。31日のように短い月にない日は月末に丸め、次の月では元の日へ戻す。
+ * weekdaysは曜日の指定（1=月 … 7=日。小さい順で重ならない）。毎週（week・1）にだけ付けられ、次の回は期日より後の、指定した曜日の最初の日になる
+ * （平日は1〜5、月水金は1・3・5）。最初の回は本人が付けた期日のままで、指定した曜日でなくてもよい。
  */
 export const repeatUnits = ['day', 'week', 'month'] as const;
 export type RepeatUnit = typeof repeatUnits[number];
 export const REPEAT_EVERY_MAX = 12;
-export const repeatRuleSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX) }).strict();
+export const repeatWeekdaysSchema = z.array(z.number().int().min(1).max(7)).min(1).max(7).refine(w => w.every((d, i) => i === 0 || w[i - 1]! < d), '曜日は小さい順に、重ならないように並べます');
+const weekdaysOnWeekly = (r: { unit: RepeatUnit; every: number; weekdays?: number[] | undefined }) => r.weekdays === undefined || (r.unit === 'week' && r.every === 1);
+export const repeatRuleSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX), weekdays: repeatWeekdaysSchema.optional() }).strict()
+  .refine(weekdaysOnWeekly, '曜日は毎週の繰り返しにだけ付けます');
 export type RepeatRule = z.infer<typeof repeatRuleSchema>;
-export const scheduleRepeatSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX), day: z.number().int().min(1).max(31).optional() }).strict()
-  .refine(r => r.unit === 'month' ? r.day !== undefined : r.day === undefined, '日は毎月の繰り返しにだけ付けます');
+export const scheduleRepeatSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX), day: z.number().int().min(1).max(31).optional(), weekdays: repeatWeekdaysSchema.optional() }).strict()
+  .refine(r => r.unit === 'month' ? r.day !== undefined : r.day === undefined, '日は毎月の繰り返しにだけ付けます')
+  .refine(weekdaysOnWeekly, '曜日は毎週の繰り返しにだけ付けます');
 export type ScheduleRepeat = z.infer<typeof scheduleRepeatSchema>;
 /**
  * 1件の記録は項目の日付の全体（期日と見直す日、繰り返し）を表す。期日と見直す日が両方nullは日付を外した記録。
@@ -59,9 +65,23 @@ export function repeatForDue(current: Pick<ItemSchedule, 'due' | 'repeat'> | und
   const kept = current ? repeatOf(current) : null, next = rule === undefined ? kept : rule;
   return !next || !due ? null : kept && current?.due === due && sameRule(kept, next) ? kept : scheduleRepeatFor(next, due);
 }
-/** 繰り返しの間隔が同じか（毎月の日は比べない）。 */
-const sameRule = (a: RepeatRule | null, b: RepeatRule | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every);
-const sameRepeat = (a: ScheduleRepeat | null, b: ScheduleRepeat | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && a.day === b.day);
+const sameWeekdays = (a: number[] | undefined, b: number[] | undefined) => (a ?? []).join() === (b ?? []).join();
+/** 繰り返しの間隔と曜日が同じか（毎月の日は比べない）。 */
+const sameRule = (a: RepeatRule | null, b: RepeatRule | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && sameWeekdays(a.weekdays, b.weekdays));
+const sameRepeat = (a: ScheduleRepeat | null, b: ScheduleRepeat | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && a.day === b.day && sameWeekdays(a.weekdays, b.weekdays));
+/**
+ * 項目一覧（NOWの項目一覧・プロジェクト未定の一覧）のscheduleに載せる繰り返し。曜日はrepeatの外（weekdays）に出す。
+ * 曜日を知らない版のアプリはrepeatの知らない欄で一覧ごと読めなくなるため、repeatは「毎週」のまま読めるようにしておく。
+ */
+export function listedRepeat(repeat: ScheduleRepeat | null | undefined): { repeat?: Omit<ScheduleRepeat, 'weekdays'>; weekdays?: number[] } {
+  if (!repeat) return {};
+  const { weekdays, ...base } = repeat;
+  return { repeat: base, ...(weekdays ? { weekdays } : {}) };
+}
+/** 項目一覧のscheduleから、記録と同じ形の繰り返しを戻す（なければnull）。 */
+export function repeatOfListed(schedule: { repeat?: Omit<ScheduleRepeat, 'weekdays'> | undefined; weekdays?: number[] | undefined } | null | undefined): ScheduleRepeat | null {
+  return schedule?.repeat ? { ...schedule.repeat, ...(schedule.weekdays ? { weekdays: schedule.weekdays } : {}) } : null;
+}
 
 const scheduleDir = '90_system/item-schedules';
 const schedulePath = (id: string) => `${scheduleDir}/${id}.json`;
@@ -184,8 +204,24 @@ export function scheduleBucket(schedule: Pick<ItemSchedule, 'due' | 'review_afte
   const hidden = schedule.review_after !== null && schedule.review_after > today && (bucket === 'none' || bucket === 'later');
   return { bucket, hidden };
 }
-/** 繰り返しの表示（毎日・毎週・毎月・N日ごと・N週ごと・Nか月ごと）。 */
-export function repeatLabel(repeat: Pick<ScheduleRepeat, 'unit' | 'every'>): string {
+/**
+ * 次の回を待っている定例か（繰り返しがあり、期日が今日より後）。HOME・週次レビュー・アプリは、期日が来た回（今日・期限切れ）だけを期日の欄に出し、
+ * 待っている回は「定例」としてまとめる（毎日・毎週の定例が「7日以内」に出続けないように）。見直す日まで休ませている項目は呼ぶ側で先に除く。
+ */
+export function awaitingRound(schedule: { due: string | null; repeat?: unknown } | undefined, today: string): boolean {
+  return !!schedule?.repeat && schedule.due !== null && schedule.due > today;
+}
+const WEEKDAY_NAMES = ['月', '火', '水', '木', '金', '土', '日'];
+/** 曜日の指定の表示（平日・土日・毎日・毎週 月・水・金）。 */
+export function weekdaysLabel(weekdays: number[]): string {
+  const key = weekdays.join('');
+  return key === '12345' ? '平日' : key === '67' ? '土日' : key === '1234567' ? '毎日' : `毎週 ${weekdays.map(d => WEEKDAY_NAMES[d - 1]).join('・')}`;
+}
+/** 日付の曜日（1=月 … 7=日）。 */
+export function weekdayOf(date: string): number { const d = new Date(`${date}T00:00:00Z`).getUTCDay(); return d === 0 ? 7 : d; }
+/** 繰り返しの表示（毎日・毎週・毎月・N日ごと・N週ごと・Nか月ごと。曜日の指定は平日・土日・毎週 月・水・金）。 */
+export function repeatLabel(repeat: Pick<ScheduleRepeat, 'unit' | 'every' | 'weekdays'>): string {
+  if (repeat.weekdays?.length) return weekdaysLabel(repeat.weekdays);
   if (repeat.every === 1) return { day: '毎日', week: '毎週', month: '毎月' }[repeat.unit];
   return `${repeat.every}${{ day: '日', week: '週', month: 'か月' }[repeat.unit]}ごと`;
 }
@@ -195,8 +231,13 @@ export function scheduleLabel(schedule: Pick<ItemSchedule, 'due' | 'review_after
   return [schedule.due ? `期日 ${schedule.due}${repeat ? `（${repeatLabel(repeat)}）` : ''}` : '', schedule.review_after ? `見直す日 ${schedule.review_after}` : ''].filter(Boolean).join('・');
 }
 const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate();
-/** 期日から繰り返しの間隔を1回分進めた日。毎月は本人が付けた日（day）を短い月では月末に丸める。 */
+/** 期日から繰り返しの間隔を1回分進めた日。毎月は本人が付けた日（day）を短い月では月末に丸める。曜日の指定は、期日より後の指定した曜日の最初の日。 */
 export function advanceDue(due: string, repeat: ScheduleRepeat): string {
+  if (repeat.weekdays?.length) {
+    let next = addDays(due, 1);
+    for (let i = 0; i < 6 && !repeat.weekdays.includes(weekdayOf(next)); i++) next = addDays(next, 1);
+    return next;
+  }
   if (repeat.unit === 'day') return addDays(due, repeat.every);
   if (repeat.unit === 'week') return addDays(due, repeat.every * 7);
   const [y, m] = due.split('-').map(Number), index = y! * 12 + (m! - 1) + repeat.every, year = Math.floor(index / 12), month = index % 12 + 1;
@@ -213,9 +254,9 @@ export function nextOccurrenceDue(due: string, repeat: ScheduleRepeat, today: st
   for (let guard = 0; next <= today && guard < 40_000; guard++) next = advanceDue(next, repeat);
   return next;
 }
-/** 依頼の繰り返し（間隔だけ）から記録の繰り返しを作る。毎月は期日の日を覚えておく。 */
+/** 依頼の繰り返し（間隔と曜日）から記録の繰り返しを作る。毎月は期日の日を覚えておく。 */
 export function scheduleRepeatFor(rule: RepeatRule, due: string): ScheduleRepeat {
-  return rule.unit === 'month' ? { unit: 'month', every: rule.every, day: Number(due.slice(8)) } : { unit: rule.unit, every: rule.every };
+  return rule.unit === 'month' ? { unit: 'month', every: rule.every, day: Number(due.slice(8)) } : { unit: rule.unit, every: rule.every, ...(rule.weekdays ? { weekdays: rule.weekdays } : {}) };
 }
 
 /**

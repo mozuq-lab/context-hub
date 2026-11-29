@@ -6,7 +6,7 @@ import { rebuildDashboard } from '../dashboard.js';
 import { CONTEXT_TAGS_MAX } from '../item-contexts.js';
 import { itemEfforts, type ItemEffort } from '../item-efforts.js';
 import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons, exclusionReasonLabels, itemKey, UNASSIGNED_SCOPE } from '../item-resolutions.js';
-import { repeatLabel } from '../item-schedules.js';
+import { repeatLabel, repeatOfListed } from '../item-schedules.js';
 import { stepsLabel } from '../item-steps.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { Vault } from '../storage.js';
@@ -39,7 +39,7 @@ function listCommand(item: Command, config: LoadConfig): void {
         ...(i.resolution?.action === 'exclude' ? { excluded: { id: i.resolution.id, reason: i.resolution.reason, note: i.resolution.note ?? null } } : {}),
         due: i.schedule?.due ?? null,
         review_after: i.schedule?.review_after ?? null,
-        repeat: i.schedule?.repeat ? repeatLabel(i.schedule.repeat) : null,
+        repeat: i.schedule?.repeat ? repeatLabel(repeatOfListed(i.schedule)!) : null,
         effort: i.effort ?? null,
         contexts: i.contexts ?? [],
         steps: i.steps ? { items: i.steps.items, done: i.steps.done, current: stepsLabel(i.steps) } : null,
@@ -93,7 +93,7 @@ function addCommand(item: Command, config: LoadConfig): void {
     .addOption(new Option('--effort <effort>', '一緒に付ける手間の目安').choices([...itemEfforts]))
     .option('--context <tag>', `一緒に付ける場所・道具の札（1つずつ指定。繰り返して複数可・${CONTEXT_TAGS_MAX}個まで。同じ受付IDの再送では最初の札のまま）`, (v: string, p: string[] | undefined) => [...(p ?? []), v])
     .option('--due <date>', '一緒に付ける期日（YYYY-MM-DD。同じ受付IDの再送では最初の期日のまま）')
-    .option('--repeat <rule>', '一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3mなど。noneは付けない）。--dueが必要')
+    .option('--repeat <rule>', '一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど。noneは付けない）。--dueが必要')
     .option('--event-id <id>', '再送判定用ID（付けると、途中で止まった追加を同じIDで再送しても重複しない）')
     .requiredOption('--confirm', '文面を確認した本人による追加')
     .action(async (id, text, opts) => {
@@ -136,7 +136,7 @@ function addCommand(item: Command, config: LoadConfig): void {
       await rebuildDashboard(c);
       // 期日を添えたときは、行動に効いている期日と繰り返しを示す（同じ受付IDの再送では、最初に付けたもののまま）。
       const schedule = opts.due === undefined ? undefined : (await readNowItems(vault, id))?.items.find(i => i.key === key)?.schedule;
-      output({ ...result, projectId: id, itemKey: key, ...(opts.due === undefined ? {} : { due: schedule?.due ?? null, repeat: schedule?.repeat ? repeatLabel(schedule.repeat) : null }) });
+      output({ ...result, projectId: id, itemKey: key, ...(opts.due === undefined ? {} : { due: schedule?.due ?? null, repeat: schedule?.repeat ? repeatLabel(repeatOfListed(schedule)!) : null }) });
     });
 }
 
