@@ -1,0 +1,45 @@
+import { UNASSIGNED_SCOPE } from '../item-resolutions.js';
+import { itemEfforts } from '../item-efforts.js';
+import { CONTEXT_TAGS_MAX, CONTEXT_TAG_CHARS, CONTEXT_VOCABULARY_MAX } from '../item-contexts.js';
+import { SOMEDAY_REVIEW_DAYS } from '../someday.js';
+import { PROJECT_OUTCOME_CHARS, PROJECT_OUTCOME_LINES } from '../projects.js';
+import { ASK_QUESTION_CHARS } from '../ask.js';
+import { DEFAULT_MAX_BACKDATE_DAYS } from '../happened.js';
+import { ACTION_TEXT_CHARS } from '../actions.js';
+import { ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
+import { AREA_CHARS, AREA_VOCABULARY_MAX } from '../areas.js';
+import { REFERENCE_TITLE_CHARS } from '../reference-marks.js';
+import { FILE_NAME_BYTES, maxFileBytes } from '../attachments.js';
+import { PROGRESS_NOTE_CHARS, PROGRESS_LIMIT, PROGRESS_STALE_DAYS } from '../item-progress.js';
+import { ITEM_BLOCKS_MAX } from '../item-blocks.js';
+import { DAY_NOTE_CHARS, DAY_NOTE_LINES, DAY_CLOSE_BACK_DAYS } from '../day-closes.js';
+import type { Vault } from '../storage.js';
+import type { HubConfig } from '../types.js';
+import { intakeOperationNames } from './operations/index.js';
+
+/**
+ * 端末が、この本体の受け付ける依頼の種類と、メモの任意の欄を知るための一覧。対応前の本体に送ると拒否される依頼や欄を、
+ * 端末が出さずに済むようにする（ファイルがなければ、端末は対応前の本体として扱う）。HOMEの生成のたびに、内容が変わったときだけ書く。
+ */
+export const INTAKE_FEATURES_PATH='90_system/intake-features.json';
+/**
+ * 端末が使える依頼の種類（登録表の順）と、端末が本体の設定に合わせるための値。max_backdate_daysは出来事の日付をさかのぼれる日数、
+ * calendar_titlesは端末からカレンダーへ入れる予定の件名に項目の本文を入れるか（projectなら入れない）。
+ * item_record_scopesは、期日・定例の回・手間の目安・場所・道具の札・連絡待ち・「いつかやる」・手順・取りかかり中の依頼（item-schedule・item-occurrence・item-effort・item-contexts・item-wait・item-someday・item-steps・item-progress）で、プロジェクトの代わりに指定できる置き場（_unassignedはプロジェクト未定の本人が追加した行動）。
+ * project_outcomeは、プロジェクトの望む結果（outcome）を、定義の変更（project-definition）・作成（project-create）・案の採用（project-approve）で送れることと、その上限（正規化した後の文字数と行数）。
+ * action_movesは、本人が追加した行動を別の置き場へ移せる（移す先へ行動を追加し、元の行動をaction_from_*で指すと、記録を写して元の行動を一覧から外す）こと。
+ * project_create_fieldsは、プロジェクトの作成（project-create）に添えられる欄（first_actionは最初の次の一手。action_textと、引き取る元の行のaction_from_*）。
+ * action_fieldsは、行動の追加（kind: action）に添えて、行動の記録として一緒に付けられる欄（effortは手間の目安、contextsは場所・道具の札、dueは期日、repeatは定例の繰り返し）。
+ * item_stepsは、次の一手の手順の依頼（item-steps）の手順の数の下限・上限と、手順1つの文字数の上限。
+ * item_blocksは、先に済ませることの依頼（item-blocks）で1項目に付けられる先の項目の数の上限。
+ * item_progressは、取りかかり中の依頼（item-progress）のひとことの文字数の上限と、HOMEで「多い」と添える件数・「止まった」とする更新のない日数。
+ * day_closeは、1日の締めの依頼（day-close）の明日へのひとことの上限（文字数・行数）と、さかのぼって締められる日数。
+ * project_areasは、プロジェクトの領域の依頼（project-area、project-createのarea）の領域の文字数の上限と、アプリの好み（client-preferences）でそろえる領域の語彙（areas）の上限。
+ * item_contextsは、場所・道具の札の依頼（item-contexts）の上限（1項目の札の数・札の文字数）と、アプリの好み（client-preferences）でそろえる札の語彙（contexts）の上限。
+ * referencesは、資料の依頼（reference-mark、captureのreference・reference_title）の資料の名前の文字数の上限。
+ * idea_closeは、アイデアを「いつかやる」に置かずにしまえ（someday-reviewのstart・drop）、しまったアイデアを戻せる（reopen）こと。しまったアイデアは「いつかやる」の一覧（someday.json）のclosed_ideasに載る。
+ * attachmentsは、メモに添えるファイル（captureのattachment。ファイルはInput/files/<request_id>に置く）の大きさの上限（バイト）とファイル名の上限（UTF-8のバイト数）。
+ * item_schedule_fieldsは期日の依頼に添えられる欄（repeatは定例。weekdaysは、繰り返しに曜日を指定できること。行動の追加に添える繰り返しでも同じ）。item_effortsは手間の目安の依頼（item-effort）で選べる値。askは「記録に聞く」を本人が設定で有効にしているかと、問いの上限の文字数。
+ */
+export function intakeFeatures(config:Pick<HubConfig,'capture'|'calendar'|'ask'>){return{schema_version:1 as const,operations:[...intakeOperationNames],capture_fields:['happened_on','continues','reference','reference_title','attachment'],capture_kinds:['memo','work-summary','action'],action_scopes:[UNASSIGNED_SCOPE],action_moves:true,project_create_fields:['first_action'],project_outcome:{max_chars:PROJECT_OUTCOME_CHARS,max_lines:PROJECT_OUTCOME_LINES},item_scopes:[UNASSIGNED_SCOPE],item_record_scopes:[UNASSIGNED_SCOPE],review_rejects:['stale'],item_schedule_fields:['repeat','weekdays'],item_efforts:[...itemEfforts],action_fields:['effort','contexts','due','repeat'],item_contexts:{max_tags:CONTEXT_TAGS_MAX,max_chars:CONTEXT_TAG_CHARS,vocabulary_max:CONTEXT_VOCABULARY_MAX},project_areas:{max_chars:AREA_CHARS,vocabulary_max:AREA_VOCABULARY_MAX},item_steps:{min:ITEM_STEPS_MIN,max:ITEM_STEPS_MAX,max_chars:ACTION_TEXT_CHARS},item_blocks:{max:ITEM_BLOCKS_MAX},item_progress:{note_max_chars:PROGRESS_NOTE_CHARS,limit:PROGRESS_LIMIT,stale_days:PROGRESS_STALE_DAYS},day_close:{max_chars:DAY_NOTE_CHARS,max_lines:DAY_NOTE_LINES,back_days:DAY_CLOSE_BACK_DAYS},someday_review_days:SOMEDAY_REVIEW_DAYS,idea_close:true,references:{title_max_chars:REFERENCE_TITLE_CHARS},attachments:{max_bytes:maxFileBytes(config),name_max_bytes:FILE_NAME_BYTES},ask:{enabled:config.ask.enabled,max_question_chars:ASK_QUESTION_CHARS},max_backdate_days:config.capture.maxBackdateDays??DEFAULT_MAX_BACKDATE_DAYS,calendar_titles:config.calendar?.titles??'item'};}
+export async function writeIntakeFeaturesLocked(config:Pick<HubConfig,'capture'|'calendar'|'ask'>,vault:Vault):Promise<void>{const raw=JSON.stringify(intakeFeatures(config),null,2)+'\n';if(await vault.read(INTAKE_FEATURES_PATH)!==raw)await vault.write(INTAKE_FEATURES_PATH,raw);}

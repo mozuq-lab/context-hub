@@ -12,6 +12,7 @@
 - 既存の認証・サービス・自動化・実Vaultを変える操作は、利用者の具体的な依頼に基づいて行います。設定例を実設定へ自動適用しません。
 - CIと導入例へ個人のID・絶対パス・トークンを埋め込みません。公開前に履歴と著者情報を含む公開対象を確認します。
 - CLIのコマンドは`packages/core/src/commands/`の群ごとのファイルに足し、`ctx --help`での並び順は`packages/core/src/cli-program.ts`で決めます。共通の確認・出力は`packages/core/src/cli-shared.ts`を使います。説明やオプションを変えたときは`packages/core/test/cli-help.test.ts`のスナップショットの差分を確かめて更新します。
+- 受付の依頼の種類（`operations`）は、`packages/core/src/intake/operations/`の群ごとのファイルに1つの定義（操作名・依頼の形式・受領記録の結果の形式・本文の確かめ（本文を使う種類だけ）・処理）として書き、`packages/core/src/intake/operations/index.ts`の登録表の末尾に足します。受付の流れは`packages/core/src/intake.ts`、端末向けの機能一覧の値は`packages/core/src/intake/features.ts`、理由付きの拒否は`packages/core/src/intake/refusals.ts`にあります。新しい理由で断る例外は、`refusals.ts`の`refusalErrors`・`intakeReasonSchema`・`intakeErrorMessage`に足します（足さないと理由のない失敗として再試行され続けます）。種類を足したら`packages/core/test/intake-receipts.test.ts`に代表の依頼を足し、`intake-receipts.test.ts`（受領記録）と`packages/core/test/intake-registry.test.ts`（機能一覧）のスナップショットの差分を確かめます。依頼と受領記録は端末が読む形式のため、既存の種類の形は変えません。
 - Vaultの構成（フォルダー・生成物）や本人の操作（受付の`operations`）を足す・変える変更では、Vault向けの指示（`examples/vault-instructions/AGENTS.md`と`docs/prompts/`）も見直します。
 
 基本検証はnpm ci、npm run check、npm test、npm run build、npm run demoです。OpenClaw導入環境でのcheck:sdkは追加の互換検査として行います。VaultをAIから使うルールはexamples/vault-instructionsにあります。
