@@ -4,7 +4,7 @@ import { readItemContexts } from './item-contexts.js';
 import { itemEffortLabels, readItemEfforts, type ItemEffort } from './item-efforts.js';
 import { readItemProgress } from './item-progress.js';
 import { exclusionReasonLabels, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type NowItem } from './item-resolutions.js';
-import { readItemSchedules, repeatLabel, type ScheduleRepeat } from './item-schedules.js';
+import { readItemOccurrences, readItemSchedules, repeatLabel, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemSomedays } from './item-somedays.js';
 import { readItemSteps } from './item-steps.js';
 import { readItemWaits } from './item-waits.js';
@@ -14,7 +14,7 @@ import type { HubConfig } from './types.js';
 
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
 export type ItemHistoryKind = 'origin' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'progress' | 'someday' | 'resolution';
-/** 経緯の1件。formerは、統合・行動にする前・移す前・文面を直す前など、別のキーに付いていた記録を引き継いだもの。 */
+/** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
 export interface ItemDetail {
@@ -25,6 +25,8 @@ export interface ItemDetail {
   /** この項目を「先に済ませること」に選んでいる、残っている項目（先に済ませることの逆向き）。 */
   dependents: { project_id: string; key: string; text: string }[];
   history: ItemHistoryEntry[];
+  /** 読めなかった記録（経緯から外した）。 */
+  problems: string[];
 }
 
 /** 経緯を作るのに使う、印・報告の記録の共通の欄。 */
@@ -32,10 +34,12 @@ type AnyRecord = { id: string; project_id: string; item_key: string; section: st
 
 /** 記録IDの時刻と乱数の部分（種類の頭を除く）。種類をまたいで作った順に並べるのに使う。 */
 const ulidOf = (id: string) => id.slice(id.indexOf('-') + 1);
+/** 行動にしたときに写した記録なら、写す元の記録のID。 */
+const takeOverSource = (r: AnyRecord) => r.source_event_id?.startsWith('take-over:') ? r.source_event_id.slice(r.source_event_id.lastIndexOf(':') + 1) : undefined;
 
 /**
  * 項目の詳細を読む。新しい記録は書かない。
- * 経緯には、本体が印を引き継ぐ先のキーの記録も含める（統合は記録の読み替えで、行動にする前の行は元の行のキー、
+ * 経緯には、本体が印を引き継ぐ先のキーの記録も含める（統合したプロジェクトの記録は読むときに統合先へ読み替わる。行動にする前の行は元の行のキー、
  * いま効いている印はその記録のキー、本人が足した行動は同じ入力・同じ欄の記録）。「付けた・変えた」はそれらをまたいで比べ、
  * 行動にしたときに写した記録（take-over:）は、写す元の記録と重なるので出さない。
  */
@@ -46,20 +50,24 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const item = list.items.find(i => i.key === key);
   if (!item) throw new Error('項目が見つかりません。item listでキーを確かめてください');
 
-  const kinds: [ItemHistoryKind, Promise<AnyRecord[]>][] = [
-    ['schedule', readItemSchedules(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['effort', readItemEfforts(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['contexts', readItemContexts(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['steps', readItemSteps(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['blocks', readItemBlocks(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['wait', readItemWaits(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['progress', readItemProgress(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['someday', readItemSomedays(vault).then(r => r.records as unknown as AnyRecord[])],
-    ['resolution', readItemResolutions(vault).then(r => r as unknown as AnyRecord[])],
-  ];
-  const records: { kind: ItemHistoryKind; r: AnyRecord }[] = [];
-  for (const [kind, read] of kinds) for (const r of await read) records.push({ kind, r });
+  // 読めない記録は飛ばしてproblemsに返す（1件の壊れた記録で詳細が出なくならないように）。
+  const problems: string[] = [];
+  const read = <T>(kind: string, p: Promise<{ records: T[]; problems: string[] }>) =>
+    p.then(r => { problems.push(...r.problems); return r.records as unknown as AnyRecord[]; }, (e: unknown) => { problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`); return [] as AnyRecord[]; });
+  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'progress', 'someday', 'resolution'];
+  const [lists, occurrences] = await Promise.all([
+    Promise.all([
+      read('schedule', readItemSchedules(vault)), read('effort', readItemEfforts(vault)), read('contexts', readItemContexts(vault)),
+      read('steps', readItemSteps(vault)), read('blocks', readItemBlocks(vault)), read('wait', readItemWaits(vault)),
+      read('progress', readItemProgress(vault)), read('someday', readItemSomedays(vault)),
+      read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
+    ]),
+    read('occurrence', readItemOccurrences(vault)) as unknown as Promise<ItemOccurrence[]>,
+  ]);
+  const records = kinds.flatMap((kind, i) => lists[i]!.map(r => ({ kind, r })));
   records.sort((a, b) => ulidOf(a.r.id).localeCompare(ulidOf(b.r.id)));
+  // 定例の回を片付けたときに書かれる次の期日の記録（IDは回の記録のschedule_id）。
+  const occurrenceOf = new Map(occurrences.map(o => [o.schedule_id, o]));
 
   const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   const keys = new Set([item.key, ...(item.action?.from?.key ? [item.action.from.key] : [])]);
@@ -67,14 +75,24 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     // 本人が足した行動は、文面を直しても同じ入力の同じ行動（item-schedules.tsのlineageと同じ）。
     if (ids.has(r.id) || (item.action && r.project_id === projectId && r.input_id === item.input_id && r.section === item.section)) keys.add(r.item_key);
   }
+  // 行動にしたときの写し（take-over:）をたどり、写す元の記録のキーも含める。行動にした行をさらに行動にした場合も追う。
+  const byId = new Map(records.map(x => [x.r.id, x.r]));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { r } of records) {
+      const original = takeOverSource(r) && keys.has(r.item_key) ? byId.get(takeOverSource(r)!) : undefined;
+      if (original && !keys.has(original.item_key)) { keys.add(original.item_key); grew = true; }
+    }
+  }
   const chosen = records.filter(x => keys.has(x.r.item_key));
   const chosenIds = new Set(chosen.map(x => x.r.id));
   const previous = new Map<ItemHistoryKind, AnyRecord>();
   const history: ItemHistoryEntry[] = [];
   for (const { kind, r } of chosen) {
-    const event = r.source_event_id;
-    if (event?.startsWith('take-over:') && chosenIds.has(event.slice(event.lastIndexOf(':') + 1))) continue;
-    const label = historyLabel(kind, r, previous.get(kind));
+    const source = takeOverSource(r);
+    if (source && chosenIds.has(source)) continue;
+    const occurrence = kind === 'schedule' ? occurrenceOf.get(r.id) : undefined;
+    const label = historyLabel(kind, occurrence ? { ...r, occurrence: occurrence.action } : r, previous.get(kind));
     previous.set(kind, r);
     if (label) history.push({ at: r.created_at, kind, label, id: r.id, former: r.item_key !== item.key });
   }
@@ -100,22 +118,22 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     const found = locatePrerequisite(a, prerequisites.lists, prerequisites.targets);
     return { project_id: found.scope, key: found.key, text: found.item ? `${found.item.label}${found.item.text}` : a.text, state: prerequisiteState(a, prerequisites.lists, prerequisites.resolutions, prerequisites.targets) };
   });
-  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, history };
+  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, history, problems };
 }
 
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const stepsOf = (v: unknown): { items: string[]; done: number } | null =>
   v && typeof v === 'object' && Array.isArray((v as { items?: unknown }).items) && typeof (v as { done?: unknown }).done === 'number' ? v as { items: string[]; done: number } : null;
 
-/** 記録1件の経緯の文（アプリの詳細画面と同じ文）。[previous]は同じ種類の1つ前の記録。 */
+/** 記録1件の経緯の文（アプリの詳細画面と同じ文）。[previous]は同じ種類の1つ前の記録。定例の次の回の記録には、itemDetailがoccurrence（done/skip）を足して渡す。 */
 export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, previous?: Record<string, unknown>): string | null {
   switch (kind) {
     case 'schedule': {
       const due = r.due, review = r.review_after, repeat = (r.repeat ?? null) as ScheduleRepeat | null;
       if (due === null && review === null) return '期日・見直す日を外した';
-      // 定例の回を片付けると、同じ繰り返しの次の期日の記録が書かれる（見直す日は外れる）。印を付けた記録と分けて示す。
-      const before = previous?.repeat ?? null;
-      if (repeat && review === null && before && JSON.stringify(before) === JSON.stringify(repeat) && isDate(previous?.due) && isDate(due) && due > previous.due) return `定例の次の回へ進んだ（期日 ${due}）`;
+      // 定例の回を片付けると、次の期日の記録が書かれる（occurrenceは、その回を完了したか見送ったか）。
+      if (r.occurrence === 'done' && isDate(due)) return `定例の今回を完了し、次の回へ進んだ（期日 ${due}）`;
+      if (r.occurrence === 'skip' && isDate(due)) return `定例の今回を見送り、次の回へ進んだ（期日 ${due}）`;
       const had = previous !== undefined && (previous.due != null || previous.review_after != null);
       const parts = [isDate(due) ? `期日 ${due}` : '', repeat ? `定例 ${repeatLabel(repeat)}` : '', isDate(review) ? `見直す日 ${review}` : ''].filter(Boolean).join('・');
       return `${had ? '期日・見直す日を変えた' : '期日・見直す日を付けた'}（${parts}）`;
@@ -153,7 +171,10 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       const g = r.progress as { since: string; note?: string } | null;
       if (!g) return '取りかかり中を外した';
       const note = g.note ? `「${g.note}」` : '';
-      if (!previous?.progress) return note ? `取りかかった：${note}` : '取りかかった';
+      const before = previous?.progress as { since: string; note?: string } | null | undefined;
+      if (!before) return note ? `取りかかった：${note}` : '取りかかった';
+      if (before.since !== g.since) return note ? `取りかかった日を${g.since}にした：${note}` : `取りかかった日を${g.since}にした`;
+      if ((before.note ?? '') === (g.note ?? '')) return null;
       return note ? `どこまで進んだかを書いた：${note}` : 'どこまで進んだかのひとことを消した';
     }
     case 'someday':

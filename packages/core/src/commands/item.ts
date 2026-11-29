@@ -70,6 +70,7 @@ function showCommand(item: Command, config: LoadConfig): void {
         prerequisites: detail.prerequisites,
         dependents: detail.dependents,
         history: detail.history,
+        problems: detail.problems,
       });
     });
 }
