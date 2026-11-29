@@ -1,0 +1,114 @@
+import { z } from 'zod';
+import { inputIdSchema } from '../capture.js';
+import { CorrectionTargetError } from '../corrections.js';
+import { projectIdSchema, ProjectMergedError } from '../projects.js';
+import { ItemTargetError, itemTargetMessage } from '../item-resolutions.js';
+import { SomedayError, somedayMessage, somedayRefusalCauses } from '../item-somedays.js';
+import { OccurrenceError, occurrenceMessage, scheduleDateSchema } from '../item-schedules.js';
+import { ProjectCreateError } from '../project-creations.js';
+import { ConflictResolveError } from '../conflicts.js';
+import { ProjectMergeError, projectMergeReasonMessage } from '../project-merges.js';
+import { IdeaLinkError } from '../idea-links.js';
+import { InsightReactionError } from '../insights.js';
+import { PersonDefinitionError, personIdSchema, personReasonMessage } from '../people.js';
+import { AskError, askReasonMessage } from '../ask.js';
+import { PreferencesError, preferencesMessage } from '../client-preferences.js';
+import { HappenedOnError, happenedOnMessage } from '../happened.js';
+import { PolicyReviewError, policyReviewMessage } from '../policy-reviews.js';
+import { OrganizeRetryError, organizeRetryMessage, organizeRetryRefusalCauses } from '../organize-retries.js';
+import { ItemStepsError, itemStepsMessage, itemStepsRefusalCauses } from '../item-steps.js';
+import { ReferenceMarkError, referenceMessage, referenceRefusalCauses } from '../reference-marks.js';
+import { AttachmentError, attachmentMessage, attachmentRefusalCauses } from '../attachments.js';
+import { ItemProgressError, itemProgressMessage, itemProgressRefusalCauses } from '../item-progress.js';
+import { ItemBlocksError, itemBlocksMessage, itemBlocksRefusalCauses } from '../item-blocks.js';
+import { DayCloseError, dayCloseMessage, dayCloseRefusalCauses } from '../day-closes.js';
+
+// 受付の失敗・拒否の記録（90_system/intake-errors/<パスのハッシュ>.json）。端末が読む形式。
+export const intakeReasonSchema=z.discriminatedUnion('code',[
+ z.object({code:z.literal('stale-correction-target'),latest_input_id:inputIdSchema}).strict(),
+ z.object({code:z.literal('missing-correction-target')}).strict(),
+ z.object({code:z.literal('project-exists')}).strict(),
+ z.object({code:z.literal('project-overlap'),project_id:projectIdSchema}).strict(),
+ z.object({code:z.literal('conflict-target-changed')}).strict(),
+ z.object({code:z.literal('conflict-missing')}).strict(),
+ z.object({code:z.literal('idea-missing')}).strict(),
+ z.object({code:z.literal('idea-changed')}).strict(),
+ z.object({code:z.literal('project-merged'),project_id:projectIdSchema}).strict(),
+ z.object({code:z.literal('project-merge-changed')}).strict(),
+ z.object({code:z.literal('item-missing')}).strict(),
+ z.object({code:z.literal('item-closed'),state:z.enum(['resolved','excluded'])}).strict(),
+ z.object({code:z.literal('item-open')}).strict(),
+ z.object({code:z.literal('insight-missing')}).strict(),
+ z.object({code:z.enum(['person-exists','person-missing','person-changed','person-invalid','person-unchanged'])}).strict(),
+ z.object({code:z.literal('person-overlap'),person_id:personIdSchema}).strict(),
+ z.object({code:z.literal('occurrence-changed'),due:scheduleDateSchema.nullable()}).strict(),
+ z.object({code:z.literal('not-repeating')}).strict(),
+ z.object({code:z.literal('occurrence-out-of-range')}).strict(),
+ z.object({code:z.literal('ask-disabled')}).strict(),
+ z.object({code:z.literal('ask-project-missing')}).strict(),
+ z.object({code:z.literal('preferences-secret'),labels:z.array(z.string().max(40)).max(20)}).strict(),
+ z.object({code:z.literal('policy-review-refused'),cause:z.enum(['missing','changed','inactive'])}).strict(),
+ z.object({code:z.literal('happened-on-invalid'),cause:z.enum(['future','too-old']),max_days:z.number().int().min(1)}).strict(),
+ z.object({code:z.literal('someday-refused'),cause:z.enum(somedayRefusalCauses)}).strict(),
+ z.object({code:z.literal('steps-refused'),cause:z.enum(itemStepsRefusalCauses)}).strict(),
+ z.object({code:z.literal('progress-refused'),cause:z.enum(itemProgressRefusalCauses)}).strict(),
+ z.object({code:z.literal('blocks-refused'),cause:z.enum(itemBlocksRefusalCauses)}).strict(),
+ z.object({code:z.literal('day-close-refused'),cause:z.enum(dayCloseRefusalCauses)}).strict(),
+ z.object({code:z.literal('organize-retry-refused'),cause:z.enum(organizeRetryRefusalCauses)}).strict(),
+ z.object({code:z.literal('reference-refused'),cause:z.enum(referenceRefusalCauses)}).strict(),
+ z.object({code:z.literal('attachment-refused'),cause:z.enum(attachmentRefusalCauses),max_bytes:z.number().int().min(1).optional()}).strict(),
+ z.object({code:z.literal('project-merge-refused'),cause:z.enum(['missing','same','already-merged','target-merged','has-sources','not-merged','target-mismatch']),project_id:projectIdSchema.optional()}).strict(),
+]);
+export const intakeErrorSchema=z.object({schema_version:z.literal(1),path:z.string(),file_hash:z.string(),status:z.enum(['error','conflict']),code:z.string(),updated_at:z.string().datetime({offset:true}),reason:intakeReasonSchema.optional()}).strict();
+/**
+ * 理由付きの拒否。同じ内容で送り直しても結果は同じで、本人がアプリの依頼の結果で確かめれば済む答え（壊れた状態ではない）。
+ * 記録は依頼の結果として残すが、HOMEの「失敗と競合」とdoctorでは異常に数えず、拒否から{@link REFUSAL_NOTICE_DAYS}日だけ示す。
+ */
+export const REFUSAL_NOTICE_DAYS=7;
+export function isIntakeRefusal(record:z.infer<typeof intakeErrorSchema>):boolean{return record.status==='error'&&record.reason!==undefined;}
+export function refusalNoticeVisible(record:z.infer<typeof intakeErrorSchema>,now:number):boolean{return now-Date.parse(record.updated_at)<REFUSAL_NOTICE_DAYS*86_400_000;}
+export function intakeErrorMessage(record:z.infer<typeof intakeErrorSchema>):string{
+ if(record.reason?.code==='stale-correction-target')return `訂正対象が古くなっています。同期して最新ID ${record.reason.latest_input_id} を対象に新しい訂正を送ってください。`;
+ if(record.reason?.code==='missing-correction-target')return '訂正対象がありません。同期して対象IDを確認し、新しい訂正を送ってください。';
+ if(record.reason?.code==='project-exists')return '同じIDのプロジェクトが既にあります。作成し直す場合は新しい依頼を送ってください。';
+ if(record.reason?.code==='project-overlap')return `名前か別名が既存のプロジェクト（${record.reason.project_id}）と重なるため作成しませんでした。名前を変えて新しい依頼を送るか、既存のプロジェクトを使ってください。`;
+ if(record.reason?.code==='conflict-target-changed')return '確認した後にNOW（または生成物）が変更されています。同期してから差分を確認し直し、新しい依頼を送ってください。';
+ if(record.reason?.code==='conflict-missing')return '片付ける競合がありません。既に生成版へ戻っている可能性があります。';
+ if(record.reason?.code==='idea-missing')return 'アイデアが見つからないか、分類が取り消されています。同期して似ているアイデアの一覧を確認し直してください。';
+ if(record.reason?.code==='idea-changed')return '確認した後にアイデアが作り直されています。同期して最新の内容を確認し、新しい依頼を送ってください。';
+ if(record.reason?.code==='project-merged')return `このプロジェクトは${record.reason.project_id}に統合されています。同期してから、統合先で操作し直してください。`;
+ if(record.reason?.code==='policy-review-refused')return policyReviewMessage(record.reason);
+ if(record.reason?.code==='happened-on-invalid')return happenedOnMessage(record.reason);
+ if(record.reason?.code==='insight-missing')return '今週の気づきが見つかりません。同期してから、今週の気づきを確かめ直してください。';
+ if(record.reason?.code.startsWith('person-'))return personReasonMessage(record.reason as Parameters<typeof personReasonMessage>[0]);
+ if(record.reason?.code==='preferences-secret')return preferencesMessage(record.reason);
+ if(record.reason?.code==='occurrence-changed'||record.reason?.code==='not-repeating'||record.reason?.code==='occurrence-out-of-range')return occurrenceMessage(record.reason);
+ if(record.reason?.code==='ask-disabled'||record.reason?.code==='ask-project-missing')return askReasonMessage(record.reason);
+ if(record.reason?.code==='item-missing'||record.reason?.code==='item-closed'||record.reason?.code==='item-open')return itemTargetMessage(record.reason);
+ if(record.reason?.code==='project-merge-changed'||record.reason?.code==='project-merge-refused')return projectMergeReasonMessage(record.reason);
+ if(record.reason?.code==='someday-refused')return somedayMessage(record.reason);
+ if(record.reason?.code==='organize-retry-refused')return organizeRetryMessage(record.reason);
+ if(record.reason?.code==='steps-refused')return itemStepsMessage(record.reason);
+ if(record.reason?.code==='progress-refused')return itemProgressMessage(record.reason);
+ if(record.reason?.code==='blocks-refused')return itemBlocksMessage(record.reason);
+ if(record.reason?.code==='day-close-refused')return dayCloseMessage(record.reason);
+ if(record.reason?.code==='reference-refused')return referenceMessage(record.reason);
+ if(record.reason?.code==='attachment-refused')return attachmentMessage(record.reason);
+ return record.code;
+}
+
+export type IntakeReason=z.infer<typeof intakeReasonSchema>;
+/**
+ * 理由付きで断る例外（同じ内容で送り直しても結果が同じ、本人の答えで済むもの）。受付は理由を記録に残し、停止回復を片付ける。
+ * 処理が新しい理由で断るときは、ここに例外を足し、{@link intakeReasonSchema}と{@link intakeErrorMessage}にも理由を足す。
+ */
+const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemBlocksError,DayCloseError,ItemProgressError] as const;
+/** 例外が理由付きの拒否なら、その理由。 */
+export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason as IntakeReason:undefined;}
+/**
+ * 失敗の記録のcode。NOWの項目の状態による拒否などは、codeにも本人向けの文を入れる（理由を知らない版のアプリはcodeをそのまま示すため）。
+ * 文を持たない失敗は、doctorでの確かめを促す共通の文にする。
+ */
+export function failureCode(error:unknown,conflict:boolean):string{
+ return conflict?'同じ受付IDの内容またはイベントが一致しません':error instanceof ItemTargetError?itemTargetMessage(error.reason):error instanceof PersonDefinitionError?personReasonMessage(error.reason):error instanceof OccurrenceError?occurrenceMessage(error.reason):error instanceof PreferencesError?preferencesMessage(error.reason):error instanceof AskError?askReasonMessage(error.reason):error instanceof HappenedOnError||error instanceof PolicyReviewError||error instanceof SomedayError||error instanceof OrganizeRetryError||error instanceof ItemStepsError||error instanceof ReferenceMarkError||error instanceof AttachmentError||error instanceof ItemBlocksError||error instanceof DayCloseError||error instanceof ItemProgressError?error.message:'受付操作が未完了です。対象・確認情報・停止回復をdoctorで確認してください';
+}

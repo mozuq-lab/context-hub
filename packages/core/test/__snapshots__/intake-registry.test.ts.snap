@@ -1,0 +1,128 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`操作名は重ならず、端末向けの機能一覧は登録表の順で載せる 1`] = `
+"{
+  "schema_version": 1,
+  "operations": [
+    "capture",
+    "correct",
+    "project-approve",
+    "project-reject",
+    "knowledge-approve",
+    "knowledge-reject",
+    "knowledge-retire",
+    "project-status",
+    "project-definition",
+    "item-resolution",
+    "item-hint-dismiss",
+    "item-schedule",
+    "item-occurrence",
+    "item-effort",
+    "item-contexts",
+    "item-wait",
+    "item-someday",
+    "someday-review",
+    "weekly-review",
+    "git-draft-dismiss",
+    "project-create",
+    "conflict-resolve",
+    "idea-link",
+    "project-merge",
+    "project-unmerge",
+    "insight-reaction",
+    "ask",
+    "client-preferences",
+    "policy-keep",
+    "person-definition",
+    "organize-retry",
+    "project-area",
+    "item-steps",
+    "reference-mark",
+    "item-blocks",
+    "day-close",
+    "item-progress"
+  ],
+  "capture_fields": [
+    "happened_on",
+    "continues",
+    "reference",
+    "reference_title",
+    "attachment"
+  ],
+  "capture_kinds": [
+    "memo",
+    "work-summary",
+    "action"
+  ],
+  "action_scopes": [
+    "_unassigned"
+  ],
+  "action_moves": true,
+  "project_outcome": {
+    "max_chars": 500,
+    "max_lines": 10
+  },
+  "item_scopes": [
+    "_unassigned"
+  ],
+  "item_record_scopes": [
+    "_unassigned"
+  ],
+  "review_rejects": [
+    "stale"
+  ],
+  "item_schedule_fields": [
+    "repeat"
+  ],
+  "item_efforts": [
+    "quick",
+    "hour",
+    "half-day"
+  ],
+  "action_fields": [
+    "effort",
+    "contexts"
+  ],
+  "item_contexts": {
+    "max_tags": 8,
+    "max_chars": 20,
+    "vocabulary_max": 30
+  },
+  "project_areas": {
+    "max_chars": 20,
+    "vocabulary_max": 12
+  },
+  "item_steps": {
+    "min": 2,
+    "max": 10,
+    "max_chars": 200
+  },
+  "item_blocks": {
+    "max": 3
+  },
+  "item_progress": {
+    "note_max_chars": 80,
+    "limit": 3,
+    "stale_days": 14
+  },
+  "day_close": {
+    "max_chars": 300,
+    "max_lines": 3,
+    "back_days": 7
+  },
+  "someday_review_days": 30,
+  "references": {
+    "title_max_chars": 100
+  },
+  "attachments": {
+    "max_bytes": 26214400,
+    "name_max_bytes": 200
+  },
+  "ask": {
+    "enabled": true,
+    "max_question_chars": 500
+  },
+  "max_backdate_days": 365,
+  "calendar_titles": "item"
+}"
+`;

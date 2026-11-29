@@ -1,0 +1,108 @@
+import { z } from 'zod';
+import { inputIdSchema } from '../../capture.js';
+import { projectIdSchema } from '../../projects.js';
+import { exclusionNoteSchema, exclusionReasonSchema, itemActionSchema, itemKeySchema, itemScopeSchema, setItemResolution, UNASSIGNED_EXCLUSION_REASON, UNASSIGNED_SCOPE } from '../../item-resolutions.js';
+import { completeOccurrence, occurrenceActionSchema, occurrenceIdSchema, repeatRuleSchema, scheduleDateSchema, scheduleIdSchema, setItemSchedule } from '../../item-schedules.js';
+import { dismissResolutionHint, hintDismissalIdSchema } from '../../resolution-hints.js';
+import { effortIdSchema, itemEffortSchema, setItemEffort } from '../../item-efforts.js';
+import { contextIdSchema, contextTagsSchema, setItemContexts } from '../../item-contexts.js';
+import { itemWaitingSchema, setItemWait, waitIdSchema } from '../../item-waits.js';
+import { itemSomedaySchema, setItemSomeday, somedayIdSchema } from '../../item-somedays.js';
+import { itemStepsValueSchema, setItemSteps, stepsIdSchema } from '../../item-steps.js';
+import { ITEM_BLOCKS_MAX, blocksIdSchema, setItemBlocks } from '../../item-blocks.js';
+import { itemProgressSchema, progressIdSchema, setItemProgress } from '../../item-progress.js';
+import { defineOperation } from '../operation.js';
+import { digest, requestBase } from '../fields.js';
+
+// NOWの次の一手・未解決の項目（またはプロジェクト未定の本人の行動）への記録。project_idは置き場、item_keyは項目のキー。
+
+// 誤りとして外す（exclude）ときだけ理由が必須で、一言を添えられる。承認操作の本文は空のままにするため、一言はfrontmatterで送る。
+export const itemResolution = defineOperation({
+  operation: 'item-resolution',
+  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .refine(v => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined, '理由は誤りとして外すときだけ指定します')
+    .refine(v => v.project_id !== UNASSIGNED_SCOPE || v.action !== 'exclude' || v.reason === UNASSIGNED_EXCLUSION_REASON, 'プロジェクト未定の行は、「もう古い」としてだけ外せます'),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: itemActionSchema, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, source: packet.source, sourceEventId: id }),
+});
+
+export const itemHintDismiss = defineOperation({
+  operation: 'item-hint-dismiss',
+  request: z.object({ ...requestBase, operation: z.literal('item-hint-dismiss'), project_id: projectIdSchema, item_key: itemKeySchema, input_id: inputIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, itemKey: digest, hintInputId: inputIdSchema, dismissalId: hintDismissalIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => dismissResolutionHint(config, { projectId: packet.project_id, itemKey: packet.item_key, inputId: packet.input_id, source: packet.source, sourceEventId: id }),
+});
+
+// 期日と見直す日は変更後の全体を送る。両方nullは日付を外す依頼。
+// repeat（定例の繰り返し）は省略すると今の繰り返しを保ち、nullで外す。繰り返しを知らない版のアプリの依頼で定例を外さないため。
+export const itemSchedule = defineOperation({
+  operation: 'item-schedule',
+  request: z.object({ ...requestBase, operation: z.literal('item-schedule'), project_id: itemScopeSchema, item_key: itemKeySchema, due: scheduleDateSchema.nullable(), review_after: scheduleDateSchema.nullable(), repeat: repeatRuleSchema.nullable().optional(), confirmed: z.literal(true), text: z.string() }).strict().refine(v => !v.repeat || v.due !== null, '繰り返しには期日が必要です'),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, scheduleId: scheduleIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemSchedule(config, { projectId: packet.project_id, itemKey: packet.item_key, due: packet.due, reviewAfter: packet.review_after, ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), source: packet.source, sourceEventId: id }),
+});
+
+// 定例の今回を完了（done）・見送り（skip）。dueは本人が確認した回の期日で、今の期日と違えば受け付けない。
+export const itemOccurrence = defineOperation({
+  operation: 'item-occurrence',
+  request: z.object({ ...requestBase, operation: z.literal('item-occurrence'), project_id: itemScopeSchema, item_key: itemKeySchema, action: occurrenceActionSchema, due: scheduleDateSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: occurrenceActionSchema, occurrenceId: occurrenceIdSchema, nextDue: scheduleDateSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => completeOccurrence(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, due: packet.due, source: packet.source, sourceEventId: id }),
+});
+
+// 手間の目安。effortは変更後の目安で、nullは外す依頼。
+export const itemEffort = defineOperation({
+  operation: 'item-effort',
+  request: z.object({ ...requestBase, operation: z.literal('item-effort'), project_id: itemScopeSchema, item_key: itemKeySchema, effort: itemEffortSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, effortId: effortIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemEffort(config, { projectId: packet.project_id, itemKey: packet.item_key, effort: packet.effort, source: packet.source, sourceEventId: id }),
+});
+
+// 場所・道具の札。contextsは変更後の全体（付けた順）で、nullはすべて外す依頼。
+export const itemContexts = defineOperation({
+  operation: 'item-contexts',
+  request: z.object({ ...requestBase, operation: z.literal('item-contexts'), project_id: itemScopeSchema, item_key: itemKeySchema, contexts: contextTagsSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, contextId: contextIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemContexts(config, { projectId: packet.project_id, itemKey: packet.item_key, contexts: packet.contexts, source: packet.source, sourceEventId: id }),
+});
+
+// 連絡待ちの印。waitingは変更後の全体（相手は任意、頼んだ日は必須）で、nullは印を外す依頼。
+export const itemWait = defineOperation({
+  operation: 'item-wait',
+  request: z.object({ ...requestBase, operation: z.literal('item-wait'), project_id: itemScopeSchema, item_key: itemKeySchema, waiting: itemWaitingSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, waitId: waitIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemWait(config, { projectId: packet.project_id, itemKey: packet.item_key, waiting: packet.waiting, source: packet.source, sourceEventId: id }),
+});
+
+// 「いつかやる」。somedayは変更後の全体（移した日と、最後に見直した日）で、nullは元の欄へ戻す依頼。
+export const itemSomeday = defineOperation({
+  operation: 'item-someday',
+  request: z.object({ ...requestBase, operation: z.literal('item-someday'), project_id: itemScopeSchema, item_key: itemKeySchema, someday: itemSomedaySchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, somedayId: somedayIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemSomeday(config, { projectId: packet.project_id, itemKey: packet.item_key, someday: packet.someday, source: packet.source, sourceEventId: id }),
+});
+
+// 次の一手の手順。stepsは変更後の全体（手順と終えた数）で、nullは手順を外す依頼。進める・戻すのも全体を送る。
+export const itemSteps = defineOperation({
+  operation: 'item-steps',
+  request: z.object({ ...requestBase, operation: z.literal('item-steps'), project_id: itemScopeSchema, item_key: itemKeySchema, steps: itemStepsValueSchema.nullable(), expected: itemStepsValueSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, stepsId: stepsIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemSteps(config, { projectId: packet.project_id, itemKey: packet.item_key, steps: packet.steps, expected: packet.expected, source: packet.source, sourceEventId: id }),
+});
+
+// 先に済ませること。afterは変更後の全体（先の項目の置き場とキー。1〜3件、先に済ませる順）で、nullは外す依頼。付けられるのはプロジェクトの項目だけ。
+export const itemBlocks = defineOperation({
+  operation: 'item-blocks',
+  request: z.object({ ...requestBase, operation: z.literal('item-blocks'), project_id: projectIdSchema, item_key: itemKeySchema, after: z.array(z.object({ project_id: itemScopeSchema, item_key: itemKeySchema }).strict()).min(1).max(ITEM_BLOCKS_MAX).nullable(), confirmed: z.literal(true), text: z.string() }).strict().refine(v => v.after === null || new Set(v.after.map(a => `${a.project_id}\n${a.item_key}`)).size === v.after.length, '同じ項目を2回選んでいます'),
+  result: z.object({ projectId: projectIdSchema, itemKey: digest, blocksId: blocksIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemBlocks(config, { projectId: packet.project_id, itemKey: packet.item_key, after: packet.after?.map(a => ({ projectId: a.project_id, itemKey: a.item_key })) ?? null, source: packet.source, sourceEventId: id }),
+});
+
+// 取りかかり中の印。progressは変更後の全体（始めた日と、任意のどこまで進んだかのひとこと）で、nullは印を外す依頼。
+// expectedは本人が見ていた今の印（なければnull）で、今の印と違えば受け付けない（古い表示から新しいひとことを上書きしないため）。
+export const itemProgress = defineOperation({
+  operation: 'item-progress',
+  request: z.object({ ...requestBase, operation: z.literal('item-progress'), project_id: itemScopeSchema, item_key: itemKeySchema, progress: itemProgressSchema.nullable(), expected: itemProgressSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, progressId: progressIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemProgress(config, { projectId: packet.project_id, itemKey: packet.item_key, progress: packet.progress, expected: packet.expected, source: packet.source, sourceEventId: id }),
+});

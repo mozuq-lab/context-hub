@@ -1,0 +1,70 @@
+import { z } from 'zod';
+import { inputIdSchema } from '../../capture.js';
+import { projectIdSchema } from '../../projects.js';
+import { projectStatusSchema, setProjectStatus } from '../../project-status.js';
+import { PROJECT_TERMS_MAX, PROJECT_TERM_CHARS, PROJECT_TITLE_CHARS, setProjectDefinition } from '../../project-definition.js';
+import { createProject, newProjectIdSchema, projectCreateFieldsSchema, projectCreationIdSchema } from '../../project-creations.js';
+import { mergeProjects, projectMergeActions, projectMergeIdSchema, unmergeProject } from '../../project-merges.js';
+import { setProjectArea } from '../../project-areas.js';
+import { areaSchema } from '../../areas.js';
+import { defineOperation } from '../operation.js';
+import { digest, outcomeField, requestBase } from '../fields.js';
+
+// プロジェクトの状態・定義・作成・統合・領域。ハッシュは本人が確認した時点のproject.mdのもの。
+
+export const projectStatus = defineOperation({
+  operation: 'project-status',
+  request: z.object({ ...requestBase, operation: z.literal('project-status'), project_id: projectIdSchema, project_hash: digest, status: projectStatusSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, status: projectStatusSchema, changeId: z.string().regex(/^PST-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setProjectStatus(config, { projectId: packet.project_id, status: packet.status, expectedHash: packet.project_hash, source: packet.source, sourceEventId: id }),
+});
+
+// 名前・別名・キーワードは変更後の全体を送る。上限と重複の整理は本体が検証する。
+// 望む結果は任意。送らなければ今の望む結果を保ち（対応していない版のアプリの依頼で消さない）、空文字なら外す。
+export const projectDefinition = defineOperation({
+  operation: 'project-definition',
+  request: z.object({ ...requestBase, operation: z.literal('project-definition'), project_id: projectIdSchema, project_hash: digest, title: z.string().max(PROJECT_TITLE_CHARS), aliases: z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX), keywords: z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX), outcome: outcomeField.optional(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, changeId: z.string().regex(/^PDEF-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean(), changed: z.array(z.enum(['title', 'aliases', 'keywords', 'outcome'])) }).strict(),
+  run: ({ config, id, packet }) => setProjectDefinition(config, { projectId: packet.project_id, expectedHash: packet.project_hash, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), source: packet.source, sourceEventId: id }),
+});
+
+// 本文は任意の最初のメモ。空なら作成だけを行う。areaは本人が選んだ領域（任意）。
+export const projectCreate = defineOperation({
+  operation: 'project-create',
+  request: z.object({ ...requestBase, operation: z.literal('project-create'), project_id: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: outcomeField.optional(), area: areaSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .superRefine((value, ctx) => { const result = projectCreateFieldsSchema.safeParse({ title: value.title, aliases: value.aliases, keywords: value.keywords }); if (!result.success) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'プロジェクトの名前・別名・キーワードが不正です' }); }),
+  result: z.object({ projectId: newProjectIdSchema, creationId: projectCreationIdSchema, firstMemoInputId: inputIdSchema.optional(), deduped: z.boolean() }).strict(),
+  checkText: (text, _packet, max) => { if (text.length > max) throw new Error('最初のメモが文字数上限を超えています'); },
+  run: ({ config, id, packet }) => createProject(config, { projectId: packet.project_id, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), ...(packet.area !== undefined ? { area: packet.area } : {}), firstMemo: packet.text, occurredAt: packet.occurred_at, source: packet.source, sourceEventId: id }),
+});
+
+// 統合元（project_id）を統合先（into_id）へまとめる、またはその統合を取り消す。ハッシュは確認した時点の2つのproject.mdのもの。
+const projectMergeRequest = <const Name extends 'project-merge' | 'project-unmerge'>(operation: Name) =>
+  z.object({ ...requestBase, operation: z.literal(operation), project_id: projectIdSchema, project_hash: digest, into_id: projectIdSchema, into_hash: digest, confirmed: z.literal(true), text: z.string() }).strict();
+/** 統合・取り消しの結果。actionは依頼の操作と一致する（統合はmerge、取り消しはunmerge）。 */
+const projectMergeResult = (action: (typeof projectMergeActions)[number]) => z.object({ fromId: projectIdSchema, intoId: projectIdSchema, action: z.enum(projectMergeActions), mergeId: projectMergeIdSchema, aliases: z.array(z.string()), keywords: z.array(z.string()), deduped: z.boolean() }).strict().refine(r => r.action === action);
+
+export const projectMerge = defineOperation({
+  operation: 'project-merge',
+  request: projectMergeRequest('project-merge'),
+  result: projectMergeResult('merge'),
+  run: ({ config, id, packet }) => mergeProjects(config, { fromId: packet.project_id, intoId: packet.into_id, fromHash: packet.project_hash, intoHash: packet.into_hash, source: packet.source, sourceEventId: id }),
+});
+
+export const projectUnmerge = defineOperation({
+  operation: 'project-unmerge',
+  request: projectMergeRequest('project-unmerge'),
+  result: projectMergeResult('unmerge'),
+  run: ({ config, id, packet }) => unmergeProject(config, { fromId: packet.project_id, intoId: packet.into_id, fromHash: packet.project_hash, intoHash: packet.into_hash, source: packet.source, sourceEventId: id }),
+});
+
+// プロジェクトの領域。areaは変更後の領域で、nullは外す依頼。
+export const projectArea = defineOperation({
+  operation: 'project-area',
+  request: z.object({ ...requestBase, operation: z.literal('project-area'), project_id: projectIdSchema, project_hash: digest, area: areaSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, area: areaSchema.nullable(), areaChangeId: z.string().regex(/^PAREA-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
+  async run({ config, id, packet }) {
+    const changed = await setProjectArea(config, { projectId: packet.project_id, area: packet.area, expectedHash: packet.project_hash, source: packet.source, sourceEventId: id });
+    return { projectId: changed.projectId, area: changed.area, areaChangeId: changed.changeId, deduped: changed.deduped };
+  },
+});
