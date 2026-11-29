@@ -96,7 +96,7 @@ test('引き継ぎの規則は日付と同じで、外した記録より前の�
 test('受付ファイルの札の依頼を反映し、同じ受付IDは重複させず、不正な記録はdoctorで示す', async () => {
   const { config, vault, items } = await fixture();
   const key = items[0]!.key, fields = { operation: 'item-contexts', source: 'flutter', project_id: 'hub', item_key: key, contexts: ['家', 'PC'], confirmed: true };
-  expect(intakeFeatures(config)).toMatchObject({ action_fields: ['effort', 'contexts'], item_contexts: { max_tags: 8, max_chars: 20, vocabulary_max: 30 } });
+  expect(intakeFeatures(config)).toMatchObject({ action_fields: ['effort', 'contexts', 'due', 'repeat'], item_contexts: { max_tags: 8, max_chars: 20, vocabulary_max: 30 } });
   expect(intakeFeatures(config).operations).toContain('item-contexts');
   await packet(config, { ...fields, contexts: ['家 PC'] }, ''); expect((await ingest(config)).rejected).toBe(1);
   await packet(config, { ...fields, contexts: [] }, ''); expect((await ingest(config)).rejected).toBe(1);

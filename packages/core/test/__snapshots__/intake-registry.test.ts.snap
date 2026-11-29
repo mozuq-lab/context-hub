@@ -84,7 +84,9 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   ],
   "action_fields": [
     "effort",
-    "contexts"
+    "contexts",
+    "due",
+    "repeat"
   ],
   "item_contexts": {
     "max_tags": 8,

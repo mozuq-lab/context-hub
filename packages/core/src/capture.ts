@@ -130,9 +130,14 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     // 行動は出来事の記録ではないため、出来事の日付は付けない。
     if (request.happenedOn !== undefined) throw new Error('行動には出来事の日付を指定できません');
     const { actionTagsSchema } = await import('./take-over-records.js');
-    const tags = actionTagsSchema.safeParse({ effort: request.effort, contexts: request.contexts });
-    if (!tags.success) throw new Error(tags.error.issues[0]?.message ?? '手間の目安か札が不正です');
+    const tags = actionTagsSchema.safeParse({ effort: request.effort, contexts: request.contexts, due: request.due, repeat: request.repeat });
+    if (!tags.success) {
+      // 形の検査の文は英語のことがあるので、日本語で書いた理由だけをそのまま示す。
+      const reason = tags.error.issues[0]?.message;
+      throw new Error(reason && /^[\u3040-\u30ff\u4e00-\u9fff]/.test(reason) ? reason : '手間の目安・札・期日・繰り返しのいずれかが不正です');
+    }
   } else if (request.effort !== undefined || request.contexts !== undefined) throw new Error('手間の目安と札は行動にだけ付けられます');
+  else if (request.due !== undefined || request.repeat !== undefined) throw new Error('期日と繰り返しは行動にだけ付けられます');
   if (request.reference !== undefined || request.referenceTitle !== undefined) {
     if (request.kind === 'action') throw new Error('行動は資料として保存できません');
     if (request.reference !== true) throw new Error('資料の名前は資料として保存するときだけ付けられます');
@@ -238,10 +243,10 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
       const { carryTakenOverRecordsLocked } = await import('./take-over-records.js');
       await carryTakenOverRecordsLocked(config, vault, { inputId: action.id, scope: target, text: action.text, fromKey, source: action.source });
     }
-    // 追加と一緒に付けた手間の目安・札は、行動の記録として書く（元の行から写した記録より後に書くので、こちらが効く）。
-    if (action && (request.effort !== undefined || request.contexts !== undefined)) {
+    // 追加と一緒に付けた手間の目安・札・期日と繰り返しは、行動の記録として書く（元の行から写した記録より後に書くので、こちらが効く）。
+    if (action && (request.effort !== undefined || request.contexts !== undefined || request.due !== undefined)) {
       const { writeActionTagsLocked } = await import('./take-over-records.js');
-      await writeActionTagsLocked(vault, { inputId: action.id, scope: target, text: action.text, source: action.source, effort: request.effort, contexts: request.contexts });
+      await writeActionTagsLocked(vault, { inputId: action.id, scope: target, text: action.text, source: action.source, from: from ? { ...from, ...(fromKey ? { key: fromKey } : {}) } : undefined, effort: request.effort, contexts: request.contexts, due: request.due, repeat: request.repeat });
     }
     if (from) await rebuildNowsForInputLocked(vault, config, projects.map(p => p.id), from.input_id, target, inputs, receipts);
     else if (target) await rebuildNowLocked(vault, config, target, inputs, receipts);

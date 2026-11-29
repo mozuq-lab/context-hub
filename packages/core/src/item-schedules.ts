@@ -50,6 +50,16 @@ export const itemScheduleSchema = z.object({
 export type ItemSchedule = z.infer<typeof itemScheduleSchema>;
 /** 記録の繰り返し（なければnull）。 */
 export const repeatOf = (schedule: Pick<ItemSchedule, 'repeat'>): ScheduleRepeat | null => schedule.repeat ?? null;
+/**
+ * 期日に付ける繰り返しを決める。currentは今その項目に効いている日付（なければundefined）、ruleは依頼の繰り返し（省略は今のものを保つ・nullは付けない）。
+ * 毎月の繰り返しは期日の日を覚え直す（期日を変えたときに付いていく）。期日を変えずに同じ間隔を送ったときは、覚えている日を保つ
+ * （31日の毎月が月末に丸められた期日のまま、日を30日に覚え直さない）。期日がなければ繰り返しは付かない。
+ */
+export function repeatForDue(current: Pick<ItemSchedule, 'due' | 'repeat'> | undefined, rule: RepeatRule | null | undefined, due: string | null): ScheduleRepeat | null {
+  const kept = current ? repeatOf(current) : null, next = rule === undefined ? kept : rule;
+  return !next || !due ? null : kept && current?.due === due && sameRule(kept, next) ? kept : scheduleRepeatFor(next, due);
+}
+/** 繰り返しの間隔が同じか（毎月の日は比べない）。 */
 const sameRule = (a: RepeatRule | null, b: RepeatRule | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every);
 const sameRepeat = (a: ScheduleRepeat | null, b: ScheduleRepeat | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && a.day === b.day);
 
@@ -75,7 +85,7 @@ export async function readItemSchedules(vault: Vault, options: { raw?: boolean }
 }
 /** 項目に結び付けた本人の記録（日付・手間の目安・連絡待ちなど）に共通する欄。idは種類ごとの接頭辞とULIDで、同じ種類では作った順に並ぶ。 */
 export interface ItemRecordLike { id: string; project_id: string; item_key: string; section: string; text: string; input_id: string; source_event_id?: string }
-/** 「自分の行動にする」で元の行の記録を行動へ写した記録の受付ID（行動の入力IDと、写した元の記録のID）。take-over-records.tsが書く。 */
+/** 「やることに確定」で元の行の記録を行動へ写した記録の受付ID（行動の入力IDと、写した元の記録のID）。take-over-records.tsが書く。 */
 export const takeOverEvent = (inputId: string, recordId: string) => `take-over:${inputId}:${recordId}`;
 const takeOverPattern = /^take-over:IN-[0-9A-HJKMNP-TV-Z]{26}:((?:SCH|EFF|WAIT|SMD|CTX|STP)-[0-9A-HJKMNP-TV-Z]{26})$/;
 /** 行動へ写された（引き取られた）元の記録のID。元の置き場では、外した記録と同じに扱う。 */
@@ -226,7 +236,7 @@ export async function itemRecordScope(config: HubConfig, vault: Vault, projectId
 }
 /** プロジェクト未定の行のうち、本人の記録を付けられるのは本人が追加した行動だけ（AIの行は、先に行動にしてもらう）。 */
 export function assertRecordTarget(unassigned: boolean, item: Pick<NowItem, 'action'>): void {
-  if (unassigned && item.action === undefined) throw new Error('プロジェクト未定の行に期日・手間の目安を付けられるのは、本人が追加した行動だけです。先に「自分の行動にする」で行動にしてください');
+  if (unassigned && item.action === undefined) throw new Error('プロジェクト未定の行に期日・手間の目安を付けられるのは、本人が追加した行動だけです。先に「やることに確定」してください');
 }
 
 /**
@@ -274,8 +284,7 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
     if (clearing && !current) throw new Error('この項目に外す日付はありません');
     // 繰り返しは、省略なら今のものを保つ。毎月の繰り返しは期日の日を覚え直す（期日を変えたときに付いていく）。
     // 期日を変えずに同じ間隔を送ったときは、覚えている日を保つ（31日の毎月が月末に丸められた期日のまま、日を30日に覚え直さない）。
-    const kept = current ? repeatOf(current) : null, rule = r.repeat === undefined ? kept : r.repeat;
-    const repeat = !rule || !r.due ? null : kept && current?.due === r.due && sameRule(kept, rule) ? kept : scheduleRepeatFor(rule, r.due);
+    const kept = current ? repeatOf(current) : null, repeat = repeatForDue(current, r.repeat, r.due);
     if (current && current.due === r.due && current.review_after === r.reviewAfter && sameRepeat(kept, repeat)) throw new Error('この項目には既に同じ日付が付いています');
     // 引き継いだ日付を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = clearing && current && current.item_key !== r.itemKey ? current : item ?? orphan!;

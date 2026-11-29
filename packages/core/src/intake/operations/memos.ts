@@ -5,6 +5,7 @@ import { correctInput } from '../../corrections.js';
 import { projectIdSchema } from '../../projects.js';
 import { calendarDateSchema, effectiveHappenedOn } from '../../happened.js';
 import { itemEffortSchema } from '../../item-efforts.js';
+import { repeatRuleSchema, scheduleDateSchema } from '../../item-schedules.js';
 import { contextTagsSchema } from '../../item-contexts.js';
 import { referenceMarkActions, referenceMarkActionSchema, referenceMarkIdSchema, referenceTitleSchema, setReferenceMark } from '../../reference-marks.js';
 import { attachmentRequestSchema, attachmentTransportPath } from '../../attachments.js';
@@ -19,20 +20,23 @@ const inputResult = z.object({ inputId: inputIdSchema, path: z.string(), receive
 // happened_onは本人が後から記録した出来事の日付。occurred_atは実際に書いた日時のまま送る（actionには付けられない）。
 // continuesは続きとして書いたときの前のメモの入力ID（actionには付けられない）。projectを省くと前のメモで指定したプロジェクトを引き継ぐ。
 // effortとcontextsは、行動（kind: action）を追加するときに一緒に付ける手間の目安と場所・道具の札（本体が行動の記録として書く）。
+// dueとrepeatは、行動を追加するときに一緒に付ける期日と定例の繰り返し（repeatにはdueが要る。本体が行動の日付の記録として書く）。
 // referenceは、メモ・作業要約を資料として保存する（AIの分類に関係なく資料棚に載せる）。reference_titleは本人が付ける資料の名前（任意）。
 // attachmentは、メモに添えるファイルの名前・大きさ・SHA-256。端末はファイルをInput/files/<request_id>に置いてから依頼を書く（kind: memoでreference: trueのときだけ）。
 export const capture = defineOperation({
   operation: 'capture',
-  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), text: z.string() }).strict()
     .refine(v => v.kind !== 'action' || v.continues === undefined, '行動には前のメモを指定できません')
     .refine(v => v.kind === 'action' || (v.effort === undefined && v.contexts === undefined), '手間の目安と札は行動にだけ付けられます')
+    .refine(v => v.kind === 'action' || (v.due === undefined && v.repeat === undefined), '期日と繰り返しは行動にだけ付けられます')
+    .refine(v => v.repeat === undefined || v.due !== undefined, '繰り返しには期日が必要です')
     .refine(v => v.kind !== 'action' || v.reference === undefined, '行動は資料として保存できません')
     .refine(v => v.reference_title === undefined || v.reference === true, '資料の名前は資料として保存するときだけ付けられます')
     .refine(v => v.attachment === undefined || (v.kind === 'memo' && v.reference === true), 'ファイルはメモに添え、資料として保存します'),
   result: inputResult,
   checkText: (text, _packet, max) => requireMemoText(text, max),
   async run({ config, vault, id, packet }) {
-    const result = await captureInput(config, { source: packet.source, sourceEventId: id, text: packet.text, kind: packet.kind, occurredAt: packet.occurred_at, project: packet.project, tool: packet.tool, meta: packet.meta, happenedOn: packet.happened_on, ...(packet.continues !== undefined ? { continues: packet.continues } : {}), ...(packet.effort !== undefined ? { effort: packet.effort } : {}), ...(packet.contexts !== undefined ? { contexts: packet.contexts } : {}), ...(packet.reference ? { reference: true } : {}), ...(packet.reference_title !== undefined ? { referenceTitle: packet.reference_title } : {}), ...(packet.attachment ? { attachment: { file: await vault.path(attachmentTransportPath(id)), name: packet.attachment.name, bytes: packet.attachment.bytes, sha256: packet.attachment.sha256 } } : {}) });
+    const result = await captureInput(config, { source: packet.source, sourceEventId: id, text: packet.text, kind: packet.kind, occurredAt: packet.occurred_at, project: packet.project, tool: packet.tool, meta: packet.meta, happenedOn: packet.happened_on, ...(packet.continues !== undefined ? { continues: packet.continues } : {}), ...(packet.effort !== undefined ? { effort: packet.effort } : {}), ...(packet.contexts !== undefined ? { contexts: packet.contexts } : {}), ...(packet.due !== undefined ? { due: packet.due } : {}), ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), ...(packet.reference ? { reference: true } : {}), ...(packet.reference_title !== undefined ? { referenceTitle: packet.reference_title } : {}), ...(packet.attachment ? { attachment: { file: await vault.path(attachmentTransportPath(id)), name: packet.attachment.name, bytes: packet.attachment.bytes, sha256: packet.attachment.sha256 } } : {}) });
     // 保存された原文1件だけを読み、依頼と一致するかを確かめる。
     const inputId = result.inputId, stored = await vault.read(result.path), saved = stored === undefined ? undefined : parseInput(result.path, stored); if (saved && saved.id !== inputId) throw new Error('event-conflict');
     // 出来事の日付を付けた原文は、occurred_atがその日の正午になり、送った日時はrecorded_atに残る。
