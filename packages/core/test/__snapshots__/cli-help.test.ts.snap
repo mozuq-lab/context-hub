@@ -402,6 +402,7 @@ Options:
 
 Commands:
   list <project>                                     直近に生成したNOWの項目とキーを表示
+  show <project> <key>                               1つの項目の詳細を表示（元のメモ・付いている印・この項目を先に済ませることに選んでいる項目・印と報告の経緯。記録は書かない）
   resolve [options] <project> <key>                  項目を完了・解決にする
   reopen [options] <project> <key>                   解決済み、または誤りとして外した項目を未解決へ戻す
   exclude [options] <project> <key>                  AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す
@@ -548,6 +549,13 @@ Options:
   --clear          期日・見直す日・繰り返しをすべて外す
   --confirm        項目を確認した本人による操作
   -h, --help       display help for command
+",
+  "ctx item show": "Usage: ctx item show [options] <project> <key>
+
+1つの項目の詳細を表示（元のメモ・付いている印・この項目を先に済ませることに選んでいる項目・印と報告の経緯。記録は書かない）
+
+Options:
+  -h, --help  display help for command
 ",
   "ctx item skip-round": "Usage: ctx item skip-round [options] <project> <key>
 

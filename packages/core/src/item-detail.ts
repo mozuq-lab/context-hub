@@ -1,0 +1,174 @@
+import { readInputs } from './capture.js';
+import { locatePrerequisite, prerequisiteLists, prerequisiteState, readItemBlocks, type PrerequisiteState } from './item-blocks.js';
+import { readItemContexts } from './item-contexts.js';
+import { itemEffortLabels, readItemEfforts, type ItemEffort } from './item-efforts.js';
+import { readItemProgress } from './item-progress.js';
+import { exclusionReasonLabels, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type NowItem } from './item-resolutions.js';
+import { readItemSchedules, repeatLabel, type ScheduleRepeat } from './item-schedules.js';
+import { readItemSomedays } from './item-somedays.js';
+import { readItemSteps } from './item-steps.js';
+import { readItemWaits } from './item-waits.js';
+import { readProjects } from './projects.js';
+import { Vault } from './storage.js';
+import type { HubConfig } from './types.js';
+
+/** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
+export type ItemHistoryKind = 'origin' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'progress' | 'someday' | 'resolution';
+/** 経緯の1件。formerは、統合・行動にする前・移す前・文面を直す前など、別のキーに付いていた記録を引き継いだもの。 */
+export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
+/** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
+export interface ItemDetail {
+  project_id: string; item: NowItem;
+  origin: { input_id: string; kind: string; path: string; occurred_at: string } | null;
+  /** この項目の「先に済ませること」と今の状態（先の項目は統合・移動を追って探す）。 */
+  prerequisites: { project_id: string; key: string; text: string; state: PrerequisiteState }[];
+  /** この項目を「先に済ませること」に選んでいる、残っている項目（先に済ませることの逆向き）。 */
+  dependents: { project_id: string; key: string; text: string }[];
+  history: ItemHistoryEntry[];
+}
+
+/** 経緯を作るのに使う、印・報告の記録の共通の欄。 */
+type AnyRecord = { id: string; project_id: string; item_key: string; section: string; input_id: string; created_at: string; source_event_id?: string } & Record<string, unknown>;
+
+/** 記録IDの時刻と乱数の部分（種類の頭を除く）。種類をまたいで作った順に並べるのに使う。 */
+const ulidOf = (id: string) => id.slice(id.indexOf('-') + 1);
+
+/**
+ * 項目の詳細を読む。新しい記録は書かない。
+ * 経緯には、本体が印を引き継ぐ先のキーの記録も含める（統合は記録の読み替えで、行動にする前の行は元の行のキー、
+ * いま効いている印はその記録のキー、本人が足した行動は同じ入力・同じ欄の記録）。「付けた・変えた」はそれらをまたいで比べ、
+ * 行動にしたときに写した記録（take-over:）は、写す元の記録と重なるので出さない。
+ */
+export async function itemDetail(config: HubConfig, projectId: string, key: string): Promise<ItemDetail> {
+  const vault = new Vault(config);
+  const list = await readNowItems(vault, projectId);
+  if (!list) throw new Error('NOW項目の記録がありません。cycleを実行してください');
+  const item = list.items.find(i => i.key === key);
+  if (!item) throw new Error('項目が見つかりません。item listでキーを確かめてください');
+
+  const kinds: [ItemHistoryKind, Promise<AnyRecord[]>][] = [
+    ['schedule', readItemSchedules(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['effort', readItemEfforts(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['contexts', readItemContexts(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['steps', readItemSteps(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['blocks', readItemBlocks(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['wait', readItemWaits(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['progress', readItemProgress(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['someday', readItemSomedays(vault).then(r => r.records as unknown as AnyRecord[])],
+    ['resolution', readItemResolutions(vault).then(r => r as unknown as AnyRecord[])],
+  ];
+  const records: { kind: ItemHistoryKind; r: AnyRecord }[] = [];
+  for (const [kind, read] of kinds) for (const r of await read) records.push({ kind, r });
+  records.sort((a, b) => ulidOf(a.r.id).localeCompare(ulidOf(b.r.id)));
+
+  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
+  const keys = new Set([item.key, ...(item.action?.from?.key ? [item.action.from.key] : [])]);
+  for (const { r } of records) {
+    // 本人が足した行動は、文面を直しても同じ入力の同じ行動（item-schedules.tsのlineageと同じ）。
+    if (ids.has(r.id) || (item.action && r.project_id === projectId && r.input_id === item.input_id && r.section === item.section)) keys.add(r.item_key);
+  }
+  const chosen = records.filter(x => keys.has(x.r.item_key));
+  const chosenIds = new Set(chosen.map(x => x.r.id));
+  const previous = new Map<ItemHistoryKind, AnyRecord>();
+  const history: ItemHistoryEntry[] = [];
+  for (const { kind, r } of chosen) {
+    const event = r.source_event_id;
+    if (event?.startsWith('take-over:') && chosenIds.has(event.slice(event.lastIndexOf(':') + 1))) continue;
+    const label = historyLabel(kind, r, previous.get(kind));
+    previous.set(kind, r);
+    if (label) history.push({ at: r.created_at, kind, label, id: r.id, former: r.item_key !== item.key });
+  }
+
+  const input = (await readInputs(config)).find(i => i.id === item.input_id);
+  const origin = input ? { input_id: input.id, kind: input.kind, path: input.path, occurred_at: input.occurred_at } : null;
+  if (input) history.unshift({ at: input.occurred_at, kind: 'origin', label: item.action ? '次の一手として足した' : 'メモから読み取った', id: input.id, former: false });
+  // 同じ時刻なら元のメモを先に、記録は作った順に並べる（Array.prototype.sortは安定）。
+  history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+  const projects = await readProjects(config);
+  const prerequisites = await prerequisiteLists(vault, [UNASSIGNED_SCOPE, ...projects.map(p => p.id)]);
+  const dependents: ItemDetail['dependents'] = [];
+  for (const [scope, items] of prerequisites.lists) {
+    for (const other of items) {
+      if (other.resolution || other.key === key || !other.after) continue;
+      if (other.after.items.some(a => { const found = locatePrerequisite(a, prerequisites.lists, prerequisites.targets); return found.scope === projectId && found.item?.key === key; })) {
+        dependents.push({ project_id: scope, key: other.key, text: `${other.label}${other.text}` });
+      }
+    }
+  }
+  const prerequisiteItems = (item.after?.items ?? []).map(a => {
+    const found = locatePrerequisite(a, prerequisites.lists, prerequisites.targets);
+    return { project_id: found.scope, key: found.key, text: found.item ? `${found.item.label}${found.item.text}` : a.text, state: prerequisiteState(a, prerequisites.lists, prerequisites.resolutions, prerequisites.targets) };
+  });
+  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, history };
+}
+
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const stepsOf = (v: unknown): { items: string[]; done: number } | null =>
+  v && typeof v === 'object' && Array.isArray((v as { items?: unknown }).items) && typeof (v as { done?: unknown }).done === 'number' ? v as { items: string[]; done: number } : null;
+
+/** 記録1件の経緯の文（アプリの詳細画面と同じ文）。[previous]は同じ種類の1つ前の記録。 */
+export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, previous?: Record<string, unknown>): string | null {
+  switch (kind) {
+    case 'schedule': {
+      const due = r.due, review = r.review_after, repeat = (r.repeat ?? null) as ScheduleRepeat | null;
+      if (due === null && review === null) return '期日・見直す日を外した';
+      // 定例の回を片付けると、同じ繰り返しの次の期日の記録が書かれる（見直す日は外れる）。印を付けた記録と分けて示す。
+      const before = previous?.repeat ?? null;
+      if (repeat && review === null && before && JSON.stringify(before) === JSON.stringify(repeat) && isDate(previous?.due) && isDate(due) && due > previous.due) return `定例の次の回へ進んだ（期日 ${due}）`;
+      const had = previous !== undefined && (previous.due != null || previous.review_after != null);
+      const parts = [isDate(due) ? `期日 ${due}` : '', repeat ? `定例 ${repeatLabel(repeat)}` : '', isDate(review) ? `見直す日 ${review}` : ''].filter(Boolean).join('・');
+      return `${had ? '期日・見直す日を変えた' : '期日・見直す日を付けた'}（${parts}）`;
+    }
+    case 'effort': {
+      const label = r.effort == null ? null : itemEffortLabels[r.effort as ItemEffort];
+      return label ? `手間の目安を「${label}」にした` : '手間の目安を外した';
+    }
+    case 'contexts': {
+      const tags = r.contexts as string[] | null;
+      return tags?.length ? `場所・道具の札を「${tags.join('・')}」にした` : '場所・道具の札を外した';
+    }
+    case 'steps': {
+      const steps = stepsOf(r.steps);
+      if (!steps) return '手順を外した';
+      if (typeof r.source_event_id === 'string' && r.source_event_id.startsWith('occurrence:')) return '定例の回を終えて、手順を最初に戻した';
+      const before = stepsOf(previous?.steps);
+      if (!before) return `手順に分けた（${steps.items.length}個）`;
+      const same = JSON.stringify(before.items) === JSON.stringify(steps.items);
+      if (same && steps.done > before.done) return `手順を終えた（${steps.done}/${steps.items.length}）`;
+      if (same && steps.done < before.done) return `手順を戻した（${steps.done}/${steps.items.length}）`;
+      return `手順を直した（${steps.items.length}個）`;
+    }
+    case 'blocks': {
+      const after = r.after as unknown[] | null;
+      if (!after) return '先に済ませることを外した';
+      return `${previous?.after ? '先に済ませることを変えた' : '先に済ませることを付けた'}（${after.length}件）`;
+    }
+    case 'wait': {
+      const w = r.waiting as { since: string; who?: string } | null;
+      if (!w) return '連絡待ちを外した';
+      return `${previous?.waiting ? '連絡待ちを変えた' : '連絡待ちにした'}（頼んだ日 ${w.since}${w.who ? `・相手 ${w.who}` : ''}）`;
+    }
+    case 'progress': {
+      const g = r.progress as { since: string; note?: string } | null;
+      if (!g) return '取りかかり中を外した';
+      const note = g.note ? `「${g.note}」` : '';
+      if (!previous?.progress) return note ? `取りかかった：${note}` : '取りかかった';
+      return note ? `どこまで進んだかを書いた：${note}` : 'どこまで進んだかのひとことを消した';
+    }
+    case 'someday':
+      if (!r.someday) return '「いつかやる」から戻した';
+      return previous?.someday ? '「いつかやる」で見直した（そのまま）' : '「いつかやる」へ移した';
+    case 'resolution':
+      if (r.action === 'resolve') return r.section === 'open' ? '解決にした' : '完了にした';
+      if (r.action === 'reopen') return '未解決に戻した';
+      if (r.action === 'exclude') {
+        if (r.project_id === UNASSIGNED_SCOPE) return '却下した';
+        const reason = exclusionReasonLabels[r.reason as ExclusionReason];
+        return reason ? `誤りとして外した（${reason}）` : '誤りとして外した';
+      }
+      return null;
+    case 'origin':
+      return null;
+  }
+}
