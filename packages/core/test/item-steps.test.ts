@@ -116,7 +116,7 @@ test('受付の依頼で付けられ、別の端末からの同じ全体は記�
   expect((await doctor(config)).issues.filter(i => i.includes('手順'))).toEqual([]);
 });
 
-test('古い表示から送った手順は断り（進み具合を巻き戻さない）、自分の行動にした元の行が出直しても手順を重ねて付けない', async () => {
+test('古い表示から送った手順は断り（進み具合を巻き戻さない）、やることに確定した元の行が出直しても手順を重ねて付けない', async () => {
   const { config, vault, tax } = await fixture();
   await setItemSteps(config, { projectId: 'hub', itemKey: tax.key, steps: { items: plan, done: 1 }, expected: null, source: 'cli' });
   await setItemSteps(config, { projectId: 'hub', itemKey: tax.key, steps: { items: plan, done: 2 }, expected: { items: plan, done: 1 }, source: 'cli' });
@@ -124,7 +124,7 @@ test('古い表示から送った手順は断り（進み具合を巻き戻さ�
   await expect(setItemSteps(config, { projectId: 'hub', itemKey: tax.key, steps: { items: plan, done: 2 }, expected: { items: plan, done: 1 }, source: 'app', sourceEventId: 'REQ-stale' })).resolves.toMatchObject({ deduped: true });
   await expect(setItemSteps(config, { projectId: 'hub', itemKey: tax.key, steps: { items: plan, done: 3 }, expected: { items: plan, done: 1 }, source: 'cli' })).rejects.toMatchObject({ reason: { code: 'steps-refused', cause: 'changed' } });
   expect((await steps(vault, tax.key))!.done).toBe(2);
-  // 自分の行動にする。元の行の手順は行動へ写り、元の行が作業要約で出直しても付かない。
+  // やることに確定する。元の行の手順は行動へ写り、元の行が作業要約で出直しても付かない。
   await setItemEffort(config, { projectId: 'hub', itemKey: tax.key, effort: 'quick', source: 'cli' });
   await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '確定申告を進める', meta: { action_from_input: tax.input_id, action_from_text: tax.text, action_from_key: tax.key } });
   await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', receivedAt: '2026-11-03T00:00:00Z', text: '## 次の一手\n- [確認済み] 確定申告を進める' });

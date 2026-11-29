@@ -75,7 +75,7 @@ export async function readItemSchedules(vault: Vault, options: { raw?: boolean }
 }
 /** 項目に結び付けた本人の記録（日付・手間の目安・連絡待ちなど）に共通する欄。idは種類ごとの接頭辞とULIDで、同じ種類では作った順に並ぶ。 */
 export interface ItemRecordLike { id: string; project_id: string; item_key: string; section: string; text: string; input_id: string; source_event_id?: string }
-/** 「自分の行動にする」で元の行の記録を行動へ写した記録の受付ID（行動の入力IDと、写した元の記録のID）。take-over-records.tsが書く。 */
+/** 「やることに確定」で元の行の記録を行動へ写した記録の受付ID（行動の入力IDと、写した元の記録のID）。take-over-records.tsが書く。 */
 export const takeOverEvent = (inputId: string, recordId: string) => `take-over:${inputId}:${recordId}`;
 const takeOverPattern = /^take-over:IN-[0-9A-HJKMNP-TV-Z]{26}:((?:SCH|EFF|WAIT|SMD|CTX|STP)-[0-9A-HJKMNP-TV-Z]{26})$/;
 /** 行動へ写された（引き取られた）元の記録のID。元の置き場では、外した記録と同じに扱う。 */
@@ -226,7 +226,7 @@ export async function itemRecordScope(config: HubConfig, vault: Vault, projectId
 }
 /** プロジェクト未定の行のうち、本人の記録を付けられるのは本人が追加した行動だけ（AIの行は、先に行動にしてもらう）。 */
 export function assertRecordTarget(unassigned: boolean, item: Pick<NowItem, 'action'>): void {
-  if (unassigned && item.action === undefined) throw new Error('プロジェクト未定の行に期日・手間の目安を付けられるのは、本人が追加した行動だけです。先に「自分の行動にする」で行動にしてください');
+  if (unassigned && item.action === undefined) throw new Error('プロジェクト未定の行に期日・手間の目安を付けられるのは、本人が追加した行動だけです。先に「やることに確定」してください');
 }
 
 /**

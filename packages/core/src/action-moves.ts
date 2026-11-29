@@ -8,7 +8,7 @@ import type { CaptureResult, HubConfig } from './types.js';
 /**
  * 本人が追加した行動を、別の置き場（プロジェクト・プロジェクト未定）へ移す。
  * 移す先に同じ文面の行動を追加し、元の行動を元の行（action_from_input・action_from_text・action_from_key）として指す。
- * 形は「自分の行動にする」と同じで、元の行動に効いていた期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動の記録へ写り、
+ * 形は「やることに確定」と同じで、元の行動に効いていた期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動の記録へ写り、
  * 元の行動は元の置き場の一覧から外れる（movedActionIds。完了・却下とは数えない）。片付けた行動は移せない（未解決へ戻してから移す）。
  * 元に戻すときは、移した先の行動をもう一度移す。端末からは、同じ形の行動の追加（capture・kind: action）を依頼する。
  */
@@ -37,7 +37,7 @@ export async function moveAction(config: HubConfig, request: MoveActionRequest):
   }
   const item = (await readNowItems(new Vault(config), from))?.items.find(i => i.key === request.itemKey);
   if (!item) throw new Error('該当する項目がありません。item listで確認してください');
-  if (!item.action) throw new Error('移せるのは本人が追加した行動です（AIの行は「自分の行動にする」で行動にします）');
+  if (!item.action) throw new Error('移せるのは本人が追加した行動です（AIの行は「やることに確定」します）');
   if (item.resolution) throw new Error('この行動は既に完了か、却下しています。未解決へ戻してから移してください');
   const result = await capture(config, { text: item.text, kind: 'action', project: to === UNASSIGNED_SCOPE ? undefined : to, source: request.source, sourceEventId: request.sourceEventId, occurredAt: request.occurredAt,
     meta: { action_from_input: item.input_id, action_from_text: item.text, action_from_key: item.key } });
