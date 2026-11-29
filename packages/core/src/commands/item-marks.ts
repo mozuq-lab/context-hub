@@ -30,13 +30,21 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
   roundCommands(item, config);
 }
 
-/** 定例の繰り返しの指定。daily・weekly・monthly、またはN日・N週・Nか月ごと（例: 14d・2w・3m）。noneで外す。 */
+const WEEKDAY_CODES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+/** 定例の繰り返しの指定。daily・weekly・monthly、N日・N週・Nか月ごと（例: 14d・2w・3m）、曜日（weekdaysは平日、またはmon,wed,friのようにコンマ区切り）。noneで外す。 */
 export function parseRepeat(value: string): RepeatRule | null {
+  value = value.trim().toLowerCase();
   if (value === 'none') return null;
+  if (value === 'weekdays') return { unit: 'week', every: 1, weekdays: [1, 2, 3, 4, 5] };
+  const days = value.split(',').map(d => WEEKDAY_CODES.indexOf(d.trim()) + 1);
+  if (days.every(d => d > 0)) {
+    if (new Set(days).size !== days.length) throw new Error('繰り返しの曜日が重なっています');
+    return { unit: 'week', every: 1, weekdays: [...days].sort((a, b) => a - b) };
+  }
   const named: Record<string, RepeatRule> = { daily: { unit: 'day', every: 1 }, weekly: { unit: 'week', every: 1 }, monthly: { unit: 'month', every: 1 } };
   if (named[value]) return named[value]!;
   const m = /^(\d{1,2})([dwm])$/.exec(value), every = m ? Number(m[1]) : 0;
-  if (!m || every < 1 || every > REPEAT_EVERY_MAX) throw new Error(`繰り返しはdaily・weekly・monthly・none、または1〜${REPEAT_EVERY_MAX}の数とd・w・m（例: 14d・2w・3m）で指定してください`);
+  if (!m || every < 1 || every > REPEAT_EVERY_MAX) throw new Error(`繰り返しはdaily・weekly・monthly・none、1〜${REPEAT_EVERY_MAX}の数とd・w・m（例: 14d・2w・3m）、または曜日（weekdays・mon,wed,fri）で指定してください`);
   return { unit: m[2] === 'd' ? 'day' : m[2] === 'w' ? 'week' : 'month', every };
 }
 
@@ -44,7 +52,7 @@ function scheduleCommand(item: Command, config: LoadConfig): void {
   item.command('schedule <project> <key>').description('項目に期日・次に見直す日・繰り返しを付ける（noneで外す。指定しなかったものは今のものを保つ）')
     .option('--due <date>', '期日（YYYY-MM-DD、またはnone）')
     .option('--review <date>', '次に見直す日（YYYY-MM-DD、またはnone）。この日まではHOMEの一覧でたたむ')
-    .option('--repeat <rule>', '定例の繰り返し（daily・weekly・monthly・14d・2w・3mなど、またはnone）。期日が必要')
+    .option('--repeat <rule>', '定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど、またはnone）。期日が必要')
     .option('--clear', '期日・見直す日・繰り返しをすべて外す')
     .requiredOption('--confirm', '項目を確認した本人による操作')
     .action(async (id, key, opts) => {
@@ -57,10 +65,12 @@ function scheduleCommand(item: Command, config: LoadConfig): void {
       const pick = (value: string | undefined, kept: string | null) => value === undefined ? kept : value === 'none' ? null : value;
       const due = opts.clear ? null : pick(opts.due, current?.due ?? null), reviewAfter = opts.clear ? null : pick(opts.review, current?.review_after ?? null);
       // 直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する。
-      const tag = rule === undefined ? 'keep' : rule === null ? 'none' : `${rule.every}${rule.unit}`;
+      const tag = rule === undefined ? 'keep' : rule === null ? 'none' : `${rule.every}${rule.unit}${rule.weekdays?.join('') ?? ''}`;
       const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
       const event = last && last.source === 'cli' && last.due === due && last.review_after === reviewAfter && last.source_event_id?.endsWith(`:${tag}`) ? last.source_event_id : `cli:${key}:schedule:${due ?? '-'}:${reviewAfter ?? '-'}:${last?.id ?? 'none'}:${tag}`;
-      const result = await setItemSchedule(c, { projectId: id, itemKey: key, due, reviewAfter, ...(opts.clear ? { repeat: null } : rule !== undefined ? { repeat: rule } : {}), source: 'cli', sourceEventId: event });
+      // CLIで指定した繰り返しはそのとおりにする（weeklyは曜日の指定も外す。欄を省くと、本体は今の曜日を保つため）。
+      const requested = rule && !rule.weekdays ? { ...rule, weekdays: null } : rule;
+      const result = await setItemSchedule(c, { projectId: id, itemKey: key, due, reviewAfter, ...(opts.clear ? { repeat: null } : requested !== undefined ? { repeat: requested } : {}), source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       const saved = (await readItemSchedules(vault)).records.find(r => r.id === result.scheduleId);
       output({ ...result, due, review_after: reviewAfter, repeat: saved?.repeat ? repeatLabel(saved.repeat) : null });

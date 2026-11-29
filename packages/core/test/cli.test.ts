@@ -81,6 +81,11 @@ test('CLIで引き継いだ日付の片方だけを変えても、もう片方�
  const second=(JSON.parse((await cli(config,['item','list','hub'])).out) as {key:string;due:string|null}[]).find(i=>i.key!==first&&i.due)!;
  expect(second.due).toBe('2099-12-01');
  expect(JSON.parse((await cli(config,['item','schedule','hub',second.key,'--review','2099-11-01','--confirm'])).out)).toMatchObject({due:'2099-12-01',review_after:'2099-11-01',repeat:'毎週'});
+ // 曜日の指定。平日はweekdays、曜日はコンマ区切りで、結果と一覧に同じ表示を返す。
+ expect(JSON.parse((await cli(config,['item','schedule','hub',second.key,'--repeat','wed,mon,fri','--confirm'])).out)).toMatchObject({due:'2099-12-01',repeat:'毎週 月・水・金'});
+ expect((JSON.parse((await cli(config,['item','list','hub'])).out) as {key:string;repeat:string|null}[]).find(i=>i.key===second.key)!.repeat).toBe('毎週 月・水・金');
+ expect(JSON.parse((await cli(config,['item','schedule','hub',second.key,'--repeat','weekdays','--confirm'])).out)).toMatchObject({repeat:'平日'});
+ expect((await cli(config,['item','schedule','hub',second.key,'--repeat','mon,mon','--confirm'])).code).not.toBe(0);
 },20000);
 test('CLIで項目を誤りとして外すと、完了とは別の欄へ移り、未解決へ戻せる',async()=>{
  const{root,config}=await setup();await cli(config,['init']);

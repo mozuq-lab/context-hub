@@ -49,7 +49,8 @@ const nowItemSchema = z.object({
   resolution: z.object({ id: resolutionIdSchema, at: z.string().datetime({ offset: true }), source: z.string().max(200), action: z.literal('exclude').optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional() }).strict().nullable(),
   // 本人が付けた期日・見直す日（item-schedules）。旧版の一覧にはない。
   // repeatは定例の繰り返し（unit・every、毎月はday）。繰り返しのない項目と旧版の一覧にはない。
-  schedule: z.object({ id: z.string().regex(/^SCH-[0-9A-HJKMNP-TV-Z]{26}$/), due: z.string().nullable(), review_after: z.string().nullable(), repeat: z.object({ unit: z.enum(['day', 'week', 'month']), every: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31).optional() }).strict().optional() }).strict().nullable().optional(),
+  // weekdaysは曜日の指定（1=月 … 7=日）。曜日を知らない版のアプリがrepeatを読めるよう、repeatの外に置く（記録ではrepeatの中にある）。
+  schedule: z.object({ id: z.string().regex(/^SCH-[0-9A-HJKMNP-TV-Z]{26}$/), due: z.string().nullable(), review_after: z.string().nullable(), repeat: z.object({ unit: z.enum(['day', 'week', 'month']), every: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31).optional() }).strict().optional(), weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7).optional() }).strict().nullable().optional(),
   // 本人が付けた手間の目安（item-efforts）。quick: 15分ほど / hour: 1時間ほど / half-day: 半日以上。目安のない項目と旧版の一覧にはない。
   effort: z.enum(['quick', 'hour', 'half-day']).optional(),
   // 本人が付けた場所・道具の札（item-contexts）。付けた順。札のない項目と旧版の一覧にはない。
