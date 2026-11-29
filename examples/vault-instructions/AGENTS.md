@@ -32,7 +32,7 @@ ContextHubのMCPツール（`contexthub_*`）が使える場合は、ファイ�
 | `00_inbox/` | 必要な正式原文と、その後の訂正履歴 |
 | `05_files/` | 原文の `attachment` が指す添付ファイル（PDF・画像など）。依頼に必要なときだけ、該当する1件を読む |
 | `40_people/` | 本人が特定の人について聞いたときだけ、その人の `40_people/<id>/SUMMARY.md` を読む。どの `id` かは、聞かれた名前で `person.md` を探して決める。一覧の `PEOPLE.md` と、ほかの人の分は読まない |
-| `20_ideas/`、`30_knowledge/`、`10_projects/<id>/knowledge/` | 必要なアイデア・知識。AI生成か採用済みかを区別する |
+| `20_ideas/`、`30_knowledge/`、`10_projects/<id>/knowledge/` | 必要なアイデア・知識。AI生成か採用済みかを区別する。本人がしまった（始めた・やめた）アイデアは `90_system/someday.json` の `closed_ideas` に載るので、アイデアを一覧にするときはそれを除くか、しまったものと分かるように示す |
 | `90_system/candidates/`、`90_system/project-candidates/` | HOMEのリンク先など、依頼に関係する未承認候補 |
 | `90_system/conflicts/` | HOMEに競合が出たとき、そのリンク先だけ |
 | `90_system/approvals/`、`90_system/project-approvals/` | 採用・却下の履歴を詳しく調べる必要があるとき、該当記録だけ |
@@ -40,7 +40,7 @@ ContextHubのMCPツール（`contexthub_*`）が使える場合は、ファイ�
 | `_ContextHub/docs/`、`_ContextHub/templates/`、`_ContextHub/scripts/submit-input.mjs` | 書式・コマンド・挙動を確認するときだけ |
 | 上記以外の `90_system/`（`receipts/pending/`、`receipts/events/`、`project-confirmations/`、`policies/`、`review/`、`now-generated/`、`conflict-archive/` など）、添付の受け渡し用の `Input/files/`、設定・認証情報・バックアップ・`.obsidian/`・Vault外の会話履歴 | 読まない。利用者が保守調査を明示的に依頼したときだけ、必要な記録に限って読む |
 
-`HISTORY.md`・`REFERENCES.md` は根拠から作り直す生成物です。AIは書き換えません。次の一手・未解決に付ける期日・見直す日・繰り返し・手間の目安・場所や道具の札・連絡待ち・「いつかやる」・手順・先に済ませること・取りかかり中の印と、プロジェクトの望む結果・領域、1日の締めと明日へのひとことは本人が付けるもので、AIは推測して付けたり受付ファイルを代作したりしません。受け付ける前の依頼（`Input/REQ-*.md`）の取り下げも本人がアプリで行うもので、AIは受付ファイルを消しません。
+`HISTORY.md`・`REFERENCES.md` は根拠から作り直す生成物です。AIは書き換えません。次の一手・未解決に付ける期日・見直す日・繰り返し・手間の目安・場所や道具の札・連絡待ち・「いつかやる」・アイデアをしまう／戻す判断・手順・先に済ませること・取りかかり中の印と、プロジェクトの望む結果・領域、1日の締めと明日へのひとことは本人が付けるもので、AIは推測して付けたり受付ファイルを代作したりしません。受け付ける前の依頼（`Input/REQ-*.md`）の取り下げも本人がアプリで行うもので、AIは受付ファイルを消しません。
 
 NOWの `<!-- ctx:auto:start -->` から `<!-- ctx:auto:end -->` までは生成領域です。手で書き換えるとそのNOWは更新が止まり、HOMEに「NOWの更新が止まっています」と出ます。AIはこの領域を書き換えません。本人のメモは領域の外に書きます。
 

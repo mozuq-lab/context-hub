@@ -111,6 +111,7 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "back_days": 7
   },
   "someday_review_days": 30,
+  "idea_close": true,
   "references": {
     "title_max_chars": 100
   },

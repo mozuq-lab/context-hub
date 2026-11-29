@@ -131,7 +131,7 @@ export interface IdeaGroup { representative: string; ideas: string[]; links: [st
 export interface IdeaCandidate { ideas: [string, string]; score: number; hashes: [string, string] }
 export interface IdeaIndex {
   schema_version: 1; generated_at: string; threshold: number;
-  /** 未確認の候補。同じ組を束ねたか別の話と判断したもの、既に同じ束にあるものは含めない。 */
+  /** 未確認の候補。同じ組を束ねたか別の話と判断したもの、既に同じ束にあるもの、本人がしまったアイデアを含む組は含めない。 */
   candidates: IdeaCandidate[];
   /** 束ねたアイデア。代表は元のメモの発生日時が最も新しいもの。 */
   groups: IdeaGroup[];
@@ -171,15 +171,20 @@ export function ideaGroups(ideas: IdeaDoc[], decisions: Map<string, IdeaLink>): 
   }).sort((a, b) => newest(alive.get(a.representative)!, alive.get(b.representative)!));
 }
 
-const basisOf = (ideas: IdeaDoc[], links: IdeaLink[]) => hash(`${IDEA_SIMILARITY_THRESHOLD}\n${ideas.map(i => `${i.id}:${i.hash}`).join('\n')}\n${links.map(l => l.id).join('\n')}`);
+// しまったアイデアがなければ、しまう仕組みができる前と同じ値にする（索引を書き直さない）。
+const basisOf = (ideas: IdeaDoc[], links: IdeaLink[], closed: string[]) => hash(`${IDEA_SIMILARITY_THRESHOLD}\n${ideas.map(i => `${i.id}:${i.hash}`).join('\n')}\n${links.map(l => l.id).join('\n')}${closed.length ? `\nclosed:${closed.join(',')}` : ''}`);
 export async function buildIdeaIndex(vault: Vault, now = new Date(), previous?: IdeaIndex): Promise<IdeaIndex> {
-  const ideas = await readIdeas(vault), links = await readIdeaLinks(vault), basis = basisOf(ideas, links);
+  const ideas = await readIdeas(vault), links = await readIdeaLinks(vault);
+  // 本人がしまった（始めた・やめた）アイデアは、似ているアイデアの候補に出さない（束ねたものはそのまま）。記録を読めなければ外さない。
+  let closedIds = new Set<string>();
+  try { closedIds = await (await import('./someday.js')).closedIdeaIds(vault); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
+  const closed = ideas.map(i => i.id).filter(id => closedIds.has(id)).sort(), basis = basisOf(ideas, links, closed);
   // アイデアも判断も変わっていなければ、計算をせずに前回の索引を使う。
   if (previous?.basis === basis) return previous;
   const decisions = latestDecisions(links), groups = ideaGroups(ideas, decisions);
   const groupOf = new Map<string, number>(); groups.forEach((g, i) => g.ideas.forEach(id => groupOf.set(id, i)));
   const byId = new Map(ideas.map(i => [i.id, i]));
-  const open = similarPairs(ideas).filter(p => !decisions.has(pairKey(p.ideas)) && (groupOf.get(p.ideas[0]) === undefined || groupOf.get(p.ideas[0]) !== groupOf.get(p.ideas[1])));
+  const open = similarPairs(ideas).filter(p => !p.ideas.some(id => closedIds.has(id)) && !decisions.has(pairKey(p.ideas)) && (groupOf.get(p.ideas[0]) === undefined || groupOf.get(p.ideas[0]) !== groupOf.get(p.ideas[1])));
   const candidates = open.slice(0, MAX_CANDIDATES).map(p => ({ ...p, hashes: [byId.get(p.ideas[0])!.hash, byId.get(p.ideas[1])!.hash] as [string, string] }));
   const shown = new Set([...candidates.flatMap(c => c.ideas), ...groups.flatMap(g => g.ideas)]);
   const summaries = Object.fromEntries(ideas.filter(i => shown.has(i.id)).map(i => [i.id, i.summary]));

@@ -16,6 +16,11 @@ export const registerSomeday: RegisterCommand = (program, config) => {
       const c = await config(), today = todayIn(c.timezone), list = await buildSomedayList(c, new Vault(c));
       output(list.entries.map(e => ({ ...e, stale: somedayStale(e, today) })));
     });
+  someday.command('closed').description('しまったアイデア（始めた・やめたアイデア）の一覧（しまった日の新しい順）。戻すときは someday idea <idea-id> reopen')
+    .action(async () => {
+      const c = await config();
+      output((await buildSomedayList(c, new Vault(c))).closed_ideas);
+    });
   somedayReviewCommands(someday, config);
 };
 
@@ -28,10 +33,10 @@ function somedayReviewCommands(someday: Command, config: LoadConfig): void {
     await rebuildDashboard(c);
     output(result);
   };
-  someday.command('idea <idea-id> <action>').description('アイデアを「いつかやる」に置く（add）・見直したが今は始めない（keep）・始めたので外す（start。プロジェクトか行動は別に作る）・やめて外す（drop）。アイデアのファイルは書き換えない')
+  someday.command('idea <idea-id> <action>').description('アイデアを「いつかやる」に置く（add）・見直したが今は始めない（keep）・始めたのでしまう（start。プロジェクトか行動は別に作る）・やめたのでしまう（drop）・しまったものをアイデアの一覧へ戻す（reopen）。start・dropは「いつかやる」に置いていないアイデアにも使える。しまったアイデアはアプリのアイデアの一覧と似ているアイデアの候補から外れる（検索には出る）。アイデアのファイルは書き換えない')
     .requiredOption('--confirm', 'アイデアを確認した本人による判断')
     .action(async (id, action) => {
-      if (!['add', 'keep', 'start', 'drop'].includes(action)) throw new Error('actionはadd・keep・start・dropのどれかです');
+      if (!['add', 'keep', 'start', 'drop', 'reopen'].includes(action)) throw new Error('actionはadd・keep・start・drop・reopenのどれかです');
       await somedayReview('idea', id, action);
     });
   someday.command('keep-project <project>').description('休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。再開・完了はproject statusで切り替える')

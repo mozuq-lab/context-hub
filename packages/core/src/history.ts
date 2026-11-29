@@ -75,7 +75,7 @@ const confirmed = (items: { text: string; status: string }[]) => [...new Set(ite
 function groundedCurrent(u: EffectiveInput): string[] {
   return confirmed(groundedResult(u.chain, u.receipt!.input_id, u.receipt!.result!).extracted.current);
 }
-const kindLabels: Record<string, string> = { knowledge: '知識', decision: '判断・方針', preference: '好み' };
+const kindLabels: Record<string, string> = { knowledge: '知識', decision: '方針', preference: '好み' };
 
 /** 経緯の本文。日時は設定のタイムゾーンで表示し、「何日前」のような生成時点に依存する表現は使わない。 */
 async function buildHistoryText(sources: HistorySources, vault: Vault, project: Project): Promise<string> {
