@@ -3,12 +3,12 @@
 exports[`NOWの競合の片付けの受領記録 > conflict-resolve 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0035",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0035.md",
+  "path": "Input/<req1>.md",
   "operation": "conflict-resolve",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "target": "10_projects/context-hub/NOW.md",
     "conflictResolutionId": "CRS-<id1>",
@@ -23,12 +23,12 @@ exports[`NOWの競合の片付けの受領記録 > conflict-resolve 1`] = `
 exports[`gitの下書きの見送りの受領記録 > git-draft-dismiss 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0034",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0034.md",
+  "path": "Input/<req1>.md",
   "operation": "git-draft-dismiss",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "draftId": "GDR-<id1>",
     "dismissed": true,
@@ -41,12 +41,12 @@ exports[`gitの下書きの見送りの受領記録 > git-draft-dismiss 1`] = `
 exports[`プロジェクトの案のproject-approveの受領記録 > project-approve 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0031",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0031.md",
+  "path": "Input/<req1>.md",
   "operation": "project-approve",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "candidateId": "PCAN-<id1>",
     "projectId": "project-<lid1>",
@@ -60,12 +60,12 @@ exports[`プロジェクトの案のproject-approveの受領記録 > project-app
 exports[`プロジェクトの案のproject-rejectの受領記録 > project-reject 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0032",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0032.md",
+  "path": "Input/<req1>.md",
   "operation": "project-reject",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "candidateId": "PCAN-<id1>",
     "projectId": "project-<lid1>",
@@ -79,12 +79,12 @@ exports[`プロジェクトの案のproject-rejectの受領記録 > project-reje
 exports[`プロジェクトの統合と取り消しの受領記録 > project-merge 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0025",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0025.md",
+  "path": "Input/<req1>.md",
   "operation": "project-merge",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "fromId": "tool",
     "intoId": "hub",
@@ -104,12 +104,12 @@ exports[`プロジェクトの統合と取り消しの受領記録 > project-mer
 exports[`プロジェクトの統合と取り消しの受領記録 > project-unmerge 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0026",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0026.md",
+  "path": "Input/<req1>.md",
   "operation": "project-unmerge",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "fromId": "tool",
     "intoId": "hub",
@@ -129,12 +129,12 @@ exports[`プロジェクトの統合と取り消しの受領記録 > project-unm
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > ask 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0020",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0020.md",
+  "path": "Input/<req1>.md",
   "operation": "ask",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "askId": "ASK-<id1>",
     "deduped": false
@@ -146,17 +146,17 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > capture 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0001",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0001.md",
+  "path": "Input/<req1>.md",
   "operation": "capture",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "inputId": "IN-<id1>",
     "deduped": false,
     "path": "00_inbox/2026-10-03_IN-<id1>.md",
-    "receivedAt": "<time2>"
+    "receivedAt": "<time>"
   }
 }
 "
@@ -165,12 +165,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > client-preferences 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0019",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0019.md",
+  "path": "Input/<req1>.md",
   "operation": "client-preferences",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "applied": [
       "pins"
@@ -184,16 +184,16 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > correct 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0002",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0002.md",
+  "path": "Input/<req1>.md",
   "operation": "correct",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "inputId": "IN-<id1>",
     "path": "00_inbox/2026-10-03_IN-<id1>.md",
-    "receivedAt": "<time2>",
+    "receivedAt": "<time>",
     "deduped": false
   }
 }
@@ -203,12 +203,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > day-close 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0022",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0022.md",
+  "path": "Input/<req1>.md",
   "operation": "day-close",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "dayCloseId": "DAY-<id1>",
     "action": "close",
@@ -221,12 +221,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-blocks 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0014",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0014.md",
+  "path": "Input/<req1>.md",
   "operation": "item-blocks",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -240,12 +240,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-contexts 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0009",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0009.md",
+  "path": "Input/<req1>.md",
   "operation": "item-contexts",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -259,12 +259,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-effort 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0008",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0008.md",
+  "path": "Input/<req1>.md",
   "operation": "item-effort",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -278,12 +278,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-hint-dismiss 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0004",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0004.md",
+  "path": "Input/<req1>.md",
   "operation": "item-hint-dismiss",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -298,12 +298,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-occurrence 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0007",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0007.md",
+  "path": "Input/<req1>.md",
   "operation": "item-occurrence",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -319,12 +319,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-progress 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0013",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0013.md",
+  "path": "Input/<req1>.md",
   "operation": "item-progress",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -338,12 +338,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-resolution 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0005",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0005.md",
+  "path": "Input/<req1>.md",
   "operation": "item-resolution",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -358,12 +358,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-schedule 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0006",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0006.md",
+  "path": "Input/<req1>.md",
   "operation": "item-schedule",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -377,12 +377,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-someday 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0011",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0011.md",
+  "path": "Input/<req1>.md",
   "operation": "item-someday",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -396,12 +396,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-steps 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0012",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0012.md",
+  "path": "Input/<req1>.md",
   "operation": "item-steps",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -415,12 +415,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-wait 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0010",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0010.md",
+  "path": "Input/<req1>.md",
   "operation": "item-wait",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "itemKey": "<hash2>",
@@ -434,12 +434,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > person-definition 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0018",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0018.md",
+  "path": "Input/<req1>.md",
   "operation": "person-definition",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "personId": "person-<lid1>",
     "action": "add",
@@ -453,12 +453,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > project-area 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0016",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0016.md",
+  "path": "Input/<req1>.md",
   "operation": "project-area",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "area": "仕事",
@@ -472,12 +472,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > project-create 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0017",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0017.md",
+  "path": "Input/<req1>.md",
   "operation": "project-create",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "project-<lid1>",
     "creationId": "PCR-<id1>",
@@ -491,12 +491,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > project-definition 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0015",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0015.md",
+  "path": "Input/<req1>.md",
   "operation": "project-definition",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "changeId": "PDEF-<id1>",
@@ -514,12 +514,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > project-status 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0023",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0023.md",
+  "path": "Input/<req1>.md",
   "operation": "project-status",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "projectId": "hub",
     "status": "paused",
@@ -533,12 +533,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > reference-mark 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0003",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0003.md",
+  "path": "Input/<req1>.md",
   "operation": "reference-mark",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "inputId": "IN-<id1>",
     "action": "remove",
@@ -552,12 +552,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > someday-review 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0024",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0024.md",
+  "path": "Input/<req1>.md",
   "operation": "someday-review",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "target": "project",
     "targetId": "hub",
@@ -572,12 +572,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > weekly-review 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0021",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0021.md",
+  "path": "Input/<req1>.md",
   "operation": "weekly-review",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "weeklyReviewId": "WRV-<id1>",
     "on": "<today>",
@@ -590,12 +590,12 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 exports[`今週の気づきへの反応の受領記録 > insight-reaction 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0037",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0037.md",
+  "path": "Input/<req1>.md",
   "operation": "insight-reaction",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "reactionId": "IRX-<id1>",
     "runId": "SYN-<id2>",
@@ -610,12 +610,12 @@ exports[`今週の気づきへの反応の受領記録 > insight-reaction 1`] = 
 exports[`似ているアイデアを束ねる受領記録 > idea-link 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0036",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0036.md",
+  "path": "Input/<req1>.md",
   "operation": "idea-link",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "linkId": "ILNK-<id1>",
     "action": "link",
@@ -628,12 +628,12 @@ exports[`似ているアイデアを束ねる受領記録 > idea-link 1`] = `
 exports[`整理のやり直しの受領記録 > organize-retry 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0033",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0033.md",
+  "path": "Input/<req1>.md",
   "operation": "organize-retry",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "inputId": "IN-<id1>",
     "retryId": "ORT-<id2>",
@@ -646,12 +646,12 @@ exports[`整理のやり直しの受領記録 > organize-retry 1`] = `
 exports[`知識の候補の採用・見送り・取り下げと、方針の「まだ有効」の受領記録 > knowledge-approve 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0027",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0027.md",
+  "path": "Input/<req1>.md",
   "operation": "knowledge-approve",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "candidateId": "CAN-<id1>",
     "approvalId": "APR-<id1>",
@@ -668,12 +668,12 @@ exports[`知識の候補の採用・見送り・取り下げと、方針の「�
 exports[`知識の候補の採用・見送り・取り下げと、方針の「まだ有効」の受領記録 > knowledge-reject 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0028",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0028.md",
+  "path": "Input/<req1>.md",
   "operation": "knowledge-reject",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "candidateId": "CAN-<id1>",
     "approvalId": "APR-<id1>",
@@ -686,12 +686,12 @@ exports[`知識の候補の採用・見送り・取り下げと、方針の「�
 exports[`知識の候補の採用・見送り・取り下げと、方針の「まだ有効」の受領記録 > knowledge-retire 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0030",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0030.md",
+  "path": "Input/<req1>.md",
   "operation": "knowledge-retire",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "knowledgeId": "KNW-<id1>",
     "retirementId": "KRET-<id1>",
@@ -704,12 +704,12 @@ exports[`知識の候補の採用・見送り・取り下げと、方針の「�
 exports[`知識の候補の採用・見送り・取り下げと、方針の「まだ有効」の受領記録 > policy-keep 1`] = `
 "{
   "schema_version": 1,
-  "request_id": "REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0029",
+  "request_id": "<req1>",
   "request_hash": "<hash1>",
-  "path": "Input/REQ-UUUUUUUUUUUUUUUUUUUUUUUUUUUU0029.md",
+  "path": "Input/<req1>.md",
   "operation": "policy-keep",
   "status": "accepted",
-  "received_at": "<time1>",
+  "received_at": "<time>",
   "result": {
     "knowledgeId": "KNW-<id1>",
     "reviewId": "PREV-<id2>",

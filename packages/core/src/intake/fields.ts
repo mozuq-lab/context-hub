@@ -8,8 +8,6 @@ export const intakeTimestamp = z.string().refine(s => /T.*(?:Z|[+-]\d{2}:\d{2})$
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
 /** すべての依頼に付く欄。 */
 export const requestBase = { schema_version: z.literal(1), request_id: requestIdSchema, source: z.string().min(1).max(200), occurred_at: intakeTimestamp };
-/** 本人の確認が要る依頼（承認操作）に付く欄。本文は空に限る（{@link IntakeOperation.checkText}を持たない定義）。 */
-export const confirmedFields = { confirmed: z.literal(true), text: z.string() };
 // 望む結果。上限と使えない文字は正規化した後の文で確かめる（本体が同じ規則で正規化して書く）。
 export const outcomeField = z.string().max(PROJECT_OUTCOME_CHARS * 4).refine(s => { try { normalizeOutcome(s); return true; } catch { return false; } }, outcomeLimitMessage);
 /** メモ・訂正の本文。空と文字数の上限を確かめる。 */

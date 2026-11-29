@@ -25,7 +25,7 @@ import type { HubConfig, LlmClient, OrganizeResult } from '../src/types.js';
 /**
  * 全種類の依頼について、受付が書く受領記録（90_system/intake/<受付ID>.json）の文面を固定する。
  * 受領記録は端末（アプリ）が読む形式のため、受付の作りを変えても1文字も変えない。
- * 実行ごとに変わる値（ID・ハッシュ・日時）は、同じ値に同じ札を付けて置き換え、値どうしの一致は残す。
+ * 実行ごとに変わる値（受付ID・ID・ハッシュ）は、同じ値に同じ札を付けて置き換え、値どうしの一致は残す（日時は札だけにする）。
  */
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
@@ -40,16 +40,18 @@ function normalize(raw: string, config: HubConfig): string {
     if (!tags.has(key)) { const n = (counts.get(kind) ?? 0) + 1; counts.set(kind, n); tags.set(key, `<${kind}${n}>`); }
     return tags.get(key)!;
   };
+  // 日時は同じミリ秒に重なることがあるため、一致を残さない。今日の日付は、その日を送る欄（on）だけ置き換える。
   return raw
-    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, m => tag('time', m))
-    .replaceAll(today(config), '<today>')
+    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, '<time>')
+    .replaceAll(`"on": "${today(config)}"`, '"on": "<today>"')
+    .replace(/REQ-U{28}\d{4}/g, m => tag('req', m))
     .replace(/[a-f0-9]{64}/g, m => tag('hash', m))
     .replace(/[0-9A-HJKMNP-TV-Z]{26}/g, m => tag('id', m))
     .replace(/[0-9a-hjkmnp-tv-z]{26}/g, m => tag('lid', m));
 }
 let serial = 0;
 const lastReceipt = async (config: HubConfig) => JSON.parse((await new Vault(config).read(`90_system/intake/REQ-${'U'.repeat(28)}${String(serial).padStart(4, '0')}.json`))!) as { result: Record<string, string> };
-/** 依頼を1件置いて受け付け、書かれた受領記録の文面を返す（受付IDは固定の形にし、置き換えの対象にしない）。 */
+/** 依頼を1件置いて受け付け、書かれた受領記録の文面を返す（受付IDは、ID・ハッシュの置き換えにかからない形にする）。 */
 async function accept(config: HubConfig, fields: Record<string, unknown>, text = ''): Promise<string> {
   const request_id = `REQ-${'U'.repeat(28)}${String(++serial).padStart(4, '0')}`;
   const { path } = await packet(config, { request_id, source: 'flutter', ...fields }, text);

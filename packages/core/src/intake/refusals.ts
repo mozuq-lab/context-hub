@@ -104,7 +104,7 @@ export type IntakeReason=z.infer<typeof intakeReasonSchema>;
  */
 const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemBlocksError,DayCloseError,ItemProgressError] as const;
 /** 例外が理由付きの拒否なら、その理由。 */
-export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason as IntakeReason:undefined;}
+export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason:undefined;}
 /**
  * 失敗の記録のcode。NOWの項目の状態による拒否などは、codeにも本人向けの文を入れる（理由を知らない版のアプリはcodeをそのまま示すため）。
  * 文を持たない失敗は、doctorでの確かめを促す共通の文にする。
