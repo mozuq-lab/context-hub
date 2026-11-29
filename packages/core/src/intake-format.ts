@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { inputIdSchema } from './capture.js';
+import { actionTextSchema } from './actions.js';
 import { PROJECT_OUTCOME_CHARS, normalizeOutcome, outcomeLimitMessage, projectIdSchema } from './projects.js';
 import { PROJECT_TERMS_MAX, PROJECT_TERM_CHARS, PROJECT_TITLE_CHARS } from './project-definition.js';
 import { projectStatusSchema } from './project-status.js';
@@ -89,7 +90,10 @@ const gitDraftDismiss=z.object({...base,operation:z.literal('git-draft-dismiss')
 // 望む結果は任意。送らなければ今の望む結果を保ち（対応していない版のアプリの依頼で消さない）、空文字なら外す。
 const projectDefinition=z.object({...base,operation:z.literal('project-definition'),project_id:projectIdSchema,project_hash:z.string().regex(/^[a-f0-9]{64}$/),title:z.string().max(PROJECT_TITLE_CHARS),aliases:z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX),keywords:z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX),outcome:outcomeField.optional(),confirmed:z.literal(true),text:z.string()}).strict();
 // 本文は任意の最初のメモ。空なら作成だけを行う。areaは本人が選んだ領域（任意）。
-const projectCreate=z.object({...base,operation:z.literal('project-create'),project_id:newProjectIdSchema,title:z.string(),aliases:z.array(z.string()),keywords:z.array(z.string()),outcome:outcomeField.optional(),area:areaSchema.optional(),confirmed:z.literal(true),text:z.string()}).strict().superRefine((value,ctx)=>{const result=projectCreateFieldsSchema.safeParse({title:value.title,aliases:value.aliases,keywords:value.keywords});if(!result.success)ctx.addIssue({code:z.ZodIssueCode.custom,message:'プロジェクトの名前・別名・キーワードが不正です'});});
+// action_textは最初の次の一手（作ったプロジェクトに本人が追加した行動として載せる。1行・200文字以内）。
+// action_from_input・action_from_text・任意のaction_from_keyは、引き取る元の行（プロジェクト未定などの行。captureの行動のmetaと同じ）で、action_textと一緒にだけ送る。
+const projectCreate=z.object({...base,operation:z.literal('project-create'),project_id:newProjectIdSchema,title:z.string(),aliases:z.array(z.string()),keywords:z.array(z.string()),outcome:outcomeField.optional(),area:areaSchema.optional(),action_text:actionTextSchema.optional(),action_from_input:inputIdSchema.optional(),action_from_text:z.string().min(1).max(2000).optional(),action_from_key:itemKeySchema.optional(),confirmed:z.literal(true),text:z.string()}).strict().superRefine((value,ctx)=>{const result=projectCreateFieldsSchema.safeParse({title:value.title,aliases:value.aliases,keywords:value.keywords});if(!result.success)ctx.addIssue({code:z.ZodIssueCode.custom,message:'プロジェクトの名前・別名・キーワードが不正です'});})
+ .refine(v=>(v.action_from_input===undefined)===(v.action_from_text===undefined)&&(v.action_from_key===undefined||v.action_from_input!==undefined),'元の行は、入力IDと本文の組で指定します').refine(v=>v.action_text!==undefined||v.action_from_input===undefined,'元の行は、最初の次の一手と一緒に指定します');
 const conflictResolve=z.object({...base,operation:z.literal('conflict-resolve'),target:resolvableTargetSchema,target_hash:z.string().regex(/^[a-f0-9]{64}$/),confirmed:z.literal(true),text:z.string()}).strict();
 // 2件のアイデアを束ねる（link）か、別の話とする（separate）。ハッシュは索引で確認した内容のもので、束ねるときだけ一致を確かめる。
 const ideaLink=z.object({...base,operation:z.literal('idea-link'),idea_ids:z.tuple([ideaIdSchema,ideaIdSchema]).refine(([a,b])=>a!==b,'異なる2件のアイデアを指定してください'),idea_hashes:z.tuple([z.string().regex(/^[a-f0-9]{64}$/),z.string().regex(/^[a-f0-9]{64}$/)]),action:ideaLinkActionSchema,confirmed:z.literal(true),text:z.string()}).strict();

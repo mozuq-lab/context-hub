@@ -3,11 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { Vault, hash, markdown, parseMarkdown } from './storage.js';
 import { generatedMarkdown, isGeneratedIntact } from './views.js';
 import { readCorrectionChains, type CorrectionChain } from './corrections.js';
-import { readProjects, projectSchema, overlappingProject, normalizeOutcome, outcomeLines } from './projects.js';
+import { readProjects, projectSchema, overlappingProject, normalizeName, normalizeOutcome, outcomeLines } from './projects.js';
 import { inputIdSchema } from './capture.js';
-import { projectProposalSchema } from './llm.js';
+import { PENDING_PROPOSALS_MAX, projectProposalSchema, type PendingProposalRef } from './llm.js';
 import { PROPOSAL_GROUP_MAX, groupProposals, relatedProposals } from './project-proposal-groups.js';
-import type { HubConfig, ProjectProposal, Receipt } from './types.js';
+import type { HubConfig, Project, ProjectProposal, Receipt } from './types.js';
 
 export interface ProjectCandidate {
  candidateId:string; projectId:string; path:string; rootInputId:string; evidenceHash:string; candidateHash:string; confirmationToken:string; proposal:ProjectProposal; status:'pending'|'approved'|'rejected'|'stale'; generatedAt:string;
@@ -121,9 +121,33 @@ export async function listProjectCandidates(config:HubConfig):Promise<ProjectCan
   items.push(await readProjectCandidate(config,path.split('/').at(-1)!.slice(0,-3),coverage));
  }return markProposalGroups(items);
 }
-/** coverageは、まとめて判断された案の一覧。何件も続けて読むときは、readProjectCoverageの結果を渡して判断記録の読み直しを避ける。 */
-export async function readProjectCandidate(config:HubConfig,id:string,coverage?:ProjectCoverageIndex):Promise<ProjectCandidate>{
- candidateId.parse(id);const vault=new Vault(config),chains=await readCorrectionChains(config),projects=await readProjects(config),path=candidatePath(id);
+/**
+ * 整理のときにモデルへ見せる、確認待ちのプロジェクト案（新しい順にPENDING_PROPOSALS_MAX件まで。同じ名前の案は新しい1件だけ）。
+ * rootInputIdのメモから前に作った案は含めない（そのメモの整理し直しでは、前の案は古い案になる）。
+ * 補助の資料なので、読めない案は飛ばす（壊れた候補はdoctorで示す）。chains・projectsは整理が読み込み済みの訂正チェーンとプロジェクト定義。
+ */
+export async function pendingProposalRefs(config:HubConfig,vault:Vault,rootInputId:string,loaded:{chains:CorrectionChain[];projects:Project[]}):Promise<PendingProposalRef[]>{
+ const paths=(await vault.files('90_system/project-candidates')).filter(path=>/^90_system\/project-candidates\/PCAN-[0-9A-HJKMNP-TV-Z]{26}\.md$/.test(path));
+ if(!paths.length)return[];
+ const coverage=await readProjectCoverage(vault),pending:ProjectCandidate[]=[];
+ for(const path of paths){
+  try{const candidate=await readProjectCandidate(config,path.split('/').at(-1)!.slice(0,-3),coverage,loaded);if(candidate.status==='pending'&&candidate.rootInputId!==rootInputId)pending.push(candidate);}
+  catch{/* 読めない案は見せない。 */}
+ }
+ const seen=new Set<string>(),refs:PendingProposalRef[]=[];
+ for(const c of pending.sort((a,b)=>(Date.parse(b.generatedAt)||0)-(Date.parse(a.generatedAt)||0)||b.candidateId.localeCompare(a.candidateId))){
+  const name=normalizeName(c.proposal.title);if(seen.has(name))continue;seen.add(name);
+  refs.push({title:c.proposal.title,aliases:c.proposal.aliases,keywords:c.proposal.keywords});
+  if(refs.length===PENDING_PROPOSALS_MAX)break;
+ }
+ return refs;
+}
+/**
+ * coverageは、まとめて判断された案の一覧。何件も続けて読むときは、readProjectCoverageの結果を渡して判断記録の読み直しを避ける。
+ * loadedは、読み込み済みの訂正チェーンとプロジェクト定義（渡さなければ読む）。
+ */
+export async function readProjectCandidate(config:HubConfig,id:string,coverage?:ProjectCoverageIndex,loaded?:{chains:CorrectionChain[];projects:Project[]}):Promise<ProjectCandidate>{
+ candidateId.parse(id);const vault=new Vault(config),chains=loaded?.chains??await readCorrectionChains(config),projects=loaded?.projects??await readProjects(config),path=candidatePath(id);
   const raw=(await vault.read(path))!,meta=parseCandidate(path,raw),confirmationRaw=await vault.read(confirmationPath(meta.id));
   const confirmation=confirmationRaw?confirmationSchema.parse(JSON.parse(confirmationRaw)):undefined;
   if(confirmation&&(confirmation.candidate_id!==meta.id||confirmation.candidate_hash!==hash(raw)))throw new Error('候補と確認情報が一致しません');
