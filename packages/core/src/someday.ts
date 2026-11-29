@@ -18,6 +18,8 @@ import type { HubConfig, Project } from './types.js';
  * - 本人が「いつかやる」に置いたアイデア（このファイルの記録。アイデアは数が増えやすいため、全件は並べない）
  * 各行は最後に見直した日の古い順に並び、本人が「始める・そのまま・やめる」を選ぶ。AIは置きも、始めもしない。
  * アイデアのファイルとproject.mdは書き換えない（プロジェクトの状態の切り替えは既存のproject-statusで行う）。
+ * 始めた・やめたアイデアは「しまったアイデア」として一覧（closed_ideas）に載せ、アプリのアイデアの一覧と似ているアイデアの候補から外す。
+ * 「いつかやる」に置いていないアイデアも、そのまましまえる。しまったアイデアは戻せる（reopen）。検索と元のメモは変わらない。
  */
 /** この日数以上見直していない行を「見直していない」として示す。 */
 export const SOMEDAY_REVIEW_DAYS = 30;
@@ -26,10 +28,11 @@ export const somedayTargets = ['idea', 'project'] as const;
 export type SomedayTarget = typeof somedayTargets[number];
 /**
  * add: アイデアを「いつかやる」に置く / keep: 見直したが今は始めない（そのまま） /
- * start: アイデアを始めた（プロジェクトか行動にした）ので一覧から外す / drop: アイデアをやめて一覧から外す。
- * プロジェクトはkeepだけを記録する（始める・やめるは状態の切り替え）。
+ * start: アイデアを始めた（プロジェクトか行動にした）のでしまう / drop: アイデアをやめたのでしまう /
+ * reopen: しまったアイデアを、アイデアの一覧へ戻す（「いつかやる」には置かない）。
+ * start・dropは「いつかやる」に置いていないアイデアにも記録できる。プロジェクトはkeepだけを記録する（始める・やめるは状態の切り替え）。
  */
-export const somedayReviewActions = ['add', 'keep', 'start', 'drop'] as const;
+export const somedayReviewActions = ['add', 'keep', 'start', 'drop', 'reopen'] as const;
 export type SomedayReviewAction = typeof somedayReviewActions[number];
 export const somedayReviewIdSchema = z.string().regex(/^SDR-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const somedayReviewSchema = z.object({
@@ -61,17 +64,27 @@ export async function readSomedayReviews(vault: Vault): Promise<{ records: Somed
   return { records, problems };
 }
 
-/** アイデアごとの状態。最後のadd以降にstart・dropがなければ「いつかやる」に置いている。 */
-function ideaStates(records: SomedayReview[]): Map<string, { since: string; reviewed: string } | null> {
-  const states = new Map<string, { since: string; reviewed: string } | null>();
+/**
+ * アイデアの状態。listed: 「いつかやる」に置いている / closed: 始めた・やめたとしてしまった（onはしまった日） /
+ * 記録がない・戻した（reopen）アイデアはnull（アイデアの一覧にだけある）。
+ */
+export type IdeaState = { state: 'listed'; since: string; reviewed: string } | { state: 'closed'; action: 'start' | 'drop'; on: string };
+export function ideaStates(records: SomedayReview[]): Map<string, IdeaState | null> {
+  const states = new Map<string, IdeaState | null>();
   for (const r of records) {
     if (r.target !== 'idea') continue;
     const current = states.get(r.target_id) ?? null;
-    if (r.action === 'add') states.set(r.target_id, current ?? { since: r.on, reviewed: r.on });
-    else if (r.action === 'keep') { if (current) states.set(r.target_id, { since: current.since, reviewed: r.on > current.reviewed ? r.on : current.reviewed }); }
-    else states.set(r.target_id, null);
+    if (r.action === 'add') { if (current?.state !== 'listed') states.set(r.target_id, { state: 'listed', since: r.on, reviewed: r.on }); }
+    else if (r.action === 'keep') { if (current?.state === 'listed') states.set(r.target_id, { ...current, reviewed: r.on > current.reviewed ? r.on : current.reviewed }); }
+    else if (r.action === 'reopen') { if (current?.state === 'closed') states.set(r.target_id, null); }
+    else if (current?.state !== 'closed') states.set(r.target_id, { state: 'closed', action: r.action, on: r.on });
   }
   return states;
+}
+/** しまった（始めた・やめた）アイデアのID。壊れた記録は飛ばす（HOMEとdoctorで示す）。 */
+export async function closedIdeaIds(vault: Vault): Promise<Set<string>> {
+  const states = ideaStates((await readSomedayReviews(vault)).records);
+  return new Set([...states].filter(([, s]) => s?.state === 'closed').map(([id]) => id));
 }
 
 /** 休止した日。最後の状態の記録が休止への切り替えなら、その日（記録がない・手で書き換えたならnull）。 */
@@ -87,7 +100,10 @@ export const somedayEntrySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('idea'), idea_id: ideaIdSchema, path: z.string(), summary: z.string(), since: z.string(), reviewed: z.string() }).strict(),
 ]);
 export type SomedayEntry = z.infer<typeof somedayEntrySchema>;
-export const somedayListSchema = z.object({ schema_version: z.literal(1), generated_at: z.string().datetime({ offset: true }), review_days: z.number().int().min(1), entries: z.array(somedayEntrySchema) }).strict();
+/** しまったアイデア（始めた・やめた）。アプリはアイデアの一覧から外し、「しまったアイデア」に並べる。 */
+export const closedIdeaSchema = z.object({ idea_id: ideaIdSchema, action: z.enum(['start', 'drop']), on: scheduleDateSchema }).strict();
+export type ClosedIdea = z.infer<typeof closedIdeaSchema>;
+export const somedayListSchema = z.object({ schema_version: z.literal(1), generated_at: z.string().datetime({ offset: true }), review_days: z.number().int().min(1), entries: z.array(somedayEntrySchema), closed_ideas: z.array(closedIdeaSchema).default([]) }).strict();
 export type SomedayList = z.infer<typeof somedayListSchema>;
 /** 一覧に載せるアイデアの要約の上限。 */
 const SUMMARY_CHARS = 200;
@@ -123,14 +139,17 @@ export async function buildSomedayList(config: HubConfig, vault: Vault, now = ne
     const last = keeps.at(-1), reviewed = since !== null && (last === undefined || last < since) ? since : last ?? since;
     entries.push({ kind: 'project', project_id: p.id, title: p.title, since, reviewed: reviewed ?? null });
   }
-  const states = ideaStates(records);
+  const states = ideaStates(records), closed: ClosedIdea[] = [];
   if ([...states.values()].some(Boolean)) {
     for (const idea of await readIdeas(vault)) {
       const state = states.get(idea.id);
-      if (state) entries.push({ kind: 'idea', idea_id: idea.id, path: idea.path, summary: clipText(idea.summary.replace(/\s+/g, ' ').trim(), SUMMARY_CHARS), since: state.since, reviewed: state.reviewed });
+      if (state?.state === 'listed') entries.push({ kind: 'idea', idea_id: idea.id, path: idea.path, summary: clipText(idea.summary.replace(/\s+/g, ' ').trim(), SUMMARY_CHARS), since: state.since, reviewed: state.reviewed });
+      else if (state?.state === 'closed') closed.push({ idea_id: idea.id, action: state.action, on: state.on });
     }
   }
-  return { schema_version: 1, generated_at: now.toISOString(), review_days: SOMEDAY_REVIEW_DAYS, entries: sortSomedayEntries(entries) };
+  // しまった日の新しい順（同じ日はIDの順）。
+  closed.sort((a, b) => b.on.localeCompare(a.on) || a.idea_id.localeCompare(b.idea_id));
+  return { schema_version: 1, generated_at: now.toISOString(), review_days: SOMEDAY_REVIEW_DAYS, entries: sortSomedayEntries(entries), closed_ideas: closed };
 }
 
 /**
@@ -177,7 +196,7 @@ const requestSchema = z.object({
 }).strict();
 
 /**
- * アイデアを「いつかやる」に置く・見直す・始めた／やめたとして外す、休止中のプロジェクトを「そのまま」と見直したことを記録する。
+ * アイデアを「いつかやる」に置く・見直す・始めた／やめたとしてしまう・しまったものを戻す、休止中のプロジェクトを「そのまま」と見直したことを記録する。
  * 判断した日は今日まで（端末とのタイムゾーンの違いを見込み、翌日までは受け付ける）。アイデアのファイルとproject.mdは書き換えない。
  * 端末からの依頼が今の状態と同じ（別の端末や二度押し）なら、記録を増やさずに受け付ける。CLIでは理由を示して断る。
  */
@@ -210,15 +229,24 @@ export async function setSomedayReview(config: HubConfig, request: SomedayReview
     } else {
       if (!(await readIdeas(vault)).some(i => i.id === r.targetId)) throw new SomedayError({ code: 'someday-refused', cause: 'missing' });
       const state = ideaStates(mine).get(r.targetId) ?? null;
-      if (r.action === 'add' && state) {
-        if (r.sourceEventId && latest) return deduped(latest.id);
-        throw new SomedayError({ code: 'someday-refused', cause: 'listed' });
-      }
-      if (r.action !== 'add' && !state) {
+      if (r.action === 'add') {
+        if (state?.state === 'listed') {
+          if (r.sourceEventId && latest) return deduped(latest.id);
+          throw new SomedayError({ code: 'someday-refused', cause: 'listed' });
+        }
+      } else if (r.action === 'keep') {
+        if (state?.state !== 'listed') throw new SomedayError({ code: 'someday-refused', cause: 'not-listed' });
+        if (state.reviewed === r.on && r.sourceEventId) return deduped(latest!.id);
+      } else if (r.action === 'reopen') {
+        if (state?.state !== 'closed') {
+          if (r.sourceEventId && latest?.action === 'reopen') return deduped(latest.id);
+          throw new SomedayError({ code: 'someday-refused', cause: 'not-closed' });
+        }
+      } else if (state?.state === 'closed') {
+        // 始めた・やめたは、「いつかやる」に置いていないアイデアにも記録できる。既にしまったアイデアは、同じ判断の依頼だけ受け付ける。
         if (r.sourceEventId && latest?.action === r.action) return deduped(latest.id);
-        throw new SomedayError({ code: 'someday-refused', cause: 'not-listed' });
+        throw new SomedayError({ code: 'someday-refused', cause: 'closed' });
       }
-      if (r.action === 'keep' && state!.reviewed === r.on && r.sourceEventId) return deduped(latest!.id);
     }
     const record: SomedayReview = { schema_version: 1, id: `SDR-${ulid()}`, target: r.target, target_id: r.targetId, action: r.action, on: r.on, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
     if (!await vault.create(reviewPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('「いつかやる」の記録が競合しました');

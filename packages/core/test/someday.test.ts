@@ -9,7 +9,8 @@ import { ingest, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { rebuildDigest } from '../src/digest.js';
 import { doctor } from '../src/doctor.js';
-import { context } from '../src/retrieve.js';
+import { context, find as findRecords } from '../src/retrieve.js';
+import { ideaIndexPath, ideaIndexSchema } from '../src/idea-links.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemSchedule } from '../src/item-schedules.js';
 import { setItemWait } from '../src/item-waits.js';
@@ -180,8 +181,11 @@ test('休止中のプロジェクトと、置いたアイデアが並び、そ�
   await setSomedayReview(config, { target: 'idea', targetId: idea, action: 'drop', on: '2026-11-20', source: 'cli', now: clock });
   entries = (await list(vault)).entries;
   expect(entries.map(e => e.kind)).toEqual(['project']);
-  await expect(setSomedayReview(config, { target: 'idea', targetId: idea, action: 'start', on: '2026-11-20', source: 'cli', now: clock })).rejects.toThrow('置いていません');
+  // やめたアイデアはしまったアイデアになる。もう一度しまうことはできず、置き直せる。
+  expect((await list(vault)).closed_ideas).toEqual([{ idea_id: idea, action: 'drop', on: '2026-11-20' }]);
+  await expect(setSomedayReview(config, { target: 'idea', targetId: idea, action: 'start', on: '2026-11-20', source: 'cli', now: clock })).rejects.toThrow('既にしまっています');
   await setSomedayReview(config, { target: 'idea', targetId: idea, action: 'add', on: '2026-11-20', source: 'cli', now: clock });
+  expect((await list(vault)).closed_ideas).toEqual([]);
   await setSomedayReview(config, { target: 'idea', targetId: idea, action: 'start', on: '2026-11-20', source: 'cli', now: clock });
   // 再開すると一覧から外れる。
   const paused = (await readProjectCatalog(vault)).find(p => p.id === 'old')!.hash;
@@ -192,6 +196,55 @@ test('休止中のプロジェクトと、置いたアイデアが並び、そ�
   // アイデアのファイルは書き換えない。
   expect((await vault.read(`20_ideas/${idea}.md`))).not.toContain('いつかやる');
   expect((await readSomedayReviews(vault)).records.map(r => r.action)).toEqual(['add', 'keep', 'keep', 'drop', 'add', 'start']);
+});
+
+test('アイデアは「いつかやる」に置かずにしまえ、似ているアイデアの候補から外れ、戻せる', async () => {
+  const { config, vault } = await fixture();
+  const ids: string[] = [];
+  for (const [i, text] of ['開発再開を助ける仕組みがあると面白そう', '数日ぶりの開発再開を助ける仕組み、面白そう。', 'いつか週末にキャンプへ行く計画を立てたい'].entries()) ids.push((await capture(config, { source: 'cli', text, occurredAt: `2026-11-0${i + 1}T00:00:00Z` })).inputId);
+  await organize(config, new MockLlm());
+  const [a, b, camp] = ids.map(id => `IDEA-${id.slice(3)}`) as [string, string, string];
+  const pair = [a, b].sort();
+  const index = async () => ideaIndexSchema.parse(JSON.parse((await vault.read(ideaIndexPath))!));
+  await rebuildDashboard(config, { now: clock });
+  expect((await index()).candidates.map(c => c.ideas)).toEqual([pair]);
+  expect(intakeFeatures(config)).toMatchObject({ idea_close: true });
+
+  // 置いていないアイデアを、そのままやめたとしてしまう。「いつかやる」の一覧には出ない。
+  await setSomedayReview(config, { target: 'idea', targetId: a, action: 'drop', on: '2026-11-18', source: 'cli', now: clock });
+  expect(await list(vault)).toMatchObject({ entries: [], closed_ideas: [{ idea_id: a, action: 'drop', on: '2026-11-18' }] });
+  // しまったアイデアを含む組は、似ているアイデアの候補とHOMEから外れる。アイデアのファイルと検索は変わらない。
+  await rebuildDashboard(config, { now: clock });
+  expect(await index()).toMatchObject({ candidates: [], total_candidates: 0 });
+  expect(await home(vault)).not.toContain('## 似ているアイデア');
+  expect(await vault.read(`20_ideas/${a}.md`)).toContain('開発再開');
+  expect(await findRecords(config, '開発再開', { kinds: ['idea'] })).toContain(a);
+
+  // しまったアイデアは、見直すことも、もう一度しまうこともできない。端末からの同じ判断は記録を増やさずに受け付け、違う判断は断る。
+  await expect(setSomedayReview(config, { target: 'idea', targetId: a, action: 'keep', on: '2026-11-19', source: 'cli', now: clock })).rejects.toThrow('置いていません');
+  await expect(setSomedayReview(config, { target: 'idea', targetId: a, action: 'drop', on: '2026-11-19', source: 'cli', now: clock })).rejects.toThrow('既にしまっています');
+  expect(await setSomedayReview(config, { target: 'idea', targetId: a, action: 'drop', on: '2026-11-19', source: 'flutter', sourceEventId: 'REQ-again', now: clock })).toMatchObject({ deduped: true });
+  await expect(setSomedayReview(config, { target: 'idea', targetId: a, action: 'start', on: '2026-11-19', source: 'flutter', sourceEventId: 'REQ-other', now: clock })).rejects.toThrow('既にしまっています');
+  await expect(setSomedayReview(config, { target: 'idea', targetId: camp, action: 'reopen', on: '2026-11-19', source: 'cli', now: clock })).rejects.toThrow('しまっていません');
+  await expect(setSomedayReview(config, { target: 'project', targetId: 'hub', action: 'reopen', on: '2026-11-19', source: 'cli', now: clock })).rejects.toThrow('状態を切り替えて');
+
+  // 戻すとアイデアの一覧へ戻り（「いつかやる」には置かない）、似ているアイデアの候補にも戻る。
+  const reopen = await packet(config, { operation: 'someday-review', source: 'flutter', target: 'idea', target_id: a, action: 'reopen', on: '2026-11-19', confirmed: true }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  expect((await readIntakeReceipts(config)).find(r => r.request_id === reopen.requestId)).toMatchObject({ operation: 'someday-review', result: { target: 'idea', targetId: a, action: 'reopen', deduped: false } });
+  expect(await list(vault)).toMatchObject({ entries: [], closed_ideas: [] });
+  await rebuildDashboard(config, { now: clock });
+  expect((await index()).candidates.map(c => c.ideas)).toEqual([pair]);
+  // 別の端末からの同じ「戻す」は、記録を増やさずに受け付ける。
+  await packet(config, { operation: 'someday-review', source: 'flutter', target: 'idea', target_id: a, action: 'reopen', on: '2026-11-19', confirmed: true }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+
+  // 「いつかやる」に置いたアイデアを始めると、始めたアイデアとしてしまったアイデアになる。しまった日の新しい順に並ぶ。
+  await setSomedayReview(config, { target: 'idea', targetId: b, action: 'add', on: '2026-11-10', source: 'cli', now: clock });
+  await setSomedayReview(config, { target: 'idea', targetId: b, action: 'start', on: '2026-11-19', source: 'cli', now: clock });
+  await setSomedayReview(config, { target: 'idea', targetId: camp, action: 'drop', on: '2026-11-20', source: 'cli', now: clock });
+  expect(await list(vault)).toMatchObject({ entries: [], closed_ideas: [{ idea_id: camp, action: 'drop', on: '2026-11-20' }, { idea_id: b, action: 'start', on: '2026-11-19' }] });
+  expect((await readSomedayReviews(vault)).records.map(r => r.action)).toEqual(['drop', 'reopen', 'add', 'start', 'drop']);
 });
 
 test('受付ファイルの依頼を反映し、同じ受付IDと同じ状態の依頼は重複させず、理由付きで断る', async () => {
