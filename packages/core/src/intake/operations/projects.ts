@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { inputIdSchema } from '../../capture.js';
+import { actionTextSchema } from '../../actions.js';
+import { itemKeySchema } from '../../item-resolutions.js';
 import { projectIdSchema } from '../../projects.js';
 import { projectStatusSchema, setProjectStatus } from '../../project-status.js';
 import { PROJECT_TERMS_MAX, PROJECT_TERM_CHARS, PROJECT_TITLE_CHARS, setProjectDefinition } from '../../project-definition.js';
@@ -29,13 +31,16 @@ export const projectDefinition = defineOperation({
 });
 
 // 本文は任意の最初のメモ。空なら作成だけを行う。areaは本人が選んだ領域（任意）。
+// action_textは最初の次の一手（作ったプロジェクトに本人が追加した行動として載せる。1行・200文字以内）。
+// action_from_input・action_from_text・任意のaction_from_keyは、引き取る元の行（プロジェクト未定などの行。captureの行動のmetaと同じ）で、action_textと一緒にだけ送る。
 export const projectCreate = defineOperation({
   operation: 'project-create',
-  request: z.object({ ...requestBase, operation: z.literal('project-create'), project_id: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: outcomeField.optional(), area: areaSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
-    .superRefine((value, ctx) => { const result = projectCreateFieldsSchema.safeParse({ title: value.title, aliases: value.aliases, keywords: value.keywords }); if (!result.success) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'プロジェクトの名前・別名・キーワードが不正です' }); }),
-  result: z.object({ projectId: newProjectIdSchema, creationId: projectCreationIdSchema, firstMemoInputId: inputIdSchema.optional(), deduped: z.boolean() }).strict(),
+  request: z.object({ ...requestBase, operation: z.literal('project-create'), project_id: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: outcomeField.optional(), area: areaSchema.optional(), action_text: actionTextSchema.optional(), action_from_input: inputIdSchema.optional(), action_from_text: z.string().min(1).max(2000).optional(), action_from_key: itemKeySchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .superRefine((value, ctx) => { const result = projectCreateFieldsSchema.safeParse({ title: value.title, aliases: value.aliases, keywords: value.keywords }); if (!result.success) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'プロジェクトの名前・別名・キーワードが不正です' }); })
+    .refine(v => (v.action_from_input === undefined) === (v.action_from_text === undefined) && (v.action_from_key === undefined || v.action_from_input !== undefined), '元の行は、入力IDと本文の組で指定します').refine(v => v.action_text !== undefined || v.action_from_input === undefined, '元の行は、最初の次の一手と一緒に指定します'),
+  result: z.object({ projectId: newProjectIdSchema, creationId: projectCreationIdSchema, firstMemoInputId: inputIdSchema.optional(), firstActionInputId: inputIdSchema.optional(), deduped: z.boolean() }).strict(),
   checkText: (text, _packet, max) => { if (text.length > max) throw new Error('最初のメモが文字数上限を超えています'); },
-  run: ({ config, id, packet }) => createProject(config, { projectId: packet.project_id, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), ...(packet.area !== undefined ? { area: packet.area } : {}), firstMemo: packet.text, occurredAt: packet.occurred_at, source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => createProject(config, { projectId: packet.project_id, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), ...(packet.area !== undefined ? { area: packet.area } : {}), firstMemo: packet.text, ...(packet.action_text !== undefined ? { firstAction: { text: packet.action_text, ...(packet.action_from_input !== undefined && packet.action_from_text !== undefined ? { from: { inputId: packet.action_from_input, text: packet.action_from_text, ...(packet.action_from_key !== undefined ? { key: packet.action_from_key } : {}) } } : {}) } } : {}), occurredAt: packet.occurred_at, source: packet.source, sourceEventId: id }),
 });
 
 // 統合元（project_id）を統合先（into_id）へまとめる、またはその統合を取り消す。ハッシュは確認した時点の2つのproject.mdのもの。

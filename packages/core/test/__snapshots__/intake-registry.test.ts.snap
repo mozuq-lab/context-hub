@@ -58,6 +58,9 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "_unassigned"
   ],
   "action_moves": true,
+  "project_create_fields": [
+    "first_action"
+  ],
   "project_outcome": {
     "max_chars": 500,
     "max_lines": 10
