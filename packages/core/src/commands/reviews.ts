@@ -2,6 +2,7 @@ import type { Command } from 'commander';
 import { rebuildDashboard } from '../dashboard.js';
 import { setDayClose, readDayCloses, currentDayNote, dayClosesByDate, DAY_NOTE_CHARS, DAY_NOTE_LINES, DAY_CLOSE_BACK_DAYS } from '../day-closes.js';
 import { rebuildDigest } from '../digest.js';
+import { dayCounts, dayView } from '../day-view.js';
 import { todayIn } from '../item-schedules.js';
 import { buildSomedayList, setSomedayReview, somedayStale, readSomedayReviews, SOMEDAY_REVIEW_DAYS, type SomedayReviewAction } from '../someday.js';
 import { Vault, hash } from '../storage.js';
@@ -70,6 +71,8 @@ export const registerDay: RegisterCommand = (program, config) => {
   dayCloseCommand(day, config);
   dayDismissCommand(day, config);
   dayListCommand(day, config);
+  dayShowCommand(day, config);
+  dayMonthCommand(day, config);
 };
 
 function dayCloseCommand(day: Command, config: LoadConfig): void {
@@ -106,5 +109,21 @@ function dayListCommand(day: Command, config: LoadConfig): void {
     .action(async opts => {
       const c = await config(), records = (await readDayCloses(new Vault(c))).records, limit = Math.max(1, Number(opts.limit) || 14);
       output({ current: currentDayNote(records) ?? null, closes: dayClosesByDate(records).reverse().slice(0, limit) });
+    });
+}
+
+function dayShowCommand(day: Command, config: LoadConfig): void {
+  day.command('show [date]').description('日付から振り返る: その日（YYYY-MM-DD。省くと今日）に書いたメモ・作業要約・行動、完了・解決と報告した項目、片付けた定例の回、締めと週次レビューを一度に表示する。出来事の日付で記録したメモはその日に数える。記録のある前後の日も示す。モデルを使わず、記録は書かない')
+    .action(async date => {
+      const c = await config();
+      output(await dayView(c, date ?? todayIn(c.timezone)));
+    });
+}
+
+function dayMonthCommand(day: Command, config: LoadConfig): void {
+  day.command('month [month]').description('月（YYYY-MM。省くと今月）の、記録のある日ごとの件数（メモ・完了と解決・定例の回・締め・週次レビュー）。day showで開く日を選ぶのに使う')
+    .action(async month => {
+      const c = await config();
+      output(await dayCounts(c, month ?? todayIn(c.timezone).slice(0, 7)));
     });
 }

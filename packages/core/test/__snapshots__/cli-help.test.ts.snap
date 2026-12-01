@@ -217,6 +217,10 @@ Commands:
   close [options]    その日を締める。同じ日を締め直すと、最後の締めがその日の締めになる（7日前までさかのぼれる）
   dismiss [options]  表示中の明日へのひとことを消す（HOMEの先頭から外す。締めの記録は残る）
   list [options]     締めた日とひとことの一覧（新しい順）と、いまHOMEに出ているひとこと
+  show [date]        日付から振り返る:
+                     その日（YYYY-MM-DD。省くと今日）に書いたメモ・作業要約・行動、完了・解決と報告した項目、片付けた定例の回、締めと週次レビューを一度に表示する。出来事の日付で記録したメモはその日に数える。記録のある前後の日も示す。モデルを使わず、記録は書かない
+  month [month]      月（YYYY-MM。省くと今月）の、記録のある日ごとの件数（メモ・完了と解決・定例の回・締め・週次レビュー）。day
+                     showで開く日を選ぶのに使う
   help [command]     display help for command
 ",
   "ctx day close": "Usage: ctx day close [options]
@@ -244,6 +248,21 @@ Options:
 Options:
   --limit <n>  件数（既定14） (default: "14")
   -h, --help   display help for command
+",
+  "ctx day month": "Usage: ctx day month [options] [month]
+
+月（YYYY-MM。省くと今月）の、記録のある日ごとの件数（メモ・完了と解決・定例の回・締め・週次レビュー）。day showで開く日を選ぶのに使う
+
+Options:
+  -h, --help  display help for command
+",
+  "ctx day show": "Usage: ctx day show [options] [date]
+
+日付から振り返る:
+その日（YYYY-MM-DD。省くと今日）に書いたメモ・作業要約・行動、完了・解決と報告した項目、片付けた定例の回、締めと週次レビューを一度に表示する。出来事の日付で記録したメモはその日に数える。記録のある前後の日も示す。モデルを使わず、記録は書かない
+
+Options:
+  -h, --help  display help for command
 ",
   "ctx digest": "Usage: ctx digest [options]
 
