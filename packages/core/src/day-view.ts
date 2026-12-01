@@ -84,7 +84,8 @@ async function collect(config: HubConfig): Promise<{ days: Map<string, DayRecord
       recorded_on: root.happened_on !== undefined && root.recorded_at !== undefined ? day(root.recorded_at) : null,
       text: text.length > DAY_VIEW_TEXT_CHARS ? `${text.slice(0, DAY_VIEW_TEXT_CHARS)}…` : text,
       corrected: unit.chain.revisions.length > 0,
-      projects: [...new Set(related.map(target))],
+      // 定義にないプロジェクト（消したプロジェクトの関連など）は示さない（アプリと同じ）。
+      projects: [...new Set(related.map(target))].filter(id => Object.hasOwn(names, id)),
     });
   }
   for (const v of days.values()) v.inputs.sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at) || a.id.localeCompare(b.id));
@@ -93,7 +94,8 @@ async function collect(config: HubConfig): Promise<{ days: Map<string, DayRecord
   try {
     for (const r of activeResolutions(await readItemResolutions(vault)).values()) {
       if (r.action !== 'resolve') continue;
-      at(day(r.created_at)).resolved.push({ id: r.id, project_id: target(r.project_id), section: r.section, text: r.text, at: r.created_at });
+      // 統合の読み替えは読み込みで済んでいる。
+      at(day(r.created_at)).resolved.push({ id: r.id, project_id: r.project_id, section: r.section, text: r.text, at: r.created_at });
     }
   } catch (e) { problems.push(`完了・解決: ${e instanceof Error ? e.message : String(e)}`); }
 
