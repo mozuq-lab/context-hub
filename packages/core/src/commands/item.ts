@@ -52,6 +52,7 @@ function itemSummary(i: NowItem) {
     contexts: i.contexts ?? [],
     steps: i.steps ? { items: i.steps.items, done: i.steps.done, current: stepsLabel(i.steps) } : null,
     waiting: i.waiting ? { since: i.waiting.since, who: i.waiting.who ?? null } : null,
+    agenda: i.agenda ? { id: i.agenda.id, person: i.agenda.person } : null,
     progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: i.progress.note ?? null } : null,
     someday: i.someday ? { since: i.someday.since, reviewed: i.someday.reviewed } : null,
     ...(i.hints?.length ? { maybe_done: i.hints.map(h => ({ input_id: h.input_id, quote: h.quote })) } : {}),

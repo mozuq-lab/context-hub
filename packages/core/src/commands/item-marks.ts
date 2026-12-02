@@ -176,9 +176,15 @@ function agendaCommand(item: Command, config: LoadConfig): void {
       if (Boolean(opts.clear) === (opts.person !== undefined)) throw new Error('--personか--clearのどちらか一方を指定してください');
       const c = await config(), vault = new Vault(c);
       const person: string | null = opts.clear ? null : String(opts.person);
-      // 直前の記録を含めて受付IDにする。直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する。
+      // 直前の記録を含めて受付IDにする。直前がCLIの同じ内容で、まだ項目一覧に反映されていない（記録後に停止した）ときだけ同じ受付IDで再送し、再生成だけを行う。
+      // 項目一覧に反映済みの記録は、今効いている印とは限らない（文面を直して戻した項目は、別のキーの印を引き継ぐ）ため、再送には使わない。
       const last = (await readItemAgendas(vault)).records.filter(r => r.project_id === id && r.item_key === key).at(-1);
-      const event = last && last.source === 'cli' && last.person === person && last.source_event_id ? last.source_event_id : `cli:${key}:agenda:${person ?? 'none'}:${last?.id ?? 'none'}`;
+      const item = (await readNowItems(vault, id))?.items.find(i => i.key === key), shown = item && !item.resolution ? item.agenda : undefined;
+      const unreflected = !!last && (person === null ? !!shown && last.id > shown.id : last.id !== shown?.id && (!shown || last.id > shown.id));
+      const resend = !!last && unreflected && last.source === 'cli' && last.person === person && !!last.source_event_id;
+      // 今と同じ印を重ねて指定したときは、理由を示して断る（アプリからの重なった依頼とは違い、本人の見間違いのため）。
+      if (!resend && item && !item.resolution && (shown?.person ?? null) === person) throw new Error(person === null ? 'この項目に外す「次に話すこと」はありません' : 'この項目には既に同じ相手の「次に話すこと」が付いています');
+      const event = resend ? last.source_event_id! : `cli:${key}:agenda:${person ?? 'none'}:${last?.id ?? 'none'}`;
       const result = await setItemAgenda(c, { projectId: id, itemKey: key, person, source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       // 人の画面の「次に話すこと」をすぐに直す（cycleを待たない）。
