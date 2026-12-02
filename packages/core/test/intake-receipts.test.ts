@@ -101,6 +101,7 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts['project-area'] = await accept(config, { operation: 'project-area', project_id: 'hub', project_hash: await projectHash('hub'), area: '仕事', confirmed: true });
   receipts['project-create'] = await accept(config, { operation: 'project-create', project_id: 'project-01jabcdefghjkmnpqrstvwxyz1', title: '読書', aliases: [], keywords: ['本'], area: '家', action_text: '読む本を選ぶ', confirmed: true }, '最初のメモ');
   receipts['person-definition'] = await accept(config, { operation: 'person-definition', person_id: 'person-01jabcdefghjkmnpqrstvwxyz0', action: 'add', name: '鈴木さん', aliases: ['鈴木'], confirmed: true });
+  receipts['item-agenda'] = await accept(config, { operation: 'item-agenda', project_id: 'hub', item_key: key('見積もりを取る'), person: 'person-01jabcdefghjkmnpqrstvwxyz0', confirmed: true });
   receipts['client-preferences'] = await accept(config, { operation: 'client-preferences', confirmed: true }, JSON.stringify({ schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T01:00:00Z', value: { ids: ['hub'] } } } }));
   receipts.ask = await accept(config, { operation: 'ask', project: 'hub' }, '配布方法はどうなった？');
   receipts['weekly-review'] = await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
