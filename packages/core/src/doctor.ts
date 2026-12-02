@@ -20,6 +20,7 @@ import { AREA_CHARS, invalidArea } from './areas.js';
 import { readProjectAreaChanges } from './project-areas.js';
 import { readItemContexts } from './item-contexts.js';
 import { readItemWaits } from './item-waits.js';
+import { readItemAgendas } from './item-agendas.js';
 import { readItemBlocks } from './item-blocks.js';
 import { readDayCloses } from './day-closes.js';
 import { readItemSomedays } from './item-somedays.js';
@@ -87,6 +88,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readOrganizeRetries(vault)).problems) issues.push(`整理のやり直しの依頼の記録が不正です: ${path}`); } catch { issues.push('整理のやり直しの依頼の記録を走査できません'); }
   try { for (const path of (await readItemContexts(vault)).problems) issues.push(`場所・道具の札の記録が不正です: ${path}`); } catch { issues.push('場所・道具の札の記録を走査できません'); }
   try { for (const path of (await readItemWaits(vault)).problems) issues.push(`連絡待ちの記録が不正です: ${path}`); } catch { issues.push('連絡待ちの記録を走査できません'); }
+  try { for (const path of (await readItemAgendas(vault)).problems) issues.push(`次に話すことの記録が不正です: ${path}`); } catch { issues.push('次に話すことの記録を走査できません'); }
   try { for (const path of (await readItemBlocks(vault)).problems) issues.push(`先に済ませることの記録が不正です: ${path}`); } catch { issues.push('先に済ませることの記録を走査できません'); }
   try { for (const path of (await readDayCloses(vault)).problems) issues.push(`1日の締めの記録が不正です: ${path}`); } catch { issues.push('1日の締めの記録を走査できません'); }
   try { for (const path of [...(await readItemSomedays(vault)).problems, ...(await readSomedayReviews(vault)).problems]) issues.push(`「いつかやる」の記録が不正です: ${path}`); } catch { issues.push('「いつかやる」の記録を走査できません'); }

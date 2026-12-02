@@ -15,6 +15,7 @@ import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
 import { effectiveProgress, progressLabel, readItemProgress } from './item-progress.js';
 import { contextsLabel, effectiveContexts, readItemContexts } from './item-contexts.js';
 import { effectiveWaits, readItemWaits, waitingLabel } from './item-waits.js';
+import { effectiveAgendas, readItemAgendas } from './item-agendas.js';
 import { blockedLabel, effectiveBlocks, readItemBlocks } from './item-blocks.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL } from './item-somedays.js';
 import { evidenceBound, inputWhen } from './happened.js';
@@ -201,6 +202,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const efforts = effectiveEfforts((await readItemEfforts(vault)).records, projectId, [...items.values()], resolved);
   const contexts = effectiveContexts((await readItemContexts(vault)).records, projectId, [...items.values()], resolved);
   const waits = effectiveWaits((await readItemWaits(vault)).records, projectId, [...items.values()], resolved);
+  const agendas = effectiveAgendas((await readItemAgendas(vault)).records, projectId, [...items.values()], resolved);
   const somedays = effectiveSomedays((await readItemSomedays(vault)).records, projectId, [...items.values()], resolved);
   const steps = effectiveSteps((await readItemSteps(vault)).records, projectId, [...items.values()], resolved);
   const blocks = effectiveBlocks((await readItemBlocks(vault)).records, projectId, [...items.values()], resolved);
@@ -212,6 +214,9 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     const t = contexts.get(item.key);
     if (t) item.contexts = t;
     if (w) item.waiting = w;
+    // 話す相手は項目一覧にだけ載せる（NOWの行末には付けない。NOWは別AI向けのcontext・bundleの元になるため）。
+    const a = agendas.get(item.key);
+    if (a) item.agenda = a;
     if (d) item.someday = d;
     const p = steps.get(item.key);
     if (p) item.steps = p;

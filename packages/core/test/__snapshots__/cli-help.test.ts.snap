@@ -433,6 +433,7 @@ Commands:
   contexts [options] <project> <key> [tags...]       項目の場所・道具の札（例: 家・外出先・PC・電話）を、指定した札の全体に置き換える（8個まで・1つ20文字以内）。今いる場所や手元の道具でできる項目を選ぶ手掛かりにする。AIは付けない
   steps [options] <project> <key> [steps...]         大きな次の一手を手順（2〜10個・1つ200文字以内）に分ける。手順を指定すると全体を置き換えて最初からにし、--nextで今の手順を終えて次へ進め、--backで1つ戻す。NOW・HOMEには今の1歩だけが出る。AIは手順を作らない
   wait [options] <project> <key>                     項目に「連絡待ち」の印を付ける（人に頼んだこと・返事を待っていること）。印を付けた項目はHOMEの「次の一手」から外れ、「連絡待ち」にまとまる。見直す日（schedule --review）が来ると「次の一手」の先頭に確認として出る。AIは付けない
+  agenda [options] <project> <key>                   項目を、登録した人と「次に話すこと」にする（その人に会ったときに聞く・伝えること）。その人の画面（40_people/<id>/SUMMARY.md）の先頭にまとまる。相手はNOWとモデルへ渡す資料には載せない
   progress [options] <project> <key>                 次の一手に「取りかかり中」の印を付ける（数日かけて進めている項目）。印を付けた項目はHOMEの「次の一手」の先頭の「取りかかり中」にまとまり、14日更新がないと週次レビューとふりかえりに出る。--noteでどこまで進んだかを書き直せる。AIは付けない
   after [options] <project> <key>                    項目に「先に済ませること」を付ける（別の項目が済むまで手を付けられない）。先の項目が残っている間はHOMEの「次の一手」から外れて「先待ち」にまとまり、すべて片付くと「動けるようになった項目」に出る。付けられるのはプロジェクトの項目だけ。AIは付けない
   someday [options] <project> <key>                  項目を「いつかやる」へ移す（今はやらないが残しておく）。移した項目はHOMEの「次の一手」の一覧・件数・期日の欄から外れ、「いつかやる」の一覧で30日ごとに見直す。AIは移さない
@@ -466,6 +467,16 @@ Options:
   --clear          印を外して、ふつうの次の一手に戻す
   --confirm        項目を確認した本人による操作
   -h, --help       display help for command
+",
+  "ctx item agenda": "Usage: ctx item agenda [options] <project> <key>
+
+項目を、登録した人と「次に話すこと」にする（その人に会ったときに聞く・伝えること）。その人の画面（40_people/<id>/SUMMARY.md）の先頭にまとまる。相手はNOWとモデルへ渡す資料には載せない
+
+Options:
+  --person <id>  話す相手（ctx person addで登録した人のID）
+  --clear        印を外す（話し終えたとき）
+  --confirm      項目を確認した本人による操作
+  -h, --help     display help for command
 ",
   "ctx item contexts": "Usage: ctx item contexts [options] <project> <key> [tags...]
 

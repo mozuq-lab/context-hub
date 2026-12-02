@@ -10,6 +10,8 @@ import { setItemSchedule, readItemSchedules, activeSchedules, effectiveSchedules
 import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday } from '../item-somedays.js';
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
 import { setItemWait, readItemWaits, effectiveWaits, WAIT_WHO_CHARS, type ItemWaiting } from '../item-waits.js';
+import { setItemAgenda, readItemAgendas } from '../item-agendas.js';
+import { rebuildPeople } from '../people.js';
 import { SOMEDAY_REVIEW_DAYS } from '../someday.js';
 import { Vault, hash } from '../storage.js';
 import { output, type LoadConfig } from '../cli-shared.js';
@@ -24,6 +26,7 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
   contextsCommand(item, config);
   stepsCommand(item, config);
   waitCommand(item, config);
+  agendaCommand(item, config);
   progressCommand(item, config);
   afterCommand(item, config);
   somedayCommand(item, config);
@@ -161,6 +164,26 @@ function waitCommand(item: Command, config: LoadConfig): void {
       const result = await setItemWait(c, { projectId: id, itemKey: key, waiting, source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       output({ ...result, waiting });
+    });
+}
+
+function agendaCommand(item: Command, config: LoadConfig): void {
+  item.command('agenda <project> <key>').description('項目を、登録した人と「次に話すこと」にする（その人に会ったときに聞く・伝えること）。その人の画面（40_people/<id>/SUMMARY.md）の先頭にまとまる。相手はNOWとモデルへ渡す資料には載せない')
+    .option('--person <id>', '話す相手（ctx person addで登録した人のID）')
+    .option('--clear', '印を外す（話し終えたとき）')
+    .requiredOption('--confirm', '項目を確認した本人による操作')
+    .action(async (id, key, opts) => {
+      if (Boolean(opts.clear) === (opts.person !== undefined)) throw new Error('--personか--clearのどちらか一方を指定してください');
+      const c = await config(), vault = new Vault(c);
+      const person: string | null = opts.clear ? null : String(opts.person);
+      // 直前の記録を含めて受付IDにする。直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する。
+      const last = (await readItemAgendas(vault)).records.filter(r => r.project_id === id && r.item_key === key).at(-1);
+      const event = last && last.source === 'cli' && last.person === person && last.source_event_id ? last.source_event_id : `cli:${key}:agenda:${person ?? 'none'}:${last?.id ?? 'none'}`;
+      const result = await setItemAgenda(c, { projectId: id, itemKey: key, person, source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      // 人の画面の「次に話すこと」をすぐに直す（cycleを待たない）。
+      await rebuildPeople(c);
+      output({ ...result, person });
     });
 }
 
