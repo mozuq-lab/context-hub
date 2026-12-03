@@ -17,9 +17,9 @@ import { buildWeeklyReview, weeklyReviewDigestLines } from './weekly-review.js';
 import { readItemOccurrences, todayIn } from './item-schedules.js';
 import { dayClosesWithin, readDayCloses } from './day-closes.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
+import { actionSource, sourceRef } from './actions.js';
 import type { HubConfig, Input, ExtractedItem } from './types.js';
 import { inputWhen } from './happened.js';
-import { actionSource } from './actions.js';
 
 const DAY = 86_400_000;
 // 以前はHTMLコメントの開始を無効にしていなかった。ほかの生成物と同じ無害化にそろえる。
@@ -49,6 +49,8 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   // 定例の回を完了した記録（統合元の回は統合先のものとして数える）。読めない記録はHOMEとdoctorが示すので、ここでは読み飛ばす。
   const occurrences = (await readItemOccurrences(vault)).records.filter(o => o.action === 'done' && Date.parse(o.created_at) <= now.getTime());
   const units: Unit[] = effective.map(unit => ({ input: unit.chain.root, unit, projects: unit.receipt ? associatedProjects(unit.chain.root, unit.receipt, config) : unit.chain.root.project ? [unit.chain.root.project] : [] }));
+  // 期間の終わりまでに「やることに確定」した行（元の入力と本文の組・項目キー）。同じメモの同じ文面の未解決は、NOWと同じく持ち越しに数えない。
+  const takenOver = new Set(units.flatMap(u => { const from = actionSource(u.input); return from && Date.parse(u.input.received_at) <= now.getTime() ? [sourceRef(from.input_id, from.text), ...(from.key ? [from.key] : [])] : []; }));
   // 別の置き場へ移した行動（元の行動の入力ID→移した日時）。移した先の行動が引き継ぐので、元の置き場では追加・残りに数えない
   // （プロジェクト未定の欄では、期間内に移した件数だけを示す。移したのが今より後なら、まだ元の置き場の行動として数える）。
   const movedAt = new Map<string, string>();
@@ -154,7 +156,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     const carried = mine.filter(u => before(u.input.received_at)).sort(byOccurred).flatMap(u => {
       const result = u.unit.receipt!.result!;
       return [...(result.category === 'question' ? [result.summary] : []), ...result.extracted.open.map(i => i.text)].map(text => ({ text, input: u.input }));
-    }).filter(item => !resolvedNow.has(itemKey(project.id, 'open', item.input.id, item.text)));
+    }).filter(item => !resolvedNow.has(itemKey(project.id, 'open', item.input.id, item.text)) && !takenOver.has(sourceRef(item.input.id, item.text)) && !takenOver.has(itemKey(project.id, 'open', item.input.id, item.text)));
     if (carried.length) {
       out.push(`- 期間より前からの未解決（解決済みかは未確認・古い順に最大5件 / 全${carried.length}件）:`);
       for (const item of carried.slice(0, 5)) out.push(`  - ${clip(item.text)} ${ref(item.input)}（${daysSince(item.input.occurred_at, now)}日前）`);

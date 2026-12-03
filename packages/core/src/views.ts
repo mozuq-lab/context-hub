@@ -166,8 +166,9 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const next = [...own, ...(latest?.result.extracted.next.filter((item) => item.status === 'confirmed' && !taken(latest.input, item.text, 'next')).flatMap((item) => entry('next', item.text, latest.input)) ?? [])];
   const proposals: { row: string; input_id: string; text: string }[] = []; const open: string[] = [];
   const propose = (text: string, input: Input, label: string) => { if (!taken(input, text)) proposals.push({ row: row(text, input, label), input_id: input.id, text }); };
-  // 行動にした行と同じメモ・同じ文面の未解決も、本人が引き取ったものとして載せない（タスクと読んだメモを、未確認の次の一手としても抜き出したときなど）。
-  const openEntry = (text: string, input: Input, label = '') => taken(input, text, 'open') ? [] : entry('open', text, input, label);
+  // 「やることに確定」した未解決の行（項目キーで指した行）は載せない。記録は引き取ったときに行動へ写してある。
+  // キーのない提案の行から引き取ったときの、同じメモ・同じ文面の未解決は、後でmergeProposalCopiesが外す。
+  const openEntry = (text: string, input: Input, label = '') => convertedKeys.has(itemKey(projectId, 'open', input.id, text)) ? [] : entry('open', text, input, label);
   for (const item of evidence) {
     const { input, result } = item;
     if (result.category === 'task' && input.kind === 'memo' && (!latest || Date.parse(input.occurred_at) > Date.parse(latest.input.occurred_at))) propose(result.summary, input, '分類候補task・要確認: ');
@@ -228,7 +229,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     if (g) item.progress = g;
   }
   // 同じメモの同じ文面が「提案」と「未解決」の両方にあるときは、1行にまとめる（mergeProposalCopies）。
-  const copies = mergeProposalCopies(proposals, [...items.values()], key => [scheduled, efforts, contexts, waits, agendas, somedays, steps, blocks, progress].some(m => m.has(key)));
+  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => [scheduled, efforts, contexts, waits, agendas, somedays, steps, blocks, progress].some(m => m.has(key)));
   for (const key of copies.openKeys) items.delete(key);
   open.splice(0, open.length, ...open.filter(r => !copies.openKeys.has(r.slice(r.lastIndexOf(mark) + 1))));
   const proposalRows = proposals.filter((_, i) => !copies.proposalIndexes.has(i)).map(p => p.row);
@@ -298,21 +299,23 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
 
 /**
  * 同じメモの同じ文面が「提案」と「未解決」の両方にあるときに、どちらを外すかを決める。
- * AIがタスクと読んだメモを、未確認の次の一手としても抜き出したときなどに起きる。
- * 本人が未解決の行に何もしていなければ、「やることに確定」できる提案の行を残して未解決の行を外す（項目一覧からも外す）。
- * 本人が未解決の行を片付けた（完了・解決・外した）か、日付などの印を付けていれば、その行を残して提案の行を外す
- * （本人が既に扱った行を消さず、片付けた内容を提案として出し直さない）。文面は前後の空白と空白の並びを除いて比べる。
+ * AIがタスクと読んだメモを、同じ文面の未確認の次の一手としても抜き出したときなどに起きる。
+ * 未解決の行（項目キーがあり、完了・解決・外す・日付などの印・「片付いたかも」・「やることに確定」を扱える）を残し、提案の行を外す。
+ * 未解決の行を解決にしていれば提案の行も外す。誤りとして外していれば、提案の行は残す。
+ * ただし、キーのない提案の行を既に「やることに確定」していて（[converted]）、本人が未解決の行を片付けておらず印も付けていなければ、
+ * 未解決の行は行動の写しなので外す（項目一覧からも外す）。片付けたか印を付けた行は、本人が扱った行として残す。
+ * 文面は行動の元の行の照合と同じく、そのまま比べる。
  */
-export function mergeProposalCopies(proposals: readonly { input_id: string; text: string }[], items: readonly NowItem[], marked: (key: string) => boolean): { openKeys: Set<string>; proposalIndexes: Set<number> } {
-  const same = (inputId: string, text: string) => `${inputId}\n${text.trim().replace(/\s+/g, ' ')}`;
-  const proposed = new Set(proposals.map(p => same(p.input_id, p.text))), settled = new Set<string>(), openKeys = new Set<string>();
+export function mergeProposalCopies(proposals: readonly { input_id: string; text: string }[], items: readonly NowItem[], converted: ReadonlySet<string>, marked: (key: string) => boolean): { openKeys: Set<string>; proposalIndexes: Set<number> } {
+  const copied = new Set<string>(), openKeys = new Set<string>();
   for (const item of items) {
     if (item.section !== 'open' || item.action) continue;
-    const ref = same(item.input_id, item.text);
-    if (!proposed.has(ref)) continue;
-    if (item.resolution !== null || marked(item.key)) settled.add(ref); else openKeys.add(item.key);
+    const ref = sourceRef(item.input_id, item.text);
+    if (converted.has(ref) && item.resolution === null && !marked(item.key)) openKeys.add(item.key);
+    // 誤りとして外した未解決は、その読み方を外しただけなので、提案の行は残す（重複を外した人の提案を消さない）。
+    else if (item.resolution?.action !== 'exclude') copied.add(ref);
   }
-  return { openKeys, proposalIndexes: new Set(proposals.flatMap((p, i) => settled.has(same(p.input_id, p.text)) ? [i] : [])) };
+  return { openKeys, proposalIndexes: new Set(proposals.flatMap((p, i) => copied.has(sourceRef(p.input_id, p.text)) ? [i] : [])) };
 }
 
 /**
