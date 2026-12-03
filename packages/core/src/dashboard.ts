@@ -9,6 +9,7 @@ import { readNowItems,readItemResolutions,activeResolutions,UNASSIGNED_SCOPE } f
 import { effortLabel,type ItemEffort } from './item-efforts.js';
 import { stepsLabel,type ItemStepsValue } from './item-steps.js';
 import { readItemWaits,waitingDays } from './item-waits.js';
+import { readItemAgendas } from './item-agendas.js';
 import { PROGRESS_LIMIT,progressDetail,readItemProgress,type NowItemProgress } from './item-progress.js';
 import { blockSettled,locatePrerequisite,prerequisiteLists,prerequisiteState,readItemBlocks,type NowItemAfter } from './item-blocks.js';
 import { dayNoteSection,readDayCloses } from './day-closes.js';
@@ -318,6 +319,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   for(const project of projects)if(await referencesStopped(vault,project.id))errors.push(`- [資料の更新が止まっています](${referencesPath(project.id)}): ${plain(project.title)} — REFERENCES.mdが手で変更されています。資料は整理結果から作り直す派生物なので、ファイルを消すと次のcycleで作り直します`);
   for(const path of schedules.problems)errors.push(`- [期日・見直す日の記録が不正です](${path})`);
   for(const path of (await readItemWaits(vault)).problems)errors.push(`- [連絡待ちの記録が不正です](${path})`);
+  for(const path of (await readItemAgendas(vault)).problems)errors.push(`- [次に話すことの記録が不正です](${path})`);
   for(const path of (await readItemBlocks(vault)).problems)errors.push(`- [先に済ませることの記録が不正です](${path})`);
   for(const path of (await readItemProgress(vault)).problems)errors.push(`- [取りかかり中の記録が不正です](${path})`);
   for(const path of (await readDayCloses(vault)).problems)errors.push(`- [1日の締めの記録が不正です](${path})`);

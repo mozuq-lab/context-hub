@@ -210,6 +210,33 @@ test('CLIで連絡待ちの印を付けるとHOMEの次の一手から外れて�
  expect(await home()).toContain('  - 利用者に見せる');
  expect(await home()).not.toContain('## 連絡待ち');
 },20000);
+test('CLIで項目を「次に話すこと」にすると人の画面にまとまり、同じ指定は断り、記録後の停止からは同じ指定で回復する',async()=>{
+ const{root,config}=await setup();await cli(config,['init']);
+ await cli(config,['project','add','hub','--title','集約ツール']);
+ await cli(config,['add','--kind','work-summary','--project','hub','--tool','codex','--occurred-at','2026-10-30T00:00:00Z'],'## 次の一手\n- [確認済み] 利用者に見せる\n');
+ expect((await cli(config,['cycle'])).code).toBe(0);
+ expect((await cli(config,['person','add','tanaka','--name','田中さん'])).code).toBe(0);
+ const key=(JSON.parse((await cli(config,['item','list','hub'])).out) as {key:string;text:string}[]).find(i=>i.text==='利用者に見せる')!.key;
+ const listed=async()=>JSON.parse((await cli(config,['item','list','hub'])).out).find((i:{key:string})=>i.key===key).agenda;
+ expect((await cli(config,['item','agenda','hub',key,'--person','sato','--confirm'])).code).not.toBe(0);
+ expect(JSON.parse((await cli(config,['item','agenda','hub',key,'--person','tanaka','--confirm'])).out)).toMatchObject({person:'tanaka',deduped:false});
+ expect(await listed()).toMatchObject({person:'tanaka'});
+ expect(await readFile(join(root,'vault/40_people/tanaka/SUMMARY.md'),'utf8')).toContain('## 次に話すこと（1件）');
+ expect(await readFile(join(root,'vault/10_projects/hub/NOW.md'),'utf8')).not.toContain('tanaka');
+ // 今と同じ相手を重ねて指定すると、理由を示して断る。
+ const again=await cli(config,['item','agenda','hub',key,'--person','tanaka','--confirm']);
+ expect(again.code).not.toBe(0);expect(again.err).toContain('既に同じ相手');
+ // 記録した後、項目一覧を作り直す前に止まったときは、同じ指定で再生成だけを行う（記録は増やさない）。
+ const itemsPath=join(root,'vault/90_system/now-items/hub.json'),items=JSON.parse(await readFile(itemsPath,'utf8'));
+ for(const i of items.items)delete i.agenda;
+ await writeFile(itemsPath,JSON.stringify(items,null,2)+'\n');
+ expect(JSON.parse((await cli(config,['item','agenda','hub',key,'--person','tanaka','--confirm'])).out)).toMatchObject({deduped:true});
+ expect(await listed()).toMatchObject({person:'tanaka'});
+ expect(await readdir(join(root,'vault/90_system/item-agendas'))).toHaveLength(1);
+ expect(JSON.parse((await cli(config,['item','agenda','hub',key,'--clear','--confirm'])).out)).toMatchObject({person:null,deduped:false});
+ expect(await listed()).toBeNull();
+ expect((await cli(config,['item','agenda','hub',key,'--clear','--confirm'])).code).not.toBe(0);
+},20000);
 test('CLIで項目を「いつかやる」へ移すとHOMEの次の一手から外れ、そのまま・戻すができ、休止中のプロジェクトも一覧に並ぶ',async()=>{
  const{root,config}=await setup();await cli(config,['init']);
  await cli(config,['project','add','hub','--title','集約ツール']);

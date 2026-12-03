@@ -13,6 +13,7 @@ import { effectiveSteps, readItemSteps, stepsLabel, type ItemStepsRecord } from 
 import { effectiveProgress, progressLabel, readItemProgress, type ItemProgressRecord } from './item-progress.js';
 import { effectiveContexts, readItemContexts, type ItemContextRecord } from './item-contexts.js';
 import { effectiveWaits, readItemWaits, waitingLabel, type ItemWaitRecord } from './item-waits.js';
+import { effectiveAgendas, readItemAgendas, type ItemAgendaRecord } from './item-agendas.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
 import type { HubConfig } from './types.js';
 
@@ -82,7 +83,7 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; waits?: ItemWaitRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[] }
+export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
@@ -115,6 +116,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const efforts = effectiveEfforts(records.efforts ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const contexts = effectiveContexts(records.contexts ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const waits = effectiveWaits(records.waits ?? [], UNASSIGNED_SCOPE, ownItems, closed);
+  const agendas = effectiveAgendas(records.agendas ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const somedays = effectiveSomedays(records.somedays ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const steps = effectiveSteps(records.steps ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const progress = effectiveProgress(records.progress ?? [], UNASSIGNED_SCOPE, ownItems, closed, config.timezone);
@@ -125,6 +127,8 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     const t = contexts.get(item.key);
     if (t) item.contexts = t;
     if (w) item.waiting = w;
+    const a = agendas.get(item.key);
+    if (a) item.agenda = a;
     if (d) item.someday = d;
     const p = steps.get(item.key);
     if (p) item.steps = p;
@@ -197,6 +201,7 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.efforts = (await readItemEfforts(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.contexts = (await readItemContexts(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.waits = (await readItemWaits(vault)).records; } catch { /* 上のとおり。 */ }
+  try { records.agendas = (await readItemAgendas(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.somedays = (await readItemSomedays(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.steps = (await readItemSteps(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.progress = (await readItemProgress(vault)).records; } catch { /* 上のとおり。 */ }

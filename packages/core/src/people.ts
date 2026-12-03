@@ -5,7 +5,7 @@ import { clipText, listText } from './markdown-text.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { readProjects, mergeTargets } from './projects.js';
 import { lifecycleOf } from './project-status.js';
-import { readNowItems } from './item-resolutions.js';
+import { readNowItems, UNASSIGNED_SCOPE, type NowItems } from './item-resolutions.js';
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact } from './views.js';
 import { redactText, secretSettings } from './secrets.js';
 import type { HubConfig, Project } from './types.js';
@@ -255,9 +255,13 @@ async function removePageLocked(vault: Vault, personId: string): Promise<void> {
 }
 
 export interface PersonRecord { inputId: string; path: string; occurredAt: string; kind: 'memo' | 'work-summary'; excerpt: string; projects: { id: string; inferred: boolean }[]; corrected: boolean }
-/** waitingは、本人が連絡待ちの印を付けた項目の頼んだ日（印のない項目にはない）。somedayは、本人が「いつかやる」へ移した項目。 */
+/**
+ * waitingは、本人が連絡待ちの印を付けた項目の頼んだ日（印のない項目にはない）。somedayは、本人が「いつかやる」へ移した項目。
+ * projectIdがプロジェクト未定の置き場（_unassigned）の項目は、本人が追加したプロジェクト未定の行動（「次に話すこと」にだけ載る）。
+ */
 export interface PersonItem { projectId: string; projectTitle: string; paused: boolean; section: 'next' | 'open'; text: string; due: string | null; inputId: string; waiting?: string; someday?: true }
-export interface PersonSummary { person: Person; records: PersonRecord[]; items: PersonItem[]; lastSeen: string | null }
+/** agendaは、本人が「次に話すこと」の相手にこの人を選んだ未完了の項目。名前の出てくる項目（items）とは重ねない。 */
+export interface PersonSummary { person: Person; records: PersonRecord[]; items: PersonItem[]; agenda: PersonItem[]; lastSeen: string | null }
 
 /** 登録した人ごとに、名前が出てくる記録（訂正があれば最新の訂正の本文で判定）と未完了の項目を集める。 */
 export async function collectPeople(config: HubConfig, vault: Vault, people: Person[], units?: EffectiveInput[]): Promise<PersonSummary[]> {
@@ -278,22 +282,31 @@ export async function collectPeople(config: HubConfig, vault: Vault, people: Per
     const linked = ids.map(id => ({ id, inferred: id !== own })).sort((a, b) => Number(a.inferred) - Number(b.inferred) || a.id.localeCompare(b.id));
     for (const hit of hits) records.get(hit.id)!.push({ inputId: root.id, path: root.path, occurredAt: root.occurred_at, kind: root.kind as 'memo' | 'work-summary', excerpt: mentionExcerpt(text, hit.at), projects: linked, corrected: chain.revisions.length > 0 });
   }
-  const items = new Map<string, PersonItem[]>(people.map(p => [p.id, []]));
-  for (const project of projects) {
-    if (merged.has(project.id) || lifecycleOf(project) === 'done') continue;
-    let now; try { now = await readNowItems(vault, project.id); } catch { continue; /* 壊れた項目一覧はNOWとdoctorで示す。 */ }
+  const items = new Map<string, PersonItem[]>(people.map(p => [p.id, []])), agenda = new Map<string, PersonItem[]>(people.map(p => [p.id, []]));
+  const scopes: { id: string; title: string; paused: boolean }[] = [
+    ...projects.filter(p => !merged.has(p.id) && lifecycleOf(p) !== 'done').map(p => ({ id: p.id, title: p.title, paused: lifecycleOf(p) === 'paused' })),
+    // プロジェクト未定の本人の行動は、「次に話すこと」の相手にした項目だけを載せる（名前の一致では数えない。今までの一覧と同じ）。
+    { id: UNASSIGNED_SCOPE, title: 'プロジェクト未定', paused: false },
+  ];
+  for (const scope of scopes) {
+    let now: NowItems | undefined; try { now = await readNowItems(vault, scope.id); } catch { continue; /* 壊れた項目一覧はNOWとdoctorで示す。 */ }
     for (const item of now?.items ?? []) {
       if (item.resolution) continue;
       const text = redactText(item.text, settings).text;
+      const row: PersonItem = { projectId: scope.id, projectTitle: scope.title, paused: scope.paused, section: item.section, text, due: item.schedule?.due ?? null, inputId: item.input_id, ...(item.waiting ? { waiting: item.waiting.since } : {}), ...(item.someday ? { someday: true as const } : {}) };
+      // 「次に話すこと」の相手にした項目は、その人の「次に話すこと」に載せ、名前の一致の一覧には重ねない。
+      const talk = item.agenda?.person;
+      if (talk !== undefined) agenda.get(talk)?.push(row);
+      if (scope.id === UNASSIGNED_SCOPE) continue;
       // 連絡待ちの相手として名前を付けた項目も、その人の未完了の項目に含める（本文に名前がなくても）。
       const who = item.waiting?.who;
-      for (const p of terms) if (findMention(text, p.terms) || (who !== undefined && findMention(who, p.terms))) items.get(p.id)!.push({ projectId: project.id, projectTitle: project.title, paused: lifecycleOf(project) === 'paused', section: item.section, text, due: item.schedule?.due ?? null, inputId: item.input_id, ...(item.waiting ? { waiting: item.waiting.since } : {}), ...(item.someday ? { someday: true as const } : {}) });
+      for (const p of terms) if (p.id !== talk && (findMention(text, p.terms) || (who !== undefined && findMention(who, p.terms)))) items.get(p.id)!.push(row);
     }
   }
+  const order = (a: PersonItem, b: PersonItem) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.projectId.localeCompare(b.projectId) || (a.section === b.section ? 0 : a.section === 'next' ? -1 : 1);
   return people.map(person => {
     const mine = records.get(person.id)!.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || b.inputId.localeCompare(a.inputId));
-    const open = items.get(person.id)!.sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.projectId.localeCompare(b.projectId) || (a.section === b.section ? 0 : a.section === 'next' ? -1 : 1));
-    return { person, records: mine, items: open, lastSeen: mine[0]?.occurredAt ?? null };
+    return { person, records: mine, items: items.get(person.id)!.sort(order), agenda: agenda.get(person.id)!.sort(order), lastSeen: mine[0]?.occurredAt ?? null };
   });
 }
 
@@ -308,14 +321,23 @@ export function buildPersonText(config: HubConfig, summary: PersonSummary, proje
   const day = (iso: string) => dateLabel(iso, tz).slice(0, 10);
   const lines = [`# ${plain(person.name)}`, ''];
   if (person.aliases.length) lines.push(`呼び名: ${person.aliases.map(plain).join('、')}`, '');
-  lines.push(`最後に出てきた日: ${summary.lastSeen ? day(summary.lastSeen) : 'まだありません'} / 記録 ${records.length}件 / 未完了の項目 ${items.length}件`, '');
+  lines.push(`最後に出てきた日: ${summary.lastSeen ? day(summary.lastSeen) : 'まだありません'} / 記録 ${records.length}件 / 未完了の項目 ${items.length}件${summary.agenda.length ? ` / 次に話すこと ${summary.agenda.length}件` : ''}`, '');
   lines.push('本人が登録した名前・呼び名が本文に出てくる記録と、名前が出てくる（または連絡待ちの相手にした）進行中・休止中のプロジェクトの次の一手・未解決を、モデルを使わずに集めた一覧です。同じ名前の別人や、名前を含む別の語も拾うことがあります。抜粋は記録の本文（訂正があれば最新の訂正）で、秘密情報らしい文字列は伏せています。定義は[person.md](person.md)、一覧は[PEOPLE.md](../PEOPLE.md)です。', '');
+  const row = (item: PersonItem) => {
+    const notes = [item.someday ? 'いつかやる' : '', item.waiting ? `連絡待ち ${item.waiting}から` : '', item.due ? `期日 ${item.due}` : '', item.paused ? '休止中のプロジェクト' : ''].filter(Boolean);
+    const where = item.projectId === UNASSIGNED_SCOPE ? plain(item.projectTitle) : `[${plain(item.projectTitle)}](../../10_projects/${item.projectId}/NOW.md)`;
+    return `- ${where} ${sectionLabel[item.section]}: ${clip(item.text)}${notes.length ? `（${notes.join(' / ')}）` : ''}`;
+  };
+  // 本人が「次に話すこと」の相手にした項目は、会ったときにすぐ見られるよう先頭に置く（ないときは見出しも出さない）。
+  if (summary.agenda.length) {
+    lines.push(`## 次に話すこと（${summary.agenda.length}件）`);
+    lines.push(...summary.agenda.slice(0, PERSON_ITEMS_SHOWN).map(row));
+    if (summary.agenda.length > PERSON_ITEMS_SHOWN) lines.push(`ほか${summary.agenda.length - PERSON_ITEMS_SHOWN}件は載せていません。`);
+    lines.push('');
+  }
   lines.push(`## 未完了の次の一手・未解決（${items.length}件）`);
   if (!items.length) lines.push('名前が出てくる未完了の項目はありません。');
-  for (const item of items.slice(0, PERSON_ITEMS_SHOWN)) {
-    const notes = [item.someday ? 'いつかやる' : '', item.waiting ? `連絡待ち ${item.waiting}から` : '', item.due ? `期日 ${item.due}` : '', item.paused ? '休止中のプロジェクト' : ''].filter(Boolean);
-    lines.push(`- [${plain(item.projectTitle)}](../../10_projects/${item.projectId}/NOW.md) ${sectionLabel[item.section]}: ${clip(item.text)}${notes.length ? `（${notes.join(' / ')}）` : ''}`);
-  }
+  lines.push(...items.slice(0, PERSON_ITEMS_SHOWN).map(row));
   if (items.length > PERSON_ITEMS_SHOWN) lines.push(`ほか${items.length - PERSON_ITEMS_SHOWN}件は載せていません。`);
   lines.push('');
   const counts = new Map<string, number>(); let loose = 0;
@@ -354,7 +376,8 @@ export function buildPeopleIndexText(config: HubConfig, summaries: PersonSummary
 }
 
 export interface PeopleWrite { path: string; written: boolean; stopped?: boolean; removed?: boolean }
-const summaryMeta = (s: PersonSummary) => ({ records: s.records.length, open_items: s.items.length, last_seen: s.lastSeen });
+// 次に話すことの件数は、あるときだけ載せる（ない人の画面は今までと同じ内容のまま）。
+const summaryMeta = (s: PersonSummary) => ({ records: s.records.length, open_items: s.items.length, ...(s.agenda.length ? { agenda_items: s.agenda.length } : {}), last_seen: s.lastSeen });
 
 /**
  * 人ごとの画面と一覧を作り直す。本文が前回と同じなら書き込まない。手で書き換えた画面は上書きせず更新を止める（消すと次のcycleで作り直す）。

@@ -7,6 +7,8 @@ import { dismissResolutionHint, hintDismissalIdSchema } from '../../resolution-h
 import { effortIdSchema, itemEffortSchema, setItemEffort } from '../../item-efforts.js';
 import { contextIdSchema, contextTagsSchema, setItemContexts } from '../../item-contexts.js';
 import { itemWaitingSchema, setItemWait, waitIdSchema } from '../../item-waits.js';
+import { agendaIdSchema, setItemAgenda } from '../../item-agendas.js';
+import { personIdSchema } from '../../people.js';
 import { itemSomedaySchema, setItemSomeday, somedayIdSchema } from '../../item-somedays.js';
 import { itemStepsValueSchema, setItemSteps, stepsIdSchema } from '../../item-steps.js';
 import { ITEM_BLOCKS_MAX, blocksIdSchema, setItemBlocks } from '../../item-blocks.js';
@@ -106,4 +108,12 @@ export const itemProgress = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-progress'), project_id: itemScopeSchema, item_key: itemKeySchema, progress: itemProgressSchema.nullable(), expected: itemProgressSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, progressId: progressIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemProgress(config, { projectId: packet.project_id, itemKey: packet.item_key, progress: packet.progress, expected: packet.expected, source: packet.source, sourceEventId: id }),
+});
+
+// 「次に話すこと」の印。personは変更後の相手（登録した人のID）で、nullは印を外す依頼。登録していない人は断る（person-missing）。
+export const itemAgenda = defineOperation({
+  operation: 'item-agenda',
+  request: z.object({ ...requestBase, operation: z.literal('item-agenda'), project_id: itemScopeSchema, item_key: itemKeySchema, person: personIdSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, agendaId: agendaIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemAgenda(config, { projectId: packet.project_id, itemKey: packet.item_key, person: packet.person, source: packet.source, sourceEventId: id }),
 });

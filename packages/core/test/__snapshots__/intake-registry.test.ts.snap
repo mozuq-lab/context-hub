@@ -40,7 +40,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "reference-mark",
     "item-blocks",
     "day-close",
-    "item-progress"
+    "item-progress",
+    "item-agenda"
   ],
   "capture_fields": [
     "happened_on",

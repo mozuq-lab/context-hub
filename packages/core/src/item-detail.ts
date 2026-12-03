@@ -8,12 +8,13 @@ import { readItemOccurrences, readItemSchedules, repeatLabel, type ItemOccurrenc
 import { readItemSomedays } from './item-somedays.js';
 import { readItemSteps } from './item-steps.js';
 import { readItemWaits } from './item-waits.js';
+import { readItemAgendas } from './item-agendas.js';
 import { readProjects } from './projects.js';
 import { Vault } from './storage.js';
 import type { HubConfig } from './types.js';
 
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'progress' | 'someday' | 'resolution';
+export type ItemHistoryKind = 'origin' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'progress' | 'someday' | 'resolution';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -54,11 +55,12 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const problems: string[] = [];
   const read = <T>(kind: string, p: Promise<{ records: T[]; problems: string[] }>) =>
     p.then(r => { problems.push(...r.problems); return r.records as unknown as AnyRecord[]; }, (e: unknown) => { problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`); return [] as AnyRecord[]; });
-  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'progress', 'someday', 'resolution'];
+  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'agenda', 'progress', 'someday', 'resolution'];
   const [lists, occurrences] = await Promise.all([
     Promise.all([
       read('schedule', readItemSchedules(vault)), read('effort', readItemEfforts(vault)), read('contexts', readItemContexts(vault)),
       read('steps', readItemSteps(vault)), read('blocks', readItemBlocks(vault)), read('wait', readItemWaits(vault)),
+      read('agenda', readItemAgendas(vault)),
       read('progress', readItemProgress(vault)), read('someday', readItemSomedays(vault)),
       read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
     ]),
@@ -69,7 +71,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   // 定例の回を片付けたときに書かれる次の期日の記録（IDは回の記録のschedule_id）。
   const occurrenceOf = new Map(occurrences.map(o => [o.schedule_id, o]));
 
-  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
+  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   const keys = new Set([item.key, ...(item.action?.from?.key ? [item.action.from.key] : [])]);
   for (const { r } of records) {
     // 本人が足した行動は、文面を直しても同じ入力の同じ行動（item-schedules.tsのlineageと同じ）。
@@ -166,6 +168,12 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       const w = r.waiting as { since: string; who?: string } | null;
       if (!w) return '連絡待ちを外した';
       return `${previous?.waiting ? '連絡待ちを変えた' : '連絡待ちにした'}（頼んだ日 ${w.since}${w.who ? `・相手 ${w.who}` : ''}）`;
+    }
+    case 'agenda': {
+      // 相手は人のID（名前は人の画面で確かめる）。
+      const person = r.person as string | null;
+      if (!person) return '次に話すことから外した';
+      return previous?.person ? `話す相手を変えた（${person}）` : `次に話すことにした（相手 ${person}）`;
     }
     case 'progress': {
       const g = r.progress as { since: string; note?: string } | null;
