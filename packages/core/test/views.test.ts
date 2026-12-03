@@ -121,6 +121,7 @@ describe('mergeProposalCopies', () => {
     const at = { at: '2026-12-01T00:00:00Z', source: 'cli' };
     const items = [open('k1', 'ビオレを買う。', { resolution: { id: 'RES-1', ...at } }), open('k2', '洗剤を買う。', { resolution: { id: 'RES-2', ...at, action: 'exclude', reason: 'misread' } })];
     const result = mergeProposalCopies([{ input_id: 'IN-A', text: 'ビオレを買う。' }, { input_id: 'IN-A', text: '洗剤を買う。' }], items, none, () => false);
+    expect([...result.openKeys]).toEqual([]);
     expect([...result.proposalIndexes]).toEqual([0]);
   });
   test('行動にした行と同じ文面の未解決は、片付けておらず印もなければ外し、そうでなければ残す', () => {

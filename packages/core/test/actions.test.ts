@@ -17,6 +17,7 @@ import { mergeProjects } from '../src/project-merges.js';
 import { itemKey, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemSchedule, completeOccurrence, readItemSchedules } from '../src/item-schedules.js';
 import { readItemEfforts, setItemEffort } from '../src/item-efforts.js';
+import { setItemBlocks } from '../src/item-blocks.js';
 import { hash } from '../src/storage.js';
 import { CALENDAR_PATH } from '../src/calendar.js';
 import type { LlmClient, OrganizeResult } from '../src/types.js';
@@ -150,16 +151,19 @@ test('同じメモの同じ文面が提案と未解決の両方に出るとき�
 
 test('前の版で提案の行を行動にした後に残った未解決の写しは、本人が何もしていなければ外し、印を付けていれば残す', async () => {
   const { config, vault, now } = await fixture();
-  const memoResult: OrganizeResult = { category: 'task', summary: 'ビオレを買う。', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [{ text: 'ビオレを買う。', status: 'unverified' }, { text: '洗剤を買う。', status: 'unverified' }], open: [] }, knowledge_candidate: null, new_project_hint: null };
-  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: 'ビオレを買う。洗剤を買う。' });
+  const memoResult: OrganizeResult = { category: 'task', summary: 'ビオレを買う。', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [{ text: 'ビオレを買う。', status: 'unverified' }, { text: '洗剤を買う。', status: 'unverified' }, { text: '石けんを買う。', status: 'unverified' }], open: [] }, knowledge_candidate: null, new_project_hint: null };
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: 'ビオレを買う。洗剤を買う。石けんを買う。' });
   await organize(config, new MockLlm([memoResult]));
-  // 洗剤の行には期日を付けておく。
+  // 洗剤の行には期日を付け、石けんの行はほかの項目の「先に済ませること」に指させておく。
   await setItemSchedule(config, { projectId: 'hub', itemKey: itemKey('hub', 'open', memo.inputId, '洗剤を買う。'), due: '2026-12-10', reviewAfter: null, source: 'cli' });
+  const other = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T01:00:00Z', text: '風呂を掃除する' });
+  await setItemBlocks(config, { projectId: 'hub', itemKey: itemKey('hub', 'next', other.inputId, '風呂を掃除する'), after: [{ projectId: 'hub', itemKey: itemKey('hub', 'open', memo.inputId, '石けんを買う。') }], source: 'cli' });
   // 提案の行（キーなし）から引き取った行動（前の版の本体で、提案と未解決の両方に出ていたころの操作）。
-  for (const [at, t] of [['2026-11-03T00:00:00Z', 'ビオレを買う。'], ['2026-11-03T01:00:00Z', '洗剤を買う。']]) await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: at, text: t, meta: { action_from_input: memo.inputId, action_from_text: t } });
+  for (const [at, t] of [['2026-11-03T00:00:00Z', 'ビオレを買う。'], ['2026-11-03T01:00:00Z', '洗剤を買う。'], ['2026-11-03T02:00:00Z', '石けんを買う。']]) await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: at, text: t, meta: { action_from_input: memo.inputId, action_from_text: t } });
   const text = await now();
   expect(section(text, '未解決')).not.toContain('ビオレを買う。');
   expect(section(text, '未解決')).toContain('未確認: 洗剤を買う。');
+  expect(section(text, '未解決')).toContain('未確認: 石けんを買う。');
   const items = (await readNowItems(vault, 'hub'))!.items;
   expect(items.map(i => i.key)).not.toContain(itemKey('hub', 'open', memo.inputId, 'ビオレを買う。'));
   expect(items.map(i => i.key)).toContain(itemKey('hub', 'open', memo.inputId, '洗剤を買う。'));

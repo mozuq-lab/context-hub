@@ -16,7 +16,7 @@ import { effectiveProgress, progressLabel, readItemProgress } from './item-progr
 import { contextsLabel, effectiveContexts, readItemContexts } from './item-contexts.js';
 import { effectiveWaits, readItemWaits, waitingLabel } from './item-waits.js';
 import { effectiveAgendas, readItemAgendas } from './item-agendas.js';
-import { blockedLabel, effectiveBlocks, readItemBlocks } from './item-blocks.js';
+import { blockedLabel, effectiveBlocks, readItemBlocks, type ItemBlockRecord } from './item-blocks.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL } from './item-somedays.js';
 import { evidenceBound, inputWhen } from './happened.js';
 import { dismissalKey, readHintDismissals } from './resolution-hints.js';
@@ -183,7 +183,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   if (latest) {
     const latestTexts = new Set(latest.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => item.text));
     for (const old of summaries.slice(0, -1)) for (const item of old.result.extracted.current) {
-      if (item.status === 'confirmed' && !latestTexts.has(item.text)) open.push(...entry('open', item.text, old.input, '過去の報告との差異（矛盾・時点差は未確認）: '));
+      if (item.status === 'confirmed' && !latestTexts.has(item.text)) open.push(...openEntry(item.text, old.input, '過去の報告との差異（矛盾・時点差は未確認）: '));
     }
   }
   // 外した後にNOWの根拠から消えた項目も、戻せるように一覧へ残す。「別のプロジェクトの話」としてメモごとこのプロジェクトから外れた場合、
@@ -208,7 +208,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const agendas = effectiveAgendas((await readItemAgendas(vault)).records, projectId, [...items.values()], resolved);
   const somedays = effectiveSomedays((await readItemSomedays(vault)).records, projectId, [...items.values()], resolved);
   const steps = effectiveSteps((await readItemSteps(vault)).records, projectId, [...items.values()], resolved);
-  const blocks = effectiveBlocks((await readItemBlocks(vault)).records, projectId, [...items.values()], resolved);
+  const blockRecords = (await readItemBlocks(vault)).records, blocks = effectiveBlocks(blockRecords, projectId, [...items.values()], resolved);
   const progress = effectiveProgress((await readItemProgress(vault)).records, projectId, [...items.values()], resolved, config.timezone);
   for (const item of items.values()) {
     const s = scheduled.get(item.key), e = efforts.get(item.key), w = waits.get(item.key), d = somedays.get(item.key);
@@ -229,7 +229,11 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     if (g) item.progress = g;
   }
   // 同じメモの同じ文面が「提案」と「未解決」の両方にあるときは、1行にまとめる（mergeProposalCopies）。
-  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => [scheduled, efforts, contexts, waits, agendas, somedays, steps, blocks, progress].some(m => m.has(key)));
+  // ほかの項目の「先に済ませること」に指されている行も、本人が扱った行として外さない（外すと先の項目が見当たらず、待っている項目が動けるように見えるため）。
+  const blockTargets = new Set<string>(), latestBlocks = new Map<string, ItemBlockRecord>();
+  for (const r of blockRecords) latestBlocks.set(`${r.project_id}\n${r.item_key}`, r);
+  for (const r of latestBlocks.values()) for (const a of r.after ?? []) blockTargets.add(a.item_key);
+  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, waits, agendas, somedays, steps, blocks, progress].some(m => m.has(key)));
   for (const key of copies.openKeys) items.delete(key);
   open.splice(0, open.length, ...open.filter(r => !copies.openKeys.has(r.slice(r.lastIndexOf(mark) + 1))));
   const proposalRows = proposals.filter((_, i) => !copies.proposalIndexes.has(i)).map(p => p.row);
