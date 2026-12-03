@@ -7,7 +7,7 @@ import { capture } from '../src/capture.js';
 import { Vault, markdown, parseMarkdown } from '../src/storage.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
-import { rebuildNow } from '../src/views.js';
+import { mergeProposalCopies, rebuildNow } from '../src/views.js';
 import type { HubConfig, OrganizeResult } from '../src/types.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
@@ -105,4 +105,21 @@ test('NOWを作り直している間に同期で届いた自動領域の手編�
     const result = await rebuildNow(config, 'context-hub');
     expect(await vault.read(nowPath)).toBe(edited); expect(result.conflict).toBeTruthy();
   } finally { spy.mockRestore(); }
+});
+
+describe('mergeProposalCopies', () => {
+  const open = (key: string, text: string, extra: Record<string, unknown> = {}) => ({ key, section: 'open' as const, label: '未確認: ', text, input_id: 'IN-A', resolution: null, schedule: null, ...extra });
+  test('本人が何もしていない未解決の写しを外し、提案を残す。別のメモ・別の文面・次の一手はまとめない', () => {
+    const items = [open('k1', ' ビオレを買う。 '), open('k2', '詰め替えにするか'), { ...open('k3', 'ビオレを買う。'), input_id: 'IN-B' }, { ...open('k4', 'ビオレを買う。'), section: 'next' as const }];
+    const result = mergeProposalCopies([{ input_id: 'IN-A', text: 'ビオレを買う。' }, { input_id: 'IN-A', text: '別の提案' }], items, () => false);
+    expect([...result.openKeys]).toEqual(['k1']);
+    expect([...result.proposalIndexes]).toEqual([]);
+  });
+  test('本人が片付けたか印を付けた未解決は残し、同じ文面の提案を外す', () => {
+    const proposals = [{ input_id: 'IN-A', text: 'ビオレを買う。' }, { input_id: 'IN-A', text: '詰め替えにするか' }, { input_id: 'IN-A', text: 'ほかの提案' }];
+    const items = [open('k1', 'ビオレを買う。', { resolution: { id: 'RES-1', at: '2026-12-01T00:00:00Z', source: 'cli' } }), open('k2', '詰め替えにするか')];
+    const result = mergeProposalCopies(proposals, items, key => key === 'k2');
+    expect([...result.openKeys]).toEqual([]);
+    expect([...result.proposalIndexes]).toEqual([0, 1]);
+  });
 });

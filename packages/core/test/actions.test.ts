@@ -122,6 +122,45 @@ test('AIの提案と作業要約の次の一手を行動にすると、元の行
   expect((await readInputs(config)).find(i => i.id === memo.inputId)!.text).toBe('引っ越しの見積もりを取る');
 });
 
+test('同じメモの同じ文面が提案と未解決の両方に出るときは提案の1行にまとめ、行動にすると未解決にも残さない', async () => {
+  const { config, vault, now } = await fixture();
+  // 短いメモをAIがタスクと読み、同じ文面を未確認の次の一手としても抜き出した（実際に起きた形）。
+  const memoResult: OrganizeResult = { category: 'task', summary: 'ビオレを買う。', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [{ text: 'ビオレを買う。', status: 'unverified' }], open: [{ text: '詰め替えにするか', status: 'unverified' }] }, knowledge_candidate: null, new_project_hint: null };
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: 'ビオレを買う。' });
+  await organize(config, new MockLlm([memoResult]));
+  let text = await now();
+  expect(section(text, '提案')).toContain('分類候補task・要確認: ビオレを買う。');
+  expect(section(text, '未解決')).not.toContain('ビオレを買う。');
+  // 文面の違う未解決はそのまま残す。
+  expect(section(text, '未解決')).toContain('未解決: 詰め替えにするか');
+  let items = (await readNowItems(vault, 'hub'))!.items;
+  expect(items.map(i => i.key)).not.toContain(itemKey('hub', 'open', memo.inputId, 'ビオレを買う。'));
+  expect(items.map(i => i.key)).toContain(itemKey('hub', 'open', memo.inputId, '詰め替えにするか'));
+  // 提案を行動にすると、提案からも未解決からも外れ、次の一手に本人の行動として1行だけ載る。
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', text: 'ビオレを買う。', meta: { action_from_input: memo.inputId, action_from_text: 'ビオレを買う。' } });
+  text = await now();
+  expect(section(text, '提案')).not.toContain('ビオレを買う。');
+  expect(section(text, '未解決')).not.toContain('ビオレを買う。');
+  expect(text.match(/ビオレを買う。/g)).toHaveLength(1);
+  expect(section(text, '次の一手')).toContain('本人が追加: ビオレを買う。');
+  items = (await readNowItems(vault, 'hub'))!.items;
+  expect(items.filter(i => i.text === 'ビオレを買う。').map(i => i.section)).toEqual(['next']);
+});
+
+test('提案の欄に同じ文面がなければ、未確認の次の一手は未解決に残す', async () => {
+  const { config, vault, now } = await fixture();
+  // 作業要約より古いタスクのメモは提案に出ないので、未解決の行が唯一の写しになる。外さない。
+  const memoResult: OrganizeResult = { category: 'task', summary: '見積もりを取る', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [{ text: '見積もりを取る', status: 'unverified' }], open: [] }, knowledge_candidate: null, new_project_hint: null };
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-10-29T00:00:00Z', text: '見積もりを取る' });
+  await organize(config, new MockLlm([memoResult]));
+  await capture(config, summary(['利用者に見せる']));
+  await organize(config, new MockLlm());
+  const text = await now();
+  expect(section(text, '提案')).not.toContain('見積もりを取る');
+  expect(section(text, '未解決')).toContain('未確認: 見積もりを取る');
+  expect((await readNowItems(vault, 'hub'))!.items.map(i => i.key)).toContain(itemKey('hub', 'open', memo.inputId, '見積もりを取る'));
+});
+
 test('行動の文面を直すと元の文面は残り、NOWは直した文面になり、付けた日付を引き継ぐ', async () => {
   const { config, vault, now } = await fixture();
   const added = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-01T00:00:00Z', text: '請求書を送る' });
