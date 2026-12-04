@@ -1,4 +1,5 @@
-import { ingest,type IntakeRunResult } from './intake.js';
+import { ingest,archiveIntake,type IntakeRunResult,type IntakeArchiveResult } from './intake.js';
+import { backupStatus,readBackupChecks } from './backup-check.js';
 import { organize,type OrganizeOptions,type OrganizeRunResult } from './organize.js';
 import { rebuildDashboard } from './dashboard.js';
 import { rebuildDigest } from './digest.js';
@@ -14,13 +15,16 @@ import { answerPending,type AnswerPendingResult } from './ask.js';
 import { userFacingError } from './error-message.js';
 import { Vault } from './storage.js';
 import type { HubConfig,LlmClient } from './types.js';
-export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; dryRun:boolean }
+export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; /** 受け付けた古い依頼のまとめ。設定で有効にし、まとめたか止めたときだけ入る。 */ archive?:IntakeArchiveResult|{skipped:string}|{error:string}; dryRun:boolean }
 export interface CycleExtras {
  /** 週次の統合に使うモデル。思考の深さを整理と分けるには、synthesisLlmConfigの設定で作ったクライアントを渡す。省略時は整理と同じllmを使う。 */ synthesisLlm?:LlmClient;
- /** 週次の統合の実行時刻（検証用）。 */ now?:Date;
+ /** 週次の統合と受け付けた依頼のまとめに使う現在時刻（検証用）。 */ now?:Date;
 }
 export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions={},extras:CycleExtras={}):Promise<CycleResult>{
  const intake=await ingest(config,{dryRun:options.dryRun});
+ // 設定で有効にしたときだけ、受け付けてから日数の過ぎた依頼をまとめる。HOMEの件数に反映するよう、生成より前に行う。失敗してもcycleは止めない。
+ let archive:CycleResult['archive'];
+ if(!options.dryRun&&config.intake?.archiveAfterDays)try{archive=await autoArchive(config,extras.now);}catch(error){archive={error:userFacingError(error)};}
  // 不正なプロジェクト定義があるときはモデルを呼ばず、HOMEに不正な箇所を示してから止める。
  if((await inspectProjects(config)).issues.length){if(!options.dryRun)await rebuildDashboard(config);await readProjects(config);}
  const organized=await organize(config,llm,options);
@@ -51,5 +55,16 @@ export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOp
  let people:PeopleWrite[]|{error:string}|undefined;
  try{const written=(await rebuildPeople(config)).filter(p=>p.written||p.stopped||p.removed);if(written.length)people=written;}catch(error){people={error:error instanceof Error?error.message:String(error)};}
  const dashboard=await rebuildDashboard(config);
- return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),dryRun:false};
+ return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(archive?{archive}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),dryRun:false};
+}
+
+/**
+ * 設定で有効にしたまとめ。まとめは依頼の本文と受領記録をVaultの中へ写してから消すが、念のため、確かめた復元点が
+ * 設定の日数（backup.verifyMaxAgeDays）より新しいときだけ行う。まとめたものも止めた理由もなければundefined。
+ */
+async function autoArchive(config:HubConfig,now?:Date):Promise<CycleResult['archive']>{
+ const status=backupStatus(config,(await readBackupChecks(new Vault(config))).records,now);
+ if(!status.restorePoint||status.restorePointAgeDays!>(config.backup?.verifyMaxAgeDays??7))return{skipped:'確かめた復元点がないか古いため、受け付けた依頼をまとめませんでした（`ctx backup verify`の後にまとめます）'};
+ const result=await archiveIntake(config,now?{now}:{});
+ return result.archived||result.cleaned?result:undefined;
 }
