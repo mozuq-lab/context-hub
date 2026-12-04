@@ -74,3 +74,42 @@ test('受付では本文を締めのひとことにし、進行中へ戻す依�
 test('端末向けの機能一覧に締めのひとことの上限を出す', () => {
   expect(intakeFeatures(defaultConfig('/v', '/s'))).toMatchObject({ project_status_note: { max_chars: 300, max_lines: 3 } });
 });
+
+test('CLIで休止→再開→ひとこと付きの休止と進めると、定義が元のハッシュに戻っても新しい切り替えとして記録する', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  await addProject(config, { id: 'garden', title: '家庭菜園' });
+  const cli = async (status: 'active' | 'paused' | 'done', note?: string) => {
+    const h = await definitionHash(config, 'garden');
+    return setProjectStatus(config, { projectId: 'garden', status, expectedHash: h, source: 'cli', sourceEventId: `cli:garden:${h}:${status}`, ...(note !== undefined ? { note } : {}) });
+  };
+  await cli('paused'); await cli('active');
+  const again = await cli('paused', '春に再開');
+  expect(again.deduped).toBe(false);
+  const changes = await readProjectStatusChanges(vault);
+  expect(changes.map(c => c.to)).toEqual(['paused', 'active', 'paused']);
+  expect(statusNoteOf((await readProjects(config))[0]!, changes)?.note).toBe('春に再開');
+  // 同じ確認内容の再実行は、最後の切り替えの再送として扱う。
+  const h = await definitionHash(config, 'garden');
+  await expect(setProjectStatus(config, { projectId: 'garden', status: 'paused', expectedHash: changes.at(-1)!.before_hash, source: 'cli', sourceEventId: changes.at(-1)!.source_event_id, note: '春に再開' })).resolves.toMatchObject({ changeId: again.changeId, deduped: true });
+  expect(await definitionHash(config, 'garden')).toBe(h);
+});
+
+test('完了のひとことは「締めのひとこと」として出し、resumeではMarkdownとして効かないように書く', async () => {
+  const { config } = await workflowSetup(roots);
+  await addProject(config, { id: 'garden', title: '家庭菜園' });
+  await setProjectStatus(config, { projectId: 'garden', status: 'done', expectedHash: await definitionHash(config, 'garden'), source: 'cli', note: '<!-- 収穫まで終えた\n# 来年は早めに' });
+  const shown = await resume(config, 'garden');
+  expect(shown).toContain('# 締めのひとこと（完了にしたとき');
+  expect(shown).not.toContain('<!--');
+  expect(shown).toContain('# 現在地');
+  expect(await buildHistory(config, 'garden')).toContain('  - 締めのひとこと: ');
+});
+
+test('空白で水増しした本文は、受け付ける前に断る（処理の段階で理由のない失敗にしない）', async () => {
+  const { config } = await workflowSetup(roots);
+  await addProject(config, { id: 'garden', title: '家庭菜園' });
+  await packet(config, { operation: 'project-status', project_id: 'garden', project_hash: await definitionHash(config, 'garden'), status: 'paused', confirmed: true }, '春に再開' + ' '.repeat(1300));
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 0 });
+  await expect(setProjectStatus(config, { projectId: 'garden', status: 'paused', expectedHash: await definitionHash(config, 'garden'), source: 'cli', note: 'あ' + ' '.repeat(1300) })).rejects.toThrow('300文字以内');
+});

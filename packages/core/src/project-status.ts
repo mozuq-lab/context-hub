@@ -38,6 +38,8 @@ export const statusNoteSchema = z.string().min(1).max(STATUS_NOTE_CHARS, `締め
  * 受付では受け付ける前に、CLIと記録の段階でも同じ規則で断る。
  */
 export function checkStatusNote(note: string | null | undefined, status: ProjectStatus): string | null {
+  // 整える前の長さも上限の数倍までに抑える（整えると短くなる空白だけの水増しも、受け付ける前に断る）。
+  if (note != null && note.length > STATUS_NOTE_CHARS * 4) throw new Error(`締めのひとことは${STATUS_NOTE_CHARS}文字以内にしてください`);
   const normalized = note == null ? null : normalizeStatusNote(note);
   if (normalized === null) return null;
   if (status === 'active') throw new Error('締めのひとことは、休止・完了にするときだけ付けられます');
@@ -54,11 +56,12 @@ export const projectStatusChangeSchema = z.object({
   changed_at: z.string().datetime({ offset: true }),
   /** 締めのひとこと（休止・完了にしたときだけ。付けなかった記録と、対応前の本体の記録にはない）。 */
   note: statusNoteSchema.optional(),
-}).strict().refine(c => c.note === undefined || c.to !== 'active', '進行中へ戻した記録に締めのひとことは付けられません');
+}).strict().refine(c => c.note === undefined || c.to !== 'active', '進行中へ戻した記録に締めのひとことは付けられません')
+  .refine(c => c.note === undefined || normalizeStatusNote(c.note) === c.note, '締めのひとことが整えた形ではありません');
 export type ProjectStatusChange = z.infer<typeof projectStatusChangeSchema>;
 export interface ProjectStatusRequest { projectId: string; status: ProjectStatus; expectedHash: string; source: string; sourceEventId?: string; /** 締めのひとこと（任意。休止・完了のときだけ）。 */ note?: string | null }
 export interface ProjectStatusResult { projectId: string; status: ProjectStatus; changeId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: projectIdSchema, status: projectStatusSchema, expectedHash: digest, source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), note: z.string().max(STATUS_NOTE_CHARS * 4).nullable().optional() }).strict();
+const requestSchema = z.object({ projectId: projectIdSchema, status: projectStatusSchema, expectedHash: digest, source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), note: z.string().nullable().optional() }).strict();
 const changeDir = '90_system/project-status';
 
 export async function readProjectStatusChanges(vault: Vault): Promise<ProjectStatusChange[]> {
@@ -92,8 +95,11 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
     if (project.id !== r.projectId) throw new Error('プロジェクトIDとパスが一致しません');
     const current = hash(raw);
     if (r.sourceEventId) {
-      const previous = (await readProjectStatusChanges(vault)).find(c => c.source === r.source && c.source_event_id === r.sourceEventId);
-      if (previous) {
+      // 再送として扱うのは、同じ受付IDの記録がこのプロジェクトの最後の切り替えのときだけ。CLIの受付IDは定義のハッシュから作るため、
+      // 休止→再開で定義が元のハッシュに戻った後の休止は同じ受付IDになる。その後に別の切り替えがあれば、新しい切り替えとして記録する。
+      const changes = await readProjectStatusChanges(vault), previous = changes.filter(c => c.source === r.source && c.source_event_id === r.sourceEventId).at(-1);
+      const last = changes.filter(c => c.project_id === r.projectId).at(-1);
+      if (previous && previous.id === last?.id) {
         if (previous.project_id !== r.projectId || previous.to !== r.status || previous.before_hash !== r.expectedHash || (previous.note ?? null) !== note) throw new Error('同じ受付IDで別の状態変更が記録されています');
         if (current === previous.after_hash) return { projectId: r.projectId, status: r.status, changeId: previous.id, deduped: true };
         if (current !== previous.before_hash || hash(withStatus(raw, r.status)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');

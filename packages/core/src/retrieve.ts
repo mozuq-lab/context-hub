@@ -11,6 +11,7 @@ import { redactText, secretSettings } from './secrets.js';
 import { readIdeaGroupMap } from './idea-links.js';
 import { inputWhen } from './happened.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from './reference-marks.js';
+import { nowText } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
 
 export function displayTime(value: string): string {
@@ -192,7 +193,7 @@ async function statusNoteSection(vault: Vault, project: { id: string; status: st
   let closing;
   try { closing = statusNoteOf(project, await readProjectStatusChanges(vault)); } catch { return ''; }
   if (!closing) return '';
-  return `# ${statusNoteLabels[closing.status]}（${projectStatusLabels[closing.status]}にしたとき・${displayTime(closing.changedAt)}）\n${closing.note.split('\n').map(l => `- ${l}`).join('\n')}\n\n`;
+  return `# ${statusNoteLabels[closing.status]}（${projectStatusLabels[closing.status]}にしたとき・${displayTime(closing.changedAt)}）\n${closing.note.split('\n').map(l => `- ${nowText(l)}`).join('\n')}\n\n`;
 }
 export async function resume(config: HubConfig, project: string): Promise<string> {
   projectIdSchema.parse(project);
