@@ -2,7 +2,8 @@ import { Option } from 'commander';
 import { runCycle } from '../cycle.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { rebuildDigest } from '../digest.js';
-import { ingest } from '../intake.js';
+import { ingest, archiveIntake, INTAKE_ARCHIVE_DIR, INTAKE_ARCHIVE_MIN_DAYS, INTAKE_ARCHIVE_DEFAULT_DAYS, INTAKE_ARCHIVE_BATCH } from '../intake.js';
+import { vaultUsage } from '../vault-usage.js';
 import { organize } from '../organize.js';
 import { requestOrganizeRetry } from '../organize-retries.js';
 import { previewSynthesis, runSynthesis } from '../synthesis.js';
@@ -48,6 +49,22 @@ export const registerIngest: RegisterCommand = (program, config) => {
       const result = await ingest(await config(), { limit: opts.limit, dryRun: opts.dryRun });
       output(result);
       if (result.rejected) process.exitCode = 1;
+    });
+};
+
+/** intake: 受け付けた依頼の手入れ（古い依頼をまとめて、アプリの読取の上限に近づかないようにする）。 */
+export const registerIntake: RegisterCommand = (program, config) => {
+  const intake = program.command('intake').description('受け付けた依頼の手入れ（アプリの読取の上限に近づかないよう、古い依頼をまとめる）');
+  intake.command('archive').description(`受け付けてから日数の過ぎた依頼のファイルと受領記録を、${INTAKE_ARCHIVE_DIR}/の受付の月ごとの1ファイルへまとめて消す（本文と受領記録はまとめに残る。--confirmなしは数えるだけ）`)
+    .option('--older-than <days>', `受け付けてからの日数（${INTAKE_ARCHIVE_MIN_DAYS}〜3650。省略時は設定のintake.archiveAfterDays、なければ${INTAKE_ARCHIVE_DEFAULT_DAYS}）`, positive)
+    .option('--limit <n>', `1回にまとめる上限（既定${INTAKE_ARCHIVE_BATCH}。残りは次の回）`, positive)
+    .option('--confirm', '本人による操作（省くと書き込まずに数だけ示す）')
+    .action(async opts => {
+      const c = await config();
+      const result = await archiveIntake(c, { olderThanDays: opts.olderThan, limit: opts.limit, dryRun: !opts.confirm });
+      if (!result.dryRun && (result.archived || result.cleaned)) await rebuildDashboard(c);
+      const usage = await vaultUsage(c);
+      output({ ...result, vault_files: { files: usage.files, bytes: usage.bytes, limits: usage.limits, recent_files: usage.recentFiles, days_to_limit: usage.daysToLimit } });
     });
 };
 

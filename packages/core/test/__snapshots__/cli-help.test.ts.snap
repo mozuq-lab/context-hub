@@ -38,6 +38,7 @@ Commands:
   retry-organize [options] <input-id>  整理（AIの読み取り）に失敗したメモ1件のやり直しを頼み、次の整理（cycle）で1回だけ試す。organize
                                        --retry-failedと違い、選んだ1件だけを対象にし、organize.maxAttemptsには縛られない
   ingest [options]                     同期受付ファイルを正式保存
+  intake                               受け付けた依頼の手入れ（アプリの読取の上限に近づかないよう、古い依頼をまとめる）
   digest [options]                     直近の期間のふりかえりREVIEW.mdを生成
   dashboard                            プロジェクト一覧と処理状況のHOMEを生成
   synthesize [options]                 週次の統合を実行（たまったメモをまとめて読み直し、気づきをふりかえりとHOMEへ出す）。設定のsynthesis.enabledが必要
@@ -411,6 +412,27 @@ Options:
 
 Options:
   -h, --help  display help for command
+",
+  "ctx intake": "Usage: ctx intake [options] [command]
+
+受け付けた依頼の手入れ（アプリの読取の上限に近づかないよう、古い依頼をまとめる）
+
+Options:
+  -h, --help         display help for command
+
+Commands:
+  archive [options]  受け付けてから日数の過ぎた依頼のファイルと受領記録を、90_system/intake-archive/の受付の月ごとの1ファイルへまとめて消す（本文と受領記録はまとめに残る。--confirmなしは数えるだけ）
+  help [command]     display help for command
+",
+  "ctx intake archive": "Usage: ctx intake archive [options]
+
+受け付けてから日数の過ぎた依頼のファイルと受領記録を、90_system/intake-archive/の受付の月ごとの1ファイルへまとめて消す（本文と受領記録はまとめに残る。--confirmなしは数えるだけ）
+
+Options:
+  --older-than <days>  受け付けてからの日数（30〜3650。省略時は設定のintake.archiveAfterDays、なければ90）
+  --limit <n>          1回にまとめる上限（既定500。残りは次の回）
+  --confirm            本人による操作（省くと書き込まずに数だけ示す）
+  -h, --help           display help for command
 ",
   "ctx item": "Usage: ctx item [options] [command]
 

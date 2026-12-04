@@ -8,7 +8,7 @@ import { readProjects,inspectProjects,describeProjectIssue,mergeIssues,normalize
 import { readProjectMerges } from './project-merges.js';
 import { readEffectiveInputs } from './effective-inputs.js';
 import { listProjectCandidates,readProjectCoverage,recoverProjectApprovalsLocked } from './project-proposals.js';
-import { readIntakeReceipts,parseIntakePending,intakeErrorSchema,intakeErrorMessage,intakePaths,isIntakeRefusal,withdrawnIntake,refusalNoticeVisible,attachmentTransportNotices } from './intake.js';
+import { readIntakeArchive,readIntakeReceipts,parseIntakePending,intakeErrorSchema,intakeErrorMessage,intakePaths,isIntakeRefusal,withdrawnIntake,refusalNoticeVisible,attachmentTransportNotices } from './intake.js';
 import { associationSchema,associationViewsComplete,projectRegistryHash } from './associations.js';
 import { receiptSchema, autoRegion, isGeneratedIntact } from './views.js';
 import { readItemOccurrences, readItemSchedules } from './item-schedules.js';
@@ -33,6 +33,7 @@ import { readRereads } from './item-rereads.js';
 import { readSynthesisRuns } from './synthesis.js';
 import { readInsightReactions } from './insight-feedback.js';
 import { backupStatus, readBackupChecks } from './backup-check.js';
+import { vaultUsage, usageNoticeable, usageLine } from './vault-usage.js';
 import { readProjectStatusChanges } from './project-status.js';
 import { readProjectCreations } from './project-creations.js';
 import { readProjectDefinitionChanges } from './project-definition.js';
@@ -123,6 +124,8 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
       issues.push(`受付${record.status==='conflict'?'競合':'失敗'}: ${record.path} / ${intakeErrorMessage(record)}`);}
     for(const path of await intakePaths(vault))if(path.includes('.sync-conflict-'))issues.push(`受付の同期競合コピー: ${path}`);
   }catch{issues.push('受付ファイル・受領・停止回復記録が不正です');}
+  // 受け付けた古い依頼のまとめ（90_system/intake-archive）。読めない行は、まとめた依頼を確かめられないので異常として示す。
+  try{for(const path of (await readIntakeArchive(vault)).problems)issues.push(`受け付けた依頼のまとめを読めません: ${path}`);}catch{issues.push('受け付けた依頼のまとめを走査できません');}
   try {
     const effective=await readEffectiveInputs(config),registry=projectRegistryHash(await readProjects(config));
     for(const path of await vault.files('90_system/associations'))if(path.endsWith('.json')){
@@ -167,7 +170,11 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   // 見つからない作業フォルダーの対応付けは、外付けを外しただけでも起こり、方針の読取も止めないため、異常（issues）ではなく注意に示す。
   // 添えたファイルの受け渡しの注意（届かない依頼・依頼のないファイル・一時ファイル）。Vaultの異常ではないため注意に示す。
   let transport:string[]=[];try{transport=await attachmentTransportNotices(config);}catch{transport=['添えたファイルの受け渡しを確かめられません'];}
-  const notices=[...await policyRootProblems(config),...refusals,...transport];
+  // アプリが1回の読取で読める件数・大きさの見通し。上限に近づいたら注意に示す（Vaultの異常ではない）。
+  let usage:Awaited<ReturnType<typeof vaultUsage>>|undefined;
+  try{usage=await vaultUsage(config);}catch{/* 数えられないときは見通しを出さない。 */}
+  const usageNotices=usage&&usageNoticeable(usage)?[`${usageLine(usage)}。受け付けた古い依頼は\`ctx intake archive\`でまとめられます`]:[];
+  const notices=[...await policyRootProblems(config),...refusals,...transport,...usageNotices];
   try{await readPolicies(config);}catch{issues.push(definitionsBroken?afterDefinitions('方針の同期・集約を確認できません'):'方針manifest・正本・停止記録の同期または集約が未完了です');}
   try{await readIdeaLinks(vault);}catch(error){issues.push(error instanceof Error?error.message:'アイデアの束ねの記録が不正です');}
   try {const home=await vault.read('HOME.md');if(home!==undefined&&!isGeneratedIntact(home))issues.push('HOMEの手動変更・形式不正');}catch{issues.push('HOME読み取り失敗');}
@@ -186,5 +193,5 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
     for(const path of checks.problems)issues.push(`バックアップの確認結果の記録が不正です: ${path}`);
     if(checks.records.length||status.warnings.length)backup={restore_point:status.restorePoint?.archive??null,restore_point_age_days:status.restorePointAgeDays??null,warnings:status.warnings};
   }catch{issues.push('バックアップの確認結果を走査できません');}
-  return{issues,...(notices.length?{notices}:{}),inputs:inputs.length,secrets,...(backup?{backup}:{})};
+  return{issues,...(notices.length?{notices}:{}),inputs:inputs.length,secrets,...(backup?{backup}:{}),...(usage?{vault_files:{files:usage.files,bytes:usage.bytes,limits:usage.limits,recent_files:usage.recentFiles,days_to_limit:usage.daysToLimit,folders:usage.folders.slice(0,10)}}:{})};
 }

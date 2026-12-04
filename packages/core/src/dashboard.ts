@@ -39,6 +39,7 @@ import { insightsNotices, insightsSection, rebuildInsightsLocked } from './insig
 import { isDeepStrictEqual } from 'node:util';
 import { readExclusionOverlays, rereadResolutionIds } from './item-rereads.js';
 import { backupHomeLine, backupStatus, readBackupChecks } from './backup-check.js';
+import { vaultUsage, usageNoticeable, usageLine } from './vault-usage.js';
 import { inspectPeople, peopleIndexPath, stoppedPeoplePages } from './people.js';
 import { writeCalendarLocked, type CalendarItem } from './calendar.js';
 import { POLICY_REVIEW_ROWS, policyReviewDays, policyReviewItems } from './policy-reviews.js';
@@ -268,6 +269,9 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   // 件数は1行にまとめて先に示す。行の一覧は対応が要るものと直近の分だけにし、全件はアプリの受付状況に任せる。
   const waitingIntake=intakeRows.filter(r=>!r.routine).length,failedInputs=effective.filter(u=>receiptsById.get(u.chain.latest.id)?.status==='failed').length,waitingInputs=inputRows.filter(r=>!r.routine).length-failedInputs;
   const statusSummary=intakeRows.length||inputRows.length?`受付ファイル ${intakeRows.length}件（受付待ち・内容変更 ${waitingIntake}件） / 入力 ${inputRows.length}件（整理待ち ${waitingInputs}件・整理失敗 ${failedInputs}件）。受領済み・断った依頼・整理済みは新しい${STATUS_ROWS}件ずつを並べます。全件はアプリの「受付状況」で確認できます。\n`:'';
+  // アプリの読取の上限に近づいているとき（件数か大きさが上限の半分を超えたか、このままで180日のうちに件数の上限に達しそう）だけ、見通しと片付け方を示す。
+  let usageNote='';
+  try{const usage=await vaultUsage(config,clock);if(usageNoticeable(usage))usageNote=`${usageLine(usage)}。${config.intake?.archiveAfterDays?`受け付けてから${config.intake.archiveAfterDays}日を過ぎた依頼は、cycleが受付の月ごとにまとめます（確かめた復元点が新しいときだけ）。`:'受け付けた古い依頼は`ctx intake archive`でまとめられます（設定の`intake.archiveAfterDays`で自動にできます）。'}\n`;}catch{/* 数えられなくてもHOMEは作る。 */}
   // 期日の欄に載せた（またはたたんだ）行動は、プロジェクト未定の欄では件数だけを示す。
   const unassignedActions=unassignedActionsSection(config,unassignedBuilt,new Map(effective.map(u=>[u.chain.root.id,u.chain.root.path])),nextSection?unassignedFront:new Set(),true);
   // 連絡待ちの欄。印を付けた項目がなければ出さない。
@@ -361,7 +365,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
    for(const path of overlays.problems)errors.push(`- [読み直しの記録が不正です](${path})`);
   }catch{errors.push('- 完了・解決・誤りとして外した記録を読めません（`ctx doctor`で確認してください）');}
   for(const p of gitProblems)errors.push(`- 作業記録の下書き（${plain(p.projectId)} / ${plain(p.repo)}）: ${plain(p.error)}`);
-  const text=`# ContextHub\n\n生成時点: ${clock.toISOString()}\n同期された時点の表示です。端末保存・Mac mini受領・整理完了はそれぞれ別の状態です。${reviewLink}${weeklyLine}${peopleLink}${backupLine}\n\n${lead}${projectSections}${draftSection}\n\n## 確認待ち（${pending.length}件）\n${reviewRows(pending)}\n\n候補を開いて内容・理由・出典を確認し、QuickAddの承認／却下を実行してください。保留は閉じるだけです。AI候補は未承認です。${policyReviewSection}\n\n## 要確認（${attention.length}件）\n${attention.length?'古くなった候補（元のメモの訂正・同じ名前のプロジェクトなど）と、同期・形式を確かめられない候補です。古くなった候補は採用できません。不要なら却下すると判断履歴へ移ります。\n':''}${reviewRows(attention)}\n\n## 有効方針\n[共通方針](POLICY.md)。各プロジェクトのPOLICY.mdに対象方針を掲載します。参考知識は必要時に検索します。\n\n## 判断履歴\n${reviewRows(history)}${ideaText}${unassignedReferenceSection(config,effective,effectiveReferenceMarks(referenceMarks.records),new Set(receipts.filter(r=>r.status==='failed').map(r=>r.input_id)))}${secretRows}\n\n## 受領と整理状況\n${statusSummary}${statuses.join('\n')||'入力はありません。'}\n\n## 失敗と競合\n${errors.join('\n')||'記録された失敗・競合はありません。'}\n\n正式知識は根拠が訂正されても自動変更しません。根拠の訂正履歴と承認内容を確認してください。\n`;
+  const text=`# ContextHub\n\n生成時点: ${clock.toISOString()}\n同期された時点の表示です。端末保存・Mac mini受領・整理完了はそれぞれ別の状態です。${reviewLink}${weeklyLine}${peopleLink}${backupLine}\n\n${lead}${projectSections}${draftSection}\n\n## 確認待ち（${pending.length}件）\n${reviewRows(pending)}\n\n候補を開いて内容・理由・出典を確認し、QuickAddの承認／却下を実行してください。保留は閉じるだけです。AI候補は未承認です。${policyReviewSection}\n\n## 要確認（${attention.length}件）\n${attention.length?'古くなった候補（元のメモの訂正・同じ名前のプロジェクトなど）と、同期・形式を確かめられない候補です。古くなった候補は採用できません。不要なら却下すると判断履歴へ移ります。\n':''}${reviewRows(attention)}\n\n## 有効方針\n[共通方針](POLICY.md)。各プロジェクトのPOLICY.mdに対象方針を掲載します。参考知識は必要時に検索します。\n\n## 判断履歴\n${reviewRows(history)}${ideaText}${unassignedReferenceSection(config,effective,effectiveReferenceMarks(referenceMarks.records),new Set(receipts.filter(r=>r.status==='failed').map(r=>r.input_id)))}${secretRows}\n\n## 受領と整理状況\n${usageNote}${statusSummary}${statuses.join('\n')||'入力はありません。'}\n\n## 失敗と競合\n${errors.join('\n')||'記録された失敗・競合はありません。'}\n\n正式知識は根拠が訂正されても自動変更しません。根拠の訂正履歴と承認内容を確認してください。\n`;
   return writeGeneratedLocked(vault,'HOME.md',generatedMarkdown({schema_version:1,generated_by:{model:'deterministic-writer',prompt_version:1},generated_at:clock.toISOString(),verified:false},text));
  }
 }
