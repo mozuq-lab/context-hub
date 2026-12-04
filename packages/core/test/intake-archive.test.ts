@@ -123,10 +123,35 @@ test('受領記録だけが残った途中のまとめも片付ける', async ()
   expect(await vault.read(`90_system/intake/${p.requestId}.json`)).toBeUndefined();
 });
 
-test('読めないまとめの行はdoctorで示す', async () => {
+test('読めないまとめの行はdoctorで示す（隠しファイルは数えない）', async () => {
   const { config, vault } = await workflowSetup(roots);
   await vault.write('90_system/intake-archive/2026-10.jsonl', '{"broken":true}\n');
-  expect((await doctor(config)).issues).toContain('受け付けた依頼のまとめを読めません: 90_system/intake-archive/2026-10.jsonl:1');
+  await vault.write('90_system/intake-archive/.DS_Store', 'x');
+  const issues = (await doctor(config)).issues.filter(i => i.includes('まとめ'));
+  expect(issues).toEqual(['受け付けた依頼のまとめを読めません: 90_system/intake-archive/2026-10.jsonl:1']);
+});
+
+test('受付IDだけ読めるまとめの行の依頼は、同期で戻っても受け付け直さず、まとめ直しもしない', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const p = await accepted(config, 'まとめるメモ');
+  const raw = (await vault.read(p.path))!;
+  const { months } = await archiveIntake(config, { now: later(91) });
+  const path = `90_system/intake-archive/${Object.keys(months)[0]}.jsonl`;
+  // 行の形が崩れた（受領記録の形が変わったなど）が、受付IDは読める。
+  const line = JSON.parse((await vault.read(path))!.trim());
+  await vault.write(path, JSON.stringify({ ...line, receipt: { broken: true } }) + '\n');
+  expect((await readIntakeArchive(vault)).unreadable.has(p.requestId)).toBe(true);
+  await vault.create(p.path, raw); await utimes(join(config.vaultPath, p.path), new Date(0), new Date(0));
+  // 受付は受付ID・hashだけを読むので、受け付け済みとして扱う。行を確かめられないので、戻ってきた写しは消さない。
+  expect(await ingest(config)).toMatchObject({ accepted: 0, deduped: 1 });
+  expect(await vault.read(p.path)).toBe(raw);
+  expect((await archiveIntake(config, { now: later(91) })).archived).toBe(0);
+  // hashも読めない行では、受け付けたかを確かめられないので競合にする（受け付け直さない）。
+  await vault.write(path, JSON.stringify({ ...line, request_hash: 'broken' }) + '\n');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, conflicts: [p.path] });
+  expect(await readInputs(config)).toHaveLength(1);
+  expect(await vault.read(p.path)).toBe(raw);
+  expect((await archiveIntake(config, { now: later(91) })).archived).toBe(0);
 });
 
 test('設定で有効にすると、確かめた復元点が新しいときだけcycleがまとめる', async () => {
@@ -142,6 +167,12 @@ test('設定で有効にすると、確かめた復元点が新しいときだ�
   expect(await vault.read(p.path)).toBeDefined();
   const point = new Date(now.getTime() - DAY).toISOString();
   await vault.write('90_system/backup-checks/BKC-00000000000000000000000001.json', JSON.stringify({ schema_version: 1, id: 'BKC-00000000000000000000000001', archive: 'vault-20261001-033000.tar.gz', archive_created_at: point, archive_bytes: 10, checked_at: point, status: 'ok', restored: { files: 9, inputs: 1, projects: 0, receipts: 1 }, live: { inputs: 1, projects: 0 }, verify_max_age_days: 7, issues: [], notes: [] }));
+  // 最後の確認で復元できなかったときは、それより前の復元点が新しくてもまとめない。
+  const failed = { schema_version: 1, id: 'BKC-00000000000000000000000002', archive: 'vault-20261002-033000.tar.gz', archive_created_at: point, archive_bytes: 10, checked_at: point, status: 'failed', restored: { files: 0, inputs: 0, projects: 0, receipts: 0 }, live: { inputs: 1, projects: 0 }, verify_max_age_days: 7, issues: ['展開できません'], notes: [] };
+  await vault.write('90_system/backup-checks/BKC-00000000000000000000000002.json', JSON.stringify(failed));
+  expect((await runCycle(auto, new MockLlm(), {}, { now })).archive).toMatchObject({ skipped: expect.stringContaining('復元できなかった') });
+  expect(await vault.read(p.path)).toBeDefined();
+  await vault.remove('90_system/backup-checks/BKC-00000000000000000000000002.json');
   const done = await runCycle(auto, new MockLlm(), {}, { now });
   expect(done.archive).toMatchObject({ archived: 1 });
   expect(await vault.read(p.path)).toBeUndefined();
@@ -171,8 +202,14 @@ test('アプリが読む件数の見通しは、アプリと同じ規則で数�
   expect(usageLine({ ...usage, files: 12_340, recentFiles: 610, daysToLimit: 375 })).toContain('12,340件 / 上限 20,000件');
   await rebuildDashboard(config);
   expect(await vault.read('HOME.md')).not.toContain('アプリが読む記録ファイル');
+  // 依頼を自動でまとめる設定では、依頼のファイルと受領記録は増え続けないので、増え方に数えない（この依頼のファイルの更新時刻は古いので、受領記録の1件だけが減る）。
+  expect((await vaultUsage({ ...config, intake: { archiveAfterDays: 30 } })).recentFiles).toBe(usage.recentFiles - 1);
+  // アプリが読めない1MiBを超えるファイルは、件数には数えるが大きさには入れない。
+  const before = await vaultUsage(config);
+  await vault.write('90_system/padding/huge.md', 'x'.repeat(2 * 1_048_576));
+  expect(await vaultUsage(config)).toMatchObject({ files: before.files + 1, bytes: before.bytes });
   // 大きさが上限の半分を超えると、HOMEの「受領と整理状況」に見通しと片付け方を出す。
-  await vault.write('90_system/padding/large.md', 'x'.repeat(33 * 1_048_576));
+  for (let i = 0; i < 34; i++) await vault.write(`90_system/padding/large-${i}.md`, 'x'.repeat(1_000_000));
   const home = (await rebuildDashboard(config), await vault.read('HOME.md'))!;
   expect(home.split('## 受領と整理状況')[1]).toContain('アプリが読む記録ファイル');
   expect(home).toContain('`ctx intake archive`');

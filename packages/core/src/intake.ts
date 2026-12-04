@@ -10,7 +10,7 @@ import { findIntakeOperation } from './intake/operations/index.js';
 import { intakeReceiptSchema,type IntakeReceipt } from './intake/receipts.js';
 import { intakeErrorSchema,isIntakeRefusal,refusalReason,failureCode,type IntakeReason } from './intake/refusals.js';
 import { ackPath,pendingPath,intakePaths } from './intake/paths.js';
-import { readIntakeArchive,dropArchivedCopy,type IntakeArchiveEntry } from './intake/archive.js';
+import { readIntakeArchive,dropArchivedCopy,type IntakeArchiveIndex } from './intake/archive.js';
 
 // 受付の流れ（一覧・保留・重複・ロック・停止回復・受領記録の書き込み）。依頼の種類ごとの形式と処理は、登録表（intake/operations/）にある。
 export { intakeReceiptSchema,type IntakeReceipt } from './intake/receipts.js';
@@ -50,14 +50,15 @@ export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boo
   try{await vault.withLock(()=>vault.write(target,JSON.stringify({schema_version:1,path,file_hash:fileHash,status,code,updated_at:new Date().toISOString(),...(reason?{reason}:{})},null,2)+'\n'));}
   catch(error){if(!(error instanceof LockTimeoutError))throw error;/* Writerの混雑で記録できない回は、次の受付で記録し直す。 */}
  };
- // 受領記録が今の内容と一致する依頼は受付済み。受領記録は作るだけで消さないため、ロックの外で確かめてよい。
+ // 受領記録が今の内容と一致する依頼は受付済み。受領記録を消すのはまとめる処理だけで、依頼のファイルを先に消すため（依頼のファイルが
+ // 残っている間は受領記録も残る）、ロックの外で確かめてよい。
  const acked=async(id:string,path:string,requestHash:string)=>{
   const raw=await vault.read(ackPath(id));if(raw===undefined)return false;
   try{const ack=intakeReceiptSchema.parse(JSON.parse(raw));return ack.request_id===id&&ack.path===path&&ack.request_hash===requestHash;}catch{return false;/* 不正な受領記録は通常の受付で競合として扱う。 */}
  };
- // 受け付けてまとめた依頼（intake/archive.ts）。受領記録のない依頼があるときだけ、1回の受付で1度だけ読む。
- let archive:Map<string,IntakeArchiveEntry>|undefined;
- const archived=async(id:string)=>(archive??=(await readIntakeArchive(vault)).entries).get(id);
+ // 受け付けてまとめた依頼（intake/archive.ts）。受領記録のない依頼があるときだけ、1回の受付で1度だけ受付ID・hashを読む。
+ let archive:Promise<IntakeArchiveIndex>|undefined;
+ const archived=async(id:string)=>{const index=await(archive??=readIntakeArchive(vault,{verify:false}));return index.unreadable.has(id)?'unreadable' as const:index.entries.get(id);};
  // 理由付きの拒否は同じ内容では結果が変わらず、停止回復も要らない。停止回復記録を残すと「回復待ち」がdoctorに残り続けるため片付ける。
  // 拒否の記録（今の内容への理由付きの拒否）が書けていることを同じロック内で確かめてから消し、依頼の痕跡を失わない。
  const dropPending=async(id:string,path:string,requestHash:string)=>{
@@ -92,7 +93,9 @@ export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boo
    const bytes=await vault.readBytes(path,maxBytes);if(!bytes){outcome.deferred++;continue;}raw=decodeIntake(bytes);
    const id=path.slice('Input/'.length,-'.md'.length);if(await acked(id,path,hash(raw))){done.add(id);outcome.deduped++;continue;}
    // 受け付けてまとめた依頼（受領記録はまとめに移した）は受付済み。同期で戻ってきた写しは片付け、同じ受付IDで内容の違う依頼は競合にする。
-   const kept=await archived(id);
+   // まとめを読めない回（フォルダーの異常）は、受け付けてまとめたかを確かめられないので次の受付に回す。
+   let kept;try{kept=await archived(id);}catch{archive=undefined;outcome.deferred++;continue;}
+   if(kept==='unreadable'){await problem(path,hash(raw),'conflict','同じ受付IDの依頼のまとめを読めません。doctorで確認してください');continue;}
    if(kept){if(kept.requestHash===hash(raw)&&kept.path===path){done.add(id);outcome.deduped++;if(!options.dryRun)await dropArchivedCopy(config,id,kept.requestHash);}else await problem(path,hash(raw),'conflict','同じ受付IDの依頼は受け付けてまとめ済みです。内容が変更されています');continue;}
    const packet=parseIntake(path,raw,config.capture.maxInputChars),again=await vault.readBytes(path,maxBytes);
    if(!again||hash(decodeIntake(again))!==hash(raw)){outcome.deferred++;continue;}

@@ -64,7 +64,8 @@ export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOp
  */
 async function autoArchive(config:HubConfig,now?:Date):Promise<CycleResult['archive']>{
  const status=backupStatus(config,(await readBackupChecks(new Vault(config))).records,now);
- if(!status.restorePoint||status.restorePointAgeDays!>(config.backup?.verifyMaxAgeDays??7))return{skipped:'確かめた復元点がないか古いため、受け付けた依頼をまとめませんでした（`ctx backup verify`の後にまとめます）'};
+ // 最後の確認で復元できなかったときは、それより前の復元点が新しくてもまとめない。
+ if(status.latest?.status==='failed'||!status.restorePoint||status.restorePointAgeDays!>(config.backup?.verifyMaxAgeDays??7))return{skipped:'確かめた復元点がないか古いか、最後の確認で復元できなかったため、受け付けた依頼をまとめませんでした（`ctx backup verify`の後にまとめます）'};
  const result=await archiveIntake(config,now?{now}:{});
  return result.archived||result.cleaned?result:undefined;
 }

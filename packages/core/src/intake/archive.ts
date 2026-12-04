@@ -28,24 +28,42 @@ const archiveLineSchema = z.object({ schema_version: z.literal(1), request_id: r
 export type IntakeArchiveLine = Omit<z.infer<typeof archiveLineSchema>, 'receipt'> & { receipt: IntakeReceipt };
 export interface IntakeArchiveEntry { requestId: string; path: string; requestHash: string; month: string }
 
-/** まとめた依頼（受付ID→まとめた内容のhashと月）と、読めない行（ファイル名:行番号）。 */
-export async function readIntakeArchive(vault: Vault): Promise<{ entries: Map<string, IntakeArchiveEntry>; problems: string[] }> {
-  const entries = new Map<string, IntakeArchiveEntry>(), problems: string[] = [];
+/** 受付で使う軽い確かめ: 受付ID・パス・まとめた内容のhashだけを読む（本文のhashと受領記録の形はdoctorとまとめる処理が確かめる）。 */
+const archiveIndexSchema = z.object({ schema_version: z.literal(1), request_id: requestIdSchema, path: z.string(), request_hash: digest });
+export interface IntakeArchiveIndex {
+  /** まとめた依頼（受付ID→まとめた内容のhashと月）。 */ entries: Map<string, IntakeArchiveEntry>;
+  /** 読めない行（ファイル名:行番号）と、まとめのフォルダーにある見慣れないファイル。 */ problems: string[];
+  /** 行を読めない・同じ受付IDの行が食い違う依頼の受付ID。受け付けてまとめたかを確かめられないので、受け付け直さず、まとめ直しもしない。 */ unreadable: Set<string>;
+}
+
+/**
+ * まとめた依頼の一覧。`verify`がfalseなら受付ID・パス・hashだけを読む（受付が毎回読むため軽くする）。
+ * 隠しファイル（Finderの.DS_Storeなど）は数えない。
+ */
+export async function readIntakeArchive(vault: Vault, options: { verify?: boolean } = {}): Promise<IntakeArchiveIndex> {
+  const entries = new Map<string, IntakeArchiveEntry>(), problems: string[] = [], unreadable = new Set<string>(), verify = options.verify !== false;
   for (const path of await vault.files(INTAKE_ARCHIVE_DIR)) {
+    if (path.slice(INTAKE_ARCHIVE_DIR.length + 1).startsWith('.')) continue;
     const month = archiveName.exec(path)?.[1];
     if (!month) { problems.push(path); continue; }
     const lines = (await vault.read(path) ?? '').split('\n');
     lines.forEach((line, index) => {
       if (!line.trim()) return;
       try {
-        const value = parseArchiveLine(line);
+        const value = verify ? parseArchiveLine(line) : archiveIndexSchema.parse(JSON.parse(line));
+        if (value.path !== `Input/${value.request_id}.md`) throw new Error('まとめた依頼のパスが受付IDと合いません');
         const existing = entries.get(value.request_id);
-        if (existing && existing.requestHash !== value.request_hash) throw new Error('同じ受付IDの内容が食い違っています');
+        if (existing && existing.requestHash !== value.request_hash) { unreadable.add(value.request_id); throw new Error('同じ受付IDの内容が食い違っています'); }
         entries.set(value.request_id, { requestId: value.request_id, path: value.path, requestHash: value.request_hash, month });
-      } catch { problems.push(`${path}:${index + 1}`); }
+      } catch {
+        problems.push(`${path}:${index + 1}`);
+        // 形の崩れた行でも受付IDが読めれば、その依頼はまとめたかもしれないものとして扱う（古い依頼を受け付け直さない）。
+        try { const id = (JSON.parse(line) as { request_id?: unknown }).request_id; if (typeof id === 'string' && requestIdSchema.safeParse(id).success) unreadable.add(id); } catch { /* 受付IDも読めない行はdoctorで示す。 */ }
+      }
     });
   }
-  return { entries, problems };
+  for (const id of unreadable) entries.delete(id);
+  return { entries, problems, unreadable };
 }
 function parseArchiveLine(line: string): IntakeArchiveLine {
   const value = archiveLineSchema.parse(JSON.parse(line)), receipt = intakeReceiptSchema.parse(value.receipt);
@@ -96,11 +114,12 @@ export async function archiveIntake(config: HubConfig, options: IntakeArchiveOpt
   };
   const monthOf = (line: IntakeArchiveLine) => todayIn(config.timezone, new Date(line.receipt.received_at)).slice(0, 7);
 
-  const known = (await readIntakeArchive(vault)).entries, candidates: IntakeArchiveLine[] = [], leftovers: string[] = [];
+  const index = await readIntakeArchive(vault), known = index.entries, candidates: IntakeArchiveLine[] = [], leftovers: string[] = [];
   for (const path of await intakePaths(vault)) {
     const id = /^Input\/(REQ-[A-Za-z0-9]{32})\.md$/.exec(path)?.[1];
     if (!id) continue;
     if (known.has(id)) { leftovers.push(id); continue; }
+    if (index.unreadable.has(id)) continue;
     const line = await inspect(path);
     if (!line) continue;
     if (candidates.length >= limit) { result.deferred++; continue; }
@@ -119,11 +138,11 @@ export async function archiveIntake(config: HubConfig, options: IntakeArchiveOpt
   if (!candidates.length && !leftovers.length) return result;
 
   await vault.withLock(async () => {
-    const entries = (await readIntakeArchive(vault)).entries, byMonth = new Map<string, IntakeArchiveLine[]>(), done: IntakeArchiveLine[] = [];
+    const fresh = await readIntakeArchive(vault), entries = fresh.entries, byMonth = new Map<string, IntakeArchiveLine[]>(), done: IntakeArchiveLine[] = [];
     for (const candidate of candidates) {
       // ロックを取るまでの間に変わった依頼（端末が書き直した・受付が競合にした）はまとめない。
       const line = await inspect(candidate.path);
-      if (!line || entries.has(line.request_id)) continue;
+      if (!line || entries.has(line.request_id) || fresh.unreadable.has(line.request_id)) continue;
       const month = monthOf(line);
       byMonth.set(month, [...byMonth.get(month) ?? [], line]);
     }

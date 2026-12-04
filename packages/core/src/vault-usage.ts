@@ -7,6 +7,8 @@ import type { HubConfig } from './types.js';
  * 上限に達すると、アプリは画面の先頭に「表示が不完全」を示し、候補の操作なども止める。
  */
 export const APP_READ_LIMITS = { files: 20_000, bytes: 64 * 1_048_576 } as const;
+/** アプリが1ファイルで読む上限（`VaultBridge`の`maxFile`）。超えるファイルは件数には数えるが、読めないので合計の大きさには入らない。 */
+const APP_MAX_FILE = 1_048_576;
 /** アプリが読むフォルダーとVault直下のファイル（`VaultBridge`の`folders`・`rootFiles`）。 */
 const APP_FOLDERS = ['00_inbox', '10_projects', '20_ideas', '30_knowledge', '40_people', 'Input', '90_system'];
 const APP_ROOT_FILES = ['POLICY.md', 'REVIEW.md'];
@@ -27,7 +29,10 @@ export interface FolderUsage { folder: string; files: number; bytes: number }
 export interface VaultUsage {
   /** アプリが数える.md/.jsonの件数と合計バイト数。 */ files: number; bytes: number;
   limits: { files: number; bytes: number };
-  /** 直近{@link USAGE_RECENT_DAYS}日に更新時刻がある、操作ごとの記録のファイル数（増え方の目安）。 */ recentFiles: number;
+  /**
+   * 直近{@link USAGE_RECENT_DAYS}日に更新時刻がある、操作ごとの記録のファイル数（増え方の目安）。受け付けた依頼を自動でまとめる設定のときは、
+   * 依頼のファイルと受領記録（一定の日数でまとめて消えるので、件数は増え続けない）を数えない。
+   */ recentFiles: number;
   /** このままの増え方で件数の上限に達するまでの日数の目安。増えていなければnull。 */ daysToLimit: number | null;
   /** フォルダーごとの内訳（90_systemは1段下まで分ける）。件数の多い順。 */ folders: FolderUsage[];
 }
@@ -36,13 +41,14 @@ export interface VaultUsage {
  * アプリが1回の読取で数えるファイルの件数と大きさを、アプリと同じ規則で数える（Vaultは読むだけ）。
  * 隠しファイル・.tmp・symlink・アプリが読まない記録は数えない。深さはアプリと同じく12段まで。
  */
-export async function vaultUsage(config: Pick<HubConfig, 'vaultPath'>, now: Date = new Date()): Promise<VaultUsage> {
-  const root = config.vaultPath, buckets = new Map<string, FolderUsage>(), since = now.getTime() - USAGE_RECENT_DAYS * DAY;
+export async function vaultUsage(config: Pick<HubConfig, 'vaultPath'> & Partial<Pick<HubConfig, 'intake'>>, now: Date = new Date()): Promise<VaultUsage> {
+  const archiving = Boolean(config.intake?.archiveAfterDays), root = config.vaultPath, buckets = new Map<string, FolderUsage>(), since = now.getTime() - USAGE_RECENT_DAYS * DAY;
   let files = 0, bytes = 0, recentFiles = 0;
-  const count = (bucket: string, size: number, name: string, mtimeMs: number) => {
+  const count = (bucket: string, fileSize: number, name: string, mtimeMs: number) => {
+    const size = fileSize > APP_MAX_FILE ? 0 : fileSize;
     files++; bytes += size;
     const b = buckets.get(bucket) ?? { folder: bucket, files: 0, bytes: 0 }; b.files++; b.bytes += size; buckets.set(bucket, b);
-    if (mtimeMs >= since && RECORD_NAME.test(name)) recentFiles++;
+    if (mtimeMs >= since && RECORD_NAME.test(name) && !(archiving && (bucket === 'Input' || bucket === '90_system/intake'))) recentFiles++;
   };
   const visit = async (rel: string, depth: number): Promise<void> => {
     if (depth > 12) return;
