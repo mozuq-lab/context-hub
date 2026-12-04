@@ -18,6 +18,11 @@ export interface HubConfig {
     /** 暗号化したバックアップ（.tar.gz.age）を確かめるときのageの秘密鍵のファイル（Vaultの外）。未設定なら暗号化したバックアップは確かめられない。 */ ageIdentity?: string | null;
     /** ageのコマンド。launchdなどPATHが短い環境では絶対パスにする。 */ ageCommand?: string };
   /**
+   * 受け付けた古い依頼のまとめ。archiveAfterDaysを書くと、cycleが受付の後に、受け付けてからその日数（30〜3650）を過ぎた依頼のファイルと受領記録を
+   * 90_system/intake-archive/の月ごとの1ファイルへまとめて消す（確かめた復元点が新しいときだけ）。nullなら自動ではまとめない（ctx intake archiveで手動）。
+   */
+  intake?: { archiveAfterDays: number | null };
+  /**
    * 週次の統合。たまったメモをモデルがまとめて読み、メモ1件を読むだけでは分からないこと（つながり・考えの変化・止まっている意図・次の一手・問い）を返す。
    * 既定では無効。有効にすると、cycleがintervalDaysごとに1回だけ実行する。モデルの接続先はorganize.llmを使い、思考の深さ（thinking）は整理と別に決める。
    * 1回の呼び出しに渡すメモは、全文で渡す件数（maxFocusMemos）と1行にして渡す件数（maxContextMemos）で区切る。
