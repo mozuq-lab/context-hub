@@ -58,6 +58,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "action_scopes": [
     "_unassigned"
   ],
+  "action_from_sections": [
+    "next",
+    "open"
+  ],
   "action_moves": true,
   "project_create_fields": [
     "first_action"

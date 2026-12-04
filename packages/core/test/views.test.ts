@@ -7,7 +7,7 @@ import { capture } from '../src/capture.js';
 import { Vault, markdown, parseMarkdown } from '../src/storage.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
-import { rebuildNow } from '../src/views.js';
+import { mergeProposalCopies, rebuildNow } from '../src/views.js';
 import type { HubConfig, OrganizeResult } from '../src/types.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
@@ -105,4 +105,29 @@ test('NOWを作り直している間に同期で届いた自動領域の手編�
     const result = await rebuildNow(config, 'context-hub');
     expect(await vault.read(nowPath)).toBe(edited); expect(result.conflict).toBeTruthy();
   } finally { spy.mockRestore(); }
+});
+
+describe('mergeProposalCopies', () => {
+  const open = (key: string, text: string, extra: Record<string, unknown> = {}) => ({ key, section: 'open' as const, label: '未確認: ', text, input_id: 'IN-A', resolution: null, schedule: null, ...extra });
+  const none = new Set<string>();
+  test('同じメモの同じ文面の未解決があれば提案を外す。別のメモ・別の文面・空白違い・次の一手はまとめない', () => {
+    const items = [open('k1', 'ビオレを買う。'), open('k2', '洗剤を買う。 '), { ...open('k3', '別のメモ'), input_id: 'IN-B' }, { ...open('k4', '次の一手'), section: 'next' as const }];
+    const proposals = [{ input_id: 'IN-A', text: 'ビオレを買う。' }, { input_id: 'IN-A', text: '洗剤を買う。' }, { input_id: 'IN-A', text: '別のメモ' }, { input_id: 'IN-A', text: '次の一手' }];
+    const result = mergeProposalCopies(proposals, items, none, () => false);
+    expect([...result.openKeys]).toEqual([]);
+    expect([...result.proposalIndexes]).toEqual([0]);
+  });
+  test('解決にした未解決は提案も外し、誤りとして外した未解決では提案を残す', () => {
+    const at = { at: '2026-12-01T00:00:00Z', source: 'cli' };
+    const items = [open('k1', 'ビオレを買う。', { resolution: { id: 'RES-1', ...at } }), open('k2', '洗剤を買う。', { resolution: { id: 'RES-2', ...at, action: 'exclude', reason: 'misread' } })];
+    const result = mergeProposalCopies([{ input_id: 'IN-A', text: 'ビオレを買う。' }, { input_id: 'IN-A', text: '洗剤を買う。' }], items, none, () => false);
+    expect([...result.openKeys]).toEqual([]);
+    expect([...result.proposalIndexes]).toEqual([0]);
+  });
+  test('行動にした行と同じ文面の未解決は、片付けておらず印もなければ外し、そうでなければ残す', () => {
+    const converted = new Set(['IN-A\nビオレを買う。', 'IN-A\n洗剤を買う。', 'IN-A\n石けんを買う。']);
+    const items = [open('k1', 'ビオレを買う。'), open('k2', '洗剤を買う。'), open('k3', '石けんを買う。', { resolution: { id: 'RES-1', at: '2026-12-01T00:00:00Z', source: 'cli' } })];
+    const result = mergeProposalCopies([], items, converted, key => key === 'k2');
+    expect([...result.openKeys]).toEqual(['k1']);
+  });
 });

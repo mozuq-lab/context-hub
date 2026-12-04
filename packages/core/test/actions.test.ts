@@ -17,6 +17,7 @@ import { mergeProjects } from '../src/project-merges.js';
 import { itemKey, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemSchedule, completeOccurrence, readItemSchedules } from '../src/item-schedules.js';
 import { readItemEfforts, setItemEffort } from '../src/item-efforts.js';
+import { setItemBlocks } from '../src/item-blocks.js';
 import { hash } from '../src/storage.js';
 import { CALENDAR_PATH } from '../src/calendar.js';
 import type { LlmClient, OrganizeResult } from '../src/types.js';
@@ -120,6 +121,80 @@ test('AIの提案と作業要約の次の一手を行動にすると、元の行
   expect(items.find(i => i.input_id === fromNext.inputId)!.action).toEqual({ from: { input_id: work.inputId, text: '名前を決める', key: aiKey } });
   // 元のメモ・作業要約と処理記録は書き換えない。
   expect((await readInputs(config)).find(i => i.id === memo.inputId)!.text).toBe('引っ越しの見積もりを取る');
+});
+
+test('同じメモの同じ文面が提案と未解決の両方に出るときは未解決の1行にまとめ、その行を行動にすると印も引き継いで欄から外す', async () => {
+  const { config, vault, now } = await fixture();
+  // 短いメモをAIがタスクと読み、同じ文面を未確認の次の一手としても抜き出した（実際に起きた形）。
+  const memoResult: OrganizeResult = { category: 'task', summary: 'ビオレを買う。', project_candidates: [], next_action_suggestions: ['詰め替えを選ぶ'], extracted: { current: [], next: [{ text: 'ビオレを買う。', status: 'unverified' }], open: [{ text: '詰め替えにするか', status: 'unverified' }] }, knowledge_candidate: null, new_project_hint: null };
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: 'ビオレを買う。' });
+  await organize(config, new MockLlm([memoResult]));
+  let text = await now();
+  expect(text.match(/ビオレを買う。/g)).toHaveLength(1);
+  expect(section(text, '提案')).not.toContain('ビオレを買う。');
+  expect(section(text, '未解決')).toContain('未確認: ビオレを買う。');
+  // 文面の違う提案・未解決はそのまま残す。
+  expect(section(text, '提案')).toContain('AI提案: 詰め替えを選ぶ');
+  expect(section(text, '未解決')).toContain('未解決: 詰め替えにするか');
+  const key = itemKey('hub', 'open', memo.inputId, 'ビオレを買う。');
+  expect((await readNowItems(vault, 'hub'))!.items.map(i => i.key)).toContain(key);
+  // 未解決の行にも期日を付けられ、その行を「やることに確定」すると期日を行動へ写し、未解決から外す。
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2026-12-10', reviewAfter: null, source: 'cli' });
+  const action = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', text: 'ビオレを買う。', meta: { action_from_input: memo.inputId, action_from_text: 'ビオレを買う。', action_from_key: key } });
+  text = await now();
+  expect(text.match(/ビオレを買う。/g)).toHaveLength(1);
+  expect(section(text, '次の一手')).toContain('本人が追加: ビオレを買う。');
+  expect(section(text, '次の一手')).toContain('期日 2026-12-10');
+  const items = (await readNowItems(vault, 'hub'))!.items;
+  expect(items.filter(i => i.text === 'ビオレを買う。').map(i => [i.section, i.input_id])).toEqual([['next', action.inputId]]);
+});
+
+test('前の版で提案の行を行動にした後に残った未解決の写しは、本人が何もしていなければ外し、印を付けていれば残す', async () => {
+  const { config, vault, now } = await fixture();
+  const memoResult: OrganizeResult = { category: 'task', summary: 'ビオレを買う。', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [{ text: 'ビオレを買う。', status: 'unverified' }, { text: '洗剤を買う。', status: 'unverified' }, { text: '石けんを買う。', status: 'unverified' }], open: [] }, knowledge_candidate: null, new_project_hint: null };
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: 'ビオレを買う。洗剤を買う。石けんを買う。' });
+  await organize(config, new MockLlm([memoResult]));
+  // 洗剤の行には期日を付け、石けんの行はほかの項目の「先に済ませること」に指させておく。
+  await setItemSchedule(config, { projectId: 'hub', itemKey: itemKey('hub', 'open', memo.inputId, '洗剤を買う。'), due: '2026-12-10', reviewAfter: null, source: 'cli' });
+  const other = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T01:00:00Z', text: '風呂を掃除する' });
+  await setItemBlocks(config, { projectId: 'hub', itemKey: itemKey('hub', 'next', other.inputId, '風呂を掃除する'), after: [{ projectId: 'hub', itemKey: itemKey('hub', 'open', memo.inputId, '石けんを買う。') }], source: 'cli' });
+  // 提案の行（キーなし）から引き取った行動（前の版の本体で、提案と未解決の両方に出ていたころの操作）。
+  for (const [at, t] of [['2026-11-03T00:00:00Z', 'ビオレを買う。'], ['2026-11-03T01:00:00Z', '洗剤を買う。'], ['2026-11-03T02:00:00Z', '石けんを買う。']]) await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: at, text: t, meta: { action_from_input: memo.inputId, action_from_text: t } });
+  const text = await now();
+  expect(section(text, '未解決')).not.toContain('ビオレを買う。');
+  expect(section(text, '未解決')).toContain('未確認: 洗剤を買う。');
+  expect(section(text, '未解決')).toContain('未確認: 石けんを買う。');
+  const items = (await readNowItems(vault, 'hub'))!.items;
+  expect(items.map(i => i.key)).not.toContain(itemKey('hub', 'open', memo.inputId, 'ビオレを買う。'));
+  expect(items.map(i => i.key)).toContain(itemKey('hub', 'open', memo.inputId, '洗剤を買う。'));
+});
+
+test('ふりかえりの持ち越しの未解決にも、行動にした行と同じメモ・同じ文面の行を数えない', async () => {
+  const { config } = await fixture();
+  const memoResult: OrganizeResult = { category: 'question', summary: 'どの色にするか', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [{ text: '置き場所を決める', status: 'unverified' }] }, knowledge_candidate: null, new_project_hint: null };
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-10-01T00:00:00Z', receivedAt: '2026-10-01T00:00:00Z', text: 'どの色にするか。置き場所も。' });
+  await organize(config, new MockLlm([memoResult]));
+  // 短いメモなので、問いの行は本人の言葉（メモの本文）になる。期間内に動きのあったプロジェクトだけが持ち越しを示すので、関係のない行動を足しておく。
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '別の用事' });
+  const carried = async () => { const text = await buildDigest(config, { now: new Date(Date.now() + 60_000) }); return text.slice(text.indexOf('### [集約ツール]'), text.indexOf('## 確認待ちの候補')); };
+  expect(await carried()).toContain('どの色にするか');
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', text: '色を決める', meta: { action_from_input: memo.inputId, action_from_text: 'どの色にするか。置き場所も。', action_from_key: itemKey('hub', 'open', memo.inputId, 'どの色にするか。置き場所も。') } });
+  expect(await carried()).not.toContain('どの色にするか');
+  expect(await carried()).toContain('置き場所を決める');
+});
+
+test('提案の欄に同じ文面がなければ、未確認の次の一手は未解決に残す', async () => {
+  const { config, vault, now } = await fixture();
+  // 作業要約より古いタスクのメモは提案に出ないので、未解決の行が唯一の写しになる。外さない。
+  const memoResult: OrganizeResult = { category: 'task', summary: '見積もりを取る', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [{ text: '見積もりを取る', status: 'unverified' }], open: [] }, knowledge_candidate: null, new_project_hint: null };
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-10-29T00:00:00Z', text: '見積もりを取る' });
+  await organize(config, new MockLlm([memoResult]));
+  await capture(config, summary(['利用者に見せる']));
+  await organize(config, new MockLlm());
+  const text = await now();
+  expect(section(text, '提案')).not.toContain('見積もりを取る');
+  expect(section(text, '未解決')).toContain('未確認: 見積もりを取る');
+  expect((await readNowItems(vault, 'hub'))!.items.map(i => i.key)).toContain(itemKey('hub', 'open', memo.inputId, '見積もりを取る'));
 });
 
 test('行動の文面を直すと元の文面は残り、NOWは直した文面になり、付けた日付を引き継ぐ', async () => {
