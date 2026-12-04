@@ -4,6 +4,7 @@ import { ulid } from 'ulid';
 import { Vault, hash, parseMarkdown } from './storage.js';
 import { assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, projectSchema } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
+import { normalizeShortNote } from './markdown-text.js';
 import type { HubConfig, Project } from './types.js';
 
 /** 人が切り替えるプロジェクトの状態。旧版の自由記述は進行中として扱う。 */
@@ -20,17 +21,44 @@ export function candidateProjects(projects: Project[], keep?: string): Project[]
   return projects.filter(p => (lifecycleOf(p) === 'active' && !merged.has(p.id)) || p.id === keep);
 }
 
+/**
+ * 休止・完了に切り替えるときに本人が残す締めのひとこと（休止なら再開するときの手がかり、完了なら結果と次に活かすこと）の上限。
+ * 整理用のモデルへは渡さない（経緯・resume・アプリのプロジェクトの画面にだけ出す）。
+ */
+export const STATUS_NOTE_CHARS = 300;
+export const STATUS_NOTE_LINES = 3;
+/** 締めのひとことを整える。空ならnull。 */
+export const normalizeStatusNote = normalizeShortNote;
+/** 整えた締めのひとことの検証。上限と、使えない文字（改行以外の制御文字）。 */
+export const statusNoteSchema = z.string().min(1).max(STATUS_NOTE_CHARS, `締めのひとことは${STATUS_NOTE_CHARS}文字以内にしてください`)
+  .refine(v => v.split('\n').length <= STATUS_NOTE_LINES, `締めのひとことは${STATUS_NOTE_LINES}行以内にしてください`)
+  .refine(v => v.split('\n').every(line => !/[\p{Cc}\u2028\u2029]/u.test(line)), '締めのひとことに使えない文字が含まれています');
+/**
+ * 締めのひとことを確かめて、記録する形（整えた文。空ならnull）にする。進行中へ戻すときは付けられない。
+ * 受付では受け付ける前に、CLIと記録の段階でも同じ規則で断る。
+ */
+export function checkStatusNote(note: string | null | undefined, status: ProjectStatus): string | null {
+  const normalized = note == null ? null : normalizeStatusNote(note);
+  if (normalized === null) return null;
+  if (status === 'active') throw new Error('締めのひとことは、休止・完了にするときだけ付けられます');
+  const checked = statusNoteSchema.safeParse(normalized);
+  if (!checked.success) throw new Error(checked.error.issues[0]?.message ?? '締めのひとことが不正です');
+  return normalized;
+}
+
 const changeIdSchema = z.string().regex(/^PST-[0-9A-HJKMNP-TV-Z]{26}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const projectStatusChangeSchema = z.object({
   schema_version: z.literal(1), id: changeIdSchema, project_id: projectIdSchema, from: z.string().max(100), to: projectStatusSchema,
   before_hash: digest, after_hash: digest, source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(),
   changed_at: z.string().datetime({ offset: true }),
-}).strict();
+  /** 締めのひとこと（休止・完了にしたときだけ。付けなかった記録と、対応前の本体の記録にはない）。 */
+  note: statusNoteSchema.optional(),
+}).strict().refine(c => c.note === undefined || c.to !== 'active', '進行中へ戻した記録に締めのひとことは付けられません');
 export type ProjectStatusChange = z.infer<typeof projectStatusChangeSchema>;
-export interface ProjectStatusRequest { projectId: string; status: ProjectStatus; expectedHash: string; source: string; sourceEventId?: string }
+export interface ProjectStatusRequest { projectId: string; status: ProjectStatus; expectedHash: string; source: string; sourceEventId?: string; /** 締めのひとこと（任意。休止・完了のときだけ）。 */ note?: string | null }
 export interface ProjectStatusResult { projectId: string; status: ProjectStatus; changeId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: projectIdSchema, status: projectStatusSchema, expectedHash: digest, source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional() }).strict();
+const requestSchema = z.object({ projectId: projectIdSchema, status: projectStatusSchema, expectedHash: digest, source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), note: z.string().max(STATUS_NOTE_CHARS * 4).nullable().optional() }).strict();
 const changeDir = '90_system/project-status';
 
 export async function readProjectStatusChanges(vault: Vault): Promise<ProjectStatusChange[]> {
@@ -56,7 +84,7 @@ export function withStatus(raw: string, status: ProjectStatus): string {
  * 記録を先に作り、定義の書き込み前に停止した場合は同じ受付IDの再送で回復する。
  */
 export async function setProjectStatus(config: HubConfig, request: ProjectStatusRequest): Promise<ProjectStatusResult> {
-  const r = requestSchema.parse(request), vault = new Vault(config), path = `10_projects/${r.projectId}/project.md`;
+  const r = requestSchema.parse(request), vault = new Vault(config), path = `10_projects/${r.projectId}/project.md`, note = checkStatusNote(r.note, r.status);
   return vault.withLock(async () => {
     const raw = await vault.read(path);
     if (raw === undefined) throw new Error('プロジェクトが見つかりません');
@@ -66,7 +94,7 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
     if (r.sourceEventId) {
       const previous = (await readProjectStatusChanges(vault)).find(c => c.source === r.source && c.source_event_id === r.sourceEventId);
       if (previous) {
-        if (previous.project_id !== r.projectId || previous.to !== r.status || previous.before_hash !== r.expectedHash) throw new Error('同じ受付IDで別の状態変更が記録されています');
+        if (previous.project_id !== r.projectId || previous.to !== r.status || previous.before_hash !== r.expectedHash || (previous.note ?? null) !== note) throw new Error('同じ受付IDで別の状態変更が記録されています');
         if (current === previous.after_hash) return { projectId: r.projectId, status: r.status, changeId: previous.id, deduped: true };
         if (current !== previous.before_hash || hash(withStatus(raw, r.status)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');
         await vault.write(path, withStatus(raw, r.status)); await rebuildPoliciesLocked(config, vault);
@@ -81,6 +109,7 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
     const change: ProjectStatusChange = {
       schema_version: 1, id: `PST-${ulid()}`, project_id: r.projectId, from: project.status, to: r.status,
       before_hash: current, after_hash: hash(next), source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), changed_at: new Date().toISOString(),
+      ...(note !== null ? { note } : {}),
     };
     if (!await vault.create(`${changeDir}/${change.id}.json`, JSON.stringify(change, null, 2) + '\n')) throw new Error('状態変更の記録が競合しました');
     await vault.write(path, next);
@@ -88,3 +117,19 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
     return { projectId: r.projectId, status: r.status, changeId: change.id, deduped: false };
   });
 }
+
+/** 今の状態にしたときの締めのひとこと。 */
+export interface StatusNote { status: Exclude<ProjectStatus, 'active'>; note: string; changeId: string; changedAt: string }
+/**
+ * プロジェクトの今の状態（休止・完了）にした切り替えの締めのひとこと。最後の切り替えが今の状態と合わない（project.mdを手で書き換えた）とき、
+ * 最後の切り替えにひとことがないとき、進行中のときはnull（前の休止のひとことを持ち越さない）。
+ */
+export function statusNoteOf(project: Pick<Project, 'id' | 'status'>, changes: readonly ProjectStatusChange[]): StatusNote | null {
+  const lifecycle = lifecycleOf(project);
+  if (lifecycle === 'active') return null;
+  const last = changes.filter(c => c.project_id === project.id).sort((a, b) => a.changed_at.localeCompare(b.changed_at) || a.id.localeCompare(b.id)).at(-1);
+  if (!last || last.to !== lifecycle || last.note === undefined) return null;
+  return { status: lifecycle, note: last.note, changeId: last.id, changedAt: last.changed_at };
+}
+/** 締めのひとことの見出し（休止・完了で書くことが違うため分ける）。 */
+export const statusNoteLabels: Record<Exclude<ProjectStatus, 'active'>, string> = { paused: '再開するときの手がかり', done: '締めのひとこと' };

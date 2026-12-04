@@ -24,3 +24,11 @@ export function clipText(text: string, limit: number, plain: (text: string) => s
   const chars = Array.from(text);
   return chars.length > limit ? plain(chars.slice(0, limit).join('')) + '…' : plain(text);
 }
+
+/** 本人が書く短いひとこと（明日へのひとこと・締めのひとことなど）を整える。改行をそろえ、行末の空白と前後の空行を除く。空ならnull。 */
+export function normalizeShortNote(text: string): string | null {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(l => l.trimEnd());
+  while (lines.length && !lines[0]!.trim()) lines.shift();
+  while (lines.length && !lines.at(-1)!.trim()) lines.pop();
+  return lines.length ? lines.join('\n') : null;
+}

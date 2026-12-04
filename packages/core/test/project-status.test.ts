@@ -48,7 +48,7 @@ test('Inputからの状態変更を受け付け、書き込み前の停止を同
   const before = (await definition(vault, 'garden'))!;
   const fields = { operation: 'project-status', project_id: 'garden', project_hash: hash(before), status: 'done', confirmed: true };
   await packet(config, { ...fields, project_hash: 'x' }, ''); expect((await ingest(config)).rejected).toBe(1);
-  await packet(config, fields, '本文は不可'); expect((await ingest(config)).rejected).toBe(1);
+  await packet(config, fields, '1行目\n2行目\n3行目\n4行目'); expect((await ingest(config)).rejected).toBe(1);
   const p = await packet(config, fields, '');
   const write = Vault.prototype.write;
   vi.spyOn(Vault.prototype, 'write').mockImplementation(async function (this: Vault, path, text) { if (path === '10_projects/garden/project.md') throw new Error('停止'); return write.call(this, path, text); });

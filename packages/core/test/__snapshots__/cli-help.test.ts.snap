@@ -850,6 +850,7 @@ Options:
 Options:
   --set <status>   新しい状態 (choices: "active", "paused", "done")
   --hash <sha256>  project listで確認したproject.mdのハッシュ
+  --note <text>    締めのひとこと（休止・完了にするときだけ。休止なら再開するときの手がかり、完了なら結果と次に活かすこと。3行・300文字以内。経緯・resume・アプリに出し、整理用のモデルへは渡さない。改行は\\nではなく、実際の改行で書く）
   --confirm        定義を確認した本人による変更
   -h, --help       display help for command
 ",

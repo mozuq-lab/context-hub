@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { addDays, scheduleDateSchema, todayIn } from './item-schedules.js';
-import { listText } from './markdown-text.js';
+import { listText, normalizeShortNote } from './markdown-text.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -18,12 +18,7 @@ export const dayCloseIdSchema = z.string().regex(/^DAY-[0-9A-HJKMNP-TV-Z]{26}$/)
 export const dayCloseActions = ['close', 'dismiss'] as const;
 
 /** ひとことを整える。改行をそろえ、行末の空白と前後の空行を除く。空ならnull。 */
-export function normalizeDayNote(text: string): string | null {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(l => l.trimEnd());
-  while (lines.length && !lines[0]!.trim()) lines.shift();
-  while (lines.length && !lines.at(-1)!.trim()) lines.pop();
-  return lines.length ? lines.join('\n') : null;
-}
+export const normalizeDayNote = normalizeShortNote;
 /** 整えたひとことの検証。上限と、使えない文字（改行以外の制御文字）。 */
 export const dayNoteSchema = z.string().min(1).max(DAY_NOTE_CHARS, `明日へのひとことは${DAY_NOTE_CHARS}文字以内にしてください`)
   .refine(v => v.split('\n').length <= DAY_NOTE_LINES, `明日へのひとことは${DAY_NOTE_LINES}行以内にしてください`)

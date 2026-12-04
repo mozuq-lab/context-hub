@@ -3,7 +3,7 @@ import { inputIdSchema } from '../../capture.js';
 import { actionTextSchema } from '../../actions.js';
 import { itemKeySchema } from '../../item-resolutions.js';
 import { projectIdSchema } from '../../projects.js';
-import { projectStatusSchema, setProjectStatus } from '../../project-status.js';
+import { checkStatusNote, projectStatusSchema, setProjectStatus } from '../../project-status.js';
 import { PROJECT_TERMS_MAX, PROJECT_TERM_CHARS, PROJECT_TITLE_CHARS, setProjectDefinition } from '../../project-definition.js';
 import { createProject, newProjectIdSchema, projectCreateFieldsSchema, projectCreationIdSchema } from '../../project-creations.js';
 import { mergeProjects, projectMergeActions, projectMergeIdSchema, unmergeProject } from '../../project-merges.js';
@@ -14,11 +14,14 @@ import { digest, outcomeField, requestBase } from '../fields.js';
 
 // プロジェクトの状態・定義・作成・統合・領域。ハッシュは本人が確認した時点のproject.mdのもの。
 
+// 本文は締めのひとこと（任意。休止・完了にするときだけ。空なら付けない）。対応前の本体は本文のある依頼を断るため、端末はintake-features.jsonのproject_status_noteを見て送る。
 export const projectStatus = defineOperation({
   operation: 'project-status',
   request: z.object({ ...requestBase, operation: z.literal('project-status'), project_id: projectIdSchema, project_hash: digest, status: projectStatusSchema, confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: projectIdSchema, status: projectStatusSchema, changeId: z.string().regex(/^PST-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => setProjectStatus(config, { projectId: packet.project_id, status: packet.status, expectedHash: packet.project_hash, source: packet.source, sourceEventId: id }),
+  // 上限・使えない文字・進行中へ戻す依頼のひとことは、受け付ける前にここで断る（記録の段階で断ると、理由のない失敗として再試行し続けるため）。
+  checkText: (text, packet) => { checkStatusNote(text, packet.status); },
+  run: ({ config, id, packet }) => setProjectStatus(config, { projectId: packet.project_id, status: packet.status, expectedHash: packet.project_hash, source: packet.source, sourceEventId: id, note: packet.text }),
 });
 
 // 名前・別名・キーワードは変更後の全体を送る。上限と重複の整理は本体が検証する。
