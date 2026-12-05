@@ -9,7 +9,7 @@ import { MockLlm } from '../src/llm.js';
 import { ingest, readIntakeReceipts, intakeErrorSchema, intakeErrorMessage } from '../src/intake.js';
 import { hash } from '../src/storage.js';
 import { runCycle } from '../src/cycle.js';
-import { answerPending, answerQuestion, askExcerpt, askExcerptPart, askTerms, buildAskPrompt, readAskRecords, requestAnswer, selectAskSources, validateAskOutput, ASK_MAX_ATTEMPTS, type AskSource } from '../src/ask.js';
+import { answerPending, answerQuestion, askExcerpt, askExcerptPart, askTerms, buildAskPrompt, readAskRecords, requestAnswer, selectAskSources, validateAskOutput, ASK_MAX_ATTEMPTS, ASK_MAX_OUTPUT_CHARS, ASK_MAX_SENTENCES, ASK_SENTENCE_CHARS, askLlmConfig, type AskSource } from '../src/ask.js';
 import type { LlmClient, LlmOptions } from '../src/types.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -113,6 +113,26 @@ test('記録だけを根拠に答え、伏せ字にした本文を渡し、訂�
   const made = new Recorder([JSON.stringify({ sentences: [{ text: 'クラウドです。', evidence: [{ ref: 'S1', quote: 'クラウドへ毎日同期' }] }] })]);
   expect(await answerQuestion(config, made, 'バックアップの方式')).toMatchObject({ status: 'unsupported', dropped: 1 });
   expect(await answerQuestion(config, new Recorder([new Error('boom')]), 'バックアップの方式')).toMatchObject({ status: 'failed', error: 'llm-error' });
+});
+
+test('答えの出力の上限は、整理の上限ではなく、プロンプトが認める最大の答えに合わせる', async () => {
+  const { config } = await fixture();
+  expect(config.organize.llm.maxOutputChars).toBe(4000);
+  const limits: number[] = [];
+  // プロンプトが認める最大の答え（8文、各文300文字、引用3件）は、整理の上限（4000文字）を超える。
+  const quote = 'バックアップは毎晩tarで固めて外付けディスクへ保存する。';
+  const long = JSON.stringify({ sentences: Array.from({ length: ASK_MAX_SENTENCES }, (_, i) => ({ text: `${i + 1}つ目。${'毎晩tarで外付けへ保存しています。'.repeat(16)}`.slice(0, ASK_SENTENCE_CHARS), evidence: [{ ref: 'S1', quote }, { ref: 'S1', quote }, { ref: 'S1', quote }] })) }, null, 2);
+  expect(long.length).toBeGreaterThan(4000);
+  expect(long.length).toBeLessThan(ASK_MAX_OUTPUT_CHARS);
+  // 上限を超えた出力を失敗にするモデル（openclaw-inferと同じ扱い）。
+  const llm: LlmClient = { async complete(_prompt: string, opts: LlmOptions) { limits.push(opts.maxOutputChars); if (long.length > opts.maxOutputChars) throw new Error('infer:output-limit'); return { text: long, model: 'test-model' }; } };
+  const answer = await answerQuestion(config, llm, 'バックアップはどういう方式にしたんだっけ？');
+  expect(limits).toEqual([ASK_MAX_OUTPUT_CHARS]);
+  expect(answer).toMatchObject({ status: 'answered', error: null });
+  expect(answer.sentences).toHaveLength(ASK_MAX_SENTENCES);
+  // クライアントの設定も同じ上限にする（クライアントは設定の上限と小さいほうを使う）。整理の上限のほうが大きければ、そちらを使う。
+  expect(askLlmConfig(config).maxOutputChars).toBe(ASK_MAX_OUTPUT_CHARS);
+  expect(askLlmConfig({ ...config, organize: { ...config.organize, llm: { ...config.organize.llm, maxOutputChars: 20_000 } } }).maxOutputChars).toBe(20_000);
 });
 
 test('アプリの問いを受付で答え待ちにし、cycleで答え、上限と途中停止を扱う', async () => {

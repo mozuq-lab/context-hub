@@ -1,5 +1,5 @@
 import { Option } from 'commander';
-import { runCycle } from '../cycle.js';
+import { runCycle, cycleOutcome } from '../cycle.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { rebuildDigest } from '../digest.js';
 import { ingest, archiveIntake, INTAKE_ARCHIVE_DIR, INTAKE_ARCHIVE_MIN_DAYS, INTAKE_ARCHIVE_DEFAULT_DAYS, INTAKE_ARCHIVE_BATCH } from '../intake.js';
@@ -8,7 +8,7 @@ import { organize } from '../organize.js';
 import { requestOrganizeRetry } from '../organize-retries.js';
 import { previewSynthesis, runSynthesis } from '../synthesis.js';
 import { readReceipts } from '../views.js';
-import { organizeClient, output, positive, synthesisClient, type RegisterCommand } from '../cli-shared.js';
+import { askClient, organizeClient, output, positive, synthesisClient, type RegisterCommand } from '../cli-shared.js';
 
 /** organize: 未処理の入力をモデルで整理する。 */
 export const registerOrganize: RegisterCommand = (program, config) => {
@@ -114,12 +114,10 @@ export const registerCycle: RegisterCommand = (program, config) => {
     .addOption(new Option('--thinking <level>', '思考水準').choices(['off', 'minimal', 'low', 'medium', 'high']))
     .action(async opts => {
       const c = await config(opts.thinking ? { organize: { llm: { thinking: opts.thinking } } } : {});
-      const result = await runCycle(c, organizeClient(c), { limit: opts.limit, dryRun: opts.dryRun, retryFailed: opts.retryFailed }, { synthesisLlm: synthesisClient(c) });
-      const synthesized = result.synthesis !== undefined && ('error' in result.synthesis || result.synthesis.ran);
-      const synthesisFailed = result.synthesis !== undefined && ('error' in result.synthesis || (result.synthesis.ran && result.synthesis.status === 'failed'));
-      const empty = !result.intake.accepted && !result.intake.rejected && !result.organize.processed && !result.organize.failed
-        && !result.intake.conflicts.length && !result.dashboard?.conflict && !result.digest?.conflict && !result.git?.created.length && !synthesized;
+      const result = await runCycle(c, organizeClient(c), { limit: opts.limit, dryRun: opts.dryRun, retryFailed: opts.retryFailed }, { synthesisLlm: synthesisClient(c), askLlm: askClient(c) });
+      // 問いへの答え・下書き・経緯・資料棚・人ごとの見返し・古い依頼のまとめの失敗も、黙って成功にしない（結果を出し、終了コードを1にする）。
+      const { empty, failed } = cycleOutcome(result);
       output(opts.quietEmpty && empty ? 'NO_REPLY' : result);
-      if (result.intake.rejected || result.organize.failed || synthesisFailed) process.exitCode = 1;
+      if (failed) process.exitCode = 1;
     });
 };

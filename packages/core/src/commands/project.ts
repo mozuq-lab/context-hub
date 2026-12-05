@@ -2,15 +2,15 @@ import { Option, type Command } from 'commander';
 import { AREA_CHARS } from '../areas.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { readProjectCatalog } from '../knowledge-scope.js';
-import { setProjectArea } from '../project-areas.js';
-import { setProjectDefinition, editDefinition, normalizeDefinition, definitionErrorMessage } from '../project-definition.js';
+import { setProjectArea, readProjectAreaChanges } from '../project-areas.js';
+import { setProjectDefinition, editDefinition, normalizeDefinition, definitionErrorMessage, readProjectDefinitionChanges } from '../project-definition.js';
 import { mergeProjects, unmergeProject, readProjectMerges } from '../project-merges.js';
 import { listProjectCandidates, decideProject } from '../project-proposals.js';
 import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STATUS_NOTE_LINES } from '../project-status.js';
 import { addProject, readProjects } from '../projects.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
-import { collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { cliEventId, collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** project: 人によるプロジェクト管理（作成・状態・領域・定義の編集・統合・候補の採否）。 */
 export const registerProject: RegisterCommand = (program, config) => {
@@ -73,8 +73,9 @@ function areaCommand(project: Command, config: LoadConfig): void {
     .action(async (id, opts) => {
       if ((opts.set === undefined) === (opts.clear !== true)) throw new Error('--setか--clearのどちらかを指定してください');
       const c = await config(), area = opts.clear ? null : String(opts.set).normalize('NFC');
-      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。
-      const result = await setProjectArea(c, { projectId: id, area, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:area:${area ?? ''}` });
+      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。外した後の付け直しなど、元へ戻した後の同じ変更は、別の操作として記録する。
+      const history = (await readProjectAreaChanges(new Vault(c))).records.filter(change => change.project_id === id);
+      const result = await setProjectArea(c, { projectId: id, area, expectedHash: opts.hash, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:area:${area ?? ''}`, history) });
       await rebuildDashboard(c);
       output(result);
     });
@@ -108,8 +109,9 @@ function editCommand(project: Command, config: LoadConfig): void {
       } catch (error) {
         throw new Error(definitionErrorMessage(error));
       }
-      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。
-      const result = await setProjectDefinition(c, { projectId: id, expectedHash: opts.hash, ...next, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${hash(JSON.stringify(next))}` });
+      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。元へ戻した後の同じ変更は、別の操作として記録する。
+      const history = (await readProjectDefinitionChanges(new Vault(c))).filter(change => change.project_id === id);
+      const result = await setProjectDefinition(c, { projectId: id, expectedHash: opts.hash, ...next, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:${hash(JSON.stringify(next))}`, history) });
       await rebuildDashboard(c);
       output({ ...result, definition: next });
     });

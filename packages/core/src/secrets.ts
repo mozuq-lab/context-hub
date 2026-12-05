@@ -23,9 +23,9 @@ const PLACEHOLDER_HEAD = '[伏せ字:';
 
 /**
  * 代入の形で値を伏せる鍵の名前。英数字に続く位置では始めないため、DB_PASSWORDやAWS_SECRET_ACCESS_KEYのように
- * 前に語が付いた環境変数名にも当たり、passwordlessのような語の途中には当たらない。
+ * 前に語が付いた環境変数名にも当たり、passwordlessのような語の途中には当たらない。メモでよく使う略し方の「PW: …」も鍵として扱う。
  */
-const SECRET_KEYS = '(?:(?<![A-Za-z0-9])(?:password|passwd|pwd|passphrase|secret|client[_-]?secret|api[_-]?key|access[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|signature|sig)(?![A-Za-z0-9])|パスワード|暗証番号|合言葉)';
+const SECRET_KEYS = '(?:(?<![A-Za-z0-9])(?:password|passwd|pwd|pw|passphrase|secret|client[_-]?secret|api[_-]?key|access[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token|signature|sig)(?![A-Za-z0-9])|パスワード|暗証番号|合言葉)';
 /**
  * 鍵の名前と区切り（: = ：）の間。空白、続けて（あれば）引用符1つとその後の空白、最後に区切りを認める（password" = のような書き方）。
  * 「空白*・引用符?・空白*」と書くと引用符がないときに空白の分け方が二乗に増えて後戻りするため、引用符の後の空白を引用符と組にする。
@@ -61,6 +61,9 @@ export const builtinSecretRules: readonly SecretRule[] = [
   { id: 'assignment-pass', label: 'パスワード等', pattern: new RegExp(`(?<![A-Za-z0-9])pass${KEY_GAP}[ \\t]*["']?(?!\\[伏せ字)(${PARTICLE_VALUE})`, 'gi'), group: 1 },
   // パスワードは hunter2… のように、日本語の鍵の後に「は」で値を続ける書き方。全角空白と「 を挟んでもよい。
   { id: 'assignment-particle', label: 'パスワード等', pattern: new RegExp(`(?:パスワード|暗証番号|合言葉)は[ \\t　]*「?(?!\\[伏せ字)(${PARTICLE_VALUE})`, 'g'), group: 1 },
+  // 暗証番号：0412 / PINは 0412 のような数字だけの短い暗証番号。上の規則は6文字に満たない値を伏せない（普通の語と区別するため）ので、
+  // 鍵が暗証番号・PINで、値が4〜8桁の数字だけのときに限って伏せる（「暗証番号は4桁」「PIN: 12a4」は伏せない）。
+  { id: 'assignment-pin', label: 'パスワード等', pattern: new RegExp(`(?:暗証番号|(?<![A-Za-z0-9])PIN(?:コード|番号)?)(?:${KEY_GAP}|は)[ \\t　]*「?(?!\\[伏せ字)([0-9]{4,8})(?![0-9A-Za-z])`, 'gi'), group: 1 },
 ];
 
 /** 高エントロピーの長い文字列。英大文字・小文字・数字をすべて含む32文字以上で、URLのパスの一部は除く。 */

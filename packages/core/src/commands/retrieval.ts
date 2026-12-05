@@ -3,7 +3,7 @@ import { answerQuestion, askSourcesFrom, formatAnswer, selectAskSources } from '
 import { readEffectiveInputs } from '../effective-inputs.js';
 import { readProjects, resolveProject } from '../projects.js';
 import { find, findKinds, recent, pending, resume, context, bundle, bundleMaxIds, type FindKind } from '../retrieve.js';
-import { organizeClient, output, positive, type RegisterCommand } from '../cli-shared.js';
+import { askClient, output, positive, type RegisterCommand } from '../cli-shared.js';
 
 /** find: 原文・アイデア・知識・NOWを検索する。 */
 export const registerFind: RegisterCommand = (program, config) => {
@@ -51,7 +51,7 @@ export const registerAsk: RegisterCommand = (program, config) => {
         return;
       }
       if (!c.ask.enabled) throw new Error('記録に聞くは無効です。設定のask.enabledをtrueにしてください');
-      const answer = await answerQuestion(c, organizeClient(c), question, opts.project ? { project: opts.project } : {});
+      const answer = await answerQuestion(c, askClient(c), question, opts.project ? { project: opts.project } : {});
       if (opts.json) {
         output({ question, ...answer });
       } else {

@@ -116,7 +116,11 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   const areaMode=usesAreas(projects.filter(p=>!mergedInto.has(p.id))),areaVocabulary=areaMode?await readAreaVocabulary(vault):[],areaTag=(p:{area?:string})=>areaMode&&p.area?`（${plain(p.area)}）`:'';
   const nextGroups:{at:number;id:string;rows:string[]}[]=[],nextProblems:string[]=[],nextUnread:string[]=[];
   // 本人が付けた期日・見直す日。期日が7日以内の項目はプロジェクトをまたいで前に出し、見直す日が先の項目はたたむ。
-  const today=todayIn(config.timezone,clock),schedules=await readItemSchedules(vault),resolutionRecords=schedules.records.length?await readItemResolutions(vault):[];
+  const today=todayIn(config.timezone,clock),schedules=await readItemSchedules(vault);
+  // 「いつかやる」の記録。期日の記録と同じく、片付いた項目の記録は外れたものとして示さないので、どちらかがあれば完了・解決の記録を読む
+  // （期日の記録が1件もないVaultで、「いつかやる」にある間に片付けた項目を「外れた項目」に出さない）。
+  const somedayRecords=(await readItemSomedays(vault)).records,somedayOrphans:string[]=[];
+  const resolutionRecords=schedules.records.length||somedayRecords.length?await readItemResolutions(vault):[];
   const dated:{bucket:'overdue'|'today'|'week';due:string;id:string;row:string}[]=[],orphaned:string[]=[];let resting=0;
   // 次の回を待っている定例の期日（繰り返しがあり、期日が今日より後）。期日の欄とプロジェクトごとの一覧には出さず、件数と最も近い回だけを示す。
   const routines:string[]=[];
@@ -134,7 +138,6 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   const movedInputs=movedActionIds(effective.map(u=>u.chain.root));
   // カレンダーに書き出す、進行中のプロジェクトの日付付きの項目（HOMEの「次の一手」と同じ範囲）。
   const calendarItems:CalendarItem[]=[];
-  const somedayRecords=(await readItemSomedays(vault)).records,somedayOrphans:string[]=[];
   // 本人が「先に済ませること」を付けた項目。先の項目が残っていれば「次の一手」の一覧・期日の欄から外して「先待ち」にまとめ、
   // すべて片付いた（見当たらないものを含む）項目は「次の一手」の先頭の「動けるようになった項目」に示す。先の項目の状態は、いまの項目一覧と完了・外す記録から決める。
   const prerequisites=await prerequisiteLists(vault,[...projects.map(p=>p.id),UNASSIGNED_SCOPE]);

@@ -18,6 +18,7 @@ import { itemKey, readNowItems, setItemResolution } from '../src/item-resolution
 import { setItemSchedule, completeOccurrence, readItemSchedules } from '../src/item-schedules.js';
 import { readItemEfforts, setItemEffort } from '../src/item-efforts.js';
 import { setItemBlocks } from '../src/item-blocks.js';
+import { setItemProgress } from '../src/item-progress.js';
 import { hash } from '../src/storage.js';
 import { CALENDAR_PATH } from '../src/calendar.js';
 import type { LlmClient, OrganizeResult } from '../src/types.js';
@@ -381,6 +382,25 @@ test('作業要約で別のキーへ引き継がれた日付と手間の目安�
   await setItemSchedule(config, { projectId: '_unassigned', itemKey: own.key, due: null, reviewAfter: null, source: 'cli' });
   expect((await readNowItems(vault, '_unassigned'))!.items.find(i => i.action)!.schedule).toBeUndefined();
   expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === k3)!.schedule).toBeNull();
+});
+
+test('取りかかり中と「先に済ませること」も行動へ写した後は、同じ本文の行が出直しても元の行に付け直さない', async () => {
+  const { config, vault } = await fixture();
+  const first = await capture(config, summary(['名前を決める', '見積もりを取る']));
+  await organize(config, new MockLlm());
+  const k1 = itemKey('hub', 'next', first.inputId, '名前を決める'), other = itemKey('hub', 'next', first.inputId, '見積もりを取る');
+  await setItemProgress(config, { projectId: 'hub', itemKey: k1, progress: { since: '2026-11-01', note: '案を3つ出した' }, source: 'cli', now: new Date('2026-11-02T00:00:00Z') });
+  await setItemBlocks(config, { projectId: 'hub', itemKey: k1, after: [{ projectId: 'hub', itemKey: other }], source: 'cli' });
+  const action = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', text: '名前を決める（案を3つ）', meta: { action_from_input: first.inputId, action_from_text: '名前を決める', action_from_key: k1 } });
+  const again = await capture(config, summary(['名前を決める', '見積もりを取る'], '2026-11-04T00:00:00Z'));
+  await organize(config, new MockLlm());
+  const items = (await readNowItems(vault, 'hub'))!.items;
+  const taken = items.find(i => i.key === itemKey('hub', 'next', action.inputId, '名前を決める（案を3つ）'))!, back = items.find(i => i.key === itemKey('hub', 'next', again.inputId, '名前を決める'))!;
+  expect(taken.progress).toMatchObject({ since: '2026-11-01', note: '案を3つ出した' });
+  expect(taken.after?.items.map(i => i.text)).toEqual(['見積もりを取る']);
+  // 元の行の印は引き取られたので、AIが出し直した同じ本文の行には付かない。
+  expect(back.progress ?? null).toBeNull();
+  expect(back.after ?? null).toBeNull();
 });
 
 test('同じプロジェクトの行を行動にしたときも日付を写し、同じ本文の行が出直しても行動にだけ日付が付く', async () => {

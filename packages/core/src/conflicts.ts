@@ -3,7 +3,7 @@ import { ulid } from 'ulid';
 import { Vault, hash, parseMarkdown } from './storage.js';
 import { captureLocked, readInputs } from './capture.js';
 import { projectIdSchema, readProjects } from './projects.js';
-import { autoRegion, nowBaselinePath, readReceipts, rebuildNowLocked } from './views.js';
+import { autoEnd, autoRegion, autoStart, generatedRowPattern, manualPlaceholder, nowBaselinePath, readReceipts, rebuildNowLocked } from './views.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -54,7 +54,8 @@ function editableText(raw: string | undefined, kind: ConflictKind): string {
   if (raw === undefined) return '';
   try {
     const { text } = parseMarkdown(raw);
-    if (kind === 'now') return autoRegion(text)?.auto ?? text;
+    // 目印が欠けたNOWは全文を比べる。残った目印と手動領域の初期の文は、手で変えた行に数えない。
+    if (kind === 'now') return autoRegion(text)?.auto ?? text.replaceAll(autoStart, '').replaceAll(autoEnd, '').replaceAll(manualPlaceholder, '');
     return text;
   } catch { return raw; }
 }
@@ -63,8 +64,7 @@ export function manualLines(current: string, generated: string): string[] {
   const known = new Set(generated.split(/\r?\n/).map(l => l.trim()));
   return [...new Set(current.split(/\r?\n/).map(l => l.trim()).filter(l => l && !known.has(l)))];
 }
-/** NOWの生成行に付く出典（入力IDへのリンクと日時・出典の注記）。 */
-export const generatedRowPattern = /\[IN-[0-9A-HJKMNP-TV-Z]{26}\]\(\.\.\/\.\.\/00_inbox\/[^)]*\)\s*\[[^\]]*出典:/;
+export { generatedRowPattern };
 /** 手で変える前に書いた自動領域。NOWのgenerated_hashと一致する基準がなければ最新の退避と比べる。 */
 async function nowManualLines(vault: Vault, target: string, raw: string | undefined, latest: string): Promise<{ lines: string[]; baseline: 'generated' | 'latest' }> {
   const projectId = target.split('/')[1]!;
