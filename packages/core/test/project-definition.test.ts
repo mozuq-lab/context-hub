@@ -54,6 +54,10 @@ test('書き換えるのは名前・別名・キーワードの値だけで、�
   const next = withDefinition(raw, { title: 'ベランダ: 菜園', aliases: ['菜園', '#タグ'], keywords: ['肥料', '苗', '水やり'] });
   expect(next).toBe('---\nid: garden\ntitle: "ベランダ: 菜園" # 名前のコメント\naliases: [菜園, "#タグ"] # 別名のコメント\nkeywords:\n    - 肥料\n    - 苗 # 苗のコメント\n    - 水やり\nstatus: active # 状態\nowner: { name: 本人 }\n---\n本文\n');
   expect(parseMarkdown(withDefinition(raw, { title: '家庭菜園', aliases: [], keywords: [] })).meta).toMatchObject({ aliases: [], keywords: [], status: 'active', owner: { name: '本人' } });
+  // 行頭から始まるブロックの一覧を空にしても、正しいYAMLのまま書く。
+  const blockRaw = '---\nid: garden\ntitle: 家庭菜園\naliases: # 別名: 呼び名\n- 菜園\n- 畑\nkeywords:\n- 苗\nstatus: active\n---\n本文\n';
+  const emptied = withDefinition(blockRaw, { title: '家庭菜園', aliases: [], keywords: [] });
+  expect(emptied).toBe('---\nid: garden\ntitle: 家庭菜園\naliases: [] # 別名: 呼び名\nkeywords: []\nstatus: active\n---\n本文\n');
   // 項目がなければ末尾に足し、改行コードを保つ。
   expect(withDefinition('---\r\nid: gg\r\ntitle: g\r\nstatus: active\r\n---\r\n', { title: 'g', aliases: ['b'], keywords: [] })).toBe('---\r\nid: gg\r\ntitle: g\r\nstatus: active\r\naliases: [b]\r\nkeywords: []\r\n---\r\n');
 });

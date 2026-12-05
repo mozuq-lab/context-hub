@@ -24,17 +24,17 @@ export const scheduleDateSchema = z.string().refine(value => {
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const scheduleIdSchema = z.string().regex(/^SCH-[0-9A-HJKMNP-TV-Z]{26}$/);
 const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
+export const repeatUnits = ['day', 'week', 'month'] as const;
+export type RepeatUnit = typeof repeatUnits[number];
+export const REPEAT_EVERY_MAX = 12;
+export const repeatWeekdaysSchema = z.array(z.number().int().min(1).max(7)).min(1).max(7).refine(w => w.every((d, i) => i === 0 || w[i - 1]! < d), '曜日は小さい順に、重ならないように並べます');
+const weekdaysOnWeekly = (r: { unit: RepeatUnit; every: number; weekdays?: number[] | null | undefined }) => r.weekdays == null || (r.unit === 'week' && r.every === 1);
 /**
  * 定例の繰り返し。unitとeveryで間隔を決める（例: week・1は毎週、day・14は14日ごと）。期日のある項目にだけ付けられる。
  * dayは毎月の繰り返しで、本人が付けた期日の日（1〜31）。31日のように短い月にない日は月末に丸め、次の月では元の日へ戻す。
  * weekdaysは曜日の指定（1=月 … 7=日。小さい順で重ならない）。毎週（week・1）にだけ付けられ、次の回は期日より後の、指定した曜日の最初の日になる
  * （平日は1〜5、月水金は1・3・5）。最初の回は本人が付けた期日のままで、指定した曜日でなくてもよい。
  */
-export const repeatUnits = ['day', 'week', 'month'] as const;
-export type RepeatUnit = typeof repeatUnits[number];
-export const REPEAT_EVERY_MAX = 12;
-export const repeatWeekdaysSchema = z.array(z.number().int().min(1).max(7)).min(1).max(7).refine(w => w.every((d, i) => i === 0 || w[i - 1]! < d), '曜日は小さい順に、重ならないように並べます');
-const weekdaysOnWeekly = (r: { unit: RepeatUnit; every: number; weekdays?: number[] | null | undefined }) => r.weekdays == null || (r.unit === 'week' && r.every === 1);
 export const repeatRuleSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX), weekdays: repeatWeekdaysSchema.optional() }).strict()
   .refine(weekdaysOnWeekly, '曜日は毎週の繰り返しにだけ付けます');
 export type RepeatRule = z.infer<typeof repeatRuleSchema>;
@@ -54,7 +54,8 @@ export function resolveRequestedRepeat(kept: Pick<RepeatRule, 'unit' | 'every' |
   const { weekdays, ...base } = rule;
   if (weekdays) return { ...base, weekdays };
   return weekdays === undefined && base.unit === 'week' && base.every === 1 && kept?.weekdays ? { ...base, weekdays: kept.weekdays } : base;
-}export const scheduleRepeatSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX), day: z.number().int().min(1).max(31).optional(), weekdays: repeatWeekdaysSchema.optional() }).strict()
+}
+export const scheduleRepeatSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX), day: z.number().int().min(1).max(31).optional(), weekdays: repeatWeekdaysSchema.optional() }).strict()
   .refine(r => r.unit === 'month' ? r.day !== undefined : r.day === undefined, '日は毎月の繰り返しにだけ付けます')
   .refine(weekdaysOnWeekly, '曜日は毎週の繰り返しにだけ付けます');
 export type ScheduleRepeat = z.infer<typeof scheduleRepeatSchema>;

@@ -63,3 +63,15 @@ test('行動の文面の訂正は、本文の末尾に改行があっても、�
   expect((await readCorrectionChains(config))[0].revisions).toHaveLength(1);
   await expect(correctInput(config,action.inputId,{ ...base, sourceEventId:'event-nl', text:'棚を3つ買う\n' })).rejects.toThrow('一致しません');
 });
+test('訂正履歴の上限は訂正を足すときに理由付きで断り、設定の上限を下げても既存の履歴は読める', async () => {
+  const { config } = await setup(); const root = await capture(config,{ ...base, text:'あ'.repeat(900) });
+  const first = await correctInput(config,root.inputId,{ ...base, text:'い'.repeat(900) });
+  // 上限を下げた後も、既存の訂正履歴を読める（Vault全体の読取を止めない）。
+  const lowered = { ...config, capture: { ...config.capture, maxInputChars: 200 } };
+  expect((await readCorrectionChains(lowered))[0]!.latest.id).toBe(first.inputId);
+  // 新しい訂正は上限を超えるので、送り直しても通らない理由として断る。
+  await expect(correctInput(lowered,first.inputId,{ ...base, text:'う' })).rejects.toMatchObject({ reason:{ code:'correction-refused', cause:'history-limit' } });
+  // 行動の文面の決まりに合わない訂正も、理由付きで断る。
+  const action = await capture(config,{ ...base, kind:'action', text:'棚を買う' });
+  await expect(correctInput(config,action.inputId,{ ...base, text:'1行目\n2行目' })).rejects.toMatchObject({ reason:{ code:'correction-refused', cause:'action-text' } });
+});

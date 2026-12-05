@@ -15,6 +15,14 @@ export class CorrectionTargetError extends Error {
     if(reason.code==='stale-correction-target')inputIdSchema.parse(reason.latest_input_id);
   }
 }
+/** 送り直しても通らない訂正（行動の文面の決まりに合わない・訂正履歴の上限）。理由付きで断り、受付で試し直さない。 */
+export const correctionRefusalCauses = ['action-text', 'history-limit'] as const;
+export class CorrectionRefusedError extends Error {
+  readonly reason: { code: 'correction-refused'; cause: typeof correctionRefusalCauses[number] };
+  constructor(cause: typeof correctionRefusalCauses[number], message: string) {
+    super(message); this.name = 'CorrectionRefusedError'; this.reason = { code: 'correction-refused', cause };
+  }
+}
 export interface CorrectionChain { root: Input; revisions: Input[]; latest: Input; evidenceHash: string }
 export async function readCorrectionChains(config: HubConfig): Promise<CorrectionChain[]> {
   return readOncePerLock(config, 'correction-chains', ['00_inbox'], () => buildCorrectionChains(config));
@@ -33,7 +41,8 @@ async function buildCorrectionChains(config: HubConfig): Promise<CorrectionChain
   for (const root of inputs.filter(i => i.kind !== 'correction')) {
     const revisions: Input[] = []; let latest = root;
     while (children.has(latest.id)) { latest = children.get(latest.id)!; if (seen.has(latest.id)) throw new Error('訂正履歴が循環しています'); seen.add(latest.id); revisions.push(latest); }
-    if (revisions.length > 32 || [root,...revisions].reduce((n,i) => n+i.text.length,0) > config.capture.maxInputChars*4) throw new Error('訂正履歴が上限を超えています');
+    // 訂正履歴の上限は、訂正を足すとき（correctInput）に確かめる。読むときに止めると、設定の上限を下げただけで
+    // Vault全体（受付・NOW・doctor）を読めなくなるため、ここでは止めない。
     const evidence = [root,...revisions].map(input => `${input.id}:${rawHashes.get(input.id)!}`);
     chains.push({ root,revisions,latest,evidenceHash:hash(evidence.join('\n')) });
   }
@@ -76,8 +85,8 @@ export async function correctInput(config: HubConfig, targetId: string, request:
     if (!chain) throw new CorrectionTargetError({code:'missing-correction-target'});
     if (chain.latest.id !== targetId) throw new CorrectionTargetError({code:'stale-correction-target',latest_input_id:chain.latest.id});
     // 行動の文面を直すときも、行動と同じく1行・200文字以内にする（元の文面は元の入力に残る）。
-    if (chain.root.kind === 'action') { const text = actionTextSchema.safeParse(request.text); if (!text.success) throw new Error(text.error.issues[0]?.message ?? '行動の文面が不正です'); }
-    if (chain.revisions.length >= 32 || [chain.root,...chain.revisions].reduce((n,i) => n+i.text.length,request.text.length) > config.capture.maxInputChars*4) throw new Error('訂正履歴の上限を超えています');
+    if (chain.root.kind === 'action') { const text = actionTextSchema.safeParse(request.text); if (!text.success) throw new CorrectionRefusedError('action-text', text.error.issues[0]?.message ?? '行動の文面が不正です'); }
+    if (chain.revisions.length >= 32 || [chain.root,...chain.revisions].reduce((n,i) => n+i.text.length,request.text.length) > config.capture.maxInputChars*4) throw new CorrectionRefusedError('history-limit', '訂正履歴の上限を超えています');
     const meta = inputSchema.omit({ text:true,path:true }).parse({ schema_version:1,id:`IN-${ulid()}`,kind:'correction',corrects_input_id:targetId,source:request.source,source_event_id:request.sourceEventId??ulid(),occurred_at:request.occurredAt,received_at:request.receivedAt??new Date().toISOString(),origin:chain.root.origin,tool:chain.root.tool,meta:request.meta });
     const marker = eventMarker(meta.source,meta.source_event_id);
     if (await vault.read(marker) !== undefined) throw new Error('訂正イベント記録に原文がありません');

@@ -21,6 +21,8 @@ export const exclusionReasonLabels: Record<ExclusionReason, string> = { 'wrong-p
 export const EXCLUSION_NOTE_CHARS = 200;
 /** 本人の一言。1行で、制御文字を含めない（NOWの1行とモデルへ渡す資料に載せるため）。 */
 export const exclusionNoteSchema = z.string().min(1).max(EXCLUSION_NOTE_CHARS).regex(/^[^\p{Cc}]+$/u).refine(v => v.trim() === v, '前後の空白は付けられません');
+/** 依頼で受け付ける一言。行区切り（U+2028・U+2029）も改行として断る（記録の読み取りは、これを確かめる前の記録も読めるよう上の規則のまま）。 */
+export const exclusionNoteRequestSchema = exclusionNoteSchema.refine(v => !/[\u2028\u2029]/.test(v), '一言は1行で書いてください');
 /** 理由は「外す」にだけ必須で、一言は「外す」にだけ付けられる。 */
 const exclusionFields = (v: { action: ItemAction; reason?: ExclusionReason; note?: string }) => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -227,7 +229,7 @@ export async function readNowItems(vault: Vault, projectId: string): Promise<Now
 
 export interface ItemResolutionRequest { projectId: string; itemKey: string; action: ItemAction; source: string; sourceEventId?: string; /** 誤りとして外す理由（action: exclude のときだけ、必須）。 */ reason?: ExclusionReason; /** 本人の一言（任意）。 */ note?: string }
 export interface ItemResolutionResult { projectId: string; itemKey: string; action: ItemAction; resolutionId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional() }).strict();
+const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional() }).strict();
 
 /**
  * 直近に生成したNOW項目の一覧にある項目だけを、完了・解決にする、誤りとして外す、または未解決へ戻す。

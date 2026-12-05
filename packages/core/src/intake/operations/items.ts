@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { inputIdSchema } from '../../capture.js';
 import { projectIdSchema } from '../../projects.js';
-import { exclusionNoteSchema, exclusionReasonSchema, itemActionSchema, itemKeySchema, itemScopeSchema, setItemResolution, UNASSIGNED_EXCLUSION_REASON, UNASSIGNED_SCOPE } from '../../item-resolutions.js';
+import { exclusionNoteRequestSchema, exclusionReasonSchema, itemActionSchema, itemKeySchema, itemScopeSchema, setItemResolution, UNASSIGNED_EXCLUSION_REASON, UNASSIGNED_SCOPE } from '../../item-resolutions.js';
 import { completeOccurrence, occurrenceActionSchema, occurrenceIdSchema, requestedRepeatSchema, scheduleDateSchema, scheduleIdSchema, setItemSchedule } from '../../item-schedules.js';
 import { dismissResolutionHint, hintDismissalIdSchema } from '../../resolution-hints.js';
 import { effortIdSchema, itemEffortSchema, setItemEffort } from '../../item-efforts.js';
@@ -22,7 +22,7 @@ import { digest, requestBase } from '../fields.js';
 // 誤りとして外す（exclude）ときだけ理由が必須で、一言を添えられる。承認操作の本文は空のままにするため、一言はfrontmatterで送る。
 export const itemResolution = defineOperation({
   operation: 'item-resolution',
-  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
     .refine(v => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined, '理由は誤りとして外すときだけ指定します')
     .refine(v => v.project_id !== UNASSIGNED_SCOPE || v.action !== 'exclude' || v.reason === UNASSIGNED_EXCLUSION_REASON, 'プロジェクト未定の行は、「もう古い」としてだけ外せます'),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: itemActionSchema, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),

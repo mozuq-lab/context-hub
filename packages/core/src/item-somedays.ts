@@ -173,6 +173,14 @@ export async function setItemSomeday(config: HubConfig, request: ItemSomedayRequ
       if (r.sourceEventId) throw new SomedayError({ code: 'someday-refused', cause: 'changed' });
       throw new Error('移した日は変えられません。見直した日だけを送ってください');
     }
+    // 遅れて届いた古い見直し（今の見直した日より前）は、望んだ状態（その日までに見直した）を既に満たすので、見直した日を戻さない。
+    if (r.someday !== null && current?.someday) {
+      const reviewedOf = (s: { since: string; reviewed?: string }) => s.reviewed ?? s.since;
+      if (reviewedOf(r.someday) < reviewedOf(current.someday)) {
+        if (r.sourceEventId) return { projectId: r.projectId, itemKey: r.itemKey, somedayId: current.id, deduped: true };
+        throw new ItemUnchangedError('この項目はそれより後の日に見直しています');
+      }
+    }
     // 引き継いだ記録を戻すときは、引き継ぎ元の記録を戻す（項目のキーで戻しても引き継ぎ元が残るため）。
     const target = r.someday === null && current && current.item_key !== r.itemKey ? { key: current.item_key, section: current.section, text: current.text, input_id: current.input_id } : item;
     const record: ItemSomedayRecord = {

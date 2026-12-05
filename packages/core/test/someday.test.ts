@@ -311,6 +311,10 @@ test('受付ファイルの依頼を反映し、同じ受付IDと同じ状態の
   await packet(config, { ...fields, someday: { since: '2026-11-10', reviewed: '2026-11-19' } }, '');
   expect((await ingest(config)).accepted).toBe(1);
   expect((await readNowItems(vault, 'hub'))!.items[0]!.someday).toMatchObject({ reviewed: '2026-11-19' });
+  // 遅れて届いた古い「そのまま」は受け付けるが、見直した日を前へ戻さない。
+  await packet(config, { ...fields, someday: { since: '2026-11-10', reviewed: '2026-11-15' } }, '');
+  expect((await ingest(config)).accepted).toBe(1);
+  expect((await readNowItems(vault, 'hub'))!.items[0]!.someday).toMatchObject({ reviewed: '2026-11-19' });
   await packet(config, { ...fields, someday: null }, '');
   expect((await ingest(config)).accepted).toBe(1);
   expect((await readNowItems(vault, 'hub'))!.items[0]!.someday).toBeUndefined();

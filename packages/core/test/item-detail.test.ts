@@ -11,6 +11,7 @@ import { moveAction } from '../src/action-moves.js';
 import { setItemSteps } from '../src/item-steps.js';
 import { setItemProgress } from '../src/item-progress.js';
 import { setItemBlocks } from '../src/item-blocks.js';
+import { setItemEffort } from '../src/item-efforts.js';
 import { historyLabel, itemDetail } from '../src/item-detail.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -116,4 +117,16 @@ test('定例の回の片付けを完了・見送りで書き分け、移した�
   const broken = await itemDetail(config, 'hub', back.itemKey);
   expect(broken.problems).toEqual(['90_system/item-progress/PROG-01KAXQZ0000000000000000000.json']);
   expect(broken.history.length).toBe(detail.history.length);
+});
+
+test('作業要約が新しくなってキーが変わった行の詳細にも、引き継いだ手間の目安の経緯を出す', async () => {
+  const { config, vault, order } = await fixture();
+  await setItemEffort(config, { projectId: 'hub', itemKey: order.key, effort: 'quick', source: 'cli' });
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-11-21T00:00:00Z', receivedAt: '2026-11-21T00:00:00Z', text: '## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n- [確認済み] 発注する\n' });
+  await organize(config, new MockLlm());
+  const next = (await readNowItems(vault, 'hub'))!.items.find(i => i.text === '発注する')!;
+  expect(next.key).not.toBe(order.key);
+  expect(next.effort).toBe('quick');
+  const effort = (await itemDetail(config, 'hub', next.key)).history.filter(h => h.kind === 'effort');
+  expect(effort).toMatchObject([{ former: true }]);
 });

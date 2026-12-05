@@ -3,8 +3,8 @@ import { locatePrerequisite, prerequisiteLists, prerequisiteState, readItemBlock
 import { readItemContexts } from './item-contexts.js';
 import { itemEffortLabels, readItemEfforts, type ItemEffort } from './item-efforts.js';
 import { readItemProgress } from './item-progress.js';
-import { exclusionReasonLabels, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type NowItem } from './item-resolutions.js';
-import { readItemOccurrences, readItemSchedules, repeatLabel, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
+import { activeResolutions, exclusionReasonLabels, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
+import { effectiveItemRecords, readItemOccurrences, readItemSchedules, repeatLabel, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemSomedays } from './item-somedays.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { readItemSteps } from './item-steps.js';
@@ -73,6 +73,12 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const occurrenceOf = new Map(occurrences.map(o => [o.schedule_id, o]));
 
   const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
+  // 手間の目安と札は一覧に記録IDを載せないので、一覧と同じ規則で今効いている記録を探す（キーが変わった項目も前のキーの記録をたどる）。
+  const resolvedKeys = activeResolutions(lists[10] as unknown as ItemResolution[], projectId), items = list.items as unknown as Parameters<typeof effectiveItemRecords>[2];
+  for (const [i, field] of [[1, 'effort'], [2, 'contexts']] as const) {
+    const effective = effectiveItemRecords(lists[i]! as (AnyRecord & { text: string })[], projectId, items, resolvedKeys, r => r[field] === null).byKey.get(item.key);
+    if (effective) ids.add(effective.id);
+  }
   const keys = new Set([item.key, ...(item.action?.from?.key ? [item.action.from.key] : [])]);
   for (const { r } of records) {
     // 本人が足した行動は、文面を直しても同じ入力の同じ行動（item-schedules.tsのlineageと同じ）。
