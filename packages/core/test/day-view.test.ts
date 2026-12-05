@@ -74,3 +74,9 @@ test('完了・解決（後で戻したものと誤りとして外したもの�
   expect(view.projects).toEqual({ hub: '集約ツール' });
   expect((await dayCounts(config, today.slice(0, 7))).days.find(d => d.date === today)).toMatchObject({ resolved: 2, occurrences: 1, day_close: true, weekly_review: true });
 });
+
+test('長い本文は文字（絵文字を含む）の途中で切らずに縮める', async () => {
+  const { config } = await workflowSetup(roots);
+  await capture(config, { source: 'cli', occurredAt: '2026-11-20T01:00:00Z', text: `${'あ'.repeat(199)}😀😀` });
+  expect((await dayView(config, '2026-11-20')).inputs[0]!.text).toBe(`${'あ'.repeat(199)}😀…`);
+});

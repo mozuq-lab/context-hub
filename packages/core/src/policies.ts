@@ -15,10 +15,13 @@ export async function rebuildPoliciesLocked(_config:HubConfig,vault:Vault):Promi
  const {state,modified}=await collectPolicyStateDetailed(vault),projections:Record<string,string>={},documents=new Map<string,string>([['POLICY.md',policyDocument(state.global,'共通')]]);
  for(const[id,list]of Object.entries(state.projects))documents.set(`10_projects/${id}/POLICY.md`,policyDocument(list,`プロジェクト ${id}`));
  await assertPolicySnapshot(vault,state);
- for(const[path,raw]of documents){await vault.write(path,raw);projections[path]=hash(raw);}
- const manifest={schema_version:1,revision:policyRevision(state),generatedAt:new Date().toISOString(),...state,projections},raw=JSON.stringify(manifest)+'\n';
+ // 内容の変わらないファイルは書き直さない（同期の差分を増やさず、読み取り中の端末に途中の書き換えを見せない）。
+ for(const[path,raw]of documents){if(await vault.read(path)!==raw)await vault.write(path,raw);projections[path]=hash(raw);}
+ const body={schema_version:1,revision:policyRevision(state),...state,projections};
+ const previous=await vault.read(manifestPath).then(text=>{try{const{generatedAt,...rest}=JSON.parse(text??'null')??{};return typeof generatedAt==='string'&&isDeepStrictEqual(rest,JSON.parse(JSON.stringify(body)))?generatedAt:undefined;}catch{return undefined;}});
+ const manifest={schema_version:1,revision:body.revision,generatedAt:previous??new Date().toISOString(),...state,projections},raw=JSON.stringify(manifest)+'\n';
  if(Buffer.byteLength(raw)>1_048_576)throw new Error('方針manifestの容量が上限を超えています');
- await assertPolicySnapshot(vault,state);await vault.write(manifestPath,raw);
+ await assertPolicySnapshot(vault,state);if(previous===undefined||await vault.read(manifestPath)!==raw)await vault.write(manifestPath,raw);
  return modified;
 }
 export async function readPolicies(config:HubConfig,projectId?:string):Promise<PolicyBundle>{

@@ -75,6 +75,11 @@ describe('整理の契約と安全な再処理', () => {
     const result = await organize(config, { complete: async () => new Promise<never>(() => {}) }); expect(result.failed).toBe(1);
     const receipt = JSON.parse((await new Vault(config).read(`90_system/receipts/${saved.inputId}.json`))!); expect(receipt.error).toBe('timeout');
   });
+  test('OpenClawの呼び出しが時間切れで止まったときも、モデルの失敗ではなく時間切れとして残す', async () => {
+    const config = await setup(); const saved = await add(config);
+    expect((await organize(config, { complete: async () => { throw new Error('infer:timeout'); } })).failed).toBe(1);
+    const receipt = JSON.parse((await new Vault(config).read(`90_system/receipts/${saved.inputId}.json`))!); expect(receipt.error).toBe('timeout');
+  });
   test('AIの知識候補は人のハッシュ承認までknowledgeに入れない', async () => {
     const config = await setup(); const saved = await add(config, 'これは候補として検討する'); const vault = new Vault(config);
     await organize(config, new MockLlm([{ ...valid(), category: 'decision-candidate', knowledge_candidate: { kind: 'decision', claim: 'Markdownを正本にする', rationale: '移植しやすい' } }]));
@@ -113,6 +118,19 @@ describe('整理の契約と安全な再処理', () => {
     await expect(organize(config, new MockLlm())).rejects.toThrow('停止');
     expect(await vault.read(`90_system/receipts/${saved.inputId}.json`)).toBeUndefined(); expect(await vault.files('20_ideas')).toHaveLength(1);
     vi.restoreAllMocks(); expect((await organize(config, new MockLlm())).processed).toBe(1); expect(await vault.files('20_ideas')).toHaveLength(1);
+  });
+  test('資料にしたメモの整理がreceipt保存前に止まっても、再開でアイデアとプロジェクト案を作らない', async () => {
+    const config = await setup(); const vault = new Vault(config);
+    const saved = await capture(config, { source: 'cli', text: '新しい企画のアイデアを資料として残す', reference: true, occurredAt: '2026-09-14T09:00:00+09:00' });
+    const result: OrganizeResult = { ...valid(), category: 'idea', summary: '企画のアイデア', project_proposal: { title: '新しい企画', aliases: [], keywords: ['企画'], rationale: '繰り返し出てくる' } };
+    const complete = vi.fn(async () => ({ text: JSON.stringify(result) }));
+    const receiptPath = `90_system/receipts/${saved.inputId}.json`, write = Vault.prototype.write;
+    vi.spyOn(Vault.prototype, 'write').mockImplementation(async function (this: Vault, relative, text) { if (relative === receiptPath) throw new Error('receipt直前停止'); return write.call(this, relative, text); });
+    await expect(organize(config, { complete })).rejects.toThrow('receipt直前停止');
+    vi.restoreAllMocks();
+    expect((await organize(config, { complete })).processed).toBe(1);
+    expect(await vault.files('20_ideas')).toEqual([]);
+    expect((await vault.files('90_system/candidates')).filter(p => p.includes('PCAN-'))).toEqual([]);
   });
   // アイデアと読んだメモからは方針の候補を作らないので、アイデアのファイルと候補のファイルは別々の結果で確かめる。
   test.each([['アイデア', 'idea', null, '20_ideas/IDEA-'], ['方針の候補', 'decision-candidate', { kind: 'decision', claim: '最初の知識候補', rationale: '要検討' }, '90_system/candidates/CAN-']] as const)('派生生成後に停止してもjournalの同じ結果と日時で再開しモデルの別回答を混ぜない（%s）', async (_name, category, candidate, derived) => {

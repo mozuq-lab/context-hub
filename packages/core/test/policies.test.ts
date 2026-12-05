@@ -50,3 +50,4 @@ test('採用済みの知識を手で変更しても、整理・HOME・ほかの�
  await rm(await f.vault.path(k.path));await organize(f.config,new MockLlm());
  expect(await f.vault.read(k.path)).toBe(k.raw);
 });
+test('方針が変わらなければ、作り直しでPOLICY.mdとmanifestを書き直さない',async()=>{const f=await setup();await addProject(f.config,{id:'one',title:'一'});await adopt(f,'方針');await f.vault.withLock(()=>rebuildPoliciesLocked(f.config,f.vault));const before=(await f.vault.read('90_system/policies/index.json'))!;const write=vi.spyOn(Vault.prototype,'write');await f.vault.withLock(()=>rebuildPoliciesLocked(f.config,f.vault));expect(write).not.toHaveBeenCalled();expect(await f.vault.read('90_system/policies/index.json')).toBe(before);expect((await readPolicies(f.config,'one')).global.map(p=>p.claim)).toEqual(['方針']);});

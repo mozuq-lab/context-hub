@@ -116,7 +116,8 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     const mine = units.filter(u => u.projects.includes(project.id) && u.unit.receipt?.result);
     const fresh = recent.filter(u => u.projects.includes(project.id));
     // 期間内の本人の完了・解決報告。最後の記録が解決のままのものだけを数える。
-    const resolvedNow = activeResolutions(resolutions.filter(r => Date.parse(r.created_at) <= now.getTime()), project.id), inPeriod = [...resolvedNow.values()].filter(r => inWindow(r.created_at)), closed = inPeriod.filter(r => r.action === 'resolve'), excludedNow = inPeriod.filter(r => r.action === 'exclude');
+    // 一覧は報告した順（古い順）に並べ、末尾の5件を新しい順に示す（activeResolutionsの順は項目ごとの最初の記録の順で、最新順ではない）。
+    const resolvedNow = activeResolutions(resolutions.filter(r => Date.parse(r.created_at) <= now.getTime()), project.id), inPeriod = [...resolvedNow.values()].filter(r => inWindow(r.created_at)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id)), closed = inPeriod.filter(r => r.action === 'resolve'), excludedNow = inPeriod.filter(r => r.action === 'exclude');
     // 期間内に完了した定例の回。メモを書かずに定例をこなしているプロジェクトも、動きのあったプロジェクトとして示す。
     const routineDone = occurrences.filter(o => o.project_id === project.id && inWindow(o.created_at));
     if (!fresh.length && !closed.length && !excludedNow.length && !routineDone.length) { quiet.push(`- ${head}\n  - ${outcomeLine(project)}`); continue; }

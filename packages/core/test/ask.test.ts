@@ -8,6 +8,7 @@ import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { ingest, readIntakeReceipts, intakeErrorSchema, intakeErrorMessage } from '../src/intake.js';
 import { hash } from '../src/storage.js';
+import { MAX_PROMPT_ARG_BYTES } from '../src/infer.js';
 import { runCycle } from '../src/cycle.js';
 import { answerPending, answerQuestion, askExcerpt, askExcerptPart, askTerms, buildAskPrompt, readAskRecords, requestAnswer, selectAskSources, validateAskOutput, ASK_MAX_ATTEMPTS, ASK_MAX_OUTPUT_CHARS, ASK_MAX_SENTENCES, ASK_SENTENCE_CHARS, askLlmConfig, type AskSource } from '../src/ask.js';
 import type { LlmClient, LlmOptions } from '../src/types.js';
@@ -207,4 +208,16 @@ test('本人が直接追加した行動は記録ではないので、問いの�
   const answer = await answerQuestion(config, llm, 'バックアップの暗号化方式');
   expect(answer.candidates.every(c => c.kind === 'memo' || c.kind === 'work-summary')).toBe(true);
   expect(payload(llm.prompts[0]!).sources.map(s => s.text).join('\n')).not.toContain('暗号化方式を決める');
+});
+
+test('根拠を多く設定しても、OpenClawへ渡せる大きさに収まるまで順位の低い根拠から外す', async () => {
+  const { config } = await workflowSetup(roots);
+  config.ask.maxSources = 50;
+  for (let i = 0; i < 50; i++) await capture(config, { source: 'cli', text: `バックアップの方式について${i}回目の検討。${'記録の本文が長く続く。'.repeat(140)}`, occurredAt: `2026-10-${String(1 + (i % 28)).padStart(2, '0')}T00:00:00Z` });
+  const llm = new Recorder([]);
+  const answer = await answerQuestion(config, llm, 'バックアップの方式');
+  expect(answer.status).not.toBe('failed');
+  expect(Buffer.byteLength(llm.prompts[0]!, 'utf8')).toBeLessThanOrEqual(MAX_PROMPT_ARG_BYTES);
+  expect(answer.candidates.length).toBeGreaterThan(1);
+  expect(answer.candidates.length).toBeLessThan(50);
 });

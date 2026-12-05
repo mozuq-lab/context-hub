@@ -2,6 +2,8 @@ import type { HubConfig, LlmClient, LlmCompletion, LlmOptions } from './types.js
 import { spawn } from 'node:child_process';
 
 function failure(kind: string): Error { return new Error(`infer:${kind}`); }
+/** OpenClawの呼び出しが時間切れで止まったときのエラーか（整理・関連付けの記録では「時間切れ」として残す）。 */
+export const isInferTimeout = (error: unknown): boolean => error instanceof Error && error.message === 'infer:timeout';
 
 /**
  * OpenClawの`infer model run`はプロンプトを`--prompt`の引数でだけ受け取る（標準入力・ファイル指定は未提供）。

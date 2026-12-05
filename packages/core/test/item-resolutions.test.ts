@@ -120,4 +120,9 @@ test('ふりかえりは期間内の完了・解決を数え、解決済みを�
   expect(hub).toMatch(/- 期間内に完了・解決と報告した項目: 2件\n {2}- 完了: 利用者に見せる（[^)]+RES-[^)]+）\n {2}- 解決: 配布方法が決まっていない/);
   expect(hub).toMatch(/期間より前からの未解決[^\n]*全1件）:\n {2}- サーバーの置き場所/);
   expect(hub).not.toContain('主な入力');
+  // 戻してから完了し直した項目は、報告し直した時刻の順に並ぶ（新しい順）。
+  await setItemResolution(config, { projectId: 'hub', itemKey: items[2]!.key, action: 'reopen', source: 'cli' });
+  await setItemResolution(config, { projectId: 'hub', itemKey: items[2]!.key, action: 'resolve', source: 'cli' });
+  const again = await buildDigest(config, { now: new Date(Date.now() + 60_000) });
+  expect(again).toMatch(/- 期間内に完了・解決と報告した項目: 2件\n {2}- 解決: 配布方法が決まっていない[^\n]*\n {2}- 完了: 利用者に見せる/);
 });
