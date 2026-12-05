@@ -31,13 +31,19 @@ function addCommand(project: Command, config: LoadConfig): void {
     .option('--aliases <csv>', '別名、カンマ区切り')
     .option('--keywords <csv>', '検索語、カンマ区切り')
     .option('--outcome <text>', '望む結果（何をもって完了か。改行は\\nで書けます）')
-    .action(async (id, opts) => output(await addProject(await config(), {
-      id,
-      title: opts.title,
-      aliases: opts.aliases?.split(',') ?? [],
-      keywords: opts.keywords?.split(',') ?? [],
-      ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
-    })));
+    .action(async (id, opts) => {
+      const c = await config();
+      const result = await addProject(c, {
+        id,
+        title: opts.title,
+        aliases: opts.aliases?.split(',') ?? [],
+        keywords: opts.keywords?.split(',') ?? [],
+        ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
+      });
+      // HOMEのプロジェクト一覧へすぐ反映する（次のcycleを待たない）。
+      await rebuildDashboard(c);
+      output(result);
+    });
 }
 
 function listCommand(project: Command, config: LoadConfig): void {
@@ -167,15 +173,21 @@ function candidatesCommands(project: Command, config: LoadConfig): void {
       .requiredOption('--confirm', '候補詳細を読んだ人の明示確認');
     // 採用するときは、望む結果を本人が書き添えられる（AIの案には含めない）。
     if (action === 'approve') command.option('--outcome <text>', '作るプロジェクトの望む結果（改行は\\nで書けます）');
-    command.action(async (id, opts) => output(await decideProject(await config(), {
-      candidateId: id,
-      expectedHash: opts.hash,
-      confirmationToken: opts.token,
-      confirmed: opts.confirm,
-      action,
-      source: 'cli',
-      sourceEventId: `cli:${id}:${action}`,
-      ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
-    })));
+    command.action(async (id, opts) => {
+      const c = await config();
+      const result = await decideProject(c, {
+        candidateId: id,
+        expectedHash: opts.hash,
+        confirmationToken: opts.token,
+        confirmed: opts.confirm,
+        action,
+        source: 'cli',
+        sourceEventId: `cli:${id}:${action}`,
+        ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
+      });
+      // HOMEの確認待ちの候補へすぐ反映する（次のcycleを待たない）。
+      await rebuildDashboard(c);
+      output(result);
+    });
   }
 }

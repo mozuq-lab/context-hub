@@ -40,6 +40,7 @@ export const intakeReasonSchema=z.discriminatedUnion('code',[
  z.object({code:z.literal('item-missing')}).strict(),
  z.object({code:z.literal('item-closed'),state:z.enum(['resolved','excluded'])}).strict(),
  z.object({code:z.literal('item-open')}).strict(),
+ z.object({code:z.literal('item-not-action')}).strict(),
  z.object({code:z.literal('insight-missing')}).strict(),
  z.object({code:z.enum(['person-exists','person-missing','person-changed','person-invalid','person-unchanged'])}).strict(),
  z.object({code:z.literal('person-overlap'),person_id:personIdSchema}).strict(),
@@ -92,7 +93,7 @@ export function intakeErrorMessage(record:z.infer<typeof intakeErrorSchema>):str
  if(record.reason?.code==='preferences-secret')return preferencesMessage(record.reason);
  if(record.reason?.code==='occurrence-changed'||record.reason?.code==='not-repeating'||record.reason?.code==='occurrence-out-of-range')return occurrenceMessage(record.reason);
  if(record.reason?.code==='ask-disabled'||record.reason?.code==='ask-project-missing')return askReasonMessage(record.reason);
- if(record.reason?.code==='item-missing'||record.reason?.code==='item-closed'||record.reason?.code==='item-open')return itemTargetMessage(record.reason);
+ if(record.reason?.code==='item-missing'||record.reason?.code==='item-closed'||record.reason?.code==='item-open'||record.reason?.code==='item-not-action')return itemTargetMessage(record.reason);
  if(record.reason?.code==='project-merge-changed'||record.reason?.code==='project-merge-refused')return projectMergeReasonMessage(record.reason);
  if(record.reason?.code==='someday-refused')return somedayMessage(record.reason);
  if(record.reason?.code==='organize-retry-refused')return organizeRetryMessage(record.reason);

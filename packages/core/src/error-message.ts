@@ -35,7 +35,8 @@ export function userFacingError(error: unknown): string {
   const fallback = '処理に失敗しました。設定・引数とctx doctorを確認してください';
   if (error instanceof ZodError) { const paths = issuePaths(error); return `引数・記録の形式が正しくありません${paths.length ? `（${paths.join('、')}）` : ''}`; }
   const message = error instanceof Error ? error.message : '';
-  if (knownCodes[message]) return knownCodes[message]!;
+  // 既知の失敗コードは自分の項目だけを見る（「constructor」のような名前でObjectの既定の値に当たらないように）。
+  if (Object.hasOwn(knownCodes, message)) return knownCodes[message]!;
   // 解析エラー（JSON.parseのSyntaxErrorなど）とOS・ライブラリのエラー（codeを持つ）は、本文や場所を含みうるため常に一般的な案内にする。
   if (error instanceof SyntaxError || (error instanceof Error && 'code' in error && (error as { code?: unknown }).code !== undefined)) return fallback;
   if (!message || message.includes('\n') || message.length > 500 || !ownMessage.test(message) || absolutePath.test(message)) return fallback;

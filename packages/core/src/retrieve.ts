@@ -11,7 +11,7 @@ import { redactText, secretSettings } from './secrets.js';
 import { readIdeaGroupMap } from './idea-links.js';
 import { inputWhen } from './happened.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from './reference-marks.js';
-import { nowText } from './markdown-text.js';
+import { nowText, sliceUnits } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
 
 export function displayTime(value: string): string {
@@ -27,7 +27,7 @@ export function truncate(value: string, limit: number): string {
 /** hideは抜粋の前に本文へかける処理（秘密情報の伏せ字）。切ってから伏せると、途中で切れた値が検出されずに残る。 */
 function inputLine(input: Input, maxText = 200, hide: (text: string) => string = t => t): string {
   const text = hide(input.text);
-  return `- [${input.id}](${input.path}) | ${inputWhen(input, displayTime)} | ${input.source}${input.origin === 'ai-self-report' ? ' / AI自己報告（独立検証なし）' : ''}\n  ${text.slice(0,maxText).replace(/\r?\n/g,' ')}${text.length > maxText ? '…' : ''}`;
+  return `- [${input.id}](${input.path}) | ${inputWhen(input, displayTime)} | ${input.source}${input.origin === 'ai-self-report' ? ' / AI自己報告（独立検証なし）' : ''}\n  ${sliceUnits(text,0,maxText).replace(/\r?\n/g,' ')}${text.length > maxText ? '…' : ''}`;
 }
 /** 本人が直接追加した行動の状態。モデルで整理しないため、処理記録を持たない。 */
 const actionStatus = '本人が追加した行動（整理しません）';
@@ -178,7 +178,7 @@ export async function find(config: HubConfig, query: string, options: FindOption
     const relatedNotice=doc.related==='estimated'?'関連候補（AI推定、帰属未確定）\n  ':'';
     const group=doc.kind==='idea'?groups.get(doc.id):undefined;
     const groupNotice=group?`束ねたアイデア: ${group.ideas.filter(id=>id!==doc.id).map(id=>`[${id}](20_ideas/${id}.md)`).join(', ')}\n  `:'';
-    return `- [${doc.id}](${doc.path}) | ${doc.display ?? displayTime(doc.at)} | ${doc.source}\n  出典: ${refs || '原文参照なし'}\n  ${relatedNotice}${groupNotice}${knowledgeNotice}${notices.join('\n  ')}\n  ${text.slice(start,start+220).replace(/\r?\n/g,' ')}`;
+    return `- [${doc.id}](${doc.path}) | ${doc.display ?? displayTime(doc.at)} | ${doc.source}\n  出典: ${refs || '原文参照なし'}\n  ${relatedNotice}${groupNotice}${knowledgeNotice}${notices.join('\n  ')}\n  ${sliceUnits(text,start,start+220).replace(/\r?\n/g,' ')}`;
   });
   if (!lines.length) return withBroken(offset > 0 && hits.length ? `見つかりません（該当${hits.length}件。開始位置が件数を超えています）` : '見つかりません');
   const more = offset + page.length < hits.length;

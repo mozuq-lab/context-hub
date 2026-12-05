@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sliceUnits } from './markdown-text.js';
 import { ulid } from 'ulid';
 import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
@@ -107,7 +108,8 @@ export async function collectGitDrafts(config: HubConfig, options: { now?: Date;
   const limit = Math.min(20_000, config.capture.maxInputChars);
   const mineOf = (drafts: GitDraftView[], path: string, projectId: string) => drafts.filter(d => d.repo_path === path && d.project_id === projectId);
   for (const entry of config.git.repos) {
-    const repo = entry.name ?? basename(entry.path), project = projects.find(p => p.id === entry.projectId);
+    // 下書きに残すリポジトリ名は100文字まで（長いフォルダー名で記録の形に収まらず、収集全体が止まらないように）。
+    const repo = sliceUnits(entry.name ?? basename(entry.path), 0, 100), project = projects.find(p => p.id === entry.projectId);
     if (!project) { outcome.errors.push({ projectId: entry.projectId, repo, error: '設定したプロジェクトが見つかりません' }); continue; }
     const mergedInto = mergeTargets(projects).get(project.id);
     if (mergedInto) { outcome.skipped.push({ projectId: entry.projectId, repo, reason: `統合済みのプロジェクトです。設定のプロジェクトを統合先（${mergedInto}）に変えてください` }); continue; }
@@ -125,7 +127,10 @@ export async function collectGitDrafts(config: HubConfig, options: { now?: Date;
     const fresh = commits.filter(c => !seen.has(c.sha) && Date.parse(c.committed_at) <= now.getTime());
     if (!fresh.length) continue;
     const selected = fresh.slice(0, config.git.maxCommits), { text, included } = draftText(repo, selected, fresh.length, config.timezone, limit);
-    const draft = gitDraftSchema.parse({ schema_version: 1, id: `GDR-${ulid()}`, project_id: entry.projectId, repo, repo_path: entry.path, commits: included, omitted: fresh.length - included.length, text, created_at: now.toISOString() });
+    // 記録の形に収まらない下書き（長すぎるパスなど）は、そのリポジトリの問題として示し、ほかのリポジトリの収集は続ける。
+    const parsed = gitDraftSchema.safeParse({ schema_version: 1, id: `GDR-${ulid()}`, project_id: entry.projectId, repo, repo_path: entry.path, commits: included, omitted: fresh.length - included.length, text, created_at: now.toISOString() });
+    if (!parsed.success) { outcome.errors.push({ projectId: entry.projectId, repo, error: '下書きを記録の形にできません（リポジトリのパスが長すぎるなど）' }); continue; }
+    const draft = parsed.data;
     // 同時に動いたcycleと手動の収集が同じコミットで重ねて作らないよう、ロック内で確認し直す。
     const created = await vault.withLock(async () => {
       const current = mineOf(await readGitDrafts(config), entry.path, entry.projectId);

@@ -28,3 +28,11 @@ test('作業フォルダー対応の1件が存在しなくても、無関係な�
  const {doctor}=await import('../src/doctor.js'),checked=await doctor(f.config);
  expect(checked.notices?.join('\n')).toContain('作業フォルダーの対応付けが見つかりません');expect(checked.issues.join('\n')).not.toContain('作業フォルダー');
 });
+test('設定準備は ~/ で書いたVaultの中を出力先にしない',async()=>{
+ const root=await realpath(await mkdtemp(join(tmpdir(),'hub-setup-home-')));roots.push(root);
+ const codex=join(root,'codex'),claude=join(root,'claude'),config=join(root,'config.json');await mkdir(codex);await mkdir(claude);await mkdir(join(root,'vault'));
+ await writeFile(config,JSON.stringify({vaultPath:'~/vault'}));
+ const run=(out:string)=>spawnSync(process.execPath,['scripts/prepare-policy-setup.mjs','--config',config,'--out',out,'--codex-dir',codex,'--claude-dir',claude],{encoding:'utf8',env:{...process.env,HOME:root}});
+ expect(run(join(root,'vault','out')).status).toBe(1);
+ expect(run(join(root,'out')).status).toBe(0);
+});

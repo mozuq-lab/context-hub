@@ -352,3 +352,20 @@ test('CLIで本人が追加した行動をプロジェクトへ移し、確認�
  expect((JSON.parse((await cli(config,['item','list','hub'])).out) as {key:string;text:string}[]).map(i=>[i.key,i.text])).toEqual([[result.itemKey,'本人が追加: 見積もりを頼む']]);
  expect(JSON.parse((await cli(config,['item','list','_unassigned'])).out)).toEqual([]);
 },15000);
+test('ファイルだけを添えたメモはCLIからの入力として記録し、試し実行は整理の予定を出し、候補を作るとHOMEをすぐ作り直す',async()=>{
+ const{root,config}=await setup();expect((await cli(config,['init'])).code).toBe(0);
+ await writeFile(join(root,'memo.pdf'),'%PDF-1.4 test');
+ const saved=await cli(config,['add','--attach',join(root,'memo.pdf')]);expect(saved.code,saved.err).toBe(0);
+ const file=(await readdir(join(root,'vault/00_inbox')))[0]!;expect(await readFile(join(root,'vault/00_inbox',file),'utf8')).toMatch(/^source: cli$/m);
+ const planned=await cli(config,['organize','--dry-run','--quiet-empty']);expect(planned.out.trim()).not.toBe('NO_REPLY');expect(JSON.parse(planned.out).inputIds).toHaveLength(1);
+ await cli(config,['cycle']);const before=await readFile(join(root,'vault/HOME.md'),'utf8');
+ const proposed=await cli(config,['propose','会議は30分で切り上げる','--kind','decision']);expect(proposed.code,proposed.err).toBe(0);
+ expect(await readFile(join(root,'vault/HOME.md'),'utf8')).not.toBe(before);
+},20000);
+test('ctx policies --cwd は、見つからない作業フォルダー対応の警告を添える',async()=>{
+ const{root,config}=await setup();const base=JSON.parse(await readFile(config,'utf8'));
+ await mkdir(join(root,'work'));await writeFile(config,JSON.stringify({...base,policy:{...base.policy,projectRoots:[{path:join(root,'消したリポジトリ'),projectId:'one'}]}}));
+ expect((await cli(config,['init'])).code).toBe(0);
+ const result=await cli(config,['policies','--cwd',join(root,'work')]);expect(result.code,result.err).toBe(0);
+ expect(result.out).toContain('見つからない作業フォルダー');expect(result.out).not.toContain('消したリポジトリ');
+},15000);

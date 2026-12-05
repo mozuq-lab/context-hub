@@ -1,4 +1,5 @@
 import {readRetirement,retirementPath} from './knowledge-retirement.js';
+import { sliceUnits } from './markdown-text.js';
 import {adoptionTargetSchema,knowledgePath,readKnowledge,readProjectCatalog} from './knowledge-scope.js';
 import {z} from 'zod';
 import {Vault,hash,parseMarkdown} from './storage.js';
@@ -35,7 +36,7 @@ export async function readKnowledgeCandidate(config:HubConfig,id:string):Promise
   const parsed=parseMarkdown(raw),m=knowledgeCandidateSchema.parse(parsed.meta);
   if(m.id!==id||!isGeneratedIntact(raw))throw new Error('候補の整合性を確認できません');
   const generatedAt=z.string().datetime({offset:true}).optional().parse(parsed.meta.generated_at);
-  Object.assign(item,{kind:m.kind,title:m.claim.slice(0,100),claim:m.claim,rationale:m.rationale,inputIds:m.input_ids,candidateHash:hash(raw),status:decision?(decision.action==='approve'?'approved':'rejected'):'pending',warnings:[],...(generatedAt?{generatedAt}:{}),...(m.supersedes?{supersedes:m.supersedes}:{})});
+  Object.assign(item,{kind:m.kind,title:sliceUnits(m.claim,0,100),claim:m.claim,rationale:m.rationale,inputIds:m.input_ids,candidateHash:hash(raw),status:decision?(decision.action==='approve'?'approved':'rejected'):'pending',warnings:[],...(generatedAt?{generatedAt}:{}),...(m.supersedes?{supersedes:m.supersedes}:{})});
   if(decision){
    item.decisionId=decision.id;
    if(current===undefined||hash(current)!==decision.candidate_hash)item.warnings.push('元候補が変更・欠損しています。承認時点の内容を表示しています。');

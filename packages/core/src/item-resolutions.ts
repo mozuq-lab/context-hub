@@ -82,9 +82,10 @@ export type NowItems = z.infer<typeof nowItemsSchema>;
 
 /**
  * 依頼した項目の今の状態では受け付けられない理由。同じ内容の依頼は何度受け付けても同じ結果になるため、受付は再試行しない。
- * item-missing: NOWに項目がない / item-closed: 既に解決済み・誤りとして外した / item-open: 解決済みではない（戻す依頼）。
+ * item-missing: NOWに項目がない / item-closed: 既に解決済み・誤りとして外した / item-open: 解決済みではない（戻す依頼）
+ * / item-not-action: プロジェクト未定の行のうち、本人が追加した行動でない行に印を付けようとした。
  */
-export type ItemTargetReason = { code: 'item-missing' } | { code: 'item-closed'; state: 'resolved' | 'excluded' } | { code: 'item-open' };
+export type ItemTargetReason = { code: 'item-missing' } | { code: 'item-closed'; state: 'resolved' | 'excluded' } | { code: 'item-open' } | { code: 'item-not-action' };
 export class ItemTargetError extends Error {
   constructor(readonly reason: ItemTargetReason, message: string) {
     super(message);
@@ -107,6 +108,7 @@ export class ItemUnchangedError extends Error {
 export function itemTargetMessage(reason: ItemTargetReason): string {
   if (reason.code === 'item-missing') return 'NOWにこの項目がありませんでした。先に届いた依頼で片付いたか、同じメモの別の項目を「別のプロジェクトの話」として外し、メモごとプロジェクトから外れた可能性があります。再読込してNOWを確認してください。';
   if (reason.code === 'item-closed') return `この項目は既に${reason.state === 'excluded' ? '誤りとして外されていました' : '解決済み・完了になっていました'}。変える場合は未解決に戻してから操作してください。`;
+  if (reason.code === 'item-not-action') return 'プロジェクト未定の行に期日・手間の目安を付けられるのは、本人が追加した行動だけです。先に「やることに確定」してください';
   return 'この項目は解決済みではありませんでした。既に未解決に戻っている可能性があります。再読込してNOWを確認してください。';
 }
 

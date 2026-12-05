@@ -54,3 +54,6 @@ test('追加の伏せ字規則は、アプリ（Dart）で解釈できない書�
  const dup=await load([{label:'重複',pattern:'(?<n>a\\d)|(?<n>b\\d)'}]);
  expect(dup).toContain('privacy.patterns.0.pattern');expect(dup).toContain('名前付きグループ');
 });
+test('Objectの既定の名前と同じ文のエラーを、既知の失敗コードとして読まない',()=>{
+ for(const name of ['constructor','toString','__proto__'])expect(userFacingError(new Error(name))).toBe('処理に失敗しました。設定・引数とctx doctorを確認してください');
+});

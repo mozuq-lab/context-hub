@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,4 +179,17 @@ test('前回の下書きのコミットからの範囲で読むときも、遡�
   config.git = { enabled: true, repos: [{ projectId: 'hub', path: r.dir }], maxCommits: 30, lookbackDays: 14 };
   await collectGitDrafts(config, { now, log: async (path, options) => { calls.push(options); return gitLog(path, options); } });
   expect(calls[0]!.floor).toBe(new Date(now.getTime() - 14 * 86_400_000).toISOString());
+});
+
+test('リポジトリのフォルダー名が長くても、名前を100文字までにして下書きを作る', async () => {
+  const { config: base } = await workflowSetup(roots);
+  const r = await repo([['画面を追加', '2026-11-01T01:00:00Z']]);
+  const long = join(r.dir, '..', 'repo-name-'.repeat(12));
+  await rename(r.dir, long);
+  const config = { ...base, git: { enabled: true, repos: [{ projectId: 'hub', path: long }], maxCommits: 30, lookbackDays: 14 } };
+  await addProject(config, { id: 'hub', title: '集約ツール' });
+  const result = await collectGitDrafts(config, { now });
+  expect(result.errors).toEqual([]);
+  expect(result.created).toHaveLength(1);
+  expect((await readGitDrafts(config))[0]!.repo).toBe('repo-name-'.repeat(10));
 });

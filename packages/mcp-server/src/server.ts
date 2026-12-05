@@ -154,7 +154,8 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   }, async ({ query, project, kinds, since, until, sort, limit, offset }) => guard(async () =>
     // 続きの案内はCLIの --offset ではなく、このツールのoffset引数で示す。
     text(hide(await find(config, query ?? '', { project, kinds: kinds as FindKind[] | undefined, since, until, sort, limit, offset, pagingHint: true, hide }))
-      .replace(/。続きは --offset (\d+)$/, '。続きは offset: $1 で取得'))));
+      // 読めなかった記録の知らせが後ろに付くこともあるので、行末で置き換える（文字列の末尾に限らない）。
+      .replace(/。続きは --offset (\d+)$/m, '。続きは offset: $1 で取得'))));
 
   server.registerTool('contexthub_policies', {
     title: '有効方針',

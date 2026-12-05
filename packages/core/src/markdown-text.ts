@@ -32,3 +32,11 @@ export function normalizeShortNote(text: string): string | null {
   while (lines.length && !lines.at(-1)!.trim()) lines.pop();
   return lines.length ? lines.join('\n') : null;
 }
+/** UTF-16の位置で切る。サロゲートペア（絵文字など）の途中にかかる端は、そのペアを丸ごと外す（壊れた文字を残さない）。 */
+export function sliceUnits(text: string, start: number, end: number = text.length): string {
+  const high = (i: number) => i >= 0 && i < text.length && text.charCodeAt(i) >= 0xd800 && text.charCodeAt(i) <= 0xdbff;
+  const low = (i: number) => i >= 0 && i < text.length && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff;
+  const from = start > 0 && low(start) && high(start - 1) ? start + 1 : start;
+  const to = end < text.length && high(end - 1) && low(end) ? end - 1 : end;
+  return text.slice(from, Math.max(from, to));
+}

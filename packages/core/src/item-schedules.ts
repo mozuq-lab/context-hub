@@ -3,7 +3,7 @@ import { ulid } from 'ulid';
 import { Vault, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
 import { assertNotMerged, readProjects } from './projects.js';
-import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
+import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, itemTargetMessage, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -309,7 +309,8 @@ export async function itemRecordScope(config: HubConfig, vault: Vault, projectId
 }
 /** プロジェクト未定の行のうち、本人の記録を付けられるのは本人が追加した行動だけ（AIの行は、先に行動にしてもらう）。 */
 export function assertRecordTarget(unassigned: boolean, item: Pick<NowItem, 'action'>): void {
-  if (unassigned && item.action === undefined) throw new Error('プロジェクト未定の行に期日・手間の目安を付けられるのは、本人が追加した行動だけです。先に「やることに確定」してください');
+  // 同じ依頼を送り直しても結果は同じなので、理由付きで断る（受付が毎回試し直さない）。
+  if (unassigned && item.action === undefined) throw new ItemTargetError({ code: 'item-not-action' }, itemTargetMessage({ code: 'item-not-action' }));
 }
 
 /**

@@ -1,4 +1,5 @@
 import {rebuildPoliciesLocked,readPolicies,formatPolicies} from './policies.js';
+import { sliceUnits } from './markdown-text.js';
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { logOperation } from './logger.js';
@@ -134,7 +135,7 @@ async function openItemsFor(vault: Vault, chain: CorrectionChain, projects: Proj
   const candidates = (list?.items ?? []).filter(i => i.resolution === null && !own.has(i.input_id) && itemAt(i.input_id) <= memoAt);
   const ordered = [...candidates.filter(i => i.section === 'next'), ...candidates.filter(i => i.section === 'open').sort((a, b) => itemAt(b.input_id) - itemAt(a.input_id))];
   return ordered.slice(0, OPEN_ITEMS_MAX)
-    .map((i, index) => ({ ref: `i${index + 1}`, key: i.key, section: i.section, text: `${i.label}${i.text}`.slice(0, OPEN_ITEM_CHARS) }));
+    .map((i, index) => ({ ref: `i${index + 1}`, key: i.key, section: i.section, text: sliceUnits(`${i.label}${i.text}`, 0, OPEN_ITEM_CHARS) }));
 }
 function evidenceText(input: Input, config: HubConfig, prefix: string): string {
   return `入力: [${input.id}](${prefix}${input.path})\n出典: ${input.source}${input.tool ? ` / ${input.tool}` : ''}\n${input.happened_on !== undefined && input.recorded_at !== undefined ? `出来事の日付: ${input.happened_on}（本人が指定）\n記録日時: ${dateLabel(input.recorded_at, config.timezone)} ${config.timezone}\n` : `発生日時: ${dateLabel(input.occurred_at, config.timezone)} ${config.timezone}\n`}受信日時: ${dateLabel(input.received_at, config.timezone)} ${config.timezone}\n性質: ${input.origin}（未検証）\n`;

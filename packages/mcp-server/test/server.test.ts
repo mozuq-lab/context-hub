@@ -271,6 +271,10 @@ test('検索の続きはこのツールのoffset引数で案内する', async ()
   const { config } = await setup(); await withRecords(config);
   const result = (await call(await connect(config), 'contexthub_find', { query: '同期', limit: 1 })).text;
   expect(result).toMatch(/続きは offset: 1 で取得$/); expect(result).not.toContain('--offset');
+  // 読めない記録の知らせが後ろに付いても、続きの案内はこのツールの引数で示す。
+  await new Vault(config).write('20_ideas/IDEA-01JZZZZZZZZZZZZZZZZZZZZZZZ.md', '---\nbroken: [\n---\n本文\n');
+  const withNotice = (await call(await connect(config), 'contexthub_find', { query: '同期', limit: 1 })).text;
+  expect(withNotice).toContain('続きは offset: 1 で取得'); expect(withNotice).not.toContain('--offset');
 });
 
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {

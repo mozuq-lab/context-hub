@@ -46,7 +46,7 @@ export function parseRepeat(value: string): RepeatRule | null {
     return { unit: 'week', every: 1, weekdays: [...days].sort((a, b) => a - b) };
   }
   const named: Record<string, RepeatRule> = { daily: { unit: 'day', every: 1 }, weekly: { unit: 'week', every: 1 }, monthly: { unit: 'month', every: 1 } };
-  if (named[value]) return named[value]!;
+  if (Object.hasOwn(named, value)) return named[value]!;
   const m = /^(\d{1,2})([dwm])$/.exec(value), every = m ? Number(m[1]) : 0;
   if (!m || every < 1 || every > REPEAT_EVERY_MAX) throw new Error(`繰り返しはdaily・weekly・monthly・none、1〜${REPEAT_EVERY_MAX}の数とd・w・m（例: 14d・2w・3m）、または曜日（weekdays・mon,wed,fri）で指定してください`);
   return { unit: m[2] === 'd' ? 'day' : m[2] === 'w' ? 'week' : 'month', every };
