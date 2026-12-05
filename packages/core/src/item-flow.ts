@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { listText } from './markdown-text.js';
 import { Vault } from './storage.js';
 import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { addDays, effectiveItemRecords, readItemOccurrences, todayIn, weekdayOf } from './item-schedules.js';
+import { addDays, readItemOccurrences, todayIn, weekdayOf } from './item-schedules.js';
 import { readItemSomedays, somedayCleared } from './item-somedays.js';
 import { lifecycleOf } from './project-status.js';
 import { mergeTargets, readProjects } from './projects.js';
@@ -16,8 +16,9 @@ import type { HubConfig, Project } from './types.js';
  *   90_system/item-flow.json の snapshots に週ごと1件で上書きして積む。積む前の週は「記録なし」（null）とし、推定で埋めない。
  * - 増えた数は、前の週からの残りの差に、その週に片付けて残りを減らした数を足したもの。定例の回の完了は残りを減らさないので足さない（定例は
  *   次の回を待っている間も残りに数える）。「いつかやる」にある間に片付けた項目も、残りに数えていなかったので足さない。
- *   両方の週の残りがある置き場だけで数える。作業要約で置き換わって消えた項目の分は差し引かれるため、置き場ごとに0を下回るときは0とする。
- *   全体は、置き場ごとの増えた数の合計（置き場ごとの数より小さくならない）。
+ *   両方の週の残りがある置き場だけで数える。作業要約で置き換わって消えた項目の分は差し引かれるため、0を下回るときは0とする。
+ *   全体は、置き場をまとめた残りの差から同じように数える（置き場ごとの数の合計ではない）。行動を別の置き場へ移しても全体では増えていないので、
+ *   全体の増えた数には入れない。そのため、ある置き場で項目が消えた・移った週は、全体が置き場ごとの数より小さくなることがある。
  * - 週の残りは、その週に最後にHOMEを作ったときの数。項目一覧を読めなかった置き場は、その週の前の値を残す。
  * 週は月曜始まりで、日付は設定のタイムゾーンの暦日で区切る。
  */
@@ -114,22 +115,26 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
     return closed.get(k)!;
   };
   // 「いつかやる」にある間に片付けた項目は、残りに数えていなかったので、片付けても残りは減らない（増えた数に足し戻さない）。
-  // 項目一覧に残っている項目は、引き継ぎの規則で「いつかやる」の記録をたどる（作業要約でキーが変わった項目も拾う）。
-  // 一覧から消えた項目は、片付けた時点の同じキーの記録で確かめる。
+  // 片付けた時点で「いつかやる」にあったかは、記録だけから決める（今の項目一覧でたどると、作業要約で一覧が入れ替わったときに、
+  // 同じ週の増えた数が後から変わる）。項目のキーの記録があれば、その最後の記録（外した記録を含む）で決める。なければ、同じ置き場・
+  // 同じ欄・同じ本文の記録（作業要約でキーが変わる前に付けた印）のうち最後のものをたどる。先に片付いた別の項目の印は引き継がない
+  // （同じ本文の行が出直しても「いつかやる」には入らず、残りに数えているため）。本人が追加した行動は、文面を直しても同じ行動
+  // （同じ入力）なので、直す前の文面に付けた印もたどる。
   const somedays = (await safe(() => readItemSomedays(vault), { records: [], problems: [] })).records;
-  const setAside = new Set<string>();
-  for (const [scope, list] of lists) {
-    const marks = effectiveItemRecords(somedays, scope, list.map(i => ({ ...i, resolution: null })), { has: () => false }, somedayCleared).byKey;
-    for (const i of list) if (i.resolution !== null && marks.has(i.key)) setAside.add(`${scope}\n${i.key}`);
-  }
-  const wasSetAside = (r: { project_id: string; item_key: string; created_at: string }) => {
-    if (setAside.has(`${r.project_id}\n${r.item_key}`)) return true;
-    const last = somedays.filter(s => s.project_id === r.project_id && s.item_key === r.item_key && Date.parse(s.created_at) <= Date.parse(r.created_at)).at(-1);
-    return !!last && last.someday !== null;
+  const resolutions = activeResolutions(await safe(() => readItemResolutions(vault), []), undefined);
+  const actionInputs = new Set([...lists.values()].flatMap(list => list.filter(i => i.action !== undefined).map(i => i.input_id)));
+  const wasSetAside = (r: { project_id: string; item_key: string; section: string; text: string; input_id: string; created_at: string }) => {
+    const at = Date.parse(r.created_at), before = somedays.filter(s => s.project_id === r.project_id && Date.parse(s.created_at) <= at);
+    const own = before.filter(s => s.item_key === r.item_key).at(-1);
+    if (own) return !somedayCleared(own);
+    const closedEarlier = (key: string) => { const x = resolutions.get(key); return !!x && x.project_id === r.project_id && Date.parse(x.created_at) < at; };
+    const same = (s: typeof before[number]) => s.section === r.section && (s.text === r.text || (actionInputs.has(r.input_id) && s.input_id === r.input_id));
+    const carried = before.filter(s => same(s) && !closedEarlier(s.item_key)).at(-1);
+    return !!carried && !somedayCleared(carried);
   };
   // 片付けたが残りを減らさなかった数（週・置き場ごと）。
   const idle = new Map<string, number>();
-  for (const r of activeResolutions(await safe(() => readItemResolutions(vault), []), undefined).values()) {
+  for (const r of resolutions.values()) {
     if (r.project_id === UNASSIGNED_SCOPE && !ownKeys.has(r.item_key)) continue;
     const c = slot(r.project_id, r.created_at);
     if (!c || (r.action !== 'resolve' && r.action !== 'exclude')) continue;
@@ -155,11 +160,10 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
     const known = scopes.filter(x => now_?.[x] !== undefined);
     // 増えた数は、前の週と両方に残りの記録がある置き場だけで数える。
     const both = known.filter(x => prev?.[x] !== undefined);
-    // 0で切るのは置き場ごと。全体は置き場ごとの増えた数の合計にする（合計してから切ると、ある置き場で項目が置き換わって減った分が、
-    // 別の置き場で増えた分を打ち消し、全体が置き場ごとの数より小さくなる）。
+    // 全体は置き場をまとめてから0で切る（置き場ごとに切って合計すると、行動を別の置き場へ移しただけで全体の増えた数が増える）。
     return {
       week, open: known.length ? known.reduce((n, x) => n + now_![x]!, 0) : null,
-      added: both.length ? both.reduce((n, x) => n + Math.max(0, now_![x]! - prev![x]! + leaving(x, week)), 0) : null,
+      added: both.length ? Math.max(0, both.reduce((n, x) => n + now_![x]! - prev![x]! + leaving(x, week), 0)) : null,
       closed: c,
     };
   });

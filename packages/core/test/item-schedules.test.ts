@@ -317,8 +317,16 @@ test('2台の端末から同じ日付・同じ外す依頼が重なっても再�
   expect(await reason(closed.path)).toEqual({ code: 'item-closed', state: 'resolved' });
   expect(await vault.files('90_system/intake/pending')).toEqual([]);
   expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 0 });
-  // CLIでは、これまでどおり文で示す。
-  await expect(setItemSchedule(config, { projectId: 'hub', itemKey: write.key, due: null, reviewAfter: null, source: 'cli' })).rejects.toThrow('外す日付はありません');
-  await setItemSchedule(config, { projectId: 'hub', itemKey: write.key, due: '2026-12-01', reviewAfter: null, source: 'cli' });
-  await expect(setItemSchedule(config, { projectId: 'hub', itemKey: write.key, due: '2026-12-01', reviewAfter: null, source: 'cli' })).rejects.toThrow('既に同じ日付');
+  // 受付IDのない呼び出しには文で示す。受付IDのある依頼は、CLIでも端末と同じく、今と同じ日付なら記録を増やさずに受け付ける（ほかの印と同じ）。
+  const direct = { projectId: 'hub', itemKey: write.key, reviewAfter: null, source: 'cli' };
+  await expect(setItemSchedule(config, { ...direct, due: null })).rejects.toThrow('外す日付はありません');
+  const dated = await setItemSchedule(config, { ...direct, due: '2026-12-01', sourceEventId: 'cli:first' });
+  await expect(setItemSchedule(config, { ...direct, due: '2026-12-01' })).rejects.toThrow('既に同じ日付');
+  expect(await setItemSchedule(config, { ...direct, due: '2026-12-01', sourceEventId: 'cli:second' })).toMatchObject({ deduped: true, scheduleId: dated.scheduleId });
+  // 日付の付いた項目を片付けた後の「外す」依頼は、既に外れているものとして受け付けない（何も記録しないまま、戻したときに日付が残るため）。
+  await setItemResolution(config, { projectId: 'hub', itemKey: write.key, action: 'resolve', source: 'cli' });
+  const late = await packet(config, { ...clear, item_key: write.key }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  expect(await reason(late.path)).toEqual({ code: 'item-closed', state: 'resolved' });
+  expect((await readItemSchedules(vault)).records).toHaveLength(3);
 });

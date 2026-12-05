@@ -353,10 +353,13 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
     if (item) assertRecordTarget(unassigned, item);
     const current = item ? byKey.get(r.itemKey) : orphan;
     // 片付いた項目・既に望んだ状態の依頼は、同じ内容で何度受け付けても結果が同じなので、理由を付けて断る（受付が再試行しない）。
+    // 片付いた項目の日付は付けも外しもしない（効いていないので外す日付はなく、戻したときは片付ける前の日付のまま戻る）。
+    // 外す依頼を「既に外れている」として受け付けると、何も記録していないのに、戻したときに日付が残る。
     const closed = resolved.get(r.itemKey);
-    if (!clearing && closed) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, '解決済み・完了の項目には日付を付けられません');
+    if (closed) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, clearing ? '解決済み・完了の項目の日付は外せません' : '解決済み・完了の項目には日付を付けられません');
     if (clearing && !current) {
-      // 端末からの依頼で外す日付が既にない（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
+      // 受付IDのある依頼（端末・CLI）で外す日付が既にない（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
+      // 一度も日付を付けていない項目には返す記録がないので、理由を付けて断る。
       const latest = r.sourceEventId ? lastItemRecord(records, r.projectId, list, resolved, r.itemKey) : undefined;
       if (latest) return { projectId: r.projectId, itemKey: r.itemKey, scheduleId: latest.id, deduped: true };
       throw new ItemUnchangedError('この項目に外す日付はありません');
@@ -366,7 +369,8 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
     // 曜日の欄のない毎週は、今の曜日を保つ（曜日を知らない版のアプリの依頼で曜日の指定を外さない）。
     const kept = current ? repeatOf(current) : null, repeat = repeatForDue(current, resolveRequestedRepeat(kept, r.repeat), r.due);
     if (current && current.due === r.due && current.review_after === r.reviewAfter && sameRepeat(kept, repeat)) {
-      // 端末からの依頼が今の日付と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
+      // 受付IDのある依頼（端末・CLI）が今の日付と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない
+      // （手間の目安などの印と同じ扱い）。
       if (r.sourceEventId) return { projectId: r.projectId, itemKey: r.itemKey, scheduleId: current.id, deduped: true };
       throw new ItemUnchangedError('この項目には既に同じ日付が付いています');
     }
