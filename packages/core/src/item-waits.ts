@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
-import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import type { HubConfig } from './types.js';
 
@@ -116,13 +116,13 @@ export async function setItemWait(config: HubConfig, request: ItemWaitRequest): 
     if (unchanged && r.sourceEventId) {
       // 端末からの依頼が今の印と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
       // 再試行し続けないよう、今の印の記録（外した依頼なら、この項目の最後の記録）を返す。
-      const latest = current ?? records.filter(x => x.project_id === r.projectId && x.item_key === r.itemKey).at(-1);
+      const latest = current ?? lastItemRecord(records, r.projectId, list, resolved, r.itemKey);
       if (latest) return { projectId: r.projectId, itemKey: r.itemKey, waitId: latest.id, deduped: true };
     }
-    if (r.waiting === null && !current) throw new Error('この項目は連絡待ちではありません');
+    if (r.waiting === null && !current) throw new ItemUnchangedError('この項目は連絡待ちではありません');
     // 「いつかやる」へ移した項目は、今は取り組まない項目。待つ相手がいるなら、先に元の欄へ戻してもらう。
     if (r.waiting !== null && !current && item.someday) throw new SomedayError({ code: 'someday-refused', cause: 'someday' });
-    if (unchanged) throw new Error('この項目には既に同じ連絡待ちが付いています');
+    if (unchanged) throw new ItemUnchangedError('この項目には既に同じ連絡待ちが付いています');
     // 引き継いだ印を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = r.waiting === null && current && current.item_key !== r.itemKey ? { key: current.item_key, section: current.section, text: current.text, input_id: current.input_id } : item;
     const record: ItemWaitRecord = {

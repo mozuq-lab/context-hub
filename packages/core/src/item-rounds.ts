@@ -138,7 +138,7 @@ export async function keepItemRounds(config: HubConfig, request: ItemRoundKeepRe
       const previous = (await readItemRoundKeeps(vault, { raw: true })).records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
         if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey) throw new Error('同じ受付IDで別の定例の「そのまま」が記録されています');
-        await rebuild();
+        await rebuild(previous.created_at);
         return { projectId: r.projectId, itemKey: r.itemKey, keepId: previous.id, deduped: true };
       }
     }
@@ -156,7 +156,8 @@ export async function keepItemRounds(config: HubConfig, request: ItemRoundKeepRe
       source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
     };
     if (!await vault.create(keepPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('定例の「そのまま」の記録が競合しました');
-    await rebuild();
+    // 「そのまま」は一覧の内容を変えないことがある（同じ日の2度目など）。アプリが反映を確かめられるよう、項目一覧の作成時刻を記録より後にする。
+    await rebuild(record.created_at);
     return { projectId: r.projectId, itemKey: r.itemKey, keepId: record.id, deduped: false };
   });
 }

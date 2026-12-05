@@ -3,7 +3,7 @@ import { ulid } from 'ulid';
 import { parse } from 'yaml';
 import { frontmatterParts, keyLine, replaceKeyLine, withFrontmatterBody } from './frontmatter-lines.js';
 import { Vault, hash, parseMarkdown } from './storage.js';
-import { assertNotMerged, inspectProjects, projectIdSchema, projectSchema } from './projects.js';
+import { ProjectChangeError, assertNotMerged, inspectProjects, projectIdSchema, projectSchema } from './projects.js';
 import { areaSchema, invalidArea, readArea } from './areas.js';
 import type { HubConfig } from './types.js';
 
@@ -86,8 +86,8 @@ export async function setProjectArea(config: HubConfig, request: ProjectAreaRequ
       const latest = (await readProjectAreaChanges(vault)).records.filter(c => c.project_id === r.projectId && c.to === r.area).at(-1);
       if (latest) return { projectId: r.projectId, area: r.area, changeId: latest.id, deduped: true };
     }
-    if (current !== r.expectedHash) throw new Error('プロジェクト定義が変更されています。再確認してください');
-    if (unchanged) throw new Error(r.area === null ? 'このプロジェクトに外す領域はありません' : `既に領域「${r.area}」です`);
+    if (current !== r.expectedHash) throw new ProjectChangeError('changed', 'プロジェクト定義が変更されています。再確認してください');
+    if (unchanged) throw new ProjectChangeError('unchanged', r.area === null ? 'このプロジェクトに外す領域はありません' : `既に領域「${r.area}」です`);
     const next = withArea(raw, r.area);
     const change: ProjectAreaChange = {
       schema_version: 1, id: `PAREA-${ulid()}`, project_id: r.projectId, from: typeof project.area === 'string' ? project.area.slice(0, 200) : null, to: r.area,

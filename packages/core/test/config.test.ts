@@ -39,3 +39,19 @@ describe('廃止したlockStaleSec', () => {
     expect(() => validateConfig({ ...base, organize: { ...base.organize, lockStaleSec: 3600 } })).not.toThrow();
   });
 });
+describe('policyの部分指定', () => {
+  test('reviewDaysだけを書いた設定でも読み込め、projectRootsは既定の空になる', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ctx-config-')); roots.push(root);
+    const file = join(root, 'config.json');
+    await writeFile(file, JSON.stringify({ vaultPath: join(root, 'vault'), statePath: join(root, 'state'), policy: { reviewDays: 30 } }));
+    const loaded = await loadConfig(file);
+    expect(loaded.policy).toEqual({ projectRoots: [], reviewDays: 30 });
+  });
+  test('projectRootsだけを書いた設定はそのまま読み込む', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ctx-config-')); roots.push(root);
+    const file = join(root, 'config.json');
+    await writeFile(file, JSON.stringify({ vaultPath: join(root, 'vault'), statePath: join(root, 'state'), policy: { projectRoots: [{ path: '/tmp/work', projectId: 'demo' }] } }));
+    const loaded = await loadConfig(file);
+    expect(loaded.policy).toEqual({ projectRoots: [{ path: '/tmp/work', projectId: 'demo' }] });
+  });
+});

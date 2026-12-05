@@ -128,8 +128,11 @@ test('曜日を指定した定例は、今回を完了すると次の指定し�
   await packet(config, { ...fields, repeat: weekdays }, ''); expect((await ingest(config)).accepted).toBe(1);
   expect((await item(vault, bill.key)).schedule).toMatchObject({ due: '2026-11-30', repeat: { unit: 'week', every: 1 }, weekdays: [1, 2, 3, 4, 5] });
   expect(await vault.read('10_projects/hub/NOW.md')).toContain('期日 2026-11-30（平日）');
-  // 受付ファイルでも、曜日の欄のない毎週は今の曜日を保ち（同じ日付として断る）、weekdays: nullで外す。
-  await packet(config, { ...fields, repeat: { unit: 'week', every: 1 } }, ''); expect((await ingest(config)).rejected).toBe(1);
+  // 受付ファイルでも、曜日の欄のない毎週は今の曜日を保ち（今と同じ日付なので、記録を増やさずに受け付ける）、weekdays: nullで外す。
+  const records = (await readItemSchedules(vault)).records.length;
+  await packet(config, { ...fields, repeat: { unit: 'week', every: 1 } }, ''); expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  expect((await readItemSchedules(vault)).records).toHaveLength(records);
+  expect((await item(vault, bill.key)).schedule).toMatchObject({ weekdays: [1, 2, 3, 4, 5] });
   await packet(config, { ...fields, repeat: { unit: 'week', every: 1, weekdays: null } }, ''); expect((await ingest(config)).accepted).toBe(1);
   expect((await item(vault, bill.key)).schedule).toEqual(expect.not.objectContaining({ weekdays: expect.anything() }));
   await packet(config, { kind: 'action', due: '2026-11-21', repeat: { unit: 'week', every: 1, weekdays: [6, 7] } }, '洗濯をする'); expect((await ingest(config)).accepted).toBe(1);

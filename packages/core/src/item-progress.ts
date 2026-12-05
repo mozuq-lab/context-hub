@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
-import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
 import { blockSettled, prerequisiteLists, prerequisiteState } from './item-blocks.js';
 import { waitingDays } from './item-waits.js';
 import { readProjects } from './projects.js';
@@ -159,18 +159,18 @@ export async function setItemProgress(config: HubConfig, request: ItemProgressRe
     const unchanged = sameProgress(current?.progress ?? null, r.progress);
     if (unchanged && r.sourceEventId) {
       // 端末からの依頼が今の印と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
-      const latest = current ?? records.filter(x => x.project_id === r.projectId && x.item_key === r.itemKey).at(-1);
+      const latest = current ?? lastItemRecord(records, r.projectId, list, resolved, r.itemKey);
       if (latest) return { projectId: r.projectId, itemKey: r.itemKey, progressId: latest.id, deduped: true };
     }
     if (r.expected !== undefined && !sameProgress(current?.progress ?? null, r.expected)) throw new ItemProgressError({ code: 'progress-refused', cause: 'changed' });
-    if (r.progress === null && !current) throw new Error('この項目は取りかかり中ではありません');
+    if (r.progress === null && !current) throw new ItemUnchangedError('この項目は取りかかり中ではありません');
     // 今は手を動かせない項目には、新しく付けない（付いている印のひとことの書き直しと、外すのは受け付ける）。
     if (r.progress !== null && !current) {
       if (item.waiting) throw new ItemProgressError({ code: 'progress-refused', cause: 'waiting' });
       if (item.someday) throw new ItemProgressError({ code: 'progress-refused', cause: 'someday' });
       if (await blockedItem(config, vault, item)) throw new ItemProgressError({ code: 'progress-refused', cause: 'blocked' });
     }
-    if (unchanged) throw new Error('この項目には既に同じ取りかかり中の印が付いています');
+    if (unchanged) throw new ItemUnchangedError('この項目には既に同じ取りかかり中の印が付いています');
     // 引き継いだ印を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = r.progress === null && current && current.item_key !== r.itemKey ? { key: current.item_key, section: current.section, text: current.text, input_id: current.input_id } : item;
     const record: ItemProgressRecord = {

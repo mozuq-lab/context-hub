@@ -7,7 +7,7 @@ import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { readNowItems, UNASSIGNED_SCOPE } from '../src/item-resolutions.js';
 import { completeOccurrence, setItemSchedule } from '../src/item-schedules.js';
-import { keepItemRounds, roundsLabel, roundsLagging } from '../src/item-rounds.js';
+import { keepItemRounds, readItemRoundKeeps, roundsLabel, roundsLagging } from '../src/item-rounds.js';
 import { buildWeeklyReview, weeklyReviewDigestLines } from '../src/weekly-review.js';
 import { itemDetail } from '../src/item-detail.js';
 import { doctor } from '../src/doctor.js';
@@ -107,6 +107,17 @@ test('プロジェクト未定の行動の定例にも続き具合を付ける',
   expect((await buildWeeklyReview(config, vault, new Date('2026-11-01T00:00:00Z'))).lagging_repeats?.map(r => r.scope)).toEqual([UNASSIGNED_SCOPE]);
   await keepItemRounds(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, source: 'cli' });
   expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.items[0]!.rounds?.lagging).toBe(false);
+  // 別の端末からの同じ日の2度目の「そのまま」は、一覧の内容を変えない。それでも項目一覧の作成時刻を記録より後へ進める
+  // （アプリは、記録より後に項目一覧が作られたことで反映を確かめるため。進めないと、依頼が反映待ちのまま残る）。
+  const before = (await readNowItems(vault, UNASSIGNED_SCOPE))!;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const second = await keepItemRounds(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, source: 'flutter', sourceEventId: 'REQ-second' });
+  const after = (await readNowItems(vault, UNASSIGNED_SCOPE))!, record = (await readItemRoundKeeps(vault)).records.find(k => k.id === second.keepId)!;
+  expect(after.items).toEqual(before.items);
+  expect(Date.parse(after.generated_at)).toBeGreaterThanOrEqual(Date.parse(record.created_at));
+  // 同じ受付IDの再送は、作成時刻をもう進めない。
+  await keepItemRounds(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, source: 'flutter', sourceEventId: 'REQ-second' });
+  expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.generated_at).toBe(after.generated_at);
 }, 60_000);
 
 test('間に別の繰り返しの回があれば、それより前の回は数えない', async () => {

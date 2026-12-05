@@ -3,8 +3,8 @@ import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { actionTextSchema } from './actions.js';
 import { nowText } from './markdown-text.js';
-import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { assertRecordTarget, effectiveItemRecords, itemRecordScope } from './item-schedules.js';
+import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
+import { assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord } from './item-schedules.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -127,12 +127,12 @@ export async function setItemSteps(config: HubConfig, request: ItemStepsRequest)
     const unchanged = sameSteps(current?.steps ?? null, r.steps);
     if (unchanged && r.sourceEventId) {
       // 端末からの依頼が今の手順と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
-      const latest = current ?? records.filter(x => x.project_id === r.projectId && x.item_key === r.itemKey).at(-1);
+      const latest = current ?? lastItemRecord(records, r.projectId, list, resolved, r.itemKey);
       if (latest) return { projectId: r.projectId, itemKey: r.itemKey, stepsId: latest.id, deduped: true };
     }
     if (r.expected !== undefined && !sameSteps(current?.steps ?? null, r.expected)) throw new ItemStepsError({ code: 'steps-refused', cause: 'changed' });
-    if (r.steps === null && !current) throw new Error('この項目に外す手順はありません');
-    if (unchanged) throw new Error('この項目には既に同じ手順が付いています');
+    if (r.steps === null && !current) throw new ItemUnchangedError('この項目に外す手順はありません');
+    if (unchanged) throw new ItemUnchangedError('この項目には既に同じ手順が付いています');
     // 引き継いだ手順を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = r.steps === null && current && current.item_key !== r.itemKey ? { key: current.item_key, section: current.section, text: current.text, input_id: current.input_id } : item;
     const record = await writeStepsRecordLocked(vault, { projectId: r.projectId, key: target.key, section: target.section as ItemSection, text: target.text, inputId: target.input_id, steps: r.steps, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}) });

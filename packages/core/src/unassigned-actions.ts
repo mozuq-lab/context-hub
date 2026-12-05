@@ -218,6 +218,20 @@ export async function rebuildUnassignedLocked(config: HubConfig, vault: Vault, n
   await rebuildUnassignedActionsLocked(config, vault, await readEffectiveInputs(config), now);
 }
 
+/**
+ * 項目一覧の作成時刻が since（記録を作った時刻）より前なら、内容はそのままで作成時刻だけを今に進める（Writerロック内）。
+ * アプリは、依頼の記録より後に項目一覧が作られたことで反映を確かめる。この一覧は内容が変わったときだけ書くので、
+ * 記録を作っても一覧の内容が変わらない操作（同じ日の2度目の「そのまま」など）の後に呼び、依頼が反映待ちのまま残らないようにする。
+ */
+export async function ensureUnassignedItemsSince(vault: Vault, since: string, now = new Date()): Promise<void> {
+  const raw = await vault.read(unassignedItemsPath);
+  if (raw === undefined) return;
+  let old: NowItems;
+  try { old = nowItemsSchema.parse(JSON.parse(raw)); } catch { return; }
+  if (Date.parse(old.generated_at) >= Date.parse(since)) return;
+  await vault.write(unassignedItemsPath, JSON.stringify({ ...old, generated_at: new Date(Math.max(now.getTime(), Date.parse(since))).toISOString() }, null, 2) + '\n');
+}
+
 const clip = (s: string, n = 120) => clipText(s, n);
 /** 原文へのリンク先。空白や括弧を含むパスは、リンクが途中で切れないよう山括弧で囲む。 */
 const destination = (path: string) => /[\s()]/.test(path) ? `<${path}>` : path;

@@ -155,6 +155,18 @@ export class ProjectMergedError extends Error {
     this.reason = { code: 'project-merged', project_id: target };
   }
 }
+/**
+ * 確かめた後に定義が変わった（changed）・既に依頼した状態になっている（unchanged）ために受け付けない、プロジェクトの操作。
+ * 同じ内容の依頼は何度受け付けても同じ結果になるため、受付は理由を付けて断り、再試行しない。文は操作ごとに違うので、例外の文をそのまま本人へ示す。
+ */
+export class ProjectChangeError extends Error {
+  readonly reason: { code: 'project-change-refused'; cause: 'changed' | 'unchanged' };
+  constructor(cause: 'changed' | 'unchanged', message: string) {
+    super(message);
+    this.name = 'ProjectChangeError';
+    this.reason = { code: 'project-change-refused', cause };
+  }
+}
 /** 統合済みなら、統合先を示して止める。 */
 export function assertNotMerged(projects: Project[], id: string): void {
   // 統合先が見つからない・循環している定義は統合として扱わない（mergeIssuesで示す）。

@@ -144,10 +144,23 @@ export async function collectGitDrafts(config: HubConfig, options: { now?: Date;
   return outcome;
 }
 
+/**
+ * 下書きの操作を受け付けない理由。同じ内容の依頼は何度受け付けても同じ結果になるため、受付は理由を付けて断り、再試行しない。
+ * missing: 下書きがない / changed: 本人が確かめた後に下書きが変わった / used: 既に入力にした。
+ */
+export const gitDraftRefusalCauses = ['missing', 'changed', 'used'] as const;
+export class GitDraftError extends Error {
+  readonly reason: { code: 'git-draft-refused'; cause: (typeof gitDraftRefusalCauses)[number] };
+  constructor(cause: (typeof gitDraftRefusalCauses)[number], message: string) {
+    super(message);
+    this.name = 'GitDraftError';
+    this.reason = { code: 'git-draft-refused', cause };
+  }
+}
 async function findDraft(config: HubConfig, draftId: string, expectedHash: string): Promise<GitDraftView> {
   const draft = (await readGitDrafts(config)).find(d => d.id === draftIdSchema.parse(draftId));
-  if (!draft) throw new Error('作業記録の下書きが見つかりません');
-  if (draft.hash !== digest.parse(expectedHash)) throw new Error('作業記録の下書きが変更されています。再確認してください');
+  if (!draft) throw new GitDraftError('missing', '作業記録の下書きが見つかりません');
+  if (draft.hash !== digest.parse(expectedHash)) throw new GitDraftError('changed', '作業記録の下書きが変更されています。再確認してください');
   return draft;
 }
 /** CLI用。下書きの本文をそのまま入力にする。アプリでは本文を編集してから通常の入力として保存する。 */
@@ -163,7 +176,7 @@ export async function dismissGitDraft(config: HubConfig, request: { draftId: str
   return vault.withLock(async () => {
     const draft = await findDraft(config, request.draftId, request.expectedHash);
     if (draft.status === 'dismissed') return { draftId: draft.id, dismissed: true as const, deduped: true };
-    if (draft.status === 'used') throw new Error('入力にした下書きは見送れません');
+    if (draft.status === 'used') throw new GitDraftError('used', '入力にした下書きは見送れません');
     const record = { schema_version: 1, draft_id: draft.id, draft_hash: draft.hash, source: request.source, ...(request.sourceEventId ? { source_event_id: request.sourceEventId } : {}), dismissed_at: new Date().toISOString() };
     if (!await vault.create(dismissalPath(draft.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('見送り記録が競合しました');
     return { draftId: draft.id, dismissed: true as const, deduped: false };
