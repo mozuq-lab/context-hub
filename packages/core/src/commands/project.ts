@@ -6,7 +6,7 @@ import { setProjectArea } from '../project-areas.js';
 import { setProjectDefinition, editDefinition, normalizeDefinition, definitionErrorMessage } from '../project-definition.js';
 import { mergeProjects, unmergeProject, readProjectMerges } from '../project-merges.js';
 import { listProjectCandidates, decideProject } from '../project-proposals.js';
-import { setProjectStatus, projectStatuses, lifecycleOf } from '../project-status.js';
+import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STATUS_NOTE_LINES } from '../project-status.js';
 import { addProject, readProjects } from '../projects.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
@@ -53,11 +53,12 @@ function statusCommand(project: Command, config: LoadConfig): void {
   project.command('status <id>').description('本人の判断でプロジェクトを進行中・休止・完了に切り替える')
     .addOption(new Option('--set <status>', '新しい状態').choices([...projectStatuses]).makeOptionMandatory())
     .requiredOption('--hash <sha256>', 'project listで確認したproject.mdのハッシュ')
+    .option('--note <text>', `締めのひとこと（休止・完了にするときだけ。休止なら再開するときの手がかり、完了なら結果と次に活かすこと。${STATUS_NOTE_LINES}行・${STATUS_NOTE_CHARS}文字以内。経緯・resume・アプリに出し、整理用のモデルへは渡さない。改行は\\nではなく、実際の改行で書く）`)
     .requiredOption('--confirm', '定義を確認した本人による変更')
     .action(async (id, opts) => {
       const c = await config();
-      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。
-      const result = await setProjectStatus(c, { projectId: id, status: opts.set, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${opts.set}` });
+      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う（ひとことが違えば別の依頼として断る）。
+      const result = await setProjectStatus(c, { projectId: id, status: opts.set, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${opts.set}`, ...(opts.note !== undefined ? { note: opts.note } : {}) });
       await rebuildDashboard(c);
       output(result);
     });

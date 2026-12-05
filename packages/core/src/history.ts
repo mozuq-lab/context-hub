@@ -4,7 +4,7 @@ import { Vault, hash, parseMarkdown } from './storage.js';
 import { readProjects, outcomeOneLine } from './projects.js';
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact, readReceipts } from './views.js';
 import { groundedResult, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { lifecycleOf, projectStatusLabels, readProjectStatusChanges, type ProjectStatusChange } from './project-status.js';
+import { lifecycleOf, projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf, type ProjectStatusChange } from './project-status.js';
 import { exclusionReasonLabels, readItemResolutions, readNowItems, type ItemResolution } from './item-resolutions.js';
 import { readItemOccurrences, repeatLabel, type ItemOccurrence } from './item-schedules.js';
 import { readProjectCreations } from './project-creations.js';
@@ -114,7 +114,9 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     events.push({ at: o.created_at, order: 2, line: `- ${day(o.created_at)} 定例（${repeatLabel(o.repeat)}）の${o.due}の回を${o.action === 'done' ? '完了' : '見送り'}: ${clip(o.text)}（次は ${o.next_due}・本人報告 ${o.id}）` });
   for (const s of sources.statuses.filter(s => s.project_id === id)) {
     const from = (projectStatusLabels as Record<string, string>)[s.from] ?? (s.from ? s.from : '進行中');
-    events.push({ at: s.changed_at, order: 3, line: `- ${day(s.changed_at)} 状態: ${plain(from)} → ${projectStatusLabels[s.to]}（${s.id}）` });
+    // 締めのひとことは全文を載せる（上限があるため切り詰めない）。行は「 / 」でつなぐ。
+    const note = s.note !== undefined && s.to !== 'active' ? `\n  - ${statusNoteLabels[s.to]}: ${plain(s.note.split('\n').join(' / '))}` : '';
+    events.push({ at: s.changed_at, order: 3, line: `- ${day(s.changed_at)} 状態: ${plain(from)} → ${projectStatusLabels[s.to]}（${s.id}）${note}` });
   }
   for (const c of sources.creations.filter(c => c.project_id === id))
     events.push({ at: c.created_at, order: 0, line: `- ${day(c.created_at)} プロジェクトを作成: ${clip(c.title)}${outcomeOneLine(c.outcome) ? `（望む結果: ${clip(outcomeOneLine(c.outcome))}）` : ''}（${c.id}）` });
@@ -177,6 +179,8 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     const left = (section: 'next' | 'open') => items?.items.filter(i => i.section === section && i.resolution === null) ?? [];
     // 切り替えた時点ではなく、今の記録で残っているもの（休止中に届いた入力や報告も反映する）。
     lines.push(`## いま残っているもの（${projectStatusLabels[lifecycle]}）`);
+    const closing = statusNoteOf(project, sources.statuses);
+    if (closing) lines.push(`- ${statusNoteLabels[closing.status]}（${day(closing.changedAt)}）: ${plain(closing.note.split('\n').join(' / '))}`);
     lines.push(`- 最後の現在地${lastSummary ? `（${ref(lastSummary.chain.root)}）` : ''}: ${current.length ? current.map(t => clip(t, 80)).join(' / ') : '不明'}`);
     for (const [section, title] of [['next', '次の一手'], ['open', '未解決']] as const) {
       const rest = left(section);

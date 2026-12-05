@@ -11,6 +11,8 @@ import { redactText, secretSettings } from './secrets.js';
 import { readIdeaGroupMap } from './idea-links.js';
 import { inputWhen } from './happened.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from './reference-marks.js';
+import { nowText } from './markdown-text.js';
+import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
 
 export function displayTime(value: string): string {
   if (!Number.isFinite(Date.parse(value))) return '不明';
@@ -187,6 +189,12 @@ export async function find(config: HubConfig, query: string, options: FindOption
 function withoutOutcome(auto: string): string {
   return auto.startsWith(`${OUTCOME_HEADING}\n`) ? auto.replace(/^[^\n]*\n(?:- [^\n]*\n)*\n*/, '') : auto;
 }
+async function statusNoteSection(vault: Vault, project: { id: string; status: string }): Promise<string> {
+  let closing;
+  try { closing = statusNoteOf(project, await readProjectStatusChanges(vault)); } catch { return ''; }
+  if (!closing) return '';
+  return `# ${statusNoteLabels[closing.status]}（${projectStatusLabels[closing.status]}にしたとき・${displayTime(closing.changedAt)}）\n${closing.note.split('\n').map(l => `- ${nowText(l)}`).join('\n')}\n\n`;
+}
 export async function resume(config: HubConfig, project: string): Promise<string> {
   projectIdSchema.parse(project);
   const projects = await readProjects(config), requested = projects.find(p=>p.id===project);
@@ -198,7 +206,8 @@ export async function resume(config: HubConfig, project: string): Promise<string
   const path = `10_projects/${project}/NOW.md`, raw = await new Vault(config).read(path);
   const notices=(await readEffectiveInputs(config)).filter(e=>e.pendingCorrection&&(e.chain.root.project===project||(e.receipt&&associatedProjects(e.chain.root,e.receipt,config).includes(project)))).map(correctionNotice).join('\n');
   // 望む結果は今の定義から示す（NOWに載せた欄は、手で書き換えた定義をまだ反映していないことがあるため置き換える）。
-  const outcome = outcomeSection(definition.outcome);
+  // 休止・完了で、切り替えたときに本人が残した締めのひとこと（再開の手がかりなど）を望む結果の前に添える。壊れた状態の記録はdoctorで示し、ここでは省く。
+  const outcome = await statusNoteSection(new Vault(config), definition) + outcomeSection(definition.outcome);
   if (!raw) return `# ${definition.title}\n\n${outcome}# 現在地\n不明（整理済みの根拠なし）\n\n# 次の一手\n不明\n\n# 未解決\n不明\n`;
   let parsed: { meta: Record<string, unknown>; text: string };
   try { parsed = parseMarkdown(raw); } catch { return '不明（NOW.mdを読めません。frontmatterの形式が不正です。doctorで確認してください）'; }
