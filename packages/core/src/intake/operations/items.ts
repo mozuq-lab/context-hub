@@ -13,6 +13,7 @@ import { itemSomedaySchema, setItemSomeday, somedayIdSchema } from '../../item-s
 import { itemStepsValueSchema, setItemSteps, stepsIdSchema } from '../../item-steps.js';
 import { ITEM_BLOCKS_MAX, blocksIdSchema, setItemBlocks } from '../../item-blocks.js';
 import { itemProgressSchema, progressIdSchema, setItemProgress } from '../../item-progress.js';
+import { keepItemRounds, roundKeepIdSchema } from '../../item-rounds.js';
 import { defineOperation } from '../operation.js';
 import { digest, requestBase } from '../fields.js';
 
@@ -116,4 +117,12 @@ export const itemAgenda = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-agenda'), project_id: itemScopeSchema, item_key: itemKeySchema, person: personIdSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, agendaId: agendaIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemAgenda(config, { projectId: packet.project_id, itemKey: packet.item_key, person: packet.person, source: packet.source, sourceEventId: id }),
+});
+
+// 続いていない定例を「そのまま」にする（間隔も繰り返しも変えず、この後の回だけで続いていないかを判断し直す）。本文は空。
+export const itemRoundKeep = defineOperation({
+  operation: 'item-round-keep',
+  request: z.object({ ...requestBase, operation: z.literal('item-round-keep'), project_id: itemScopeSchema, item_key: itemKeySchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, keepId: roundKeepIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => keepItemRounds(config, { projectId: packet.project_id, itemKey: packet.item_key, source: packet.source, sourceEventId: id }),
 });

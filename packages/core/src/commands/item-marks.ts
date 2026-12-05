@@ -11,6 +11,7 @@ import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday }
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
 import { setItemWait, readItemWaits, effectiveWaits, WAIT_WHO_CHARS, type ItemWaiting } from '../item-waits.js';
 import { setItemAgenda, readItemAgendas } from '../item-agendas.js';
+import { keepItemRounds } from '../item-rounds.js';
 import { rebuildPeople } from '../people.js';
 import { SOMEDAY_REVIEW_DAYS } from '../someday.js';
 import { Vault, hash } from '../storage.js';
@@ -281,4 +282,14 @@ function roundCommands(item: Command, config: LoadConfig): void {
         output(result);
       });
   }
+  item.command('round-keep <project> <key>').description('続いていない定例を「そのまま」にする（間隔も繰り返しも変えず、この後の回だけで判断し直す）')
+    .requiredOption('--confirm', '定例の続き具合を確認した本人による報告')
+    .action(async (id, key) => {
+      const c = await config(), vault = new Vault(c);
+      // 新しい回の記録がないまま二度実行しても記録を増やさない（この項目の最後の回の記録で受付IDを決める）。
+      const lastRound = (await readItemOccurrences(vault, { raw: true })).records.filter(o => o.project_id === id && o.item_key === key).at(-1);
+      const result = await keepItemRounds(c, { projectId: id, itemKey: key, source: 'cli', sourceEventId: `cli:${key}:round-keep:${lastRound?.id ?? 'none'}` });
+      await rebuildDashboard(c);
+      output(result);
+    });
 }

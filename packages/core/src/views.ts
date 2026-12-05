@@ -9,7 +9,8 @@ import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
 import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonLabels, itemKey, nowItemsPath, readItemResolutions, type ItemSection, type NowItem } from './item-resolutions.js';
-import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel } from './item-schedules.js';
+import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, type ItemOccurrence } from './item-schedules.js';
+import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
 import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
 import { effectiveProgress, progressLabel, readItemProgress } from './item-progress.js';
@@ -210,6 +211,9 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const steps = effectiveSteps((await readItemSteps(vault)).records, projectId, [...items.values()], resolved);
   const blockRecords = (await readItemBlocks(vault)).records, blocks = effectiveBlocks(blockRecords, projectId, [...items.values()], resolved);
   const progress = effectiveProgress((await readItemProgress(vault)).records, projectId, [...items.values()], resolved, config.timezone);
+  // 定例の続き具合は日付を付けた後に、今の繰り返しで数える（読めない記録はHOMEとdoctorで示し、ここでは付けない）。
+  let roundRecords: { occurrences: ItemOccurrence[]; keeps: ItemRoundKeep[] } = { occurrences: [], keeps: [] };
+  try { roundRecords = { occurrences: (await readItemOccurrences(vault)).records, keeps: (await readItemRoundKeeps(vault)).records }; } catch { /* 上のとおり。 */ }
   for (const item of items.values()) {
     const s = scheduled.get(item.key), e = efforts.get(item.key), w = waits.get(item.key), d = somedays.get(item.key);
     if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...listedRepeat(s.repeat) };
@@ -228,6 +232,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     const g = progress.get(item.key);
     if (g) item.progress = g;
   }
+  attachRounds(projectId, [...items.values()], roundRecords.occurrences, roundRecords.keeps, config.timezone, convertedKeys);
   // 同じメモの同じ文面が「提案」と「未解決」の両方にあるときは、1行にまとめる（mergeProposalCopies）。
   // ほかの項目の「先に済ませること」に指されている行も、本人が扱った行として外さない（外すと先の項目が見当たらず、待っている項目が動けるように見えるため）。
   const blockTargets = new Set<string>(), latestBlocks = new Map<string, ItemBlockRecord>();

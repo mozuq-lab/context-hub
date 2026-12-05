@@ -14,6 +14,7 @@ import { WAITING_LONG_DAYS, waitingDays } from './item-waits.js';
 import { PROGRESS_STALE_DAYS, prerequisiteHold, progressBeforeResolution, progressDetail, progressStale, readItemProgress } from './item-progress.js';
 import { buildSomedayList, somedayDigestLines } from './someday.js';
 import { buildWeeklyReview, weeklyReviewDigestLines } from './weekly-review.js';
+import { buildItemFlow, itemFlowDigestLines } from './item-flow.js';
 import { readItemOccurrences, todayIn } from './item-schedules.js';
 import { dayClosesWithin, readDayCloses } from './day-closes.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
@@ -99,6 +100,8 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     ...(noOutcome ? [`- 望む結果が未記入の進行中のプロジェクト: ${noOutcome}件（アプリのプロジェクトの画面か\`ctx project edit <ID> --outcome <文> --hash <hash> --confirm\`で書けます）`] : []),
     '- 失敗・競合の詳細は[HOME](HOME.md)を参照してください。', '',
   ];
+  // 増えた・片付けたの週ごとの推移（HOMEで積んだ残りの記録と、本人の記録から数える）。作れなければ省く。
+  try { lines.push(...itemFlowDigestLines(await buildItemFlow(config, vault, now, { projects }))); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
 
   const active: string[] = [], quiet: string[] = [], inactive: string[] = [], merged = mergeTargets(projects);
   for (const project of [...projects].sort((a, b) => a.id.localeCompare(b.id))) {

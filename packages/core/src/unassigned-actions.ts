@@ -7,7 +7,8 @@ import { UNASSIGNED_SCOPE, activeResolutions, itemKey, nowItemsPath, nowItemsSch
 import { redactText, secretSettings } from './secrets.js';
 import { shortMemoText } from './short-memo.js';
 import { ACTION_LABEL, actionSource, movedActionIds, sourceRef } from './actions.js';
-import { effectiveSchedules, listedRepeat, readItemSchedules, repeatOfListed, scheduleLabel, type ItemSchedule } from './item-schedules.js';
+import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, repeatOfListed, scheduleLabel, type ItemOccurrence, type ItemSchedule } from './item-schedules.js';
+import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts, type ItemEffortRecord } from './item-efforts.js';
 import { effectiveSteps, readItemSteps, stepsLabel, type ItemStepsRecord } from './item-steps.js';
 import { effectiveProgress, progressLabel, readItemProgress, type ItemProgressRecord } from './item-progress.js';
@@ -83,7 +84,7 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[] }
+export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
@@ -135,6 +136,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     const g = progress.get(item.key);
     if (g) item.progress = g;
   }
+  attachRounds(UNASSIGNED_SCOPE, ownOpen, records.occurrences ?? [], records.roundKeeps ?? [], config.timezone, convertedKeys);
   for (const unit of units) {
     const { chain, receipt } = unit, result = receipt?.result;
     if (!receipt || !result || unit.pendingCorrection || associatedProjects(chain.root, receipt, config).length) continue;
@@ -205,6 +207,8 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.somedays = (await readItemSomedays(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.steps = (await readItemSteps(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.progress = (await readItemProgress(vault)).records; } catch { /* 上のとおり。 */ }
+  try { records.occurrences = (await readItemOccurrences(vault)).records; } catch { /* 上のとおり。 */ }
+  try { records.roundKeeps = (await readItemRoundKeeps(vault)).records; } catch { /* 上のとおり。 */ }
   const built = buildUnassigned(config, units, now, resolutions, records);
   const items = await writeIfChanged(vault, unassignedItemsPath, built.items, raw => nowItemsSchema.parse(JSON.parse(raw)));
   return { actions: await writeIfChanged(vault, unassignedActionsPath, built.actions, raw => unassignedActionsSchema.parse(JSON.parse(raw))), items };

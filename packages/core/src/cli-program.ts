@@ -8,7 +8,7 @@ import { registerHistory, registerReferences, registerReference } from './comman
 import { registerGit } from './commands/git.js';
 import { registerPerson } from './commands/person.js';
 import { registerIdea } from './commands/idea.js';
-import { registerSomeday, registerWeeklyReview, registerDay } from './commands/reviews.js';
+import { registerSomeday, registerWeeklyReview, registerFlow, registerDay } from './commands/reviews.js';
 import { registerConflict, registerBackup, registerDoctor } from './commands/maintenance.js';
 import { registerOrganize, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle } from './commands/processing.js';
 import { registerFind, registerAsk, registerRecent, registerPending, registerResume, registerContext, registerBundle } from './commands/retrieval.js';
@@ -21,7 +21,7 @@ import { registerPolicies, registerPolicy, registerRetire, registerCandidates, r
 const commands: RegisterCommand[] = [
   registerInit, registerAdd, registerProject, registerCorrect, registerItem,
   registerHistory, registerReferences, registerReference, registerGit, registerPerson, registerIdea,
-  registerSomeday, registerWeeklyReview, registerDay, registerConflict,
+  registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerConflict,
   registerOrganize, registerFind, registerAsk, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
   registerRecent, registerPending, registerResume, registerContext, registerBundle,
   registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose,

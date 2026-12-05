@@ -29,6 +29,8 @@ Commands:
   someday                              「いつかやる」の一覧（移した項目・休止中のプロジェクト・置いたアイデア）を見直す。最後に見直した日の古い順に並び、30日以上見直していないものに印が付く。AIは置きも始めもしない
   weekly-review                        週次レビュー:
                                        確認待ち・プロジェクト未定の行動・進行中のプロジェクト・停滞・連絡待ち・期日・いつかやるを順に点検する。7日以上見直していなければHOMEで促す。見直した記録は本人の報告だけで作る
+  flow [options]                       増えた・片付けた:
+                                       直近8週の、週ごとの片付けた数（完了・解決・定例の回・外した・いつかやるへ移した）とその週の残り・増えた数を、全体と置き場ごとに示す。残りはHOMEを作るたびに積むので、積む前の週はnull。残りが4週続けて増えている置き場にはgrowingが付く。モデルを使わず、記録は書かない
   day                                  1日の締め:
                                        その日を締め、明日へのひとこと（任意・3行・300文字以内）を残す。ひとことは次に締めるか消すまでHOMEの先頭に出て、ふりかえりにも載る。整理用のモデルへは渡さない
   conflict                             生成物の競合（手で書き換えたNOW・HOME・REVIEW）を確認し、生成版へ戻す
@@ -296,6 +298,15 @@ Options:
   --offset <n>    先頭から飛ばす件数
   -h, --help      display help for command
 ",
+  "ctx flow": "Usage: ctx flow [options]
+
+増えた・片付けた:
+直近8週の、週ごとの片付けた数（完了・解決・定例の回・外した・いつかやるへ移した）とその週の残り・増えた数を、全体と置き場ごとに示す。残りはHOMEを作るたびに積むので、積む前の週はnull。残りが4週続けて増えている置き場にはgrowingが付く。モデルを使わず、記録は書かない
+
+Options:
+  --project <id>  1つの置き場だけを示す（プロジェクトID。プロジェクト未定は_unassigned）
+  -h, --help      display help for command
+",
   "ctx git": "Usage: ctx git [options] [command]
 
 設定したローカルリポジトリのコミット履歴から作業記録の下書きを作る（既定は無効）
@@ -461,6 +472,7 @@ Commands:
   someday [options] <project> <key>                  項目を「いつかやる」へ移す（今はやらないが残しておく）。移した項目はHOMEの「次の一手」の一覧・件数・期日の欄から外れ、「いつかやる」の一覧で30日ごとに見直す。AIは移さない
   done-round [options] <project> <key>               定例の項目の今回を完了にし、期日を次の回へ進める（項目は残る）
   skip-round [options] <project> <key>               定例の項目の今回だけを見送り、期日を次の回へ進める
+  round-keep [options] <project> <key>               続いていない定例を「そのまま」にする（間隔も繰り返しも変えず、この後の回だけで判断し直す）
   help [command]                                     display help for command
 ",
   "ctx item add": "Usage: ctx item add [options] <project> [text]
@@ -588,6 +600,14 @@ Options:
 
 Options:
   --confirm   項目を確認した本人による報告
+  -h, --help  display help for command
+",
+  "ctx item round-keep": "Usage: ctx item round-keep [options] <project> <key>
+
+続いていない定例を「そのまま」にする（間隔も繰り返しも変えず、この後の回だけで判断し直す）
+
+Options:
+  --confirm   定例の続き具合を確認した本人による報告
   -h, --help  display help for command
 ",
   "ctx item schedule": "Usage: ctx item schedule [options] <project> <key>

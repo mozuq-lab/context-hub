@@ -38,6 +38,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/insight-reactions/   今週の気づきへの本人の反応（役に立った・的外れ）
 90_system/privacy/patterns.json 設定の伏せ字の追加規則（派生。アプリが読む）
 90_system/item-occurrences/    定例の回の完了・見送りの記録
+90_system/item-round-keeps/    続いていない定例を「そのまま」にした本人の記録
 90_system/item-efforts/        次の一手・未解決に本人が付けた手間の目安
 90_system/item-contexts/       次の一手・未解決に本人が付けた場所・道具の札
 90_system/item-steps/          次の一手に本人が付けた手順と、終えた手順の数
@@ -55,6 +56,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/reference-marks/     本人が資料棚に加えた・外した記録（資料の名前を含む）
 90_system/references.json      資料棚に載る資料と本人が外した資料の一覧（派生。アプリが読む）
 90_system/weekly-review.json   週次レビューの点検の一覧（派生。アプリが読む）
+90_system/item-flow.json       増えた・片付けたの週ごとの推移と、積んだ週ごとの残り（派生。アプリが読む）
 90_system/answers/             記録に聞くの問いと答え（30日で片付ける）
 90_system/intake-archive/       受け付けて日数の過ぎた依頼の本文と受領記録の、受付の月ごとのまとめ（YYYY-MM.jsonl。アプリは読まない）
 90_system/client-preferences.json アプリの好み（ピン留め・ひな形・文脈かごの上限・場所・道具の札の語彙）を端末間でそろえる共有の記録
