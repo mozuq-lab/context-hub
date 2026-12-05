@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
-import { assertRecordTarget, itemRecordScope, todayIn, type ItemOccurrence } from './item-schedules.js';
+import { OccurrenceError, assertRecordTarget, itemRecordScope, todayIn, type ItemOccurrence } from './item-schedules.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -62,15 +62,19 @@ type RecordLike = Pick<ItemOccurrence, 'project_id' | 'item_key' | 'section' | '
 type RoundItem = Pick<NowItem, 'key' | 'section' | 'text' | 'input_id' | 'action'>;
 /**
  * 記録がこの項目のものか。期日の引き継ぎ（effectiveItemRecords）と同じく、同じ欄・同じ本文の記録は作業要約で根拠が変わっても同じ項目とし、
- * 本人が追加した行動は文面を直しても、AIの行を引き取っても同じ行動とする。ほかの今の項目自身のキーの記録は含めない。
+ * 本人が追加した行動は文面を直しても同じ行動とする。行動にした元の行・移した元の行動の記録は、置き場をまたいでも同じ行動のものとする
+ * （「やることに確定」と行動の移動は、期日と繰り返しを写すが、回の記録は写さないため）。ほかの今の項目自身のキーの記録と、
+ * 行動にした元の行（takenKeys）の記録は、本文が同じでもAIの行のものとしない。
  */
-function belongs(r: RecordLike, scope: string, item: RoundItem, otherKeys: ReadonlySet<string>): boolean {
-  if (r.project_id !== scope || r.section !== item.section) return false;
+function belongs(r: RecordLike, scope: string, item: RoundItem, otherKeys: ReadonlySet<string>, takenKeys: ReadonlySet<string>): boolean {
+  if (r.section !== item.section) return false;
+  const from = item.action?.from;
+  const source = from !== undefined && (r.item_key === from.key || (r.text === from.text && r.input_id === from.input_id));
+  if (r.project_id !== scope) return source;
   if (r.item_key === item.key) return true;
   if (otherKeys.has(r.item_key)) return false;
-  const from = item.action?.from;
-  if (item.action !== undefined) return r.input_id === item.input_id || (from !== undefined && (r.item_key === from.key || (r.text === from.text && r.input_id === from.input_id)));
-  return r.text === item.text;
+  if (item.action !== undefined) return r.input_id === item.input_id || source;
+  return r.text === item.text && !takenKeys.has(r.item_key);
 }
 /** 繰り返しの同一性（間隔と曜日）。毎月の日は期日から決まるので比べない。 */
 const repeatId = (r: { unit: string; every: number; weekdays?: number[] | null | undefined }) => `${r.unit}:${r.every}:${(r.weekdays ?? []).join(',')}`;
@@ -86,25 +90,27 @@ export function roundsLagging(actions: readonly ('done' | 'skip')[]): boolean {
 
 /**
  * 今の項目一覧の定例の項目に、続き具合を付ける（itemsを書き換える）。片付いた項目・繰り返しのない項目・回の記録のない項目には付けない。
- * occurrencesとkeepsは全置き場の記録（統合の読み替え済み）。timezoneは「そのまま」を選んだ日の暦日に使う。
+ * occurrencesとkeepsは全置き場の記録（統合の読み替え済み）。takenKeysは行動にした元の行のキー。timezoneは日付の暦日に使う。
+ * 数えるのは、今と同じ繰り返しで続けて記録した直近の回だけ（間に別の繰り返しの回があれば、それより前の回は数えない）。
  */
-export function attachRounds(scope: string, items: NowItem[], occurrences: ItemOccurrence[], keeps: ItemRoundKeep[], timezone: string): void {
+export function attachRounds(scope: string, items: NowItem[], occurrences: ItemOccurrence[], keeps: ItemRoundKeep[], timezone: string, takenKeys: ReadonlySet<string> = new Set()): void {
   const keys = new Set(items.map(i => i.key));
-  const mine = occurrences.filter(o => o.project_id === scope), kept = keeps.filter(k => k.project_id === scope);
   for (const item of items) {
     delete item.rounds;
     const repeat = item.schedule?.repeat;
     if (item.resolution || !repeat) continue;
     const others = new Set([...keys].filter(k => k !== item.key)), current = repeatId({ ...repeat, weekdays: item.schedule?.weekdays });
+    const all = occurrences.filter(o => belongs(o, scope, item, others, takenKeys)).sort((a, b) => order(a.id).localeCompare(order(b.id)));
     // 繰り返しを変えた後は、変えた後の回だけで数える（前の間隔での見送りを、今の定例の続き具合に数えない）。
-    const rounds = mine.filter(o => belongs(o, scope, item, others) && repeatId(o.repeat) === current).sort((a, b) => order(a.id).localeCompare(order(b.id)));
+    const changed = all.map(o => repeatId(o.repeat) !== current).lastIndexOf(true);
+    const rounds = all.slice(changed + 1);
     if (!rounds.length) continue;
     const recent = rounds.slice(-ROUNDS_RECENT), actions = recent.map(o => o.action);
     let streak = 0;
     for (let i = actions.length - 1; i >= 0 && actions[i] === 'skip'; i--) streak++;
     const delays = recent.filter(o => o.action === 'done').map(o => Math.max(0, dayDiff(o.due, todayIn(timezone, new Date(o.created_at)))));
     // 「そのまま」を選んだ後の回だけで、続いていないかを判断する。
-    const keep = kept.filter(k => belongs(k, scope, item, others)).sort((a, b) => order(a.id).localeCompare(order(b.id))).at(-1);
+    const keep = keeps.filter(k => belongs(k, scope, item, others, takenKeys)).sort((a, b) => order(a.id).localeCompare(order(b.id))).at(-1);
     const judged = keep ? rounds.filter(o => order(o.id) > order(keep.id)).slice(-ROUNDS_RECENT).map(o => o.action) : actions;
     item.rounds = { recent: actions, skip_streak: streak, delay_days: delays.length ? median(delays) : null, lagging: roundsLagging(judged), ...(keep ? { kept_on: todayIn(timezone, new Date(keep.created_at)) } : {}) };
   }
@@ -143,7 +149,8 @@ export async function keepItemRounds(config: HubConfig, request: ItemRoundKeepRe
     assertRecordTarget(unassigned, item);
     const closed = resolved.get(r.itemKey);
     if (closed) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, 'この項目は既に解決済みか、誤りとして外しています');
-    if (!item.schedule?.repeat) throw new Error('この項目には繰り返しが付いていません');
+    // 別の端末で繰り返しを外した後に届いた依頼は、理由付きで断る（同じ依頼は何度受け付けても同じ結果になるため、再試行しない）。
+    if (!item.schedule?.repeat) throw new OccurrenceError({ code: 'not-repeating' }, 'この項目には繰り返しが付いていません');
     const record: ItemRoundKeep = {
       schema_version: 1, id: `RKP-${ulid()}`, project_id: r.projectId, item_key: item.key, section: item.section as ItemSection, text: item.text, input_id: item.input_id,
       source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),

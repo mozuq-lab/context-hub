@@ -232,7 +232,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     const g = progress.get(item.key);
     if (g) item.progress = g;
   }
-  attachRounds(projectId, [...items.values()], roundRecords.occurrences, roundRecords.keeps, config.timezone);
+  attachRounds(projectId, [...items.values()], roundRecords.occurrences, roundRecords.keeps, config.timezone, convertedKeys);
   // 同じメモの同じ文面が「提案」と「未解決」の両方にあるときは、1行にまとめる（mergeProposalCopies）。
   // ほかの項目の「先に済ませること」に指されている行も、本人が扱った行として外さない（外すと先の項目が見当たらず、待っている項目が動けるように見えるため）。
   const blockTargets = new Set<string>(), latestBlocks = new Map<string, ItemBlockRecord>();

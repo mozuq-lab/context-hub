@@ -14,8 +14,9 @@ import type { HubConfig, Project } from './types.js';
  * - 片付けた数は記録から日付で数える（完了・解決、誤りとして外した、定例の回の完了、「いつかやる」へ移した）。過去の週もさかのぼって出せる。
  * - 残りの数は過去の時点を復元できない（AIの次の一手は作業要約の到着で置き換わる）ため、HOMEを作るたびにその週の残りを
  *   90_system/item-flow.json の snapshots に週ごと1件で上書きして積む。積む前の週は「記録なし」（null）とし、推定で埋めない。
- * - 増えた数は、前の週からの残りの差に、その週に片付けた数を足したもの（両方の週の残りがあるときだけ。作業要約で置き換わって消えた項目の分は
- *   差し引かれるため、0を下回るときは0とする）。
+ * - 増えた数は、前の週からの残りの差に、その週に片付けた数（定例の回の完了は残りを減らさないので除く）を足したもの。両方の週の残りがある置き場だけで
+ *   数える。作業要約で置き換わって消えた項目の分は差し引かれるため、0を下回るときは0とする。
+ * - 週の残りは、その週に最後にHOMEを作ったときの数。項目一覧を読めなかった置き場は、その週の前の値を残す。
  * 週は月曜始まりで、日付は設定のタイムゾーンの暦日で区切る。
  */
 export const itemFlowPath = '90_system/item-flow.json';
@@ -30,7 +31,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const count = z.number().int().nonnegative();
 /** 週に片付けた数。resolvedは完了・解決、excludedは誤りとして外した（プロジェクト未定は却下）、roundsは定例の回の完了、somedayは「いつかやる」へ移した。 */
 const closedSchema = z.object({ resolved: count, excluded: count, rounds: count, someday: count }).strict();
-/** 1週分。weekはその週の月曜日。openは週の終わり（今週は今）の残り、addedは増えた数。残りの記録がない週はnull。 */
+/** 1週分。weekはその週の月曜日。openはその週に最後にHOMEを作ったとき（今週は今）の残り、addedは増えた数。残りの記録がない週はnull。 */
 const weekSchema = z.object({ week: date, open: count.nullable(), added: count.nullable(), closed: closedSchema }).strict();
 /** 置き場ごとの推移。scopeはプロジェクトID（プロジェクト未定は_unassigned）。growingは残りが{@link FLOW_GROWING_WEEKS}週続けて増えていること。 */
 const scopeSchema = z.object({ scope: z.string(), title: z.string(), area: z.string().optional(), growing: z.boolean(), weeks: z.array(weekSchema) }).strict();
@@ -53,6 +54,8 @@ type Closed = z.infer<typeof closedSchema>;
 export const weekOf = (day: string): string => addDays(day, 1 - weekdayOf(day));
 const emptyClosed = (): Closed => ({ resolved: 0, excluded: 0, rounds: 0, someday: 0 });
 export const closedTotal = (c: Closed): number => c.resolved + c.excluded + c.rounds + c.someday;
+/** 残りを減らす片付け（定例の回の完了は項目が欄に残るので除く）。 */
+const leaving = (c: Closed): number => c.resolved + c.excluded + c.someday;
 
 /** 残りに数える項目。HOMEの「次の一手」と同じく、片付いた項目・「いつかやる」・次の回を待っている定例は数えない（連絡待ちは数える）。 */
 function counted(item: NowItem, today: string): boolean {
@@ -77,9 +80,12 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
     const list = await safe(async () => (await readNowItems(vault, project.id))?.items, undefined);
     if (list) open[project.id] = list.filter(i => counted(i, today)).length;
   }
+  // プロジェクト未定は本人が追加した行動だけを数える（片付けた行動も一覧に残るので、片付けた数もその行動に限る）。
   const unassigned = await safe(async () => (await readNowItems(vault, UNASSIGNED_SCOPE))?.items, undefined);
+  const ownKeys = new Set<string>();
   if (unassigned) {
     const actions = unassigned.filter(i => i.action !== undefined);
+    for (const i of actions) ownKeys.add(i.key);
     ownActions = actions.length > 0;
     if (ownActions) open[UNASSIGNED_SCOPE] = actions.filter(i => counted(i, today)).length;
   }
@@ -88,7 +94,10 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
   let stored: ItemFlow | undefined;
   const raw = await vault.read(itemFlowPath);
   if (raw !== undefined) try { stored = itemFlowSchema.parse(JSON.parse(raw)); } catch { /* 壊れた記録は今週から積み直す。 */ }
-  const snapshots = [...(stored?.snapshots ?? []).filter(s => s.week < thisWeek), { week: thisWeek, open }].slice(-FLOW_KEEP_WEEKS);
+  // 今週の分は置き場ごとに重ねる。項目一覧を読めなかった置き場は、今週の前の値を残す（進行中でなくなった置き場は落とす）。
+  const live = new Set([...active.map(p => p.id), UNASSIGNED_SCOPE]), before = stored?.snapshots.find(s => s.week === thisWeek)?.open ?? {};
+  const thisOpen = { ...Object.fromEntries(Object.entries(before).filter(([scope]) => live.has(scope) && (scope !== UNASSIGNED_SCOPE || ownActions))), ...open };
+  const snapshots = [...(stored?.snapshots ?? []).filter(s => s.week < thisWeek), { week: thisWeek, open: thisOpen }].slice(-FLOW_KEEP_WEEKS);
   const openAt = new Map(snapshots.map(s => [s.week, s.open]));
 
   // 片付けた数（週・置き場ごと）。統合元の記録は統合先のものとして読む。
@@ -101,26 +110,33 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
     return closed.get(k)!;
   };
   for (const r of activeResolutions(await safe(() => readItemResolutions(vault), []), undefined).values()) {
+    if (r.project_id === UNASSIGNED_SCOPE && !ownKeys.has(r.item_key)) continue;
     const c = slot(r.project_id, r.created_at);
     if (c && r.action === 'resolve') c.resolved++;
     else if (c && r.action === 'exclude') c.excluded++;
   }
   for (const o of (await safe(() => readItemOccurrences(vault), { records: [], problems: [] })).records) if (o.action === 'done') { const c = slot(o.project_id, o.created_at); if (c) c.rounds++; }
-  // 「いつかやる」へ移した記録（その項目の前の記録が戻した記録か、記録がないもの）。見直しの記録と、行動にしたときの写しは数えない。
-  const lastSomeday = new Map<string, boolean>();
+  // 「いつかやる」へ移した記録（見直した日のない記録）。見直し（そのまま）の記録と、行動にしたとき・移したときの写しは数えない。
   for (const r of (await safe(() => readItemSomedays(vault), { records: [], problems: [] })).records) {
-    if (r.source_event_id?.startsWith('take-over:')) continue;
-    const k = `${r.project_id}\n${r.item_key}`, was = lastSomeday.get(k) ?? false;
-    lastSomeday.set(k, r.someday !== null);
-    if (r.someday !== null && !was) { const c = slot(r.project_id, r.created_at); if (c) c.someday++; }
+    if (r.someday === null || r.someday.reviewed !== undefined || r.source_event_id?.startsWith('take-over:')) continue;
+    if (r.project_id === UNASSIGNED_SCOPE && !ownKeys.has(r.item_key)) continue;
+    const c = slot(r.project_id, r.created_at);
+    if (c) c.someday++;
   }
 
+  const closedOf = (scope: string, week: string) => closed.get(`${scope}\n${week}`) ?? emptyClosed();
   const series = (scopes: string[]): ItemFlowWeek[] => weeks.map(week => {
     const c = emptyClosed();
-    for (const scope of scopes) { const x = closed.get(`${scope}\n${week}`); if (x) for (const k of Object.keys(c) as (keyof Closed)[]) c[k] += x[k]; }
-    const sum = (w: string) => { const s = openAt.get(w); if (!s) return null; const known = scopes.filter(x => s[x] !== undefined); return known.length ? known.reduce((n, x) => n + s[x]!, 0) : null; };
-    const o = sum(week), before = sum(addDays(week, -7));
-    return { week, open: o, added: o !== null && before !== null ? Math.max(0, o - before + closedTotal(c)) : null, closed: c };
+    for (const scope of scopes) { const x = closedOf(scope, week); for (const k of Object.keys(c) as (keyof Closed)[]) c[k] += x[k]; }
+    const now_ = openAt.get(week), prev = openAt.get(addDays(week, -7));
+    const known = scopes.filter(x => now_?.[x] !== undefined);
+    // 増えた数は、前の週と両方に残りの記録がある置き場だけで数える。
+    const both = known.filter(x => prev?.[x] !== undefined);
+    return {
+      week, open: known.length ? known.reduce((n, x) => n + now_![x]!, 0) : null,
+      added: both.length ? Math.max(0, both.reduce((n, x) => n + now_![x]! - prev![x]! + leaving(closedOf(x, week)), 0)) : null,
+      closed: c,
+    };
   });
   // 残りがFLOW_GROWING_WEEKS週続けて増えているか（今週を含む直近の週の残りが、どれも前の週より多い）。
   const growing = (scope: string) => {
@@ -153,7 +169,7 @@ const value = (n: number | null) => n === null ? '—' : String(n);
 /** ふりかえり（REVIEW.md）の「増えた・片付けた」の行。週の表と、残りが続けて増えているプロジェクト。 */
 export function itemFlowDigestLines(flow: ItemFlow): string[] {
   const lines = ['## 増えた・片付けた（週ごと）',
-    `直近${flow.weeks.length}週の、進行中のプロジェクトとプロジェクト未定の行動の数です（月曜始まり。「残り」は週の終わりの、片付いていない次の一手・未解決の数で、記録を積み始める前の週は「—」）。「増えた」は残りの差と片付けた数から求めるので、作業要約で置き換わって消えた項目の分は差し引かれます。`, '',
+    `直近${flow.weeks.length}週の、進行中のプロジェクトとプロジェクト未定の行動の数です（月曜始まり。「残り」はその週に最後にHOMEを作ったときの、片付いていない次の一手・未解決の数で、記録を積み始める前の週は「—」）。「増えた」は残りの差と片付けた数（定例の回を除く）から求めるので、作業要約で置き換わって消えた項目の分は差し引かれます。`, '',
     '| 週 | 増えた | 片付けた | 残り |', '|---|---:|---:|---:|'];
   for (const w of flow.weeks) lines.push(`| ${w.week}〜 | ${value(w.added)} | ${closedTotal(w.closed)}${closedTotal(w.closed) ? `（${closedLabel(w.closed)}）` : ''} | ${value(w.open)} |`);
   const growing = flow.scopes.filter(s => s.growing);

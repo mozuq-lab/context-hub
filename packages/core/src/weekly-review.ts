@@ -117,7 +117,7 @@ export const weeklyReviewListSchema = z.object({
   area_quiet_days: z.number().int().min(1).optional(),
   /** 3. 止まった取りかかり中（印もひとことも progress_stale_days 日以上更新していない次の一手。更新の古い順）。1件でもあるときだけある。 */
   progress_stale: z.array(progressStaleSchema).max(ROWS_MAX).optional(), progress_stale_total: z.number().int().nonnegative().optional(), progress_stale_days: z.number().int().min(1).optional(),
-  /** 3. 残りが{@link FLOW_GROWING_WEEKS}週続けて増えているプロジェクト（item-flow.json と同じ判断。openは今の残り）。1件でもあるときだけある。 */
+  /** 3. 残りが{@link FLOW_GROWING_WEEKS}週続けて増えている置き場（プロジェクトと、プロジェクト未定の_unassigned。item-flow.json と同じ判断。openは今の残り）。1件でもあるときだけある。 */
   growing: z.array(z.object({ scope: z.string(), title: z.string(), open: z.number().int().nonnegative() }).strict()).optional(), growing_weeks: z.number().int().min(1).optional(),
   /** 6. 続いていない定例（見送りの続きの多い順）。1件でもあるときだけある。連絡待ち・「いつかやる」の項目は除く。 */
   lagging_repeats: z.array(laggingRepeatSchema).max(ROWS_MAX).optional(), lagging_repeats_total: z.number().int().nonnegative().optional(),

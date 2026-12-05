@@ -26,7 +26,7 @@ export const INTAKE_FEATURES_PATH='90_system/intake-features.json';
 /**
  * 端末が使える依頼の種類（登録表の順）と、端末が本体の設定に合わせるための値。max_backdate_daysは出来事の日付をさかのぼれる日数、
  * calendar_titlesは端末からカレンダーへ入れる予定の件名に項目の本文を入れるか（projectなら入れない）。
- * item_record_scopesは、期日・定例の回・手間の目安・場所・道具の札・連絡待ち・「いつかやる」・手順・取りかかり中・次に話すことの依頼（item-schedule・item-occurrence・item-effort・item-contexts・item-wait・item-someday・item-steps・item-progress・item-agenda）で、プロジェクトの代わりに指定できる置き場（_unassignedはプロジェクト未定の本人が追加した行動）。
+ * item_record_scopesは、期日・定例の回・手間の目安・場所・道具の札・連絡待ち・「いつかやる」・手順・取りかかり中・次に話すこと・定例の「そのまま」の依頼（item-schedule・item-occurrence・item-round-keep・item-effort・item-contexts・item-wait・item-someday・item-steps・item-progress・item-agenda）で、プロジェクトの代わりに指定できる置き場（_unassignedはプロジェクト未定の本人が追加した行動）。
  * project_outcomeは、プロジェクトの望む結果（outcome）を、定義の変更（project-definition）・作成（project-create）・案の採用（project-approve）で送れることと、その上限（正規化した後の文字数と行数）。
  * action_from_sectionsは、AIの行を「やることに確定」で行動にするとき、項目キー（action_from_key）で指せる元の行の欄（openは未解決の項目。同じメモの同じ文面の提案と未解決は未解決の1行にまとめるため）。
  * action_movesは、本人が追加した行動を別の置き場へ移せる（移す先へ行動を追加し、元の行動をaction_from_*で指すと、記録を写して元の行動を一覧から外す）こと。

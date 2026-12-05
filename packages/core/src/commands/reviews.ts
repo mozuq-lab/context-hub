@@ -48,7 +48,7 @@ function somedayReviewCommands(someday: Command, config: LoadConfig): void {
 
 /** flow: 増えた項目と片付けた項目の週ごとの推移。 */
 export const registerFlow: RegisterCommand = (program, config) => {
-  program.command('flow').description(`増えた・片付けた: 直近${FLOW_WEEKS}週の、週ごとの片付けた数（完了・解決・定例の回・外した・いつかやるへ移した）と週の終わりの残り・増えた数を、全体と置き場ごとに示す。残りはHOMEを作るたびに積むので、積む前の週はnull。残りが${FLOW_GROWING_WEEKS}週続けて増えている置き場にはgrowingが付く。モデルを使わず、記録は書かない`)
+  program.command('flow').description(`増えた・片付けた: 直近${FLOW_WEEKS}週の、週ごとの片付けた数（完了・解決・定例の回・外した・いつかやるへ移した）とその週の残り・増えた数を、全体と置き場ごとに示す。残りはHOMEを作るたびに積むので、積む前の週はnull。残りが${FLOW_GROWING_WEEKS}週続けて増えている置き場にはgrowingが付く。モデルを使わず、記録は書かない`)
     .option('--project <id>', '1つの置き場だけを示す（プロジェクトID。プロジェクト未定は_unassigned）')
     .action(async (opts: { project?: string }) => {
       const c = await config(), flow = await buildItemFlow(c, new Vault(c));

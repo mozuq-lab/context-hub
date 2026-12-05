@@ -136,7 +136,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     const g = progress.get(item.key);
     if (g) item.progress = g;
   }
-  attachRounds(UNASSIGNED_SCOPE, ownOpen, records.occurrences ?? [], records.roundKeeps ?? [], config.timezone);
+  attachRounds(UNASSIGNED_SCOPE, ownOpen, records.occurrences ?? [], records.roundKeeps ?? [], config.timezone, convertedKeys);
   for (const unit of units) {
     const { chain, receipt } = unit, result = receipt?.result;
     if (!receipt || !result || unit.pendingCorrection || associatedProjects(chain.root, receipt, config).length) continue;

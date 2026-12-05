@@ -86,7 +86,8 @@ test('定例の回の記録から続き具合を項目一覧に載せ、続い�
 
 test('「そのまま」は片付けていない定例にだけ付けられ、壊れた記録はdoctorで示す', async () => {
   const { config, vault, key } = await fixture();
-  await expect(keepItemRounds(config, { projectId: 'hub', itemKey: key, source: 'cli' })).rejects.toThrow('繰り返しが付いていません');
+  // 繰り返しを外した後に届いた依頼は、理由付きで断る（受付が再試行し続けない）。
+  await expect(keepItemRounds(config, { projectId: 'hub', itemKey: key, source: 'cli' })).rejects.toMatchObject({ reason: { code: 'not-repeating' } });
   await expect(keepItemRounds(config, { projectId: 'hub', itemKey: 'f'.repeat(64), source: 'cli' })).rejects.toMatchObject({ reason: { code: 'item-missing' } });
   await vault.write('90_system/item-round-keeps/RKP-01JABCDEFGHJKMNPQRSTVWXYZ0.json', '{');
   expect((await doctor(config)).issues).toContain('定例の「そのまま」の記録が不正です: 90_system/item-round-keeps/RKP-01JABCDEFGHJKMNPQRSTVWXYZ0.json');
@@ -106,4 +107,30 @@ test('プロジェクト未定の行動の定例にも続き具合を付ける',
   expect((await buildWeeklyReview(config, vault, new Date('2026-11-01T00:00:00Z'))).lagging_repeats?.map(r => r.scope)).toEqual([UNASSIGNED_SCOPE]);
   await keepItemRounds(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, source: 'cli' });
   expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.items[0]!.rounds?.lagging).toBe(false);
+}, 60_000);
+
+test('間に別の繰り返しの回があれば、それより前の回は数えない', async () => {
+  const { config, key, item, round } = await fixture();
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2026-11-02', reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli' });
+  await round('skip');
+  await round('skip');
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2026-11-20', reviewAfter: null, repeat: { unit: 'week', every: 2 }, source: 'cli' });
+  await round('done');
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2026-12-20', reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli' });
+  expect((await item()).rounds).toBeUndefined();
+  await round('skip');
+  expect((await item()).rounds).toMatchObject({ recent: ['skip'], skip_streak: 1 });
+}, 60_000);
+
+test('AIの行をプロジェクト未定の行動にしても、元の行の回の記録を同じ定例の回として数える', async () => {
+  const { config, vault, key, round } = await fixture();
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2026-11-02', reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli' });
+  await round('done');
+  await round('skip');
+  const work = (await readNowItems(vault, 'hub'))!.items.find(i => i.key === key)!.input_id;
+  await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-03T00:00:00Z', text: 'バックアップを確かめる', meta: { action_from_input: work, action_from_text: 'バックアップを確かめる', action_from_key: key } });
+  await rebuildDashboard(config);
+  const action = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.action)!;
+  expect(action.schedule?.repeat).toEqual({ unit: 'week', every: 1 });
+  expect(action.rounds).toMatchObject({ recent: ['done', 'skip'], skip_streak: 1 });
 }, 60_000);
