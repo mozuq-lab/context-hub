@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { listText } from './markdown-text.js';
 import { Vault } from './storage.js';
 import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { addDays, readItemOccurrences, todayIn, weekdayOf } from './item-schedules.js';
+import { addDays, readItemOccurrences, takenOverRecordIds, todayIn, weekdayOf } from './item-schedules.js';
 import { readItemSomedays, somedayCleared } from './item-somedays.js';
 import { lifecycleOf } from './project-status.js';
 import { mergeTargets, readProjects } from './projects.js';
@@ -100,6 +100,8 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
   if (raw !== undefined) try { stored = itemFlowSchema.parse(JSON.parse(raw)); } catch { /* 壊れた記録は今週から積み直す。 */ }
   // 今週の分は置き場ごとに重ねる。項目一覧を読めなかった置き場は、今週の前の値を残す（進行中でなくなった置き場は落とす）。
   const live = new Set([...active.map(p => p.id), UNASSIGNED_SCOPE]), before = stored?.snapshots.find(s => s.week === thisWeek)?.open ?? {};
+  // 本人の行動がなくなったプロジェクト未定は、前の週に値があれば0として残す（ほかの置き場へ移した分を、全体の増えた数で差し引くため）。
+  if (unassigned !== undefined && !ownActions && stored?.snapshots.find(s => s.week === addDays(thisWeek, -7))?.open[UNASSIGNED_SCOPE] !== undefined) open[UNASSIGNED_SCOPE] = 0;
   // プロジェクト未定の値は、本人の行動がなくなったときだけ落とす（一覧を読めなかった回は、前の値を残す）。
   const thisOpen = { ...Object.fromEntries(Object.entries(before).filter(([scope]) => live.has(scope) && (scope !== UNASSIGNED_SCOPE || ownActions || unassigned === undefined))), ...open };
   const snapshots = [...(stored?.snapshots ?? []).filter(s => s.week < thisWeek), { week: thisWeek, open: thisOpen }].slice(-FLOW_KEEP_WEEKS);
@@ -123,12 +125,16 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
   const somedays = (await safe(() => readItemSomedays(vault), { records: [], problems: [] })).records;
   const resolutions = activeResolutions(await safe(() => readItemResolutions(vault), []), undefined);
   const actionInputs = new Set([...lists.values()].flatMap(list => list.filter(i => i.action !== undefined).map(i => i.input_id)));
+  // 同じ本文の記録をたどるときは、いま一覧にある別の行の印と、行動へ写された元の印は使わない（その行・その行動の印のため）。
+  const listedKeys = new Set([...lists.values()].flatMap(list => list.map(i => i.key))), takenSomedays = takenOverRecordIds(somedays);
   const wasSetAside = (r: { project_id: string; item_key: string; section: string; text: string; input_id: string; created_at: string }) => {
     const at = Date.parse(r.created_at), before = somedays.filter(s => s.project_id === r.project_id && Date.parse(s.created_at) <= at);
     const own = before.filter(s => s.item_key === r.item_key).at(-1);
     if (own) return !somedayCleared(own);
     const closedEarlier = (key: string) => { const x = resolutions.get(key); return !!x && x.project_id === r.project_id && Date.parse(x.created_at) < at; };
-    const same = (s: typeof before[number]) => s.section === r.section && (s.text === r.text || (actionInputs.has(r.input_id) && s.input_id === r.input_id));
+    // 本人が追加した行動は同じ入力の記録だけを、AIの行は同じ本文のAIの行の記録だけをたどる。
+    const action = actionInputs.has(r.input_id);
+    const same = (s: typeof before[number]) => s.section === r.section && !listedKeys.has(s.item_key) && !takenSomedays.has(s.id) && (action ? s.input_id === r.input_id : s.text === r.text && !actionInputs.has(s.input_id));
     const carried = before.filter(s => same(s) && !closedEarlier(s.item_key)).at(-1);
     return !!carried && !somedayCleared(carried);
   };
@@ -178,7 +184,8 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
   ];
   return {
     schema_version: 1, generated_at: now.toISOString(), weeks_shown: FLOW_WEEKS, growing_weeks: FLOW_GROWING_WEEKS,
-    weeks: series(scopes.map(s => s.scope)), scopes, snapshots,
+    // 全体には、本人の行動がなくなった後も、記録が残る週のプロジェクト未定を含める。
+    weeks: series([...scopes.map(s => s.scope), ...(!ownActions && snapshots.some(s => s.open[UNASSIGNED_SCOPE] !== undefined) ? [UNASSIGNED_SCOPE] : [])]), scopes, snapshots,
   };
 }
 

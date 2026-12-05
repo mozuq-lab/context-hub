@@ -15,7 +15,7 @@ const knownCodes: Record<string, string> = {
  * JSON・YAMLの解析エラーやライブラリの英文は、例外の文に原文（Vaultの本文）の一部を含むことがあるため、この形に当たらない
  * （英語の語が2つ以上続く文は当たらない）。
  */
-const ownMessage = /^(?:(?:--)?[A-Za-z0-9][\w.:-]* ?|[「『（])?[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const ownMessage = /^(?:(?:--)?[A-Za-z0-9][\w.:-]*(?: |(?:・--?[A-Za-z0-9][\w.:-]*)+)?|[「『（])?[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 // 絶対パス（/…、~/…、C:\…）らしい部分。
 const absolutePath = /(?:^|[\s'"(（:：=])(?:\/|~\/|[A-Za-z]:\\)[^\s]/;
 /** zodの項目の場所（値は含めない）。 */

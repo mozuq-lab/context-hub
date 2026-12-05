@@ -56,14 +56,15 @@ export const builtinSecretRules: readonly SecretRule[] = [
   // password="..." のように引用符で囲んだ値。空白を含む値も伏せる。
   { id: 'assignment-quoted', label: 'パスワード等', pattern: new RegExp(`${SECRET_KEYS}${KEY_GAP}[ \\t]*["'](?!\\[伏せ字)([^"'\\r\\n]{4,})(?=["'])`, 'gi'), group: 1 },
   // password=... や パスワード: ... のような代入。値だけを伏せる。既に伏せた値と短すぎる値は除く。
-  { id: 'assignment', label: 'パスワード等', pattern: new RegExp(`${SECRET_KEYS}${KEY_GAP}[ \\t]*["']?(?!\\[伏せ字)(${VALUE_CHAR}{6,})`, 'gi'), group: 1 },
+  { id: 'assignment', label: 'パスワード等', pattern: new RegExp(`${SECRET_KEYS}${KEY_GAP}[ \\t]*["']?(?![「『（]?\\[伏せ字)(${VALUE_CHAR}{6,})`, 'gi'), group: 1 },
   // pass: … / pass=…。「First pass: refactoring」「CI pass: succeeded」のような英語の文と区別するため、値は数字か記号を含むものだけ。
-  { id: 'assignment-pass', label: 'パスワード等', pattern: new RegExp(`(?<![A-Za-z0-9])pass${KEY_GAP}[ \\t]*["']?(?!\\[伏せ字)(${PARTICLE_VALUE})`, 'gi'), group: 1 },
+  { id: 'assignment-pass', label: 'パスワード等', pattern: new RegExp(`(?<![A-Za-z0-9])pass${KEY_GAP}[ \\t]*["']?(?![「『（]?\\[伏せ字)(${PARTICLE_VALUE})`, 'gi'), group: 1 },
   // パスワードは hunter2… のように、日本語の鍵の後に「は」で値を続ける書き方。全角空白と「 を挟んでもよい。
   { id: 'assignment-particle', label: 'パスワード等', pattern: new RegExp(`(?:パスワード|暗証番号|合言葉)は[ \\t　]*「?(?!\\[伏せ字)(${PARTICLE_VALUE})`, 'g'), group: 1 },
   // 暗証番号：0412 / PINは 0412 のような数字だけの短い暗証番号。上の規則は6文字に満たない値を伏せない（普通の語と区別するため）ので、
   // 鍵が暗証番号・PINで、値が4〜8桁の数字だけのときに限って伏せる（「暗証番号は4桁」「PIN: 12a4」は伏せない）。
-  { id: 'assignment-pin', label: 'パスワード等', pattern: new RegExp(`(?:暗証番号|(?<![A-Za-z0-9])PIN(?:コード|番号)?)(?:${KEY_GAP}|は)[ \\t　]*「?(?!\\[伏せ字)([0-9]{4,8})(?![0-9A-Za-z])`, 'gi'), group: 1 },
+  // 年（2024年）・小数（1234.5）・番号の区切り（0120-123-456）・時刻やポート（8080/tcp）の一部は伏せない。
+  { id: 'assignment-pin', label: 'パスワード等', pattern: new RegExp(`(?:暗証番号|(?<![A-Za-z0-9])PIN(?:コード|番号)?)(?:${KEY_GAP}|は)[ \\t　]*「?(?!\\[伏せ字)([0-9]{4,8})(?![0-9A-Za-z年]|[.:/-][0-9A-Za-z])`, 'gi'), group: 1 },
 ];
 
 /** 高エントロピーの長い文字列。英大文字・小文字・数字をすべて含む32文字以上で、URLのパスの一部は除く。 */

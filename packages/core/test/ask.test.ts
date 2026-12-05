@@ -189,6 +189,17 @@ test('アプリの問いを受付で答え待ちにし、cycleで答え、上限
   expect(JSON.parse((await vault.read('90_system/intake-features.json'))!).ask).toEqual({ enabled: false, max_question_chars: 500 });
 });
 
+test('cycleは問いへの答えに、整理とは別に渡した答え用のモデルを使う', async () => {
+  const { config } = await fixture();
+  await requestAnswer(config, { question: 'バックアップはどういう方式にしたんだっけ？', project: 'hub', source: 'flutter', sourceEventId: 'separate' });
+  const organizeLlm = new MockLlm(), askLlm = new MockLlm(), main = vi.spyOn(organizeLlm, 'complete'), answer = vi.spyOn(askLlm, 'complete');
+  const result = await runCycle(config, organizeLlm, {}, { askLlm });
+  expect(result.ask).toMatchObject({ answered: 1 });
+  expect(answer).toHaveBeenCalledTimes(1);
+  expect(answer.mock.calls[0]![1].maxOutputChars).toBe(ASK_MAX_OUTPUT_CHARS);
+  expect(main.mock.calls.some(([prompt]) => prompt.includes('バックアップはどういう方式にしたんだっけ'))).toBe(false);
+});
+
 test('本人が直接追加した行動は記録ではないので、問いの根拠にしない', async () => {
   const { config } = await fixture();
   await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: 'バックアップの暗号化方式を決める', occurredAt: '2026-11-04T00:00:00Z' });

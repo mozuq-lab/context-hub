@@ -157,6 +157,35 @@ test('全体の増えた数は置き場をまとめて数え（移した行動�
   expect((await buildItemFlow(config, vault)).snapshots.at(-1)).toEqual({ week: thisWeek, open: { hub: 5, app: 2, [UNASSIGNED_SCOPE]: 1 } });
 }, 60_000);
 
+test('プロジェクト未定の最後の行動をプロジェクトへ移しても、全体の増えた数に入れない', async () => {
+  const { config, vault, thisWeek } = await fixture();
+  await addProject(config, { id: 'app', title: 'アプリ' });
+  await capture(config, { source: 'cli', kind: 'action', project: 'app', occurredAt: new Date().toISOString(), text: '画面を直す' });
+  const moved = await capture(config, { source: 'cli', kind: 'action', occurredAt: new Date().toISOString(), text: '引っ越しの準備をする' });
+  await vault.write(itemFlowPath, JSON.stringify({ schema_version: 1, generated_at: new Date().toISOString(), weeks_shown: FLOW_WEEKS, growing_weeks: 4, weeks: [], scopes: [], snapshots: [{ week: addDays(thisWeek, -7), open: { hub: 5, app: 1, [UNASSIGNED_SCOPE]: 1 } }] }));
+  expect((await buildItemFlow(config, vault)).weeks.at(-1)).toMatchObject({ open: 7, added: 0 });
+  const item = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.input_id === moved.inputId)!;
+  const { moveAction } = await import('../src/action-moves.js');
+  await moveAction(config, { from: UNASSIGNED_SCOPE, itemKey: item.key, to: 'hub', source: 'cli', occurredAt: new Date().toISOString() });
+  const flow = await buildItemFlow(config, vault);
+  expect(flow.scopes.map(s => s.scope).sort()).toEqual(['app', 'hub']);
+  expect(flow.snapshots.at(-1)).toEqual({ week: thisWeek, open: { hub: 6, app: 1, [UNASSIGNED_SCOPE]: 0 } });
+  expect(flow.weeks.at(-1)).toMatchObject({ open: 7, added: 0 });
+}, 60_000);
+
+test('「いつかやる」の印は、同じ本文でも別の行や本人が追加した行動の片付けに当てない', async () => {
+  const { config, vault, key, thisWeek } = await fixture();
+  const today = todayIn(config.timezone), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
+  await vault.write(itemFlowPath, JSON.stringify({ schema_version: 1, generated_at: new Date().toISOString(), weeks_shown: FLOW_WEEKS, growing_weeks: 4, weeks: [], scopes: [], snapshots: [{ week: addDays(thisWeek, -7), open: { hub: 5 } }] }));
+  await setItemSomeday(config, { projectId: 'hub', itemKey: key('説明を書く'), someday: { since: today }, source: 'cli' });
+  const action = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: new Date().toISOString(), text: '説明を書く' });
+  expect(await week()).toMatchObject({ open: 5, added: 1 });
+  // 同じ本文の行動を片付けた。行動は「いつかやる」になかったので、残りを減らした片付けとして足し戻す。
+  const own = (await readNowItems(vault, 'hub'))!.items.find(i => i.input_id === action.inputId)!;
+  await setItemResolution(config, { projectId: 'hub', itemKey: own.key, action: 'resolve', source: 'cli' });
+  expect(await week()).toMatchObject({ open: 4, added: 1 });
+}, 60_000);
+
 test('「いつかやる」にある間に片付けたかは記録から決め、一覧が入れ替わっても同じ週の増えた数を変えない', async () => {
   const { config, vault, thisWeek } = await fixture();
   const today = todayIn(config.timezone), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
