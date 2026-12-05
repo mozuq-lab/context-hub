@@ -114,6 +114,7 @@ export function synthesisState(config: HubConfig, records: { runs: SynthesisRun[
 /**
  * 新しいメモとして扱う起点。前回の成功の後に届いたメモを新しいメモにする。ただし前回が一部の呼び出しに失敗した回（partial）なら、
  * 失敗した組のメモを全文で読み直せるよう、その回と同じ起点から読み直す（続けて一部が失敗しても起点は進まない）。
+ * 初回（起点なし）が一部失敗した場合はnullを返し、次の回も初回として全体を読み直す。
  */
 export const newMemosSince = (state: Pick<SynthesisState, 'lastSuccess'>): string | null => {
   const last = state.lastSuccess;

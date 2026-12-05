@@ -125,6 +125,9 @@ export async function unlockVault(config: HubConfig, scope: LockScope = 'writer'
       const empty = missing(error) || (await lstat(join(lock, 'owner.json')).then(i => i.isFile() && i.size === 0, () => false));
       if (!empty) throw error;
       if (Date.now() - directory.mtimeMs < staleOwnerlessLockMs) throw new Error('ロック所有者の記録がまだありません。しばらく待ってから解除してください');
+      // 見た後に別の処理がロックを取り直していたら外さない（同じディレクトリで、所有者の記録もまだないときだけ外す）。
+      const currentDirectory = await directoryInfo(lock);
+      if (!currentDirectory || currentDirectory.dev !== directory.dev || currentDirectory.ino !== directory.ino || currentDirectory.mtimeMs !== directory.mtimeMs) throw new Error('ロック所有者が変化したため解除を中止しました');
       await unlink(join(lock, 'owner.json')).catch(e => { if (!missing(e)) throw e; });
       await rmdir(lock);
       return true;
