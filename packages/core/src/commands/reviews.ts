@@ -7,6 +7,7 @@ import { todayIn } from '../item-schedules.js';
 import { buildSomedayList, setSomedayReview, somedayStale, readSomedayReviews, SOMEDAY_REVIEW_DAYS, type SomedayReviewAction } from '../someday.js';
 import { Vault, hash } from '../storage.js';
 import { buildWeeklyReview, daysSinceWeeklyReview, setWeeklyReview, WEEKLY_REVIEW_INTERVAL_DAYS } from '../weekly-review.js';
+import { buildItemFlow, closedTotal, FLOW_GROWING_WEEKS, FLOW_WEEKS } from '../item-flow.js';
 import { output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** someday: 「いつかやる」の一覧を見直す。 */
@@ -44,6 +45,23 @@ function somedayReviewCommands(someday: Command, config: LoadConfig): void {
     .requiredOption('--confirm', 'プロジェクトを確認した本人による判断')
     .action(async id => somedayReview('project', id, 'keep'));
 }
+
+/** flow: 増えた項目と片付けた項目の週ごとの推移。 */
+export const registerFlow: RegisterCommand = (program, config) => {
+  program.command('flow').description(`増えた・片付けた: 直近${FLOW_WEEKS}週の、週ごとの片付けた数（完了・解決・定例の回・外した・いつかやるへ移した）と週の終わりの残り・増えた数を、全体と置き場ごとに示す。残りはHOMEを作るたびに積むので、積む前の週はnull。残りが${FLOW_GROWING_WEEKS}週続けて増えている置き場にはgrowingが付く。モデルを使わず、記録は書かない`)
+    .option('--project <id>', '1つの置き場だけを示す（プロジェクトID。プロジェクト未定は_unassigned）')
+    .action(async (opts: { project?: string }) => {
+      const c = await config(), flow = await buildItemFlow(c, new Vault(c));
+      const rows = (weeks: typeof flow.weeks) => weeks.map(w => ({ ...w, closed_total: closedTotal(w.closed) }));
+      if (opts.project) {
+        const scope = flow.scopes.find(s => s.scope === opts.project);
+        if (!scope) throw new Error('進行中のプロジェクトか、本人の行動のあるプロジェクト未定を指定してください');
+        output({ ...scope, weeks: rows(scope.weeks) });
+        return;
+      }
+      output({ weeks: rows(flow.weeks), scopes: flow.scopes.map(s => ({ scope: s.scope, title: s.title, ...(s.area ? { area: s.area } : {}), growing: s.growing, open: s.weeks.at(-1)?.open ?? null })) });
+    });
+};
 
 /** weekly-review: 週次レビューの点検の一覧と、見直した記録。 */
 export const registerWeeklyReview: RegisterCommand = (program, config) => {

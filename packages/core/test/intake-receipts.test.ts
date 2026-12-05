@@ -90,6 +90,7 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts['item-resolution'] = await accept(config, { operation: 'item-resolution', project_id: 'hub', item_key: key('名前を決める'), action: 'resolve', confirmed: true });
   receipts['item-schedule'] = await accept(config, { operation: 'item-schedule', project_id: 'hub', item_key: key('請求書を出す'), due: '2026-11-30', review_after: null, repeat: { unit: 'month', every: 1 }, confirmed: true });
   receipts['item-occurrence'] = await accept(config, { operation: 'item-occurrence', project_id: 'hub', item_key: key('請求書を出す'), action: 'done', due: '2026-11-30', confirmed: true });
+  receipts['item-round-keep'] = await accept(config, { operation: 'item-round-keep', project_id: 'hub', item_key: key('請求書を出す'), confirmed: true });
   receipts['item-effort'] = await accept(config, { operation: 'item-effort', project_id: 'hub', item_key: key('利用者に見せる'), effort: 'hour', confirmed: true });
   receipts['item-contexts'] = await accept(config, { operation: 'item-contexts', project_id: 'hub', item_key: key('利用者に見せる'), contexts: ['自宅'], confirmed: true });
   receipts['item-wait'] = await accept(config, { operation: 'item-wait', project_id: 'hub', item_key: key('見積もりを取る'), waiting: { who: '山田さん', since: '2026-11-10' }, confirmed: true });

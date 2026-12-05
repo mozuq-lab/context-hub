@@ -6,6 +6,7 @@ import { readItemProgress } from './item-progress.js';
 import { exclusionReasonLabels, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type NowItem } from './item-resolutions.js';
 import { readItemOccurrences, readItemSchedules, repeatLabel, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemSomedays } from './item-somedays.js';
+import { readItemRoundKeeps } from './item-rounds.js';
 import { readItemSteps } from './item-steps.js';
 import { readItemWaits } from './item-waits.js';
 import { readItemAgendas } from './item-agendas.js';
@@ -14,7 +15,7 @@ import { Vault } from './storage.js';
 import type { HubConfig } from './types.js';
 
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'progress' | 'someday' | 'resolution';
+export type ItemHistoryKind = 'origin' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'progress' | 'someday' | 'round-keep' | 'resolution';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -55,13 +56,13 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const problems: string[] = [];
   const read = <T>(kind: string, p: Promise<{ records: T[]; problems: string[] }>) =>
     p.then(r => { problems.push(...r.problems); return r.records as unknown as AnyRecord[]; }, (e: unknown) => { problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`); return [] as AnyRecord[]; });
-  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'agenda', 'progress', 'someday', 'resolution'];
+  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'agenda', 'progress', 'someday', 'round-keep', 'resolution'];
   const [lists, occurrences] = await Promise.all([
     Promise.all([
       read('schedule', readItemSchedules(vault)), read('effort', readItemEfforts(vault)), read('contexts', readItemContexts(vault)),
       read('steps', readItemSteps(vault)), read('blocks', readItemBlocks(vault)), read('wait', readItemWaits(vault)),
       read('agenda', readItemAgendas(vault)),
-      read('progress', readItemProgress(vault)), read('someday', readItemSomedays(vault)),
+      read('progress', readItemProgress(vault)), read('someday', readItemSomedays(vault)), read('round-keep', readItemRoundKeeps(vault)),
       read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
     ]),
     read('occurrence', readItemOccurrences(vault)) as unknown as Promise<ItemOccurrence[]>,
@@ -188,6 +189,8 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
     case 'someday':
       if (!r.someday) return '「いつかやる」から戻した';
       return previous?.someday ? '「いつかやる」で見直した（そのまま）' : '「いつかやる」へ移した';
+    case 'round-keep':
+      return '続いていない定例を、そのままにした';
     case 'resolution':
       if (r.action === 'resolve') return r.section === 'open' ? '解決にした' : '完了にした';
       if (r.action === 'reopen') return '未解決に戻した';

@@ -12,6 +12,7 @@ import { readIntakeArchive,readIntakeReceipts,parseIntakePending,intakeErrorSche
 import { associationSchema,associationViewsComplete,projectRegistryHash } from './associations.js';
 import { receiptSchema, autoRegion, isGeneratedIntact } from './views.js';
 import { readItemOccurrences, readItemSchedules } from './item-schedules.js';
+import { readItemRoundKeeps } from './item-rounds.js';
 import { readItemEfforts } from './item-efforts.js';
 import { readOrganizeRetries } from './organize-retries.js';
 import { readItemSteps } from './item-steps.js';
@@ -96,6 +97,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readReferenceMarks(vault)).problems) issues.push(`資料の記録が不正です: ${path}`); } catch { issues.push('資料の記録を走査できません'); }
   try { for (const path of (await readWeeklyReviews(vault)).problems) issues.push(`週次レビューの記録が不正です: ${path}`); } catch { issues.push('週次レビューの記録を走査できません'); }
   try { for (const path of (await readItemOccurrences(vault)).problems) issues.push(`定例の回の記録が不正です: ${path}`); } catch { issues.push('定例の回の記録を走査できません'); }
+  try { for (const path of (await readItemRoundKeeps(vault)).problems) issues.push(`定例の「そのまま」の記録が不正です: ${path}`); } catch { issues.push('定例の「そのまま」の記録を走査できません'); }
   try { for (const path of (await readAskRecords(vault)).problems) issues.push(`記録に聞くの問いと答えの記録が不正です: ${path}`); } catch { issues.push('記録に聞くの問いと答えの記録を走査できません'); }
   try { for (const path of (await readPolicyReviews(vault)).problems) issues.push(`方針の見直しの記録が不正です: ${path}`); } catch { issues.push('方針の見直しの記録を走査できません'); }
   try { await readItemResolutions(vault); } catch (error) { issues.push(error instanceof Error && error.message.startsWith('解決記録') ? error.message : '完了・解決・誤りとして外した記録を走査できません'); }

@@ -16,6 +16,8 @@ import { dayNoteSection,readDayCloses } from './day-closes.js';
 import { readItemSomedays,orphanedSomedays } from './item-somedays.js';
 import { readSomedayReviews,rebuildSomedayLocked,somedaySection } from './someday.js';
 import { readWeeklyReviews,rebuildWeeklyReviewLocked,weeklyReviewHomeLine } from './weekly-review.js';
+import { readItemRoundKeeps } from './item-rounds.js';
+import { rebuildItemFlowLocked } from './item-flow.js';
 import { awaitingRound,effectiveSchedules,readItemOccurrences,readItemSchedules,repeatLabel,repeatOfListed,scheduleBucket,scheduleBucketLabels,scheduleLabel,todayIn } from './item-schedules.js';
 import { readAskRecords } from './ask.js';
 import { Vault,hash,parseMarkdown } from './storage.js';
@@ -245,6 +247,8 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   if(reviewRaw!==undefined)try{const d=parseMarkdown(reviewRaw).meta.period_days;if(typeof d==='number'&&Number.isSafeInteger(d)&&d>0)reviewDays=d;}catch{/* 解析できないふりかえりは設定の日数で案内する。 */}
   const reviewLink=reviewRaw!==undefined?`\n直近${reviewDays}日のふりかえり: [REVIEW.md](REVIEW.md)`:'';
   // 週次レビューの点検の一覧（アプリが読む派生物）と、最後に見直してからの日数。一覧を作れなくてもHOMEは作り、記録の不正は「失敗と競合」に示す。
+  // 増えた・片付けたの週ごとの推移（アプリが読む派生物）。今週の残りをここで積む。作れなくてもHOMEは作る。
+  try{await rebuildItemFlowLocked(config,vault,clock,{projects});}catch{/* 記録の不正は「失敗と競合」とdoctorで示す。 */}
   let weeklyLine='';
   try{weeklyLine=`\n${weeklyReviewHomeLine(await rebuildWeeklyReviewLocked(config,vault,clock,{projects,effective}),today,reviewRaw!==undefined)}`;}catch{weeklyLine='\n週次レビューの点検の一覧を作れませんでした（`ctx doctor`で確認してください）。';}
   // 人ごとの見返し。人を登録しているときだけ一覧へのリンクを出す。
@@ -335,6 +339,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   for(const issue of people.issues)errors.push(`- [人の定義を確かめてください](${issue.path}): ${plain(issue.message)}`);
   for(const path of await stoppedPeoplePages(vault))errors.push(`- [人ごとの見返しの更新が止まっています](${path}) — 手で変更されています。記録から作り直す派生物なので、ファイルを消すと次のcycleで作り直します`);
   for(const path of (await readItemOccurrences(vault)).problems)errors.push(`- [定例の回の記録が不正です](${path})`);
+  for(const path of (await readItemRoundKeeps(vault)).problems)errors.push(`- [定例の「そのまま」の記録が不正です](${path})`);
   for(const path of (await readAskRecords(vault)).problems)errors.push(`- [記録に聞くの問いと答えの記録が不正です](${path})`);
   // 期日のカレンダー用ファイル。書けなくてもHOMEは作り、「失敗と競合」に示す。
   // NOW項目を読めないプロジェクトがある間は、予定が一時的に消えないよう前回のファイルを残す。

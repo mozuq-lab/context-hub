@@ -6,6 +6,8 @@ import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems,
 import { addDays, awaitingRound, effectiveSchedules, readItemSchedules, repeatOfListed, scheduleBucket, scheduleDateSchema, todayIn, type ItemSchedule } from './item-schedules.js';
 import { WAITING_LONG_DAYS, waitingDays } from './item-waits.js';
 import { PROGRESS_STALE_DAYS, prerequisiteHold, progressStale } from './item-progress.js';
+import { ROUNDS_RECENT, ROUNDS_SKIP_STREAK } from './item-rounds.js';
+import { FLOW_GROWING_WEEKS, buildItemFlow } from './item-flow.js';
 import { SOMEDAY_REVIEW_DAYS, buildSomedayList, somedayStale } from './someday.js';
 import { buildReviewIndex } from './candidate-review.js';
 import { readGitDraftRecords } from './git-drafts.js';
@@ -73,6 +75,8 @@ const itemRef = z.object({ scope: z.string(), item_key: z.string().regex(/^[a-f0
 const lingeringSchema = itemRef.extend({ since: scheduleDateSchema }).strict();
 /** 期限切れ・今日・7日以内の期日の項目（連絡待ち・「いつかやる」・見直す日まで休ませている項目を除く）。 */
 const datedSchema = itemRef.extend({ due: scheduleDateSchema, bucket: z.enum(['overdue', 'today', 'week']), review_after: scheduleDateSchema.nullable() }).strict();
+/** 続いていない定例（見送りが続く・完了が半分に満たない。item-rounds）。dueは今の回の期日、recentは直近の回（古い順）。 */
+const laggingRepeatSchema = itemRef.extend({ due: scheduleDateSchema.nullable(), recent: z.array(z.enum(['done', 'skip'])).max(ROUNDS_RECENT), skip_streak: z.number().int().nonnegative() }).strict();
 const waitingSchema = itemRef.extend({ since: scheduleDateSchema, check: z.boolean() }).strict();
 /** 止まった取りかかり中。sinceは始めた日、updatedは印かひとことを最後に更新した日。 */
 const progressStaleSchema = itemRef.extend({ since: scheduleDateSchema, updated: scheduleDateSchema, note: z.string().optional() }).strict();
@@ -113,6 +117,10 @@ export const weeklyReviewListSchema = z.object({
   area_quiet_days: z.number().int().min(1).optional(),
   /** 3. 止まった取りかかり中（印もひとことも progress_stale_days 日以上更新していない次の一手。更新の古い順）。1件でもあるときだけある。 */
   progress_stale: z.array(progressStaleSchema).max(ROWS_MAX).optional(), progress_stale_total: z.number().int().nonnegative().optional(), progress_stale_days: z.number().int().min(1).optional(),
+  /** 3. 残りが{@link FLOW_GROWING_WEEKS}週続けて増えているプロジェクト（item-flow.json と同じ判断。openは今の残り）。1件でもあるときだけある。 */
+  growing: z.array(z.object({ scope: z.string(), title: z.string(), open: z.number().int().nonnegative() }).strict()).optional(), growing_weeks: z.number().int().min(1).optional(),
+  /** 6. 続いていない定例（見送りの続きの多い順）。1件でもあるときだけある。連絡待ち・「いつかやる」の項目は除く。 */
+  lagging_repeats: z.array(laggingRepeatSchema).max(ROWS_MAX).optional(), lagging_repeats_total: z.number().int().nonnegative().optional(),
 }).strict();
 export type WeeklyReviewList = z.infer<typeof weeklyReviewListSchema>;
 type ItemRow = z.infer<typeof itemRef>;
@@ -135,6 +143,8 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   const schedules = await safe(() => readItemSchedules(vault), { records: [], problems: [] } as Awaited<ReturnType<typeof readItemSchedules>>);
   const resolutions = await safe(() => readItemResolutions(vault), [] as Awaited<ReturnType<typeof readItemResolutions>>);
   const ref = (scope: string, i: NowItem): ItemRow => ({ scope, item_key: i.key, section: i.section, label: i.label, text: i.text });
+  const laggingRepeats: z.infer<typeof laggingRepeatSchema>[] = [];
+  const addLagging = (scope: string, i: NowItem) => { if (i.rounds?.lagging) laggingRepeats.push({ ...ref(scope, i), due: i.schedule?.due ?? null, recent: i.rounds.recent, skip_streak: i.rounds.skip_streak }); };
   const rows: WeeklyReviewList['projects'] = [], stalled: z.infer<typeof progressStaleSchema>[] = [], lingering: z.infer<typeof lingeringSchema>[] = [], dated: z.infer<typeof datedSchema>[] = [], waiting: z.infer<typeof waitingSchema>[] = [];
   /** 期日の区分。連絡待ち・「いつかやる」・見直す日まで休ませている項目は呼ぶ側で除く。次の回を待っている定例（期日が今日より後）は、判断することがないので載せない。 */
   const addDated = (scope: string, i: NowItem, schedule: Pick<ItemSchedule, 'due' | 'review_after' | 'repeat'> | undefined) => {
@@ -172,6 +182,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
         if (i.section === 'next') next++; else open++;
         addDated(project.id, i, schedule);
         addStalled(project.id, i);
+        addLagging(project.id, i);
         // 期日・見直す日を付けた項目は本人が時期を決めているため、「長く残っている」には数えない。
         // 取りかかり中の項目も、本人が進めているところなので数えない（止まっていれば「止まった取りかかり中」に出る）。
         const since = sinceOf.get(i.input_id);
@@ -192,6 +203,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
       actions++;
       addDated(UNASSIGNED_SCOPE, i, schedule);
       addStalled(UNASSIGNED_SCOPE, i);
+      addLagging(UNASSIGNED_SCOPE, i);
     }
   } catch { /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
   let someday = { total: 0, stale: 0 };
@@ -210,11 +222,14 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
       return { area: area ?? null, active, paused: count('paused'), done: count('done'), last_evidence: recent, no_active: active === 0, quiet: active > 0 && (activeLast === null || now.getTime() - Date.parse(activeLast) >= WEEKLY_AREA_QUIET_DAYS * 86_400_000) };
     });
   }
+  // 残りが続けて増えているプロジェクト（増えた・片付けたの推移と同じ判断）。
+  const growing = await safe(async () => (await buildItemFlow(config, vault, now, { projects })).scopes.filter(s => s.growing).map(s => ({ scope: s.scope, title: s.title, open: s.weeks.at(-1)?.open ?? 0 })), [] as { scope: string; title: string; open: number }[]);
   const last = lastWeeklyReview((await readWeeklyReviews(vault)).records);
   const order = { overdue: 0, today: 1, week: 2 } as const;
   lingering.sort((a, b) => a.since.localeCompare(b.since) || a.scope.localeCompare(b.scope) || a.section.localeCompare(b.section) || a.item_key.localeCompare(b.item_key));
   dated.sort((a, b) => order[a.bucket] - order[b.bucket] || a.due.localeCompare(b.due) || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
   waiting.sort((a, b) => a.since.localeCompare(b.since) || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
+  laggingRepeats.sort((a, b) => b.skip_streak - a.skip_streak || a.recent.filter(x => x === 'done').length / a.recent.length - b.recent.filter(x => x === 'done').length / b.recent.length || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
   stalled.sort((a, b) => a.updated.localeCompare(b.updated) || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
   return {
     schema_version: 1, generated_at: now.toISOString(),
@@ -231,6 +246,8 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
     ...(areas ? { areas, area_quiet_days: WEEKLY_AREA_QUIET_DAYS } : {}),
     // 旧版のアプリ・fixtureと同じ形を保つため、止まった取りかかり中がないときは欄ごと省く。
     ...(stalled.length ? { progress_stale: stalled.slice(0, ROWS_MAX), progress_stale_total: stalled.length, progress_stale_days: PROGRESS_STALE_DAYS } : {}),
+    ...(growing.length ? { growing, growing_weeks: FLOW_GROWING_WEEKS } : {}),
+    ...(laggingRepeats.length ? { lagging_repeats: laggingRepeats.slice(0, ROWS_MAX), lagging_repeats_total: laggingRepeats.length } : {}),
   };
 }
 
@@ -290,6 +307,7 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
     for (const r of list.progress_stale.slice(0, DIGEST_ROWS)) lines.push(`     - ${place(r.scope, titles)} ${rowText(r)}（${r.since}から・${waitingDays(r.updated, today)}日更新なし${r.note ? `・どこまで: ${listText(r.note)}` : ''}）`);
     lines.push(...more(Math.min(DIGEST_ROWS, list.progress_stale.length), total).map(l => `  ${l}`));
   }
+  if (list.growing?.length) lines.push(`   - 残りが${list.growing_weeks ?? FLOW_GROWING_WEEKS}週続けて増えているもの（足すより減らす判断が要るか。「いつかやる」へ移す・やめる）: ${list.growing.map(g => `${place(g.scope, titles)}（残り${g.open}件）`).join('、')}`);
   const stale = list.projects.filter(p => p.stale);
   lines.push(`4. 停滞しているプロジェクト: ${stale.length}件（最終根拠から${list.project_stale_days}日超で、その間に定例の完了もない。再開する・休止・完了を選ぶ）`);
   const daysFrom = (at: string) => Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / 86_400_000));
@@ -305,6 +323,12 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
   lines.push(`6. 期日: 期限切れ ${count.overdue}件・今日 ${count.today}件・7日以内 ${count.week}件（期限切れは日付を付け直すか片付け、来週の期日を確かめる）`);
   for (const d of list.dated.slice(0, DIGEST_ROWS)) lines.push(`   - ${d.bucket === 'overdue' ? '期限切れ' : d.bucket === 'today' ? '今日' : '7日以内'} ${d.due} — ${place(d.scope, titles)} ${rowText(d)}`);
   lines.push(...more(Math.min(DIGEST_ROWS, list.dated.length), list.dated_total));
+  if (list.lagging_repeats?.length) {
+    const total = list.lagging_repeats_total ?? list.lagging_repeats.length;
+    lines.push(`   - 続いていない定例（${ROUNDS_SKIP_STREAK}回続けて見送ったか、直近の回の完了が半分に満たない ${total}件。間隔を変える・繰り返しを外す・そのまま）:`);
+    for (const r of list.lagging_repeats.slice(0, DIGEST_ROWS)) lines.push(`     - ${place(r.scope, titles)} ${rowText(r)}（直近${r.recent.length}回で完了${r.recent.filter(x => x === 'done').length}回${r.skip_streak ? `・見送り${r.skip_streak}回続く` : ''}）`);
+    lines.push(...more(Math.min(DIGEST_ROWS, list.lagging_repeats.length), total).map(l => `  ${l}`));
+  }
   lines.push(`7. いつかやる: ${list.someday.total}件（${list.someday_review_days}日以上見直していない ${list.someday.stale}件。始める・そのまま・やめる）`);
   if (list.areas?.length) {
     const empty = list.areas.filter(a => a.area !== null && a.no_active).length, quiet = list.areas.filter(a => a.quiet).length;
