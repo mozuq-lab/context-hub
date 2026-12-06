@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { rm, utimes } from 'node:fs/promises';
+import { mkdir, rm, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { workflowSetup, packet } from './workflow-fixtures.js';
 import { Vault, hash } from '../src/storage.js';
@@ -65,6 +65,13 @@ test('まとめない依頼: 受付待ち・断った依頼・受け付けた後
   const result = await archiveIntake(config, { now: later(400) });
   expect(result.archived).toBe(0);
   for (const p of [changed, refused, waiting]) expect(await vault.read(p.path)).toBeDefined();
+  // 添えたファイルの受け渡し場所に何か残っている依頼もまとめない（フォルダーが残っていても止まらない）。
+  const withFile = await packet(config, {}, 'ファイルが残っている'), withFolder = await packet(config, {}, 'フォルダーが残っている');
+  await ingest(config);
+  await vault.write(`Input/files/${withFile.requestId}`, 'x');
+  await mkdir(join(config.vaultPath, 'Input/files', withFolder.requestId, 'inner'), { recursive: true });
+  await archiveIntake(config, { now: later(400) });
+  for (const p of [withFile, withFolder]) expect(await vault.read(p.path)).toBeDefined();
 });
 
 test('上限を超えた分は次の回に回し、日数の下限より短い指定は断る', async () => {
@@ -200,6 +207,9 @@ test('アプリが読む件数の見通しは、アプリと同じ規則で数�
   expect(usageNoticeable({ ...usage, files: 1000, recentFiles: 3000, daysToLimit: 190 })).toBe(false);
   expect(usageNoticeable({ ...usage, files: 1000, recentFiles: 3300, daysToLimit: 172 })).toBe(true);
   expect(usageLine({ ...usage, files: 12_340, recentFiles: 610, daysToLimit: 375 })).toContain('12,340件 / 上限 20,000件');
+  // 上限に達したかは件数・大きさで決め、見通しが0日でもまだなら達したとは書かない。
+  expect(usageLine({ ...usage, files: 19_990, recentFiles: 600, daysToLimit: 0 })).toContain('1日もたたずに上限');
+  expect(usageLine({ ...usage, files: 20_000, recentFiles: 0, daysToLimit: null })).toContain('上限に達しています');
   await rebuildDashboard(config);
   expect(await vault.read('HOME.md')).not.toContain('アプリが読む記録ファイル');
   // 依頼を自動でまとめる設定では、依頼のファイルと受領記録は増え続けないので、増え方に数えない（この依頼のファイルの更新時刻は古いので、受領記録の1件だけが減る）。

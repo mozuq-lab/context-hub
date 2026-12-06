@@ -35,7 +35,9 @@ export function cycleOutcome(result:CycleResult):{empty:boolean;failed:boolean}{
  const synthesisFailed=result.synthesis!==undefined&&('error' in result.synthesis||(result.synthesis.ran&&result.synthesis.status==='failed'));
  const derivedFailed=[result.ask,result.history,result.references,result.people,result.archive].some(errored)||!!result.git?.errors.length;
  const answered=result.ask!==undefined&&!('error' in result.ask)&&(result.ask.answered>0||result.ask.failed>0);
- const empty=!result.intake.accepted&&!result.intake.rejected&&!result.organize.processed&&!result.organize.failed
+ // 試し実行（--dry-run）は何も処理しないので、受け付ける・整理する予定のものがあれば空とはしない。
+ const planned=result.organize.dryRun&&(result.organize.inputIds.length>0||!!result.organize.recovered||result.intake.requestIds.length>0);
+ const empty=!planned&&!result.intake.accepted&&!result.intake.rejected&&!result.organize.processed&&!result.organize.failed
   &&!result.intake.conflicts.length&&!result.dashboard?.conflict&&!result.digest?.conflict&&!result.git?.created.length&&!synthesized&&!answered&&!derivedFailed;
  return{empty,failed:!!result.intake.rejected||!!result.organize.failed||synthesisFailed||derivedFailed};
 }

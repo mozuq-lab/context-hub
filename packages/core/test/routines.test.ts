@@ -76,6 +76,8 @@ test('曜日の指定は、期日より後の指定した曜日の最初の日�
 
   // CLIの指定。平日はweekdays、曜日はコンマ区切り（順は問わない）。
   expect(parseRepeat('weekdays')).toEqual(weekdays);
+  // Objectの既定の名前（constructorなど）を繰り返しの名前として読まない。
+  expect(() => parseRepeat('constructor')).toThrow('繰り返しは');
   expect(parseRepeat('fri,mon,wed')).toEqual(mwf);
   expect(parseRepeat(' Mon, Wed ,FRI')).toEqual(mwf);
   expect(parseRepeat('Weekdays')).toEqual(weekdays);

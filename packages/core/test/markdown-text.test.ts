@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { clipText, inlineText, listText, nowText } from '../src/markdown-text.js';
+import { clipText, inlineText, listText, nowText, sliceUnits } from '../src/markdown-text.js';
 
 test('一覧の行の無害化は、リンク・コード・HTMLの記法を無効にし、バックスラッシュで打ち消せない', () => {
   expect(listText('a|b\nc')).toBe('a b c');
@@ -23,4 +23,12 @@ test('長い本文は、切ってから無害化する（足した記号の途�
   // 絵文字などを途中で切らない。
   expect(clipText('😀'.repeat(11), 10)).toBe(`${'😀'.repeat(10)}…`);
   expect(clipText('a|b', 10, text => text)).toBe('a|b');
+});
+
+test('UTF-16の位置で切るときは、絵文字などのサロゲートペアを途中で割らない', () => {
+  expect(sliceUnits('あ😀い', 0, 2)).toBe('あ');
+  expect(sliceUnits('あ😀い', 2)).toBe('い');
+  expect(sliceUnits('あ😀い', 0, 3)).toBe('あ😀');
+  expect(sliceUnits('abc', 1, 2)).toBe('b');
+  expect(sliceUnits('😀', 1, 1)).toBe('');
 });

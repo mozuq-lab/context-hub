@@ -404,6 +404,13 @@ describe('週次の統合', () => {
     const partial = fake((_ref, payload, call) => call === 1 ? new Error('障害') : answer({ questions: [{ refs: [payload.memos.filter(m => m.form === 'original')[0]!.ref], text: '2回目だけの問い' }] }));
     expect(await runSynthesis(config, partial.llm, { now: at('2026-11-15T00:00:00Z') })).toMatchObject({ ran: true, status: 'ok', mode: 'weekly', calls: 2, items: 1, warnings: ['partial'] });
     expect((await runs(vault))[1]!.calls.map(c => c.error)).toEqual(['llm-error', null]);
+    // 一部が失敗した回の後は、同じ起点から読み直す（失敗した組のメモも新しいメモとしてもう一度全文で渡す）。
+    const partialRun = (await runs(vault))[1]!;
+    const again = fake(() => answer({}));
+    await runSynthesis(config, again.llm, { now: at('2026-11-23T00:00:00Z') });
+    const third = (await runs(vault))[2]!;
+    expect(third.period.since).toBe(partialRun.period.since);
+    expect(third.counts.new_memos).toBe(partialRun.counts.new_memos);
   });
 
   test('訂正の整理を待つメモは渡さず、根拠のメモが後から訂正されたら訂正ありと示す', async () => {

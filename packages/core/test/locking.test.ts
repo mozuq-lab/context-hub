@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { mkdtemp, mkdir, readFile, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -101,6 +101,17 @@ describe('Vault単位の単一Writer', () => {
     await writeFile(join(lock, 'owner.json'), owner);
     await expect(unlockVault(config)).rejects.toThrow();
     expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(owner);
+  });
+
+  test.each([false, true])('所有者の記録を書く前に止まったロックは、時間が経てば明示解除できる（空の記録 %s）', async emptyOwner => {
+    const { config } = await setup(); const lock = await lockPath(config); lockArtifacts.push(lock);
+    await mkdir(lock);
+    if (emptyOwner) await writeFile(join(lock, 'owner.json'), '');
+    // 作ったばかりのロックは、記録を書いている途中かもしれないので外さない。
+    await expect(unlockVault(config)).rejects.toThrow('まだありません');
+    const old = new Date(Date.now() - 120_000); await utimes(lock, old, old);
+    expect(await unlockVault(config)).toBe(true);
+    await expect(new Vault(config).withLock(async () => '再開')).resolves.toBe('再開');
   });
 
   test('lockがsymlinkなら明示解除も通常取得も拒否しリンク先を消さない', async () => {

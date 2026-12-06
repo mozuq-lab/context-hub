@@ -26,6 +26,9 @@ test('cycleの結果のまとめは、派生物を作れなかった回を黙っ
  // 上限で次の回に回っただけ・古い問いや依頼を片付けただけ・まとめを見送っただけの回は、知らせるものがないので空。
  expect(cycleOutcome({...idle,ask:{answered:0,failed:0,waiting:2,limited:true,removed:3}})).toEqual({empty:true,failed:false});
  expect(cycleOutcome({...idle,archive:{skipped:'受付の途中の依頼があります'}})).toEqual({empty:true,failed:false});
+ // 試し実行（--dry-run）で整理・受付の予定があれば空にしない（予定がなければ空）。
+ expect(cycleOutcome({...idle,organize:{...idle.organize,dryRun:true,inputIds:['IN-01JZ0000000000000000000000']}})).toEqual({empty:false,failed:false});
+ expect(cycleOutcome({...idle,organize:{...idle.organize,dryRun:true}})).toEqual({empty:true,failed:false});
  // 受付の拒否・整理の失敗は、これまでどおり失敗。
  expect(cycleOutcome({...idle,intake:{...idle.intake,rejected:1}})).toEqual({empty:false,failed:true});
  expect(cycleOutcome({...idle,organize:{...idle.organize,failed:1}})).toEqual({empty:false,failed:true});

@@ -1,4 +1,5 @@
 import {rebuildPoliciesLocked,readPolicies,formatPolicies} from './policies.js';
+import { sliceUnits } from './markdown-text.js';
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { logOperation } from './logger.js';
@@ -15,7 +16,7 @@ import { hash,parseMarkdown,Vault } from './storage.js';
 import { associatedProjects, dateLabel, generatedMarkdown, readReceipts, receiptSchema, rebuildNowLocked, writeGeneratedLocked } from './views.js';
 import type { HubConfig, Input, LlmClient, LlmCompletion, OrganizeResult, Project, Receipt } from './types.js';
 import {recoverKnowledgeApprovalsLocked} from './approvals.js';
-import { PromptTooLargeError } from './infer.js';
+import { PromptTooLargeError, isInferTimeout } from './infer.js';
 import { candidateProjects } from './project-status.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
 import { shortMemoText } from './short-memo.js';
@@ -134,7 +135,7 @@ async function openItemsFor(vault: Vault, chain: CorrectionChain, projects: Proj
   const candidates = (list?.items ?? []).filter(i => i.resolution === null && !own.has(i.input_id) && itemAt(i.input_id) <= memoAt);
   const ordered = [...candidates.filter(i => i.section === 'next'), ...candidates.filter(i => i.section === 'open').sort((a, b) => itemAt(b.input_id) - itemAt(a.input_id))];
   return ordered.slice(0, OPEN_ITEMS_MAX)
-    .map((i, index) => ({ ref: `i${index + 1}`, key: i.key, section: i.section, text: `${i.label}${i.text}`.slice(0, OPEN_ITEM_CHARS) }));
+    .map((i, index) => ({ ref: `i${index + 1}`, key: i.key, section: i.section, text: sliceUnits(`${i.label}${i.text}`, 0, OPEN_ITEM_CHARS) }));
 }
 function evidenceText(input: Input, config: HubConfig, prefix: string): string {
   return `入力: [${input.id}](${prefix}${input.path})\n出典: ${input.source}${input.tool ? ` / ${input.tool}` : ''}\n${input.happened_on !== undefined && input.recorded_at !== undefined ? `出来事の日付: ${input.happened_on}（本人が指定）\n記録日時: ${dateLabel(input.recorded_at, config.timezone)} ${config.timezone}\n` : `発生日時: ${dateLabel(input.occurred_at, config.timezone)} ${config.timezone}\n`}受信日時: ${dateLabel(input.received_at, config.timezone)} ${config.timezone}\n性質: ${input.origin}（未検証）\n`;
@@ -249,7 +250,11 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         if (journal && journal.input_hash !== inputHash) throw new Error(`journalと入力のハッシュが一致しません: ${input.id}`);
         if(journal && chain.revisions.length && (journal.root_input_id!==chain.root.id || journal.evidence_hash!==chain.evidenceHash || JSON.stringify(journal.evidence_ids)!==JSON.stringify([chain.root,...chain.revisions].map(i=>i.id))))throw new Error('journalと訂正根拠が一致しません');
         const registry = projectRegistryHash(projects);
-        if (journal) return { chain, input, projects, registry, receipt: journal, resumed: true, policyText: '', openItems: [], excluded: noExclusions };
+        // 本人が資料にしたメモ（整理の時点で資料棚に加えている）は、アイデアのファイルとプロジェクト案を作らない。
+        // 整理の記録にはAIの読み取りをそのまま残し、タスク・問い・提案の行は読むときに外す（外せば元に戻る）。記録を読めないときは分類のまま（doctorで示す）。
+        let reference = false; try { reference = effectiveReferenceMarks((await readReferenceMarks(vault)).records).get(chain.root.id)?.action === 'add'; } catch { reference = false; }
+        // 途中で止まった整理を再開するときも、資料にしたメモからアイデアとプロジェクト案を作らない。
+        if (journal) return { chain, input, projects, registry, receipt: journal, resumed: true, policyText: '', openItems: [], excluded: noExclusions, reference };
         const receipt: Receipt = { schema_version: 1, input_id: input.id, input_hash: inputHash, status: 'organized', attempts: (byId.get(input.id)?.attempts ?? 0) + 1, organized_at: new Date().toISOString(), llm: { provider: config.organize.llm.provider, model: config.organize.llm.model ?? (config.organize.llm.provider === 'mock' ? 'mock' : 'inherited-unverified'), prompt_version: 1 }, result: null, writes: [], error: null };
         receipt.project_registry_hash=registry;
         if(chain.revisions.length)Object.assign(receipt,{root_input_id:chain.root.id,evidence_ids:[chain.root,...chain.revisions].map(i=>i.id),evidence_hash:chain.evidenceHash});
@@ -257,9 +262,6 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         const policies = await readPolicies(config,resolveProject(projects,chain.root.project));
         // 外した項目の例は補助なので、記録が壊れていても整理は止めない（壊れた記録はNOWの作り直しとdoctorで示す）。
         let overlays: ExclusionOverlays | undefined; try { overlays = await readExclusionOverlays(vault); } catch { overlays = undefined; }
-        // 本人が資料にしたメモ（整理の時点で資料棚に加えている）は、アイデアのファイルとプロジェクト案を作らない。
-        // 整理の記録にはAIの読み取りをそのまま残し、タスク・問い・提案の行は読むときに外す（外せば元に戻る）。記録を読めないときは分類のまま（doctorで示す）。
-        let reference = false; try { reference = effectiveReferenceMarks((await readReferenceMarks(vault)).records).get(chain.root.id)?.action === 'add'; } catch { reference = false; }
         // 確認待ちのプロジェクト案も補助なので、読めないときは渡さずに整理を続ける。資料にしたメモからは案を作らないので渡さない。
         let pendingProposals: PendingProposalRef[] = []; if (!reference) try { pendingProposals = await pendingProposalRefs(config, vault, chain.root.id, { chains, projects }); } catch { pendingProposals = []; }
         return { chain, input, projects, registry, receipt, resumed: false, policyText: formatPolicies(policies), policyRevision: policies.revision, openItems: await openItemsFor(vault, chain, projects, inputs), excluded: exclusionContext(overlays, chain, projects), previous: previousMemoFor(config, chains, chain), pendingProposals, reference };
@@ -271,7 +273,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         try {
           const classified = await classify(config, llm, input, plan.projects, plan.chain, plan.policyText, plan.openItems, plan.excluded, plan.previous, plan.pendingProposals); receipt.result = classified.result; if (classified.model) receipt.llm.model = classified.model;
         }
-        catch (error) { receipt.status = 'failed'; receipt.error = error instanceof InvalidOrganizeOutput ? 'invalid-output' : error instanceof LlmTimeout ? 'timeout' : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error'; }
+        catch (error) { receipt.status = 'failed'; receipt.error = error instanceof InvalidOrganizeOutput ? 'invalid-output' : error instanceof LlmTimeout || isInferTimeout(error) ? 'timeout' : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error'; }
       }
       const committed = await vault.withLock(async (): Promise<boolean> => {
         const state = await current(), { byId, projects } = state;
@@ -395,7 +397,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         const { category, summary, project_candidates, next_action_suggestions, extracted } = classified.result;
         record.result = { category, summary, project_candidates, next_action_suggestions, extracted };
         if (classified.model) record.model = classified.model;
-      } catch (error) { record.status = 'failed'; record.result = null; record.error = error instanceof InvalidOrganizeOutput ? 'invalid-output' : error instanceof LlmTimeout ? 'timeout' : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error'; }
+      } catch (error) { record.status = 'failed'; record.result = null; record.error = error instanceof InvalidOrganizeOutput ? 'invalid-output' : error instanceof LlmTimeout || isInferTimeout(error) ? 'timeout' : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error'; }
       await vault.withLock(async () => {
         const state = await current();
         const result = await commitRereadLocked(config, vault, plan, record, { inboxUnchanged: state.key === rereads.key });

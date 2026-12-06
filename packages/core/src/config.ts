@@ -101,7 +101,10 @@ export async function loadConfig(path?: string, overrides: ConfigOverrides = {})
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('設定ファイルを読み取れません');
     if (!overrides.vaultPath) throw new Error('設定ファイル、または --vault で保存先を明示してください');
   }
+  // 設定ファイルの中身はオブジェクトに限る（nullや配列などを読み進めて、型の例外をそのまま出さない）。
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('設定ファイルはJSONのオブジェクトにしてください');
   if (typeof (overrides.vaultPath ?? raw.vaultPath) !== 'string') throw new Error('vaultPath が必要です');
+  if ((overrides.statePath ?? raw.statePath) !== undefined && typeof (overrides.statePath ?? raw.statePath) !== 'string') throw new Error('statePath は文字列にしてください');
   const defaults = defaultConfig(overrides.vaultPath ?? raw.vaultPath, overrides.statePath ?? raw.statePath);
   const c = { ...defaults, ...raw, ...overrides,
     capture: { ...defaults.capture, ...raw.capture, ...overrides.capture },

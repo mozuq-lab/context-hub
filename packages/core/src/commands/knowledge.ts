@@ -3,7 +3,7 @@ import { listCandidates, approve, reject, propose } from '../approvals.js';
 import { readInputs } from '../capture.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { retireKnowledge } from '../knowledge-retirement.js';
-import { readPolicies, formatPolicies, resolvePolicyProject, policyProjectFor } from '../policies.js';
+import { readPolicies, formatPolicies, resolvePolicyTarget, missingRootsWarning, policyProjectFor } from '../policies.js';
 import { keepPolicy, policyReviewItems, policyReviewDays } from '../policy-reviews.js';
 import { Vault } from '../storage.js';
 import { output, type RegisterCommand } from '../cli-shared.js';
@@ -16,7 +16,10 @@ export const registerPolicies: RegisterCommand = (program, config) => {
     .option('--json', 'JSON出力')
     .action(async opts => {
       const c = await config();
-      const id = opts.project ? await policyProjectFor(c, opts.project) : (opts.cwd ? await resolvePolicyProject(c, opts.cwd) : undefined), b = await readPolicies(c, id);
+      // 作業フォルダーから決めるときは、フックと同じく見つからない作業フォルダー対応の警告を添える。
+      const target = !opts.project && opts.cwd ? await resolvePolicyTarget(c, opts.cwd) : undefined;
+      const id = opts.project ? await policyProjectFor(c, opts.project) : target?.projectId, read = await readPolicies(c, id);
+      const b = target?.missingRoots ? { ...read, warnings: [...read.warnings, missingRootsWarning(target.missingRoots)] } : read;
       output(opts.json ? b : formatPolicies(b));
     });
 };
@@ -62,7 +65,7 @@ export const registerRetire: RegisterCommand = (program, config) => {
   program.command('retire <id>')
     .requiredOption('--hash <sha256>', '確認した正式知識のハッシュ')
     .requiredOption('--confirm', '本人による適用停止')
-    .action(async (id, opts) => output(await retireKnowledge(await config(), id, opts.hash)));
+    .action(async (id, opts) => { const c = await config(); const result = await retireKnowledge(c, id, opts.hash); await rebuildDashboard(c); output(result); });
 };
 
 /** candidates: 知識の候補の一覧。 */
@@ -70,21 +73,21 @@ export const registerCandidates: RegisterCommand = (program, config) => {
   program.command('candidates').action(async () => output(await listCandidates(await config())));
 };
 
-/** approve: 知識の候補を採用する。 */
+/** approve: 知識の候補を採用する。retire・approve・reject・proposeの後は、HOMEの確認待ちの候補と方針の表示をすぐ作り直す。 */
 export const registerApprove: RegisterCommand = (program, config) => {
   program.command('approve <id>')
     .requiredOption('--hash <sha256>', '候補一覧で確認した内容ハッシュ')
     .requiredOption('--scope <scope>', 'global または project')
     .option('--project <id>', '採用先ContextHubプロジェクト')
     .option('--project-hash <sha256>', '確認したproject.mdのハッシュ')
-    .action(async (id, opts) => output(await approve(await config(), id, opts.hash, opts.scope === 'project' ? { scope: 'project', projectId: opts.project, projectHash: opts.projectHash } : { scope: opts.scope })));
+    .action(async (id, opts) => { const c = await config(); const result = await approve(c, id, opts.hash, opts.scope === 'project' ? { scope: 'project', projectId: opts.project, projectHash: opts.projectHash } : { scope: opts.scope }); await rebuildDashboard(c); output(result); });
 };
 
 /** reject: 知識の候補を見送る。 */
 export const registerReject: RegisterCommand = (program, config) => {
   program.command('reject <id>')
     .requiredOption('--hash <sha256>', '候補一覧で確認した内容ハッシュ')
-    .action(async (id, opts) => output(await reject(await config(), id, opts.hash)));
+    .action(async (id, opts) => { const c = await config(); const result = await reject(c, id, opts.hash); await rebuildDashboard(c); output(result); });
 };
 
 /** propose: 人が知識の候補を作る。 */
@@ -93,5 +96,5 @@ export const registerPropose: RegisterCommand = (program, config) => {
     .addOption(new Option('--kind <kind>', '候補の種別').choices(['knowledge', 'decision', 'preference']).default('knowledge'))
     .option('--rationale <text>', '根拠', '人による候補作成')
     .option('--supersedes <id>', '置き換えるKNW-ID')
-    .action(async (claim, opts) => output(await propose(await config(), { claim, kind: opts.kind, rationale: opts.rationale, supersedes: opts.supersedes })));
+    .action(async (claim, opts) => { const c = await config(); const result = await propose(c, { claim, kind: opts.kind, rationale: opts.rationale, supersedes: opts.supersedes }); await rebuildDashboard(c); output(result); });
 };

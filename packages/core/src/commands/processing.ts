@@ -22,7 +22,9 @@ export const registerOrganize: RegisterCommand = (program, config) => {
     .action(async opts => {
       const c = await config(opts.thinking ? { organize: { llm: { thinking: opts.thinking } } } : {});
       const result = await organize(c, organizeClient(c), { limit: opts.limit, dryRun: opts.dryRun, retryFailed: opts.retryFailed, id: opts.id });
-      output(opts.quietEmpty && result.processed === 0 && result.failed === 0 ? 'NO_REPLY' : result);
+      // 試し実行は何も処理しないので、整理する予定のメモがあれば一覧を出す。
+      const empty = result.dryRun ? result.inputIds.length === 0 && !result.recovered : result.processed === 0 && result.failed === 0;
+      output(opts.quietEmpty && empty ? 'NO_REPLY' : result);
       if (result.failed > 0) process.exitCode = 1;
     });
 };

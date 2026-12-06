@@ -61,10 +61,15 @@ function zonedTime(parts: number[], timezone: string): number {
  * 所定の名前の日時より1日以上新しい更新時刻は使わず、名前の日時（設定のタイムゾーンとして読む）を使う。
  */
 export function archiveCreatedAt(name: string, mtimeMs: number, timezone: string): number {
+  const named = archiveNamedAt(name, timezone);
+  return named !== undefined && mtimeMs - named > 26 * 3_600_000 ? named : mtimeMs;
+}
+/** 所定の名前の日時（設定のタイムゾーンとして読む）。所定の名前でなければundefined。 */
+export function archiveNamedAt(name: string, timezone: string): number | undefined {
   const match = archiveName.exec(name);
-  if (!match) return mtimeMs;
+  if (!match) return undefined;
   const named = zonedTime(match.slice(1).map(Number), timezone);
-  return Number.isFinite(named) && mtimeMs - named > 26 * 3_600_000 ? named : mtimeMs;
+  return Number.isFinite(named) ? named : undefined;
 }
 /** 確かめた復元点。復元できた確認のうち、いちばん新しいバックアップ（同じなら後の確認）。古いアーカイブを後から確かめても、復元点は古くならない。 */
 export function restorePointOf(records: BackupCheck[]): BackupCheck | undefined {
@@ -387,7 +392,8 @@ export async function verifyBackup(config: HubConfig, options: BackupVerifyOptio
       if (changed) issue(`バックアップと現在のVaultで内容が違う原文が${changed}件あります`);
       if (missing) issue(`バックアップにあって現在のVaultにない原文が${missing}件あります`);
       // バックアップを作るより前（余裕を10分みる）に受け取った原文は、バックアップに入っているはず。
-      const have = new Set(inputs.map(i => i.id)), before = createdAt - 10 * 60_000;
+      // 作ってから1日以内に写し直したアーカイブは更新時刻が写した時刻になるため、名前の日時のほうが早ければそちらで数える。
+      const have = new Set(inputs.map(i => i.id)), before = Math.min(createdAt, archiveNamedAt(basename(archive), config.timezone) ?? Infinity) - 10 * 60_000;
       const absent = liveInputs.filter(i => Date.parse(i.received_at) < before && !have.has(i.id)).length;
       if (absent) issue(`バックアップより前に受け取った原文が${absent}件入っていません`);
       // 復元先でのdoctorは参考として残す。現在のVaultにも同じ指摘があれば、バックアップの問題ではない。

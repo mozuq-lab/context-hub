@@ -32,7 +32,8 @@ export const personPagePath = (id: string) => `${PEOPLE_DIR}/${id}/SUMMARY.md`;
 export const peopleIndexPath = `${PEOPLE_DIR}/PEOPLE.md`;
 const changeDir = '90_system/people';
 
-const fold = (s: string) => s.normalize('NFKC').toLocaleLowerCase();
+// 端末の言語設定に左右されない小文字にし、語末のシグマ（ς）はσにそろえる（本文は文字ごと、名前は語全体で小文字にするため、位置で形が変わる字をそろえる）。
+const fold = (s: string) => s.normalize('NFKC').toLowerCase().replace(/ς/g, 'σ');
 const termLength = (s: string) => Array.from(fold(s).trim()).length;
 const termSchema = z.string().max(PERSON_NAME_CHARS).refine(v => termLength(v) >= PERSON_TERM_MIN, `名前・呼び名は${PERSON_TERM_MIN}文字以上にしてください`);
 /** person.mdのfrontmatter。人が手で書くこともあるので、前後の空白は読むときに除く。 */
@@ -364,7 +365,9 @@ export function buildPersonText(config: HubConfig, summary: PersonSummary, proje
 /** 一覧（PEOPLE.md）の本文。最後に出てきた日の新しい順に並べる。 */
 export function buildPeopleIndexText(config: HubConfig, summaries: PersonSummary[], issues: PersonDefinitionIssue[]): string {
   const day = (iso: string | null) => iso ? dateLabel(iso, config.timezone).slice(0, 10) : '—';
-  const sorted = [...summaries].sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? '') || a.person.id.localeCompare(b.person.id));
+  // 最後に出てきた日時は時差の書き方が混ざることがあるので、文字列ではなく時刻で比べる。
+  const seen = (s: PersonSummary) => s.lastSeen ? Date.parse(s.lastSeen) || 0 : -Infinity;
+  const sorted = [...summaries].sort((a, b) => seen(b) - seen(a) || a.person.id.localeCompare(b.person.id));
   const lines = ['# 人', '', `登録した人 ${summaries.length}人。名前・呼び名が本文に出てくる記録と未完了の項目を、人ごとに集めています。人の登録は \`ctx person add\` かアプリの「人」から行います。`, ''];
   if (sorted.length) {
     lines.push('| 人 | 最後に出てきた日 | 記録 | 未完了の項目 |', '|---|---|---|---|');

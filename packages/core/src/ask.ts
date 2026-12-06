@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { PromptTooLargeError } from './infer.js';
+import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError } from './infer.js';
 import { logOperation } from './logger.js';
 import { projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
@@ -221,6 +221,8 @@ export async function answerQuestion(config: HubConfig, llm: LlmClient, question
   const settings = secretSettings(config), hide = (text: string) => settings.enabled ? redactText(text, settings).text : text;
   const chosen = selectAskSources(question, askSourcesFrom(await readEffectiveInputs(config), config), { project, limit: config.ask.maxSources })
     .map(s => { const part = askExcerptPart(hide(s.text), question); return { ...s, excerpt: markedExcerpt(part), excerptBody: part.body }; });
+  // 根拠を多く設定すると、OpenClawへ渡せるプロンプトの大きさを超えて失敗が確定する。収まるまで順位の低い根拠から外す（作り直しの指示を含めた大きさで測る）。
+  while (chosen.length > 1 && Buffer.byteLength(buildAskPrompt(hide(question), chosen, true), 'utf8') > MAX_PROMPT_ARG_BYTES) chosen.pop();
   const candidates = chosen.map(s => ({ input_id: s.inputId, root_id: s.rootId, occurred_at: s.occurredAt, kind: s.kind }));
   if (!chosen.length) return { status: 'no-sources', sentences: [], candidates, dropped: 0, model: null, error: null };
   const deadline = performance.now() + config.ask.timeoutSec * 1000;

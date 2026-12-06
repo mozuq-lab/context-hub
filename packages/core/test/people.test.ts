@@ -42,6 +42,9 @@ test('名前・呼び名は全角・半角と大文字・小文字をそろえ�
   expect(findMention('ｶﾞｯｷｰと会った', personTerms({ name: 'ガッキー', aliases: [] }))).toEqual({ start: 0, end: 5 });
   expect(findMention('昨日ｾﾊﾞｽﾁｬﾝから', personTerms({ name: 'ｾﾊﾞｽﾁｬﾝ', aliases: [] }))).toEqual({ start: 2, end: 9 });
   expect(findMention('ジョージ', personTerms({ name: 'ｼﾞｮｰｼﾞ', aliases: [] }))).toEqual({ start: 0, end: 4 });
+  // 語末で形の変わるシグマも、本文と名前でそろえて探す。
+  expect(findMention('ΟΔΥΣΣΕΑΣと会った', personTerms({ name: 'Οδυσσεας', aliases: [] }))).toEqual({ start: 0, end: 8 });
+  expect(findMention('οδυσσεασと会った', personTerms({ name: 'ΟΔΥΣΣΕΑΣ', aliases: [] }))).toEqual({ start: 0, end: 8 });
   const text = `${'あ'.repeat(40)}田中さん${'い'.repeat(70)}`;
   expect(mentionExcerpt(text, findMention(text, terms)!)).toBe(`…${'あ'.repeat(30)}田中さん${'い'.repeat(60)}…`);
 });

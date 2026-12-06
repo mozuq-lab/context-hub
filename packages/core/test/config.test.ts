@@ -55,3 +55,10 @@ describe('policyの部分指定', () => {
     expect(loaded.policy).toEqual({ projectRoots: [{ path: '/tmp/work', projectId: 'demo' }] });
   });
 });
+test('設定ファイルがオブジェクトでない・statePathが文字列でないときは、型の例外ではなく案内を出す', async () => {
+  const file = await written();
+  for (const [content, message] of [['null', 'オブジェクト'], ['[1]', 'オブジェクト'], [JSON.stringify({ vaultPath: '/tmp/ctx-vault', statePath: 5 }), 'statePath']] as const) {
+    await writeFile(file, content);
+    await expect(loadConfig(file)).rejects.toThrow(message);
+  }
+});
