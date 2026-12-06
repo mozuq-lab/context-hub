@@ -89,6 +89,24 @@ export function autoRegion(text: string): { before: string; auto: string; after:
   if (start < 0 || end <= start || text.indexOf(autoStart, start + autoStart.length) >= 0 || text.indexOf(autoEnd, end + autoEnd.length) >= 0) return undefined;
   return { before: text.slice(0, start), auto: text.slice(start + autoStart.length, end), after: text.slice(end + autoEnd.length) };
 }
+/** NOWの生成行に付く出典（入力IDへのリンクと日時・出典の注記）。 */
+export const generatedRowPattern = /\[IN-[0-9A-HJKMNP-TV-Z]{26}\]\(\.\.\/\.\.\/00_inbox\/[^)]*\)\s*\[[^\]]*出典:/;
+/** 作り直しても保つ手動領域の初期の文。 */
+export const manualPlaceholder = '（手動領域: この領域は再生成しても保持されます）';
+/**
+ * 目印が欠けた・重なったNOWを「生成版に戻す」ときに残す手動領域。どこまでが自動領域かを決められないため、
+ * 生成版（最後に書いたものと今回のもの）にない行を手で書いた行として残す。出典付きの生成行と目印は残さない。
+ * 目印が片方だけ残っていれば、その外側は元のまま保つ。
+ */
+export function salvageManualRegions(text: string, generated: readonly string[]): { before: string; after: string } {
+  const known = new Set(generated.flatMap(g => g.split(/\r?\n/)).map(l => l.trim()));
+  const keep = (part: string) => part.replaceAll(autoStart, '').replaceAll(autoEnd, '').split(/\r?\n/)
+    .filter(l => !l.trim() || (!known.has(l.trim()) && !generatedRowPattern.test(l))).map(l => l.trim() ? l : '').join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+  const count = (mark: string) => text.split(mark).length - 1, starts = count(autoStart), ends = count(autoEnd);
+  if (starts === 1 && ends === 0) { const at = text.indexOf(autoStart), rest = keep(text.slice(at + autoStart.length)); return { before: text.slice(0, at), after: rest ? `\n\n${rest}\n` : '\n' }; }
+  if (starts === 0 && ends === 1) { const at = text.indexOf(autoEnd); return { before: `${keep(text.slice(0, at)) || manualPlaceholder}\n\n`, after: text.slice(at + autoEnd.length) }; }
+  return { before: `${keep(text) || manualPlaceholder}\n\n`, after: '\n' };
+}
 const plain = nowText;
 export function dateLabel(iso: string, timezone: string): string { return new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso)); }
 
@@ -284,13 +302,21 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()] }, null, 2) + '\n');
   // NOWは書く直前に読み、手編集の有無を判定する（読んでから書くまでの間に同期で届いた手編集を上書きしにくくする）。
   const relative = `10_projects/${projectId}/NOW.md`; const existing = await vault.read(relative);
-  let before = '（手動領域: この領域は再生成しても保持されます）\n\n'; let after = '\n'; let oldMeta: Record<string, unknown> = {}; let conflict = false;
+  let before = `${manualPlaceholder}\n\n`; let after = '\n'; let oldMeta: Record<string, unknown> = {}; let conflict = false;
   if (existing !== undefined) {
-    try {
-      const parsed = parseMarkdown(existing); const region = autoRegion(parsed.text); oldMeta = parsed.meta;
-      if (!region) conflict = true;
-      else { before = region.before; after = region.after; conflict = parsed.meta.generated_hash !== `sha256:${hash(region.auto)}`; }
-    } catch { conflict = true; }
+    // 前書きが壊れていても、本文は読める範囲で扱う（生成版に戻すときに手で書いた行を残すため）。
+    let body = existing.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+    try { const parsed = parseMarkdown(existing); oldMeta = parsed.meta; body = parsed.text; } catch { conflict = true; }
+    const region = autoRegion(body);
+    if (region) { before = region.before; after = region.after; conflict ||= oldMeta.generated_hash !== `sha256:${hash(region.auto)}`; }
+    else {
+      conflict = true;
+      // 生成版に戻す場合も、目印が欠けて自動領域を決められないNOWの手書きは消さず、手動領域へ残す。
+      if (options.overwriteAuto) {
+        let baseline = ''; try { const saved: unknown = JSON.parse((await vault.read(nowBaselinePath(projectId))) ?? 'null'); if (saved && typeof saved === 'object' && typeof (saved as { auto?: unknown }).auto === 'string') baseline = (saved as { auto: string }).auto; } catch { /* 基準がなければ今回の生成版とだけ比べる。 */ }
+        ({ before, after } = salvageManualRegions(body, [auto, baseline]));
+      }
+    }
     if (options.overwriteAuto) conflict = false;
   }
   // 定例の回を最後に完了した日時。メモを書かずに定例をこなしているプロジェクトを、HOME・週次レビュー・アプリが「停滞」としないために載せる。

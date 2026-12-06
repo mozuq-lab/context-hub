@@ -91,6 +91,50 @@ test('生成版に戻すと手で変えた行をメモに残し、手動領域�
   expect((await readInputs(config)).filter(i => i.kind === 'memo')).toHaveLength(1);
 });
 
+test('目印が欠けたNOWを生成版に戻しても、手で書いた行は手動領域に残る', async () => {
+  // 終わりの目印だけ消えた: 始まりの目印より前はそのまま、後ろに書いた行も残す。
+  const config = await setup(), vault = new Vault(config);
+  await report(config, '2026-09-14T12:00:00+09:00', '実装済み');
+  const original = (await vault.read(nowPath))!;
+  const broken = original.replace('<!-- ctx:auto:start -->', '手動メモ: 消さない\n\n<!-- ctx:auto:start -->').replace('<!-- ctx:auto:end -->', '').replace('- 実装済み', '- 人が直した現在地') + '\n末尾に書いた覚え書き\n';
+  await vault.write(nowPath, broken);
+  await report(config, '2026-09-15T12:00:00+09:00', '公開準備中');
+  expect((await listConflicts(config))[0]!.manualLines.join('\n')).not.toMatch(/ctx:auto|手動領域:/);
+  const result = await resolveConflict(config, { target: nowPath, expectedHash: hash(broken), source: 'cli', saveManualAsMemo: false });
+  let now = (await vault.read(nowPath))!;
+  expect(now).toContain('手動メモ: 消さない'); expect(now).toContain('末尾に書いた覚え書き'); expect(now).toContain('公開準備中');
+  expect(now.split('<!-- ctx:auto:start -->')).toHaveLength(2); expect(now.split('<!-- ctx:auto:end -->')).toHaveLength(2);
+  // 手で書いた行は自動領域の外にあり、前の生成版の行は残さない。
+  const region = (text: string) => parseMarkdown(text).text.split('<!-- ctx:auto:start -->');
+  expect(region(now)[0]).toContain('手動メモ: 消さない'); expect(region(now)[1]!.split('<!-- ctx:auto:end -->')[1]).toContain('末尾に書いた覚え書き');
+  expect(now.match(/# 現在地/g)).toHaveLength(1); expect(now).not.toContain('- 実装済み');
+  expect(result.memoInputId).toBeUndefined(); expect(await listConflicts(config)).toEqual([]);
+  // 戻した後は通常どおり更新され、手動領域も保たれる。
+  await report(config, '2026-09-16T12:00:00+09:00', 'レビュー中');
+  now = (await vault.read(nowPath))!;
+  expect(now).toContain('レビュー中'); expect(now).toContain('手動メモ: 消さない'); expect(now).toContain('末尾に書いた覚え書き');
+
+  // 目印が両方消えた・重なった・前書きが壊れた場合も、手で書いた行を残して戻せる。
+  for (const [index, breakIt] of [
+    (text: string) => text.replace('<!-- ctx:auto:start -->', '').replace('<!-- ctx:auto:end -->', '') + '\n両方消えた後の覚え書き\n',
+    (text: string) => text.replace('<!-- ctx:auto:end -->', '<!-- ctx:auto:end -->\n両方消えた後の覚え書き\n<!-- ctx:auto:end -->'),
+    (text: string) => text.replace('<!-- ctx:auto:start -->', '').replace(/^---\n/, '---\n: [壊れた前書き\n') + '\n両方消えた後の覚え書き\n',
+  ].entries()) {
+    const current = (await vault.read(nowPath))!, edited = breakIt(current);
+    expect(edited).not.toBe(current);
+    await vault.write(nowPath, edited);
+    await report(config, `2026-09-${17 + index}T12:00:00+09:00`, `確認中${index}`);
+    await resolveConflict(config, { target: nowPath, expectedHash: hash(edited), source: 'cli', saveManualAsMemo: false });
+    now = (await vault.read(nowPath))!;
+    expect(now).toContain('両方消えた後の覚え書き'); expect(now).toContain('手動メモ: 消さない'); expect(now).toContain(`確認中${index}`);
+    expect(now.split('<!-- ctx:auto:start -->')).toHaveLength(2); expect(now.split('<!-- ctx:auto:end -->')).toHaveLength(2);
+    expect(now.match(/# 現在地/g)).toHaveLength(1); expect(now.match(/両方消えた後の覚え書き/g)).toHaveLength(1);
+    expect(await listConflicts(config)).toEqual([]);
+    // 手動領域だけを直しても競合にはならない。
+    await vault.write(nowPath, now.replace('\n両方消えた後の覚え書き', ''));
+  }
+});
+
 test('--no-memo相当ではメモを作らず、置き換えた全文は記録に残す', async () => {
   const config = await setup(), vault = new Vault(config);
   await report(config, '2026-09-14T12:00:00+09:00', '実装済み');

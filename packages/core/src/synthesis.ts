@@ -111,6 +111,17 @@ export function synthesisState(config: HubConfig, records: { runs: SynthesisRun[
   };
 }
 
+/**
+ * 新しいメモとして扱う起点。前回の成功の後に届いたメモを新しいメモにする。ただし前回が一部の呼び出しに失敗した回（partial）なら、
+ * 失敗した組のメモを全文で読み直せるよう、その回と同じ起点から読み直す（続けて一部が失敗しても起点は進まない）。
+ * 初回（起点なし）が一部失敗した場合はnullを返し、次の回も初回として全体を読み直す。
+ */
+export const newMemosSince = (state: Pick<SynthesisState, 'lastSuccess'>): string | null => {
+  const last = state.lastSuccess;
+  if (!last) return null;
+  return synthesisWarnings(last).includes('partial') ? last.period.since : last.period.until;
+};
+
 export type SynthesisWarning = 'partial' | 'slow';
 /** partial: 複数回の呼び出しの一部が失敗した / slow: 所要時間がOpenClawの待ち時間に近い呼び出しがあった。 */
 export function synthesisWarnings(run: SynthesisRun): SynthesisWarning[] {
@@ -167,7 +178,7 @@ async function prepare(config: HubConfig, vault: Vault, now: Date, options: Synt
   const units = await readEffectiveInputs(config), feedback = await readInsightFeedback(vault, units);
   const itemTexts = new Map(state.runs.flatMap(run => run.items.map(item => [insightItemRef(run.id, item.key), item.text] as const)));
   const brief = buildSynthesisBrief(config, units, await readProjects(config), {
-    now, since: state.lastSuccess?.period.until, itemTexts,
+    now, since: newMemosSince(state) ?? undefined, itemTexts,
     previous: shown.map(i => {
       const ref = insightItemRef(shownRun!.id, i.key), reaction = feedback.reactions.get(ref), answers = feedback.answers.get(ref) ?? [];
       return { section: i.section, text: i.text, sourceIds: i.sources.map(s => s.input_id), ...(reaction ? { reaction } : {}), ...(answers.length ? { answerIds: answers.map(a => a.inputId) } : {}) };
@@ -225,7 +236,7 @@ export async function runSynthesis(config: HubConfig, llm: LlmClient, options: S
       // モデルを呼ぶ前に、実行を始めたことを記録する。途中で止められても1回の実行として数え、次のcycleで呼び出しを重ねない。
       const opened = synthesisRunSchema.parse({
         schema_version: 1, id: `SYN-${ulid(now.getTime())}`, status: 'failed', mode: ready.brief!.plan.mode, created_at: now.toISOString(),
-        period: { since: ready.state.lastSuccess?.period.until ?? null, until: now.toISOString() },
+        period: { since: newMemosSince(ready.state), until: now.toISOString() },
         // modelは実行側の報告を優先し、報告がなければ整理と同じく設定の値を記録する。
         llm: { provider, model: config.organize.llm.model ?? (provider === 'mock' ? 'mock' : 'inherited-unverified'), thinking: config.synthesis.thinking, prompt_version: SYNTHESIS_PROMPT_VERSION },
         counts: countsOf(ready.brief!), calls: [], items: [], dropped: [], error: 'interrupted',

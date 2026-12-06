@@ -49,7 +49,8 @@ export const registerAdd: RegisterCommand = (program, config) => {
       const body = attach && text === undefined && !opts.file ? attach.name : await inputText(text, opts.file, c.capture.maxInputChars);
       output(await capture(c, {
         text: body,
-        source: opts.source ?? (opts.file ? 'file' : text !== undefined ? 'cli' : 'stdin'),
+        // 本文を省いてファイルだけを添えたときは標準入力を読まないので、CLIからの入力として記録する。
+        source: opts.source ?? (opts.file ? 'file' : text !== undefined || attach ? 'cli' : 'stdin'),
         sourceEventId: opts.eventId,
         occurredAt: opts.occurredAt ?? new Date().toISOString(),
         kind: opts.kind,

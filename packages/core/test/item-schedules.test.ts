@@ -5,7 +5,8 @@ import { addProject } from '../src/projects.js';
 import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
-import { ingest, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
+import { ingest, intakeErrorSchema, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
+import { hash } from '../src/storage.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { doctor } from '../src/doctor.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
@@ -287,4 +288,45 @@ test('行動の追加の再送は、追加のときの日付の記録がなく�
   await setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: (await own()).key, due: null, reviewAfter: null, source: 'cli' });
   await capture(config, { source: 'flutter-mac', sourceEventId: 'REQ-1', kind: 'action', occurredAt: '2026-11-02T00:00:00Z', text: '請求書を出す', due: '2026-12-01' });
   expect((await own()).schedule ?? null).toBeNull();
+});
+
+test('2台の端末から同じ日付・同じ外す依頼が重なっても再試行させず、片付いた項目への依頼は理由を付けて断る', async () => {
+  const { config, vault, items } = await fixture();
+  const [show, name, write] = items as [typeof items[0], typeof items[0], typeof items[0]];
+  const fields = { operation: 'item-schedule', source: 'flutter', project_id: 'hub', item_key: show.key, due: '2026-11-20', review_after: null, confirmed: true };
+  // 同じ期日の依頼が2つ。2つ目は記録を増やさず、1つ目の記録を返して受け付ける（理由のない失敗にして毎回やり直さない）。
+  const set = [await packet(config, fields, ''), await packet(config, fields, '')];
+  expect(await ingest(config)).toMatchObject({ accepted: 2, rejected: 0 });
+  let { records } = await readItemSchedules(vault);
+  expect(records).toHaveLength(1);
+  const ids = (sent: { requestId: string }[]) => readIntakeReceipts(config).then(all => sent.map(s => (all.find(r => r.request_id === s.requestId)!.result as { scheduleId: string }).scheduleId));
+  expect(await ids(set)).toEqual([records[0]!.id, records[0]!.id]);
+  // 外す依頼が2つ。2つ目は外した記録を返す。
+  const clear = { ...fields, due: null };
+  const cleared = [await packet(config, clear, ''), await packet(config, clear, '')];
+  expect(await ingest(config)).toMatchObject({ accepted: 2, rejected: 0 });
+  ({ records } = await readItemSchedules(vault));
+  expect(records).toHaveLength(2);
+  expect(await ids(cleared)).toEqual([records[1]!.id, records[1]!.id]);
+  // 日付を一度も付けていない項目から外す依頼と、片付いた項目へ付ける依頼は、理由を付けて断り、停止回復も残さない。
+  await setItemResolution(config, { projectId: 'hub', itemKey: name.key, action: 'resolve', source: 'cli' });
+  const never = await packet(config, { ...clear, item_key: write.key }, ''), closed = await packet(config, { ...fields, item_key: name.key }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 2 });
+  const reason = async (path: string) => intakeErrorSchema.parse(JSON.parse((await vault.read(`90_system/intake-errors/${hash(path)}.json`))!)).reason;
+  expect(await reason(never.path)).toEqual({ code: 'item-unchanged' });
+  expect(await reason(closed.path)).toEqual({ code: 'item-closed', state: 'resolved' });
+  expect(await vault.files('90_system/intake/pending')).toEqual([]);
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 0 });
+  // 受付IDのない呼び出しには文で示す。受付IDのある依頼は、CLIでも端末と同じく、今と同じ日付なら記録を増やさずに受け付ける（ほかの印と同じ）。
+  const direct = { projectId: 'hub', itemKey: write.key, reviewAfter: null, source: 'cli' };
+  await expect(setItemSchedule(config, { ...direct, due: null })).rejects.toThrow('外す日付はありません');
+  const dated = await setItemSchedule(config, { ...direct, due: '2026-12-01', sourceEventId: 'cli:first' });
+  await expect(setItemSchedule(config, { ...direct, due: '2026-12-01' })).rejects.toThrow('既に同じ日付');
+  expect(await setItemSchedule(config, { ...direct, due: '2026-12-01', sourceEventId: 'cli:second' })).toMatchObject({ deduped: true, scheduleId: dated.scheduleId });
+  // 日付の付いた項目を片付けた後の「外す」依頼は、既に外れているものとして受け付けない（何も記録しないまま、戻したときに日付が残るため）。
+  await setItemResolution(config, { projectId: 'hub', itemKey: write.key, action: 'resolve', source: 'cli' });
+  const late = await packet(config, { ...clear, item_key: write.key }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  expect(await reason(late.path)).toEqual({ code: 'item-closed', state: 'resolved' });
+  expect((await readItemSchedules(vault)).records).toHaveLength(3);
 });

@@ -3,7 +3,7 @@ import { ulid } from 'ulid';
 import { parse, parseDocument, isMap, isScalar, isSeq } from 'yaml';
 import { Vault, hash, parseMarkdown } from './storage.js';
 import { frontmatterParts, withFrontmatterBody } from './frontmatter-lines.js';
-import { PROJECT_OUTCOME_CHARS, assertNotMerged, cleanOutcome, normalizeOutcome, outcomeLines, projectIdSchema, projectSchema, readProjects } from './projects.js';
+import { PROJECT_OUTCOME_CHARS, ProjectChangeError, assertNotMerged, cleanOutcome, normalizeOutcome, outcomeLines, projectIdSchema, projectSchema, readProjects } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
 import type { HubConfig } from './types.js';
 
@@ -103,12 +103,22 @@ export function withDefinition(raw: string, definition: ProjectDefinition): stri
       appended.push(`${key}: ${key === 'title' ? titleText(definition.title) : flowList(definition[key])}`);
       continue;
     }
-    const [start, valueEnd] = node.range;
+    let [start] = node.range; const valueEnd = node.range[1];
     let text: string;
     if (key === 'title') text = titleText(definition.title);
     else if (!isSeq(node)) throw new Error('プロジェクト定義のfrontmatterを書き換えられません');
     else if (node.flow) text = flowList(definition[key]);
-    else if (!definition[key].length) text = flowList([]) + (body.slice(start, valueEnd).match(/(\r?\n)*$/)?.[0] ?? '');
+    else if (!definition[key].length) {
+      // 行頭から始まるブロックの一覧を空にするときは、キーと同じ行に書く（行頭に [] を置くと不正なYAMLになる）。
+      const trailing = body.slice(start, valueEnd).match(/(\r?\n)*$/)?.[0] ?? '';
+      const keyEnd = isScalar(pair.key) ? pair.key.range?.[1] : undefined;
+      if (keyEnd !== undefined && body.slice(0, start).match(/\n[ \t]*$/)) {
+        // キーの行のコメントは残す。キーと一覧のあいだのコメント行は一覧と一緒に消える。
+        const colon = body.indexOf(':', keyEnd), comment = body.slice(colon + 1, start).split(/\r?\n/)[0].trim();
+        start = colon + 1; text = ` ${flowList([])}${comment ? ` ${comment}` : ''}${trailing}`;
+      }
+      else text = flowList([]) + trailing;
+    }
     else {
       // ブロックの一覧は、元の字下げで1行ずつ書く。残る語はコメントを含む元の行を使う。
       const lineStart = body.lastIndexOf('\n', start - 1) + 1, indent = body.slice(lineStart, start);
@@ -216,10 +226,10 @@ export async function setProjectDefinition(config: HubConfig, request: ProjectDe
     }
     // 統合済みのプロジェクトの名前・別名・キーワードは統合先へ足してある。統合先の定義を変えるか、統合を取り消してから変える。
     assertNotMerged(projects, r.projectId);
-    if (current !== r.expectedHash) throw new Error('プロジェクト定義が変更されています。再確認してください');
+    if (current !== r.expectedHash) throw new ProjectChangeError('changed', 'プロジェクト定義が変更されています。再確認してください');
     after = withoutUnchangedOutcome(before, after);
     const changed = changedFields(before, after);
-    if (!changed.length) throw new Error('名前・別名・キーワード・望む結果に変更がありません');
+    if (!changed.length) throw new ProjectChangeError('unchanged', '名前・別名・キーワード・望む結果に変更がありません');
     const next = withDefinition(raw, after);
     const change: ProjectDefinitionChange = {
       schema_version: 1, id: `PDEF-${ulid()}`, project_id: r.projectId, before: storedDefinitionSchema.parse(before), after,

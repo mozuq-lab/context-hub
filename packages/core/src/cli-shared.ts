@@ -4,6 +4,8 @@ import type { ConfigOverrides } from './config.js';
 import { MockLlm } from './llm.js';
 import { OpenClawInferLlm } from './infer.js';
 import { synthesisLlmConfig } from './synthesis.js';
+import { askLlmConfig } from './ask.js';
+import { hash } from './storage.js';
 import type { HubConfig } from './types.js';
 
 /** 全体のオプション（--config・--vault・--state）を反映した設定を読む。overridesはコマンドごとの上書き。 */
@@ -53,8 +55,24 @@ export async function inputText(text: string | undefined, file: string | undefin
   }
 }
 
-/** 整理（organize・cycle・ask）に使うモデル。 */
+/**
+ * 確認したハッシュに結び付けたCLIの変更の受付ID。[history]は、その対象（人・プロジェクト）の変更の記録（古い順）。
+ * 同じ確認内容の再実行（記録後・定義書込前の停止からの回復）には、最後の記録と同じ受付IDを使う。
+ * 変更を戻した後にもう一度同じ変更をするとき（定義が同じhashへ戻るので、確認内容だけでは前の操作と見分けられない）は、
+ * 最後の記録のIDを含めて別の操作にする（前の操作の重複として何も変えずに終わらせない）。
+ * [base]は確認内容だけから作った受付ID（この関数を使う前の版が記録した形。回復のために同じものとして扱う）。
+ */
+export function cliEventId(base: string, history: readonly { id: string; source: string; source_event_id?: string | undefined }[]): string {
+  const idAfter = (previous: string | undefined) => `cli:${hash(JSON.stringify([base, previous ?? 'none']))}`;
+  const last = history.at(-1);
+  if (last?.source === 'cli' && last.source_event_id !== undefined && (last.source_event_id === idAfter(history.at(-2)?.id) || last.source_event_id === base)) return last.source_event_id;
+  return idAfter(last?.id);
+}
+
+/** 整理（organize・cycle）に使うモデル。 */
 export const organizeClient = (c: HubConfig) => c.organize.llm.provider === 'mock' ? new MockLlm() : new OpenClawInferLlm(c.organize.llm);
 
 /** 週次の統合に使うモデル。接続先は整理と同じで、思考の深さと出力の上限は統合用の設定を使う。 */
 export const synthesisClient = (c: HubConfig) => c.organize.llm.provider === 'mock' ? new MockLlm() : new OpenClawInferLlm(synthesisLlmConfig(c));
+/** 記録に聞くに使うクライアント。出力の上限だけを答えに合わせる（整理の上限では長い答えが失敗する）。 */
+export const askClient = (c: HubConfig) => c.organize.llm.provider === 'mock' ? new MockLlm() : new OpenClawInferLlm(askLlmConfig(c));

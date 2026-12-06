@@ -103,6 +103,8 @@ async function readLockOwner(lock: string) {
 }
 
 /** 明示的な復旧専用。判断不能な所有者や回収残骸は手動確認に留める。 */
+/** 所有者の記録のないロックを外してよいまでの時間。 */
+const staleOwnerlessLockMs = 60_000;
 export async function unlockVault(config: HubConfig, scope: LockScope = 'writer'): Promise<boolean> {
   const lock = await lockPath(config, scope), reaper = `${lock}.reap`;
   await ensureLockRoot();
@@ -114,7 +116,22 @@ export async function unlockVault(config: HubConfig, scope: LockScope = 'writer'
   try {
     const directory = await directoryInfo(lock);
     if (!directory) return false;
-    const record = await readLockOwner(lock);
+    let record: Awaited<ReturnType<typeof readLockOwner>>;
+    try { record = await readLockOwner(lock); }
+    catch (error) {
+      // 所有者の記録がない・読めないロックは、作った処理が記録を書く前に止まったもの。作ってから十分に時間が経っていれば外す
+      // （書いている途中のロックを外さないよう、新しいものは外さない）。
+      // 壊れた（中身のある）記録は、手で確かめられるよう外さない。
+      const empty = missing(error) || (await lstat(join(lock, 'owner.json')).then(i => i.isFile() && i.size === 0, () => false));
+      if (!empty) throw error;
+      if (Date.now() - directory.mtimeMs < staleOwnerlessLockMs) throw new Error('ロック所有者の記録がまだありません。しばらく待ってから解除してください');
+      // 見た後に別の処理がロックを取り直していたら外さない（同じディレクトリで、所有者の記録もまだないときだけ外す）。
+      const currentDirectory = await directoryInfo(lock);
+      if (!currentDirectory || currentDirectory.dev !== directory.dev || currentDirectory.ino !== directory.ino || currentDirectory.mtimeMs !== directory.mtimeMs) throw new Error('ロック所有者が変化したため解除を中止しました');
+      await unlink(join(lock, 'owner.json')).catch(e => { if (!missing(e)) throw e; });
+      await rmdir(lock);
+      return true;
+    }
     try { process.kill(record.owner.pid, 0); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw new Error('所有者の生存を確認できないためロックを解除できません');
@@ -223,6 +240,11 @@ export class Vault {
     catch (error) { if (missing(error)) return undefined; throw error; }
     try { return await handle.readFile('utf8'); } finally { await handle.close(); }
   }
+  /** 中身を読まずに、その場所に何か（ファイルでもフォルダーでも）あるかを確かめる。 */
+  async exists(rel: string): Promise<boolean> {
+    const path = await this.path(rel);
+    try { await lstat(path); return true; } catch (error) { if (missing(error)) return false; throw error; }
+  }
   async readBytes(rel: string, maxBytes: number): Promise<Buffer | undefined> {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('読み取り上限が不正です');
     const path = await this.path(rel);
@@ -249,7 +271,9 @@ export class Vault {
   private async atomicWrite(rel: string, text: string, exclusive: boolean): Promise<boolean> {
     const target = await this.path(rel, true), temp = join(dirname(target), `.ctx-tmp-${randomUUID()}`);
     const handle = await open(temp, 'wx', 0o600);
-    try { await handle.writeFile(text, 'utf8'); await handle.sync(); } finally { await handle.close(); }
+    // 書き込みに失敗した（容量不足など）一時ファイルは残さない。
+    try { try { await handle.writeFile(text, 'utf8'); await handle.sync(); } finally { await handle.close(); } }
+    catch (error) { await unlink(temp).catch(() => {}); throw error; }
     try {
       await this.path(rel);
       if (exclusive) {
@@ -367,7 +391,10 @@ export class Vault {
         try {
           const owner = await open(join(lock, 'owner.json'), 'wx', 0o600);
           try { await owner.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: new Date().toISOString() })); await owner.sync(); } finally { await owner.close(); }
-        } catch (error) { await rmdir(lock).catch(() => {}); throw error; }
+        } catch (error) {
+          // 所有者の記録を書き切れなかった（容量不足など）ときは、途中まで書いた記録ごと外す（回収できないロックを残さない）。
+          await unlink(join(lock, 'owner.json')).catch(() => {}); await rmdir(lock).catch(() => {}); throw error;
+        }
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;

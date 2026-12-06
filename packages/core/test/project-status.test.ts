@@ -4,7 +4,7 @@ import { workflowSetup, packet } from './workflow-fixtures.js';
 import { Vault, hash, markdown, parseMarkdown } from '../src/storage.js';
 import { addProject, readProjects } from '../src/projects.js';
 import { setProjectStatus, readProjectStatusChanges, candidateProjects, lifecycleOf } from '../src/project-status.js';
-import { ingest, readIntakeReceipts } from '../src/intake.js';
+import { ingest, intakeErrorMessage, intakeErrorSchema, readIntakeReceipts } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
@@ -151,4 +151,32 @@ test('状態の行がコロンの前に空白を置いた書き方でも、行�
  for(const next of [withStatus(raw,'paused'),withMergeState(raw,{status:'paused'})]){
   expect(next.match(/^status\s*:/gm)).toHaveLength(1);expect(parseMarkdown(next).meta.status).toBe('paused');expect(next.endsWith('---\n本文\n')).toBe(true);
  }
+});
+
+test('同じ定義を見ていた2台の端末の同じ切り替えは2つ目も受け付け、定義が変わった後の依頼は理由を付けて断って再試行しない', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  await addProject(config, { id: 'garden', title: '家庭菜園' });
+  const before = (await definition(vault, 'garden'))!;
+  const fields = { operation: 'project-status', source: 'flutter', project_id: 'garden', project_hash: hash(before), status: 'paused', confirmed: true };
+  const sent = [await packet(config, fields, ''), await packet(config, fields, '')];
+  expect(await ingest(config)).toMatchObject({ accepted: 2, rejected: 0 });
+  const changes = await readProjectStatusChanges(vault);
+  expect(changes).toHaveLength(1);
+  const acks = await readIntakeReceipts(config);
+  expect(sent.map(s => (acks.find(a => a.request_id === s.requestId)!.result as { changeId: string }).changeId)).toEqual([changes[0]!.id, changes[0]!.id]);
+  // 古い定義を見たまま別の状態へ切り替える依頼と、締めのひとことが先の切り替えと違う依頼は、何度受け付けても同じ結果なので理由を付けて断る。
+  const stale = await packet(config, { ...fields, status: 'done' }, ''), noted = await packet(config, fields, 'ひとまず区切り');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 2 });
+  for (const p of [stale, noted]) {
+    const error = intakeErrorSchema.parse(JSON.parse((await vault.read(`90_system/intake-errors/${hash(p.path)}.json`))!));
+    expect(error.reason).toEqual({ code: 'project-change-refused', cause: 'changed' });
+    expect(intakeErrorMessage(error)).toBe('プロジェクト定義が変更されています。再確認してください');
+  }
+  expect(await vault.files('90_system/intake/pending')).toEqual([]);
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 0 });
+  expect(await readProjectStatusChanges(vault)).toHaveLength(1);
+  expect((await doctor(config)).issues).toEqual([]);
+  // 今の定義を確かめたうえで同じ状態を頼んだ依頼（CLIなど）は、これまでどおり文で示す。
+  const now = (await definition(vault, 'garden'))!;
+  await expect(setProjectStatus(config, { projectId: 'garden', status: 'paused', expectedHash: hash(now), source: 'cli', sourceEventId: `cli:garden:${hash(now)}:paused` })).rejects.toMatchObject({ message: '既に休止です', reason: { code: 'project-change-refused', cause: 'unchanged' } });
 });

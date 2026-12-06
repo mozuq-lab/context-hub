@@ -446,6 +446,8 @@ describe('プロジェクト未定の行動の期日と手間の目安', () => {
     expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.items.map(i => i.key)).toContain(aiKey);
     await expect(setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: aiKey, due: '2026-12-01', reviewAfter: null, source: 'cli' })).rejects.toThrow('本人が追加した行動だけ');
     await expect(setItemEffort(config, { projectId: UNASSIGNED_SCOPE, itemKey: aiKey, effort: 'hour', source: 'cli' })).rejects.toThrow('本人が追加した行動だけ');
+    // 送り直しても結果が同じなので、理由付きで断る（受付が毎回試し直さない）。
+    await expect(setItemEffort(config, { projectId: UNASSIGNED_SCOPE, itemKey: aiKey, effort: 'hour', source: 'cli' })).rejects.toMatchObject({ reason: { code: 'item-not-action' } });
     const own = await action(config, '牛乳を買う');
     await setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: own.key, due: '2026-12-01', reviewAfter: null, source: 'cli' });
     await setItemEffort(config, { projectId: UNASSIGNED_SCOPE, itemKey: own.key, effort: 'hour', source: 'cli' });

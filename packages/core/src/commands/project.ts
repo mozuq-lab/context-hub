@@ -2,15 +2,15 @@ import { Option, type Command } from 'commander';
 import { AREA_CHARS } from '../areas.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { readProjectCatalog } from '../knowledge-scope.js';
-import { setProjectArea } from '../project-areas.js';
-import { setProjectDefinition, editDefinition, normalizeDefinition, definitionErrorMessage } from '../project-definition.js';
+import { setProjectArea, readProjectAreaChanges } from '../project-areas.js';
+import { setProjectDefinition, editDefinition, normalizeDefinition, definitionErrorMessage, readProjectDefinitionChanges } from '../project-definition.js';
 import { mergeProjects, unmergeProject, readProjectMerges } from '../project-merges.js';
 import { listProjectCandidates, decideProject } from '../project-proposals.js';
 import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STATUS_NOTE_LINES } from '../project-status.js';
 import { addProject, readProjects } from '../projects.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
-import { collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { cliEventId, collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** project: 人によるプロジェクト管理（作成・状態・領域・定義の編集・統合・候補の採否）。 */
 export const registerProject: RegisterCommand = (program, config) => {
@@ -31,13 +31,19 @@ function addCommand(project: Command, config: LoadConfig): void {
     .option('--aliases <csv>', '別名、カンマ区切り')
     .option('--keywords <csv>', '検索語、カンマ区切り')
     .option('--outcome <text>', '望む結果（何をもって完了か。改行は\\nで書けます）')
-    .action(async (id, opts) => output(await addProject(await config(), {
-      id,
-      title: opts.title,
-      aliases: opts.aliases?.split(',') ?? [],
-      keywords: opts.keywords?.split(',') ?? [],
-      ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
-    })));
+    .action(async (id, opts) => {
+      const c = await config();
+      const result = await addProject(c, {
+        id,
+        title: opts.title,
+        aliases: opts.aliases?.split(',') ?? [],
+        keywords: opts.keywords?.split(',') ?? [],
+        ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
+      });
+      // HOMEのプロジェクト一覧へすぐ反映する（次のcycleを待たない）。
+      await rebuildDashboard(c);
+      output(result);
+    });
 }
 
 function listCommand(project: Command, config: LoadConfig): void {
@@ -73,8 +79,9 @@ function areaCommand(project: Command, config: LoadConfig): void {
     .action(async (id, opts) => {
       if ((opts.set === undefined) === (opts.clear !== true)) throw new Error('--setか--clearのどちらかを指定してください');
       const c = await config(), area = opts.clear ? null : String(opts.set).normalize('NFC');
-      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。
-      const result = await setProjectArea(c, { projectId: id, area, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:area:${area ?? ''}` });
+      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。外した後の付け直しなど、元へ戻した後の同じ変更は、別の操作として記録する。
+      const history = (await readProjectAreaChanges(new Vault(c))).records.filter(change => change.project_id === id);
+      const result = await setProjectArea(c, { projectId: id, area, expectedHash: opts.hash, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:area:${area ?? ''}`, history) });
       await rebuildDashboard(c);
       output(result);
     });
@@ -108,8 +115,9 @@ function editCommand(project: Command, config: LoadConfig): void {
       } catch (error) {
         throw new Error(definitionErrorMessage(error));
       }
-      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。
-      const result = await setProjectDefinition(c, { projectId: id, expectedHash: opts.hash, ...next, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${hash(JSON.stringify(next))}` });
+      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。元へ戻した後の同じ変更は、別の操作として記録する。
+      const history = (await readProjectDefinitionChanges(new Vault(c))).filter(change => change.project_id === id);
+      const result = await setProjectDefinition(c, { projectId: id, expectedHash: opts.hash, ...next, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:${hash(JSON.stringify(next))}`, history) });
       await rebuildDashboard(c);
       output({ ...result, definition: next });
     });
@@ -165,15 +173,21 @@ function candidatesCommands(project: Command, config: LoadConfig): void {
       .requiredOption('--confirm', '候補詳細を読んだ人の明示確認');
     // 採用するときは、望む結果を本人が書き添えられる（AIの案には含めない）。
     if (action === 'approve') command.option('--outcome <text>', '作るプロジェクトの望む結果（改行は\\nで書けます）');
-    command.action(async (id, opts) => output(await decideProject(await config(), {
-      candidateId: id,
-      expectedHash: opts.hash,
-      confirmationToken: opts.token,
-      confirmed: opts.confirm,
-      action,
-      source: 'cli',
-      sourceEventId: `cli:${id}:${action}`,
-      ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
-    })));
+    command.action(async (id, opts) => {
+      const c = await config();
+      const result = await decideProject(c, {
+        candidateId: id,
+        expectedHash: opts.hash,
+        confirmationToken: opts.token,
+        confirmed: opts.confirm,
+        action,
+        source: 'cli',
+        sourceEventId: `cli:${id}:${action}`,
+        ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
+      });
+      // HOMEの確認待ちの候補へすぐ反映する（次のcycleを待たない）。
+      await rebuildDashboard(c);
+      output(result);
+    });
   }
 }

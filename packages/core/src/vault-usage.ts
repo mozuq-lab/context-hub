@@ -77,6 +77,8 @@ export function usageNoticeable(usage: VaultUsage): boolean {
 const mib = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)}MB`;
 /** 見通しの1行（HOME・doctor共通）。 */
 export function usageLine(usage: VaultUsage): string {
-  const outlook = usage.daysToLimit === null ? '' : usage.daysToLimit === 0 ? '。上限に達しています' : `。このままなら約${usage.daysToLimit}日で上限`;
+  // 上限に達したかは件数・大きさで決める。見通しが0日（1日もたたずに上限）でも、まだ達していないことがある。
+  const reached = usage.files >= usage.limits.files || usage.bytes >= usage.limits.bytes;
+  const outlook = reached ? '。上限に達しています' : usage.daysToLimit === null ? '' : usage.daysToLimit === 0 ? '。このままなら1日もたたずに上限' : `。このままなら約${usage.daysToLimit}日で上限`;
   return `アプリが読む記録ファイル ${usage.files.toLocaleString('en-US')}件 / 上限 ${usage.limits.files.toLocaleString('en-US')}件（合計 ${mib(usage.bytes)} / 上限 ${mib(usage.limits.bytes)}。最近${USAGE_RECENT_DAYS}日で記録 +${usage.recentFiles.toLocaleString('en-US')}件${outlook}）`;
 }

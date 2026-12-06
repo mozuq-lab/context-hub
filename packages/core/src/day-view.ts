@@ -82,7 +82,8 @@ async function collect(config: HubConfig): Promise<{ days: Map<string, DayRecord
     at(day(root.occurred_at)).inputs.push({
       id: root.id, kind: root.kind, path: root.path, occurred_at: root.occurred_at,
       recorded_on: root.happened_on !== undefined && root.recorded_at !== undefined ? day(root.recorded_at) : null,
-      text: text.length > DAY_VIEW_TEXT_CHARS ? `${text.slice(0, DAY_VIEW_TEXT_CHARS)}…` : text,
+      // 絵文字などのサロゲートペアを途中で切らないよう、文字（コードポイント）で数えて切る。
+      text: Array.from(text).length > DAY_VIEW_TEXT_CHARS ? `${Array.from(text).slice(0, DAY_VIEW_TEXT_CHARS).join('')}…` : text,
       corrected: unit.chain.revisions.length > 0,
       // 定義にないプロジェクト（消したプロジェクトの関連など）は示さない（アプリと同じ）。
       projects: [...new Set(related.map(target))].filter(id => Object.hasOwn(names, id)),

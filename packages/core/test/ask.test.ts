@@ -8,8 +8,9 @@ import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { ingest, readIntakeReceipts, intakeErrorSchema, intakeErrorMessage } from '../src/intake.js';
 import { hash } from '../src/storage.js';
+import { MAX_PROMPT_ARG_BYTES } from '../src/infer.js';
 import { runCycle } from '../src/cycle.js';
-import { answerPending, answerQuestion, askExcerpt, askExcerptPart, askTerms, buildAskPrompt, readAskRecords, requestAnswer, selectAskSources, validateAskOutput, ASK_MAX_ATTEMPTS, type AskSource } from '../src/ask.js';
+import { answerPending, answerQuestion, askExcerpt, askExcerptPart, askTerms, buildAskPrompt, readAskRecords, requestAnswer, selectAskSources, validateAskOutput, ASK_MAX_ATTEMPTS, ASK_MAX_OUTPUT_CHARS, ASK_MAX_SENTENCES, ASK_SENTENCE_CHARS, askLlmConfig, type AskSource } from '../src/ask.js';
 import type { LlmClient, LlmOptions } from '../src/types.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -115,6 +116,26 @@ test('記録だけを根拠に答え、伏せ字にした本文を渡し、訂�
   expect(await answerQuestion(config, new Recorder([new Error('boom')]), 'バックアップの方式')).toMatchObject({ status: 'failed', error: 'llm-error' });
 });
 
+test('答えの出力の上限は、整理の上限ではなく、プロンプトが認める最大の答えに合わせる', async () => {
+  const { config } = await fixture();
+  expect(config.organize.llm.maxOutputChars).toBe(4000);
+  const limits: number[] = [];
+  // プロンプトが認める最大の答え（8文、各文300文字、引用3件）は、整理の上限（4000文字）を超える。
+  const quote = 'バックアップは毎晩tarで固めて外付けディスクへ保存する。';
+  const long = JSON.stringify({ sentences: Array.from({ length: ASK_MAX_SENTENCES }, (_, i) => ({ text: `${i + 1}つ目。${'毎晩tarで外付けへ保存しています。'.repeat(16)}`.slice(0, ASK_SENTENCE_CHARS), evidence: [{ ref: 'S1', quote }, { ref: 'S1', quote }, { ref: 'S1', quote }] })) }, null, 2);
+  expect(long.length).toBeGreaterThan(4000);
+  expect(long.length).toBeLessThan(ASK_MAX_OUTPUT_CHARS);
+  // 上限を超えた出力を失敗にするモデル（openclaw-inferと同じ扱い）。
+  const llm: LlmClient = { async complete(_prompt: string, opts: LlmOptions) { limits.push(opts.maxOutputChars); if (long.length > opts.maxOutputChars) throw new Error('infer:output-limit'); return { text: long, model: 'test-model' }; } };
+  const answer = await answerQuestion(config, llm, 'バックアップはどういう方式にしたんだっけ？');
+  expect(limits).toEqual([ASK_MAX_OUTPUT_CHARS]);
+  expect(answer).toMatchObject({ status: 'answered', error: null });
+  expect(answer.sentences).toHaveLength(ASK_MAX_SENTENCES);
+  // クライアントの設定も同じ上限にする（クライアントは設定の上限と小さいほうを使う）。整理の上限のほうが大きければ、そちらを使う。
+  expect(askLlmConfig(config).maxOutputChars).toBe(ASK_MAX_OUTPUT_CHARS);
+  expect(askLlmConfig({ ...config, organize: { ...config.organize, llm: { ...config.organize.llm, maxOutputChars: 20_000 } } }).maxOutputChars).toBe(20_000);
+});
+
 test('アプリの問いを受付で答え待ちにし、cycleで答え、上限と途中停止を扱う', async () => {
   const { config, vault } = await fixture();
   await packet(config, { operation: 'ask', source: 'flutter' }, ''); expect((await ingest(config)).rejected).toBe(1);
@@ -169,6 +190,17 @@ test('アプリの問いを受付で答え待ちにし、cycleで答え、上限
   expect(JSON.parse((await vault.read('90_system/intake-features.json'))!).ask).toEqual({ enabled: false, max_question_chars: 500 });
 });
 
+test('cycleは問いへの答えに、整理とは別に渡した答え用のモデルを使う', async () => {
+  const { config } = await fixture();
+  await requestAnswer(config, { question: 'バックアップはどういう方式にしたんだっけ？', project: 'hub', source: 'flutter', sourceEventId: 'separate' });
+  const organizeLlm = new MockLlm(), askLlm = new MockLlm(), main = vi.spyOn(organizeLlm, 'complete'), answer = vi.spyOn(askLlm, 'complete');
+  const result = await runCycle(config, organizeLlm, {}, { askLlm });
+  expect(result.ask).toMatchObject({ answered: 1 });
+  expect(answer).toHaveBeenCalledTimes(1);
+  expect(answer.mock.calls[0]![1].maxOutputChars).toBe(ASK_MAX_OUTPUT_CHARS);
+  expect(main.mock.calls.some(([prompt]) => prompt.includes('バックアップはどういう方式にしたんだっけ'))).toBe(false);
+});
+
 test('本人が直接追加した行動は記録ではないので、問いの根拠にしない', async () => {
   const { config } = await fixture();
   await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: 'バックアップの暗号化方式を決める', occurredAt: '2026-11-04T00:00:00Z' });
@@ -176,4 +208,16 @@ test('本人が直接追加した行動は記録ではないので、問いの�
   const answer = await answerQuestion(config, llm, 'バックアップの暗号化方式');
   expect(answer.candidates.every(c => c.kind === 'memo' || c.kind === 'work-summary')).toBe(true);
   expect(payload(llm.prompts[0]!).sources.map(s => s.text).join('\n')).not.toContain('暗号化方式を決める');
+});
+
+test('根拠を多く設定しても、OpenClawへ渡せる大きさに収まるまで順位の低い根拠から外す', async () => {
+  const { config } = await workflowSetup(roots);
+  config.ask.maxSources = 50;
+  for (let i = 0; i < 50; i++) await capture(config, { source: 'cli', text: `バックアップの方式について${i}回目の検討。${'記録の本文が長く続く。'.repeat(140)}`, occurredAt: `2026-10-${String(1 + (i % 28)).padStart(2, '0')}T00:00:00Z` });
+  const llm = new Recorder([]);
+  const answer = await answerQuestion(config, llm, 'バックアップの方式');
+  expect(answer.status).not.toBe('failed');
+  expect(Buffer.byteLength(llm.prompts[0]!, 'utf8')).toBeLessThanOrEqual(MAX_PROMPT_ARG_BYTES);
+  expect(answer.candidates.length).toBeGreaterThan(1);
+  expect(answer.candidates.length).toBeLessThan(50);
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { PromptTooLargeError } from './infer.js';
+import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError } from './infer.js';
 import { logOperation } from './logger.js';
 import { projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
@@ -24,6 +24,16 @@ export const ASK_MAX_SENTENCES = 8;
 export const ASK_SENTENCE_CHARS = 300;
 export const ASK_QUOTE_CHARS = 200;
 export const ASK_MAX_EVIDENCE = 3;
+/**
+ * 答えの出力の上限（文字）。プロンプトが認める最大の答え（{@link ASK_MAX_SENTENCES}文、各文に引用{@link ASK_MAX_EVIDENCE}件）が
+ * JSONで約9000文字になるので、整理の上限（`organize.llm.maxOutputChars`、既定4000）では長い答えが出力の上限で失敗する。
+ * 整理の上限のほうが大きければ、そちらを使う。
+ */
+export const ASK_MAX_OUTPUT_CHARS = 12_000;
+/** 記録に聞くに使うモデルの設定。接続先は整理と同じで、出力の上限だけを答えに合わせる。 */
+export function askLlmConfig(config: HubConfig): HubConfig['organize']['llm'] {
+  return { ...config.organize.llm, maxOutputChars: Math.max(config.organize.llm.maxOutputChars, ASK_MAX_OUTPUT_CHARS) };
+}
 /** 引用として読める長さ。句読点や1〜3文字の語だけでは根拠にしない。 */
 const QUOTE_MIN_LETTERS = 4;
 /** 答え待ちの問いを試す回数。途中で止められた（再起動など）回も数え、呼び出しを重ねない。 */
@@ -211,6 +221,8 @@ export async function answerQuestion(config: HubConfig, llm: LlmClient, question
   const settings = secretSettings(config), hide = (text: string) => settings.enabled ? redactText(text, settings).text : text;
   const chosen = selectAskSources(question, askSourcesFrom(await readEffectiveInputs(config), config), { project, limit: config.ask.maxSources })
     .map(s => { const part = askExcerptPart(hide(s.text), question); return { ...s, excerpt: markedExcerpt(part), excerptBody: part.body }; });
+  // 根拠を多く設定すると、OpenClawへ渡せるプロンプトの大きさを超えて失敗が確定する。収まるまで順位の低い根拠から外す（作り直しの指示を含めた大きさで測る）。
+  while (chosen.length > 1 && Buffer.byteLength(buildAskPrompt(hide(question), chosen, true), 'utf8') > MAX_PROMPT_ARG_BYTES) chosen.pop();
   const candidates = chosen.map(s => ({ input_id: s.inputId, root_id: s.rootId, occurred_at: s.occurredAt, kind: s.kind }));
   if (!chosen.length) return { status: 'no-sources', sentences: [], candidates, dropped: 0, model: null, error: null };
   const deadline = performance.now() + config.ask.timeoutSec * 1000;
@@ -221,7 +233,7 @@ export async function answerQuestion(config: HubConfig, llm: LlmClient, question
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const completion = await Promise.race([
-          completeRedacted(config, llm, buildAskPrompt(hide(question), chosen, attempt === 2), { timeoutSec: Math.max(1, Math.ceil(left / 1000)), maxOutputChars: config.organize.llm.maxOutputChars, model: config.organize.llm.model }),
+          completeRedacted(config, llm, buildAskPrompt(hide(question), chosen, attempt === 2), { timeoutSec: Math.max(1, Math.ceil(left / 1000)), maxOutputChars: askLlmConfig(config).maxOutputChars, model: config.organize.llm.model }),
           new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new AskTimeout()), left); }),
         ]);
         if (!completion || typeof completion.text !== 'string') throw new InvalidAskOutput();

@@ -40,6 +40,9 @@ test('似ている度合いは記号・URL・大文字小文字の違いを無�
   expect(ideaSummary('# アイデア（AI生成・未検証）\r\n\r\n入力: 手で書いた行\r\n')).toBe('入力: 手で書いた行');
   const docs = [{ id: 'IDEA-B', summary: 'あいうえおかきくけこ', path: '', occurredAt: '', hash: '' }, { id: 'IDEA-A', summary: 'あいうえおかきくけ', path: '', occurredAt: '', hash: '' }, { id: 'IDEA-C', summary: 'さしすせそたちつてと', path: '', occurredAt: '', hash: '' }];
   expect(similarPairs(docs)).toEqual([{ ideas: ['IDEA-A', 'IDEA-B'], score: 0.941 }]);
+  // しきい値ちょうど（24語と6語で6語を共有、2·6/30=0.4）の組も漏らさない（必要な共有数の計算が浮動小数点で切り上がりすぎない）。
+  const edge = [{ id: 'IDEA-S', summary: 'あいうえおかき', path: '', occurredAt: '', hash: '' }, { id: 'IDEA-L', summary: 'あいうえおかきさしすせそたちつてとなにぬねのはひふ', path: '', occurredAt: '', hash: '' }];
+  expect(similarPairs(edge)).toEqual([{ ideas: ['IDEA-L', 'IDEA-S'], score: 0.4 }]);
 });
 
 test('HOMEの似ているアイデアは、メモに含まれる記法でリンクを作らせない', async () => {
@@ -88,7 +91,8 @@ test('別の話にすると候補から外れ、束ねた組に記録すると�
   const { config, vault, idea } = await fixture();
   let current = await buildIdeaIndex(vault);
   const [candidate] = current.candidates;
-  await setIdeaLink(config, { ideas: [candidate!.ideas[1], candidate!.ideas[0]], hashes: [candidate!.hashes[1], candidate!.hashes[0]], action: 'link', source: 'cli' });
+  // 時計の進んだ端末の判断も、受け付けた時刻より後の時刻にはしない（後の判断で覆せる）。
+  await setIdeaLink(config, { ideas: [candidate!.ideas[1], candidate!.ideas[0]], hashes: [candidate!.hashes[1], candidate!.hashes[0]], action: 'link', source: 'cli', decidedAt: '2099-01-01T00:00:00Z' });
   expect((await buildIdeaIndex(vault)).groups).toHaveLength(1);
   await setIdeaLink(config, { ideas: [idea(0), idea(1)], action: 'separate', source: 'cli' });
   current = await buildIdeaIndex(vault);

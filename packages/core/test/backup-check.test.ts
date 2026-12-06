@@ -240,6 +240,11 @@ test('写し直して更新時刻が新しくなったアーカイブは、名�
   const { check } = await verifyBackup(config, { workDir: await tempDir(), now: new Date('2026-11-08T01:00:00Z') });
   expect(check).toMatchObject({ status: 'ok', archive_created_at: '2026-10-31T18:30:00.000Z' });
   expect((await readBackupChecks(vault)).records).toHaveLength(1);
+  // 作ってから1日以内に写し直したアーカイブでも、写すまでに受け取ったメモを欠けと数えない。
+  await capture(config, { source: 'cli', kind: 'memo', occurredAt: '2026-11-01T10:00:00Z', receivedAt: '2026-11-01T10:00:00Z', text: '写す前のメモ' });
+  await utimes(archive, new Date('2026-11-01T12:00:00Z'), new Date('2026-11-01T12:00:00Z'));
+  const copied = await verifyBackup(config, { workDir: await tempDir(), now: new Date('2026-11-03T07:00:00Z') });
+  expect(copied.check).toMatchObject({ status: 'ok' });
 });
 
 test('最初のメモより前のバックアップは、原文がなくても復元できないとは判定しない', async () => {

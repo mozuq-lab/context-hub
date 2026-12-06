@@ -83,6 +83,12 @@ describe('Discord入力の境界', () => {
     expect(reply?.text).toContain('09:30');
     expect(f.deps.loadConfig).toHaveBeenCalledWith('/fixture/config.json');
   });
+  it('日時にできないメッセージの時刻は使わず、受け取った時刻を根拠として記録する', async () => {
+    const f = fixture();
+    await f.handle({ ...event, timestamp: 1e20 });
+    expect(f.requests[0]!.occurredAt).toBe(f.requests[0]!.receivedAt);
+    expect(f.requests[0]!.meta).toMatchObject({ occurred_at_basis: 'received-at' });
+  });
   it.each([
     [{}, { senderId: '999' }], [{ senderId: '999' }, {}], [{}, { channelId: 'slack' }],
     [{}, { conversationId: '999' }], [{}, { accountId: 'other' }], [{ isGroup: false }, {}],

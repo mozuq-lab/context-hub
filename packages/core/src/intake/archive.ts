@@ -102,7 +102,7 @@ export async function archiveIntake(config: HubConfig, options: IntakeArchiveOpt
     const id = /^Input\/(REQ-[A-Za-z0-9]{32})\.md$/.exec(path)?.[1];
     if (!id) return undefined;
     const ackRaw = await vault.read(ackPath(id));
-    if (ackRaw === undefined || await vault.read(pendingPath(id)) !== undefined || await vault.read(attachmentTransportPath(id)) !== undefined) return undefined;
+    if (ackRaw === undefined || await vault.read(pendingPath(id)) !== undefined || await vault.exists(attachmentTransportPath(id))) return undefined;
     let receipt: IntakeReceipt;
     try { receipt = intakeReceiptSchema.parse(JSON.parse(ackRaw)); } catch { return undefined; /* 不正な受領記録はdoctorで示す。 */ }
     if (receipt.request_id !== id || receipt.path !== path || Date.parse(receipt.received_at) > cutoff) return undefined;

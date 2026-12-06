@@ -88,7 +88,8 @@ export function similarPairs(ideas: IdeaDoc[], threshold = IDEA_SIMILARITY_THRES
   grams.forEach((set, i) => {
     if (set.size < MIN_GRAMS) return;
     const sorted = [...set].sort((a, b) => df.get(a)! - df.get(b)! || (a < b ? -1 : a > b ? 1 : 0));
-    const prefix = Math.max(1, set.size - Math.ceil(threshold * set.size / (2 - threshold)) + 1);
+    // 必要な共有数の下限。浮動小数点の誤差でちょうど整数になる値を切り上げすぎないよう、わずかに引いてから切り上げる。
+    const prefix = Math.max(1, set.size - Math.ceil(threshold * set.size / (2 - threshold) - 1e-9) + 1);
     for (const g of sorted.slice(0, prefix)) {
       const list = index.get(g);
       if (list) for (const j of list) {
@@ -250,7 +251,8 @@ export async function setIdeaLink(config: HubConfig, request: IdeaLinkRequest): 
     if (r.action === 'link' && (docs[0]!.hash !== hashes![0] || docs[1]!.hash !== hashes![1])) throw new IdeaLinkError({ code: 'idea-changed' });
     const record: IdeaLink = {
       schema_version: 1, id: `ILNK-${ulid()}`, ideas, action: r.action, ...(r.action === 'link' ? { idea_hashes: hashes! } : {}),
-      decided_at: new Date(r.decidedAt ?? Date.now()).toISOString(),
+      // 端末の時計が進んでいても、後の判断で覆せるように、判断の時刻は受け付けた時刻より後にしない。
+      decided_at: new Date(Math.min(r.decidedAt === undefined ? Date.now() : new Date(r.decidedAt).getTime(), Date.now())).toISOString(),
       source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
     };
     if (!await vault.create(`${linkDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('アイデアの束ねの記録が競合しました');

@@ -93,8 +93,10 @@ export function registerHub(api: PluginApi, deps: HubDependencies): void {
       if (!event.content.trim() || event.content.length > hubConfig.capture.maxInputChars) return refuse('本文が空か文字数上限を超えています');
       if (!event.messageId || event.messageId !== ctx.messageId || !snowflake.test(event.messageId)) return refuse('メッセージIDを確認できません');
       const receivedAt = new Date().toISOString();
-      const timestamp = event.timestamp !== undefined && Number.isFinite(event.timestamp) ? new Date(event.timestamp) : undefined;
-      const occurredAt = timestamp && !Number.isNaN(timestamp.getTime()) ? timestamp.toISOString() : receivedAt;
+      // 日時にできない値（範囲外など）は、受け取った時刻を使い、記録の根拠もそれに合わせる。
+      const parsed = event.timestamp !== undefined && Number.isFinite(event.timestamp) ? new Date(event.timestamp) : undefined;
+      const timestamp = parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
+      const occurredAt = timestamp ? timestamp.toISOString() : receivedAt;
       const saved = await deps.capture(hubConfig, {
         source: 'discord', sourceEventId: `discord:${conversationId}:${event.messageId}`, text: event.content,
         occurredAt, receivedAt, kind: 'memo',

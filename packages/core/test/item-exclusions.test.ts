@@ -57,6 +57,7 @@ test('誤りとして外した項目は欄から外れ、完了・解決とは�
   await expect(setItemResolution(config, { projectId: 'hub', itemKey: next.key, action: 'exclude', source: 'cli' })).rejects.toThrow('理由を指定');
   await expect(setItemResolution(config, { projectId: 'hub', itemKey: next.key, action: 'resolve', reason: 'misread', source: 'cli' })).rejects.toThrow('誤りとして外すときだけ');
   await expect(setItemResolution(config, { projectId: 'hub', itemKey: next.key, action: 'exclude', reason: 'misread', note: '改行\nあり', source: 'cli' })).rejects.toThrow();
+  await expect(setItemResolution(config, { projectId: 'hub', itemKey: next.key, action: 'exclude', reason: 'misread', note: '行区切り\u2028あり', source: 'cli' })).rejects.toThrow();
   const done = await setItemResolution(config, { projectId: 'hub', itemKey: next.key, action: 'exclude', reason: 'outdated', note: '先週の話で、もう見せた', source: 'cli' });
   expect(done).toMatchObject({ action: 'exclude', deduped: false });
   let text = await now(config);
