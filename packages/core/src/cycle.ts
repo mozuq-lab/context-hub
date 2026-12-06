@@ -7,6 +7,7 @@ import { rebuildHistories,type HistoryWrite } from './history.js';
 import { rebuildReferences,type ReferencesWrite } from './references.js';
 import { collectGitDrafts,type CollectOutcome } from './git-drafts.js';
 import { rebuildPeople,type PeopleWrite } from './people.js';
+import { rebuildTags,type TagsWrite } from './tags.js';
 import { nowItemsPath } from './item-resolutions.js';
 import { readProjects,inspectProjects } from './projects.js';
 import { nowOccurrenceOutdated,nowOutcomeOutdated,rebuildNow } from './views.js';
@@ -15,7 +16,7 @@ import { answerPending,type AnswerPendingResult } from './ask.js';
 import { userFacingError } from './error-message.js';
 import { Vault } from './storage.js';
 import type { HubConfig,LlmClient } from './types.js';
-export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; /** 受け付けた古い依頼のまとめ。設定で有効にし、まとめたか止めたときだけ入る。 */ archive?:IntakeArchiveResult|{skipped:string}|{error:string}; dryRun:boolean }
+export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; /** メモに書いた #タグ の一覧。書き直した・消したときだけ入る。 */ tags?:TagsWrite|{error:string}; /** 受け付けた古い依頼のまとめ。設定で有効にし、まとめたか止めたときだけ入る。 */ archive?:IntakeArchiveResult|{skipped:string}|{error:string}; dryRun:boolean }
 export interface CycleExtras {
  /** 週次の統合に使うモデル。思考の深さを整理と分けるには、synthesisLlmConfigの設定で作ったクライアントを渡す。省略時は整理と同じllmを使う。 */ synthesisLlm?:LlmClient;
  /** 週次の統合と受け付けた依頼のまとめに使う現在時刻（検証用）。 */ now?:Date;
@@ -54,8 +55,11 @@ export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOp
  // 人ごとの見返しも派生の読み物。人を登録していなければ何も作らず、作れなくてもcycleは止めない。
  let people:PeopleWrite[]|{error:string}|undefined;
  try{const written=(await rebuildPeople(config)).filter(p=>p.written||p.stopped||p.removed);if(written.length)people=written;}catch(error){people={error:error instanceof Error?error.message:String(error)};}
+ // タグの一覧もアプリが読む派生物。作れなくてもcycleは止めない。
+ let tags:CycleResult['tags'];
+ try{const written=await rebuildTags(config,extras.now);if(written.written||written.removed)tags=written;}catch(error){tags={error:error instanceof Error?error.message:String(error)};}
  const dashboard=await rebuildDashboard(config);
- return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(archive?{archive}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),dryRun:false};
+ return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(tags?{tags}:{}),...(archive?{archive}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),dryRun:false};
 }
 
 /**

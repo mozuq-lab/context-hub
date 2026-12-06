@@ -144,6 +144,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       query: z.string().max(500).optional().describe('検索語。絞り込み条件があれば省略可'),
       project: projectIdSchema.optional().describe('このプロジェクトに帰属・関連する記録だけにする'),
       kinds: z.array(z.enum(findKinds)).max(findKinds.length).optional().describe('種類で絞る'),
+      tag: z.string().max(60).optional().describe('本文にこの #タグ を含むメモ・作業要約・訂正だけにする（# は省略可。#仕事 は #仕事/会議 も含む）'),
       since: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間）またはタイムゾーン付き日時以降'),
       until: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間）またはタイムゾーン付き日時以前'),
       sort: z.enum(['relevance', 'newest']).optional().describe('並び順。検索語がなければnewest'),
@@ -151,9 +152,9 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       offset: z.number().int().min(0).max(100_000).optional().describe('先頭から飛ばす件数'),
     },
     annotations: { title: '記録を探す', ...readOnly },
-  }, async ({ query, project, kinds, since, until, sort, limit, offset }) => guard(async () =>
+  }, async ({ query, project, kinds, tag, since, until, sort, limit, offset }) => guard(async () =>
     // 続きの案内はCLIの --offset ではなく、このツールのoffset引数で示す。
-    text(hide(await find(config, query ?? '', { project, kinds: kinds as FindKind[] | undefined, since, until, sort, limit, offset, pagingHint: true, hide }))
+    text(hide(await find(config, query ?? '', { project, kinds: kinds as FindKind[] | undefined, tag, since, until, sort, limit, offset, pagingHint: true, hide }))
       .replace(/。続きは --offset (\d+)$/, '。続きは offset: $1 で取得'))));
 
   server.registerTool('contexthub_policies', {
