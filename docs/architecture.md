@@ -57,6 +57,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/references.json      資料棚に載る資料と本人が外した資料の一覧（派生。アプリが読む）
 90_system/weekly-review.json   週次レビューの点検の一覧（派生。アプリが読む）
 90_system/item-flow.json       増えた・片付けたの週ごとの推移と、積んだ週ごとの残り（派生。アプリが読む）
+90_system/tags.json            メモの本文に書いた #タグ ごとの件数と最後に使った日時（派生。アプリが読む）
 90_system/answers/             記録に聞くの問いと答え（30日で片付ける）
 90_system/intake-archive/       受け付けて日数の過ぎた依頼の本文と受領記録の、受付の月ごとのまとめ（YYYY-MM.jsonl。アプリは読まない）
 90_system/client-preferences.json アプリの好み（ピン留め・ひな形・文脈かごの上限・場所・道具の札の語彙）を端末間でそろえる共有の記録

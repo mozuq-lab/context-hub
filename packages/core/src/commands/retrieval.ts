@@ -3,6 +3,7 @@ import { answerQuestion, askSourcesFrom, formatAnswer, selectAskSources } from '
 import { readEffectiveInputs } from '../effective-inputs.js';
 import { readProjects, resolveProject } from '../projects.js';
 import { find, findKinds, recent, pending, resume, context, bundle, bundleMaxIds, type FindKind } from '../retrieve.js';
+import { buildTagIndex, tagIndexText } from '../tags.js';
 import { askClient, output, positive, type RegisterCommand } from '../cli-shared.js';
 
 /** find: 原文・アイデア・知識・NOWを検索する。 */
@@ -10,6 +11,7 @@ export const registerFind: RegisterCommand = (program, config) => {
   program.command('find [query]').description('原文・アイデア・知識・NOWを検索。絞り込み条件があれば検索語は省略可')
     .option('--project <id>', 'このプロジェクトに帰属・関連する記録だけ（AI推定は区別して表示）')
     .option('--kind <kinds>', `種類、カンマ区切り（${findKinds.join(', ')}）`)
+    .option('--tag <tag>', '本文にこの #タグ を含む元のメモ・作業要約だけ（訂正があれば最新の訂正の本文で判定。# は省略可。#仕事 は #仕事/会議 も含む）')
     .option('--since <date>', 'この日付（YYYY-MM-DD、JST）または日時以降')
     .option('--until <date>', 'この日付（YYYY-MM-DD、JST）または日時以前')
     .addOption(new Option('--sort <order>', '並び順。検索語がなければnewest').choices(['relevance', 'newest']))
@@ -22,6 +24,7 @@ export const registerFind: RegisterCommand = (program, config) => {
     .action(async (query, opts) => output(await find(await config(), query ?? '', {
       project: opts.project,
       kinds: opts.kind?.split(',').map((k: string) => k.trim()).filter(Boolean) as FindKind[] | undefined,
+      tag: opts.tag,
       since: opts.since,
       until: opts.until,
       sort: opts.sort,
@@ -29,6 +32,17 @@ export const registerFind: RegisterCommand = (program, config) => {
       offset: opts.offset,
       pagingHint: true,
     })));
+};
+
+/** tags: メモに書いた #タグ の一覧。 */
+export const registerTags: RegisterCommand = (program, config) => {
+  program.command('tags').description('メモ・作業要約の本文に書いた #タグ の一覧（件数・最後に使った日時。モデルは使わない）。タグで引くには find --tag')
+    .option('--limit <n>', '表示するタグの数（既定100）', positive)
+    .option('--json', 'JSONで出力（90_system/tags.json と同じ形）')
+    .action(async opts => {
+      const c = await config(), index = buildTagIndex(c, await readEffectiveInputs(c));
+      output(opts.json ? index : tagIndexText(index, opts.limit ?? 100));
+    });
 };
 
 /** ask: 記録だけを根拠に、問いへ引用付きで答える。 */

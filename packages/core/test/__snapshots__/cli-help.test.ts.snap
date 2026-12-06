@@ -36,6 +36,9 @@ Commands:
   conflict                             生成物の競合（手で書き換えたNOW・HOME・REVIEW）を確認し、生成版へ戻す
   organize [options]                   未処理入力を整理
   find [options] [query]               原文・アイデア・知識・NOWを検索。絞り込み条件があれば検索語は省略可
+  tags [options]                       メモ・作業要約の本文に書いた #タグ
+                                       の一覧（件数・最後に使った日時。モデルは使わない）。タグで引くには find
+                                       --tag
   ask [options] <question...>          記録だけを根拠に、問いへ引用付きで答える（AI生成・未検証。引用は記録と一致するものだけを残す）。整理と同じモデルを1回呼ぶ
   retry-organize [options] <input-id>  整理（AIの読み取り）に失敗したメモ1件のやり直しを頼み、次の整理（cycle）で1回だけ試す。organize
                                        --retry-failedと違い、選んだ1件だけを対象にし、organize.maxAttemptsには縛られない
@@ -291,6 +294,8 @@ Options:
   --project <id>  このプロジェクトに帰属・関連する記録だけ（AI推定は区別して表示）
   --kind <kinds>  種類、カンマ区切り（memo, work-summary, action, correction, idea,
                   knowledge, now, reference）
+  --tag <tag>     本文にこの #タグ を含む元のメモ・作業要約だけ（訂正があれば最新の訂正の本文で判定。# は省略可。#仕事 は #仕事/会議
+                  も含む）
   --since <date>  この日付（YYYY-MM-DD、JST）または日時以降
   --until <date>  この日付（YYYY-MM-DD、JST）または日時以前
   --sort <order>  並び順。検索語がなければnewest (choices: "relevance", "newest")
@@ -1049,6 +1054,15 @@ Options:
   --thinking <level>  思考の深さ。設定synthesis.thinkingを上書き (choices: "off", "minimal",
                       "low", "medium", "high")
   -h, --help          display help for command
+",
+  "ctx tags": "Usage: ctx tags [options]
+
+メモ・作業要約の本文に書いた #タグ の一覧（件数・最後に使った日時。モデルは使わない）。タグで引くには find --tag
+
+Options:
+  --limit <n>  表示するタグの数（既定100）
+  --json       JSONで出力（90_system/tags.json と同じ形）
+  -h, --help   display help for command
 ",
   "ctx weekly-review": "Usage: ctx weekly-review [options] [command]
 

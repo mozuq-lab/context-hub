@@ -13,6 +13,7 @@ import { inputWhen } from './happened.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from './reference-marks.js';
 import { nowText, sliceUnits } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
+import { parseTagQuery, recordTags, tagKey, tagMatches } from './tags.js';
 
 export function displayTime(value: string): string {
   if (!Number.isFinite(Date.parse(value))) return '不明';
@@ -62,6 +63,8 @@ export interface FindOptions extends ExcerptOptions {
   /** このContextHubプロジェクトに帰属・関連する記録だけにする。AI推定の関連候補は結果で区別する。 */
   project?: string;
   kinds?: FindKind[];
+  /** 本文（訂正があれば最新の訂正）にこの #タグ（# は省略可）を含む元のメモ・作業要約だけにする。#仕事 は #仕事/会議 も含む。 */
+  tag?: string;
   /** 日付（YYYY-MM-DD、日本時間の0時）またはタイムゾーン付き日時。この時点以降。 */
   since?: string;
   /** 日付（YYYY-MM-DD、日本時間のその日の終わりまで）またはタイムゾーン付き日時。この時点以前。 */
@@ -137,7 +140,8 @@ export async function find(config: HubConfig, query: string, options: FindOption
   const limit = options.limit ?? 50, offset = options.offset ?? 0;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('表示件数は1〜200にしてください');
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('開始位置は0以上の整数にしてください');
-  const filtered = options.project !== undefined || kinds !== undefined || since !== undefined || until !== undefined;
+  const tag = options.tag === undefined ? undefined : parseTagQuery(options.tag);
+  const filtered = options.project !== undefined || kinds !== undefined || tag !== undefined || since !== undefined || until !== undefined;
   if (query.length > 500 || (!tokens.length && !filtered)) throw new Error('検索語は1〜500文字にしてください（絞り込み条件があれば検索語は省略できます）');
   const sort = options.sort ?? (tokens.length ? 'relevance' : 'newest');
   if (sort !== 'relevance' && sort !== 'newest') throw new Error('並び順はrelevanceまたはnewestにしてください');
@@ -149,6 +153,9 @@ export async function find(config: HubConfig, query: string, options: FindOption
     scope = resolveProject(projects, scope);
   }
   const { inputs, effective, docs, relation, unreadable } = await collectDocs(config);
+  // タグはタグの一覧（tags.json）と同じく、元のメモ・作業要約ごとに、訂正があれば最新の訂正の本文（秘密情報らしい文字列を伏せたもの）から拾い、
+  // 元の入力1件として返す（訂正そのものと、行動・アイデア・知識・NOWは返さない）。
+  const settings = secretSettings(config), tagged = tag === undefined ? undefined : new Set(effective.filter(u => recordTags(settings, u).some(t => tagMatches(tagKey(t), tag))).map(u => u.chain.root.id));
   const broken = unreadableNotice(unreadable), withBroken = (text: string) => broken ? `${text}\n\n${broken}` : text;
   const time = (doc: Doc) => Date.parse(doc.when) || 0;
   const hits = docs.map(doc=>{
@@ -160,6 +167,7 @@ export async function find(config: HubConfig, query: string, options: FindOption
     // 分類を取り消したアイデアは、種類での絞り込みではアイデアとして数えない。
     && (kinds === undefined || (kinds.has(doc.kind) && !doc.retracted) || (kinds.has('reference') && doc.reference === true))
     && (scope === undefined || doc.related !== undefined)
+    && (tagged === undefined || tagged.has(doc.id))
     && (since === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) >= since))
     && (until === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) <= until)))
     .sort((a,b)=>(sort === 'relevance' ? b.score-a.score : 0) || time(b)-time(a) || a.path.localeCompare(b.path));
