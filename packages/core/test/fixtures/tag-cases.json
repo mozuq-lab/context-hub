@@ -167,6 +167,116 @@
       "keys": [
         "タブ後"
       ]
+    },
+    {
+      "name": "inline-code-adjacent",
+      "text": "`c`#t と `a`b #本物",
+      "tags": [
+        "本物"
+      ],
+      "keys": [
+        "本物"
+      ]
+    },
+    {
+      "name": "keycap",
+      "text": "#️⃣ と #1️⃣ と #a️⃣",
+      "tags": [
+        "a️⃣"
+      ],
+      "keys": [
+        "a️⃣"
+      ]
+    },
+    {
+      "name": "inline-fence",
+      "text": "```js``` を使う #後ろ も拾う",
+      "tags": [
+        "後ろ"
+      ],
+      "keys": [
+        "後ろ"
+      ]
+    },
+    {
+      "name": "info-fence",
+      "text": "```js title=\"x\"\n#中\n```\n#外",
+      "tags": [
+        "外"
+      ],
+      "keys": [
+        "外"
+      ]
+    },
+    {
+      "name": "crlf",
+      "text": "行1 #一\r\n#二\r\n```\r\n#中\r\n```\r\n#三",
+      "tags": [
+        "一",
+        "二",
+        "三"
+      ],
+      "keys": [
+        "一",
+        "二",
+        "三"
+      ]
+    },
+    {
+      "name": "surrogate-length",
+      "text": "#𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷 と #𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷",
+      "tags": [
+        "𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷"
+      ],
+      "keys": [
+        "𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷"
+      ]
+    },
+    {
+      "name": "nfkc-compat",
+      "text": "#①番 #ｶﾞｷﾞ #ﬁle #㈱会社",
+      "tags": [
+        "1番",
+        "ガギ",
+        "file"
+      ],
+      "keys": [
+        "1番",
+        "ガギ",
+        "file"
+      ]
+    },
+    {
+      "name": "greek-sigma",
+      "text": "#ΟΔΟΣ と #οδος",
+      "tags": [
+        "ΟΔΟΣ"
+      ],
+      "keys": [
+        "οδοσ"
+      ]
+    },
+    {
+      "name": "turkish-i",
+      "text": "#İstanbul と #istanbul",
+      "tags": [
+        "İstanbul"
+      ],
+      "keys": [
+        "istanbul"
+      ]
+    },
+    {
+      "name": "nested-case",
+      "text": "#Work/Mtg と #work/mtg と #WORK",
+      "tags": [
+        "Work/Mtg",
+        "WORK"
+      ],
+      "keys": [
+        "work/mtg",
+        "work"
+      ]
     }
   ]
 }

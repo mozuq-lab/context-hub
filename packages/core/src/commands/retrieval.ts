@@ -11,7 +11,7 @@ export const registerFind: RegisterCommand = (program, config) => {
   program.command('find [query]').description('原文・アイデア・知識・NOWを検索。絞り込み条件があれば検索語は省略可')
     .option('--project <id>', 'このプロジェクトに帰属・関連する記録だけ（AI推定は区別して表示）')
     .option('--kind <kinds>', `種類、カンマ区切り（${findKinds.join(', ')}）`)
-    .option('--tag <tag>', '本文にこの #タグ を含むメモ・作業要約・訂正だけ（# は省略可。#仕事 は #仕事/会議 も含む）')
+    .option('--tag <tag>', '本文にこの #タグ を含む元のメモ・作業要約だけ（訂正があれば最新の訂正の本文で判定。# は省略可。#仕事 は #仕事/会議 も含む）')
     .option('--since <date>', 'この日付（YYYY-MM-DD、JST）または日時以降')
     .option('--until <date>', 'この日付（YYYY-MM-DD、JST）または日時以前')
     .addOption(new Option('--sort <order>', '並び順。検索語がなければnewest').choices(['relevance', 'newest']))

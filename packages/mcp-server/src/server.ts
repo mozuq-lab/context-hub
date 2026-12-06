@@ -144,7 +144,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       query: z.string().max(500).optional().describe('検索語。絞り込み条件があれば省略可'),
       project: projectIdSchema.optional().describe('このプロジェクトに帰属・関連する記録だけにする'),
       kinds: z.array(z.enum(findKinds)).max(findKinds.length).optional().describe('種類で絞る'),
-      tag: z.string().max(60).optional().describe('本文にこの #タグ を含むメモ・作業要約・訂正だけにする（# は省略可。#仕事 は #仕事/会議 も含む）'),
+      tag: z.string().max(60).optional().describe('本文（訂正があれば最新の訂正）にこの #タグ を含む元のメモ・作業要約だけにする（# は省略可。#仕事 は #仕事/会議 も含む）'),
       since: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間）またはタイムゾーン付き日時以降'),
       until: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間）またはタイムゾーン付き日時以前'),
       sort: z.enum(['relevance', 'newest']).optional().describe('並び順。検索語がなければnewest'),

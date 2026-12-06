@@ -294,7 +294,8 @@ Options:
   --project <id>  このプロジェクトに帰属・関連する記録だけ（AI推定は区別して表示）
   --kind <kinds>  種類、カンマ区切り（memo, work-summary, action, correction, idea,
                   knowledge, now, reference）
-  --tag <tag>     本文にこの #タグ を含むメモ・作業要約・訂正だけ（# は省略可。#仕事 は #仕事/会議 も含む）
+  --tag <tag>     本文にこの #タグ を含む元のメモ・作業要約だけ（訂正があれば最新の訂正の本文で判定。# は省略可。#仕事 は #仕事/会議
+                  も含む）
   --since <date>  この日付（YYYY-MM-DD、JST）または日時以降
   --until <date>  この日付（YYYY-MM-DD、JST）または日時以前
   --sort <order>  並び順。検索語がなければnewest (choices: "relevance", "newest")

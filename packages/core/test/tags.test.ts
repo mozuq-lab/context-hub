@@ -87,6 +87,28 @@ test('検索はタグで絞り込め、検索語を省ける', async () => {
   await expect(find(config, '', { tag: '仕 事' })).rejects.toThrow('空白');
 });
 
+test('検索のタグはタグの一覧と同じく、最新の訂正の本文で判定して元のメモ1件を返し、行動と伏せた値では引かない', async () => {
+  const { config, memo } = await fixture();
+  const a = await memo('#旧タグ #仕事/会議 のメモ', '2026-11-01T00:00:00Z');
+  const fixed = (await correctInput(config, a, { source: 'file', text: '#新タグ に直した', occurredAt: '2026-11-02T00:00:00Z' })).inputId;
+  const b = await memo('#残す の話', '2026-11-03T00:00:00Z');
+  const kept = (await correctInput(config, b, { source: 'file', text: '#残す の話（直した）', occurredAt: '2026-11-04T00:00:00Z' })).inputId;
+  const action = (await capture(config, { source: 'file', kind: 'action', occurredAt: '2026-11-05T00:00:00Z', receivedAt: '2026-11-05T00:00:00Z', text: '電池を買う' })).inputId;
+  await correctInput(config, action, { source: 'file', text: '電池を買う #買い物', occurredAt: '2026-11-06T00:00:00Z' });
+  await memo('鍵 #sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123', '2026-11-07T00:00:00Z');
+  await organize(config, new MockLlm());
+  expect(await find(config, '', { tag: '旧タグ' })).toBe('見つかりません');
+  expect(await find(config, '', { tag: '仕事' })).toBe('見つかりません');
+  // 結果の行（「- [ID]」）は元のメモだけ。訂正は元のメモの行の訂正の注意に出る。
+  const hits = async (tag: string) => [...(await find(config, '', { tag })).matchAll(/^- \[([^\]]+)\]/gm)].map(m => m[1]);
+  expect(await hits('新タグ')).toEqual([a]);
+  expect(await find(config, '', { tag: '新タグ' })).toContain(fixed);
+  expect(await hits('残す')).toEqual([b]);
+  expect(kept).toBeTruthy();
+  expect(await find(config, '', { tag: '買い物' })).toBe('見つかりません');
+  expect(await find(config, '', { tag: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' })).toBe('見つかりません');
+});
+
 test('cycleはタグの一覧を書き、変わらなければ結果に載せない', async () => {
   const { config, vault, memo } = await fixture();
   await memo('#読書 メモ', '2026-11-01T00:00:00Z');

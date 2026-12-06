@@ -13,7 +13,7 @@ import { inputWhen } from './happened.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from './reference-marks.js';
 import { nowText } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
-import { extractTags, parseTagQuery, tagKey, tagMatches } from './tags.js';
+import { parseTagQuery, recordTags, tagKey, tagMatches } from './tags.js';
 
 export function displayTime(value: string): string {
   if (!Number.isFinite(Date.parse(value))) return '不明';
@@ -63,7 +63,7 @@ export interface FindOptions extends ExcerptOptions {
   /** このContextHubプロジェクトに帰属・関連する記録だけにする。AI推定の関連候補は結果で区別する。 */
   project?: string;
   kinds?: FindKind[];
-  /** 本文にこの #タグ（# は省略可）を含むメモ・作業要約・訂正だけにする。#仕事 は #仕事/会議 も含む。 */
+  /** 本文（訂正があれば最新の訂正）にこの #タグ（# は省略可）を含む元のメモ・作業要約だけにする。#仕事 は #仕事/会議 も含む。 */
   tag?: string;
   /** 日付（YYYY-MM-DD、日本時間の0時）またはタイムゾーン付き日時。この時点以降。 */
   since?: string;
@@ -87,7 +87,6 @@ export function parseFindTime(value: string, endOfDay = false): number {
   if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error('期間はYYYY-MM-DDまたはタイムゾーン付き日時で指定してください');
   return Date.parse(value);
 }
-const inputKinds = new Set<FindKind>(['memo','work-summary','correction']);
 type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string };
 /** 検索と束ねた文脈で共有する記録の一覧。原文・アイデア・知識・NOWと、入力ごとのプロジェクトの帰属を読む。 */
 async function collectDocs(config: HubConfig) {
@@ -154,6 +153,9 @@ export async function find(config: HubConfig, query: string, options: FindOption
     scope = resolveProject(projects, scope);
   }
   const { inputs, effective, docs, relation, unreadable } = await collectDocs(config);
+  // タグはタグの一覧（tags.json）と同じく、元のメモ・作業要約ごとに、訂正があれば最新の訂正の本文（秘密情報らしい文字列を伏せたもの）から拾い、
+  // 元の入力1件として返す（訂正そのものと、行動・アイデア・知識・NOWは返さない）。
+  const settings = secretSettings(config), tagged = tag === undefined ? undefined : new Set(effective.filter(u => recordTags(settings, u).some(t => tagMatches(tagKey(t), tag))).map(u => u.chain.root.id));
   const broken = unreadableNotice(unreadable), withBroken = (text: string) => broken ? `${text}\n\n${broken}` : text;
   const time = (doc: Doc) => Date.parse(doc.when) || 0;
   const hits = docs.map(doc=>{
@@ -165,8 +167,7 @@ export async function find(config: HubConfig, query: string, options: FindOption
     // 分類を取り消したアイデアは、種類での絞り込みではアイデアとして数えない。
     && (kinds === undefined || (kinds.has(doc.kind) && !doc.retracted) || (kinds.has('reference') && doc.reference === true))
     && (scope === undefined || doc.related !== undefined)
-    // タグは本人が書いた記録（メモ・作業要約と訂正）の本文からだけ拾う。タグの一覧と同じく行動は含めず、アイデア・知識・NOWはAIや承認の生成物なので含めない。
-    && (tag === undefined || (inputKinds.has(doc.kind) && extractTags(doc.text).some(t => tagMatches(tagKey(t), tag))))
+    && (tagged === undefined || tagged.has(doc.id))
     && (since === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) >= since))
     && (until === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) <= until)))
     .sort((a,b)=>(sort === 'relevance' ? b.score-a.score : 0) || time(b)-time(a) || a.path.localeCompare(b.path));

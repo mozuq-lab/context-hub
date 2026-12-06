@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Vault } from './storage.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { redactText, secretSettings } from './secrets.js';
+import { redactText, secretSettings, type SecretSettings } from './secrets.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -14,6 +14,8 @@ import type { HubConfig } from './types.js';
  * - 見出し（# の後に空白）、## のように # が続くもの、コードブロック（``` と ~~~）・インラインコード・URLの中は拾わない。
  * - 前後の / は除き、// は / にそろえる。{@link TAG_MAX_CHARS} 文字を超えるものは拾わない。
  * - 比べるときはさらに小文字にそろえる（{@link tagKey}）。#仕事/会議 は #仕事 で引いたときにも含める（{@link tagMatches}）。
+ *   一覧（tags.json）の件数は、そのタグをそのまま書いた記録の数（#仕事 の件数に #仕事/会議 だけの記録は入らない）。
+ * - NFKCの結果は実行環境のUnicodeの版に依る（Dartはパッケージの表を使う）。両方で同じになる例を試験データに置く。
  */
 export const tagIndexPath = '90_system/tags.json';
 /** 1つのタグの最大の文字数。 */
@@ -28,7 +30,12 @@ const FENCE = /^(?: {0,3})(`{3,}|~{3,})/;
 const TAG_CHAR = /[\p{L}\p{N}\p{M}_\-/]/u;
 const TAG = /(^|\s)#([\p{L}\p{N}\p{M}_\-/]+)/gu;
 
-/** コードブロックの行を空にし、インラインコード・URLを空白に置き換える（位置はずれてよい）。 */
+/** インラインコード・URLの置き換え先。タグに使わず空白でもない文字にし、置き換えた直後の # を拾わない。 */
+const HIDDEN = '\uFFFC';
+/** NFKCで # になる文字（＃・﹟）。どれもなければタグはないので、そろえる前に飛ばす。 */
+const HASHES = /[#＃﹟]/;
+
+/** コードブロックの行を空にし、インラインコード・URLを{@link HIDDEN}に置き換える（位置はずれてよい）。 */
 function visibleText(text: string): string {
   const lines = text.split(/\r?\n/), result: string[] = [];
   let fence: string | undefined;
@@ -40,8 +47,9 @@ function visibleText(text: string): string {
       result.push('');
       continue;
     }
-    if (m) { fence = m[1]!; result.push(''); continue; }
-    result.push(line.replace(/`+[^`]*`+/g, ' ').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' '));
+    // バッククォートのフェンスは、後ろの説明（info）にバッククォートがあればフェンスにしない（```js``` のような行内のコード。CommonMarkと同じ）。
+    if (m && !(m[1]![0] === '`' && line.slice(m[0].length).includes('`'))) { fence = m[1]!; result.push(''); continue; }
+    result.push(line.replace(/`+[^`]*`+/g, HIDDEN).replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, HIDDEN));
   }
   return result.join('\n');
 }
@@ -50,13 +58,14 @@ function visibleText(text: string): string {
 function cleanTag(raw: string): string | undefined {
   const tag = raw.replace(/\/{2,}/g, '/').replace(/^\/+|\/+$/g, '');
   if (!tag || Array.from(tag).length > TAG_MAX_CHARS) return undefined;
-  // 数字・記号だけの並び（#1、#2026、#--）はタグにしない。
-  if (!/[\p{L}\p{M}]/u.test(tag)) return undefined;
+  // 文字を含まない並び（#1、#2026、#--、結合文字だけの #️⃣）はタグにしない。
+  if (!/\p{L}/u.test(tag)) return undefined;
   return tag;
 }
 
 /** 本文から #タグ を、出てきた順に拾う（同じタグは最初の書き方を1つだけ。# は付けない）。 */
 export function extractTags(text: string): string[] {
+  if (!HASHES.test(text)) return [];
   const visible = visibleText(text.normalize('NFKC')), seen = new Set<string>(), result: string[] = [];
   for (const m of visible.matchAll(TAG)) {
     const tag = cleanTag(m[2]!);
@@ -68,8 +77,11 @@ export function extractTags(text: string): string[] {
   return result;
 }
 
-/** 比べるためのタグの形（NFKCと小文字。# は付けない）。 */
-export const tagKey = (tag: string): string => tag.normalize('NFKC').toLocaleLowerCase();
+/**
+ * 比べるためのタグの形（NFKCと小文字。# は付けない）。アプリ（Dart）の小文字化と同じ結果になるよう、言語設定に依らない toLowerCase を使い、
+ * 違いの出る2つ（İ は i に、語末のシグマ ς は σ に）をそろえる。
+ */
+export const tagKey = (tag: string): string => tag.normalize('NFKC').replace(/İ/g, 'i').toLowerCase().replace(/ς/g, 'σ');
 
 /**
  * 本人が入力したタグ（# は付けても付けなくてもよい）を、比べる形にする。タグにならない文字を含むときは例外。
@@ -87,7 +99,7 @@ export const tagMatches = (key: string, query: string): boolean => key === query
 
 const date = z.string().datetime({ offset: true });
 const tagRowSchema = z.object({
-  /** 最初に使ったときの書き方（# は付けない）。 */
+  /** 書き方（# は付けない）。同じタグの書き方が記録ごとに違うときは、記録を読んだ順（入力の順）で最初に出てきたもの。 */
   tag: z.string().min(1),
   /** 比べる形（{@link tagKey}）。 */
   key: z.string().min(1),
@@ -109,16 +121,24 @@ export type TagIndex = z.infer<typeof tagIndexSchema>;
 export type TagRow = z.infer<typeof tagRowSchema>;
 
 /**
+ * 元のメモ・作業要約1件のタグ。訂正があれば最新の訂正の本文で、秘密情報らしい文字列を伏せた本文から拾う（タグに秘密の値が入っても一覧や検索に出さない）。
+ * 本人が足した行動はタグを拾わない（空）。
+ */
+export function recordTags(settings: SecretSettings, unit: EffectiveInput): string[] {
+  const { chain } = unit;
+  if (chain.root.kind !== 'memo' && chain.root.kind !== 'work-summary') return [];
+  return extractTags(redactText(chain.latest.text, settings).text);
+}
+
+/**
  * タグの一覧を組み立てる（書き込まない）。メモと作業要約だけを数え、本人が足した行動・訂正そのものは数えない（訂正は元のメモの本文として読む）。
  * 秘密情報らしい文字列を伏せた本文から拾う（タグに秘密の値が入っても一覧には載せない）。
  */
 export function buildTagIndex(config: HubConfig, units: EffectiveInput[], now = new Date()): TagIndex {
   const settings = secretSettings(config), rows = new Map<string, { tag: string; ids: { id: string; at: string }[] }>();
   let records = 0;
-  for (const { chain } of units) {
-    const root = chain.root;
-    if (root.kind !== 'memo' && root.kind !== 'work-summary') continue;
-    const tags = extractTags(redactText(chain.latest.text, settings).text);
+  for (const unit of units) {
+    const root = unit.chain.root, tags = recordTags(settings, unit);
     if (!tags.length) continue;
     records++;
     for (const tag of tags) {
