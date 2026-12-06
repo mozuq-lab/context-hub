@@ -89,6 +89,18 @@ export class ItemTargetError extends Error {
     this.name = 'ItemTargetError';
   }
 }
+/**
+ * 依頼した状態に既になっているため、何も変えなかったときの例外（外す印が既にない・同じ印が既に付いている）。
+ * 同じ内容の依頼は何度受け付けても同じ結果になるため、受付は理由を付けて断り、再試行しない。
+ * 文は印の種類ごとに違うので、例外の文をそのまま本人へ示す。
+ */
+export class ItemUnchangedError extends Error {
+  readonly reason = { code: 'item-unchanged' } as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'ItemUnchangedError';
+  }
+}
 /** 受付ファイルで依頼した本人とHOMEへ示す文。CLIの例外文とは別に、何が起きた可能性があるかと次の操作を示す。 */
 export function itemTargetMessage(reason: ItemTargetReason): string {
   if (reason.code === 'item-missing') return 'NOWにこの項目がありませんでした。先に届いた依頼で片付いたか、同じメモの別の項目を「別のプロジェクトの話」として外し、メモごとプロジェクトから外れた可能性があります。再読込してNOWを確認してください。';

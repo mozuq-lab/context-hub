@@ -12,7 +12,7 @@ import { doctor } from '../src/doctor.js';
 import { context, find as findRecords } from '../src/retrieve.js';
 import { ideaIndexPath, ideaIndexSchema } from '../src/idea-links.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
-import { setItemSchedule } from '../src/item-schedules.js';
+import { readItemSchedules, setItemSchedule } from '../src/item-schedules.js';
 import { setItemWait } from '../src/item-waits.js';
 import { effectiveSomedays, readItemSomedays, setItemSomeday } from '../src/item-somedays.js';
 import { SOMEDAY_REVIEW_DAYS, buildSomedayList, readSomedayReviews, setSomedayReview, somedayListPath, somedayListSchema } from '../src/someday.js';
@@ -380,5 +380,18 @@ test('NOWから外れた「いつかやる」の項目は黙って消さずにHO
   await expect(setItemSomeday(config, { projectId: 'hub', itemKey: write.key, someday: { since: '2026-11-20' }, source: 'cli', now: clock })).rejects.toThrow('NOWに該当する項目がありません');
   await setItemSomeday(config, { projectId: 'hub', itemKey: write.key, someday: null, source: 'cli' });
   await rebuildDashboard(config, { now: clock });
+  expect(await home(vault)).not.toContain('「いつかやる」から外れた項目');
+});
+
+test('「いつかやる」にある間に片付けた項目は、期日の記録が1件もなくても、NOWから外れた後に「外れた項目」に出さない', async () => {
+  const { config, vault, items } = await fixture();
+  const write = find(items, '説明を書く');
+  await setItemSomeday(config, { projectId: 'hub', itemKey: write.key, someday: { since: '2026-11-10' }, source: 'cli', now: clock });
+  await setItemResolution(config, { projectId: 'hub', itemKey: write.key, action: 'resolve', source: 'cli' });
+  // 次の作業要約で、片付けた行がNOWから外れる。
+  await capture(config, { source: 'file', kind: 'work-summary', project: 'hub', occurredAt: '2026-11-01T00:00:00Z', receivedAt: '2026-11-01T00:00:00Z', text: '## 次の一手\n- [確認済み] 利用者に見せる' });
+  await organize(config, new MockLlm());
+  await rebuildDashboard(config, { now: clock });
+  expect((await readItemSchedules(vault)).records).toHaveLength(0);
   expect(await home(vault)).not.toContain('「いつかやる」から外れた項目');
 });

@@ -53,3 +53,13 @@ test('後に訂正が続いた古い対象への同じ本文の訂正は、別�
   expect(await correctInput(config,b.inputId,{ ...base, text:'Y' })).toMatchObject({ inputId:c.inputId, deduped:true });
   expect((await readCorrectionChains(config))[0].latest.id).toBe(c.inputId);
 });
+
+test('行動の文面の訂正は、本文の末尾に改行があっても、同じ受付IDの再送を同じ訂正として扱う', async () => {
+  const { config } = await setup(); const action = await capture(config,{ ...base, kind:'action', text:'棚を買う' });
+  const first = await correctInput(config,action.inputId,{ ...base, sourceEventId:'event-nl', text:'棚を2つ買う\n' });
+  expect((await readInputs(config)).find(i => i.id === first.inputId)!.text).toBe('棚を2つ買う');
+  // 受領記録の前に止まった後の再送。保存した訂正（改行を落とした形）と比べるので、別の内容として失敗し続けない。
+  expect(await correctInput(config,action.inputId,{ ...base, sourceEventId:'event-nl', text:'棚を2つ買う\n' })).toMatchObject({ inputId:first.inputId, deduped:true });
+  expect((await readCorrectionChains(config))[0].revisions).toHaveLength(1);
+  await expect(correctInput(config,action.inputId,{ ...base, sourceEventId:'event-nl', text:'棚を3つ買う\n' })).rejects.toThrow('一致しません');
+});

@@ -185,6 +185,65 @@ test('CLIで人を登録・変更・外し、変更と外すには確認した�
  expect(JSON.parse((await cli(config,['person','list'])).out).people).toEqual([]);
  expect(await readdir(join(root,'vault/40_people/tanaka')).catch(()=>[])).toEqual([]);
 },20000);
+test('CLIで変更を元へ戻した後に同じ変更をもう一度すると、前の操作の重複にせず、もう一度変える',async()=>{
+ const{root,config}=await setup();await cli(config,['init']);
+ const json=async(args:string[])=>{const r=await cli(config,args);expect(r.code,`${args.join(' ')}: ${r.err}`).toBe(0);return JSON.parse(r.out);};
+ // 人: 呼び名を足す→外す→もう一度足す。定義が同じhashへ戻っても、3回目は別の操作として記録する。
+ await json(['person','add','tanaka','--name','田中さん']);
+ const person=async()=>(await json(['person','list'])).people[0] as {hash:string;aliases:string[]};
+ const first=await person();
+ expect((await json(['person','edit','tanaka','--add-alias','タナカ','--hash',first.hash,'--confirm'])).deduped).not.toBe(true);
+ await json(['person','edit','tanaka','--remove-alias','タナカ','--hash',(await person()).hash,'--confirm']);
+ expect((await person()).hash).toBe(first.hash);
+ expect((await json(['person','edit','tanaka','--add-alias','タナカ','--hash',first.hash,'--confirm'])).deduped).not.toBe(true);
+ expect((await person()).aliases).toEqual(['タナカ']);
+ // 外す→同じ内容で登録し直す→もう一度外す。
+ const kept=await person();
+ await json(['person','remove','tanaka','--hash',kept.hash,'--confirm']);
+ await json(['person','add','tanaka','--name','田中さん','--aliases','タナカ']);
+ expect((await person()).hash).toBe(kept.hash);
+ expect((await json(['person','remove','tanaka','--hash',kept.hash,'--confirm'])).deduped).not.toBe(true);
+ expect((await json(['person','list'])).people).toEqual([]);
+
+ // プロジェクトの領域: 付ける→外す→付け直す。
+ await json(['project','add','hub','--title','集約ツール']);
+ const project=async()=>(await json(['project','list'])).find((p:{id:string})=>p.id==='hub') as {hash:string;area?:string;title:string};
+ const bare=await project();
+ await json(['project','area','hub','--set','仕事','--hash',bare.hash,'--confirm']);
+ await json(['project','area','hub','--clear','--hash',(await project()).hash,'--confirm']);
+ expect((await project()).hash).toBe(bare.hash);
+ expect((await json(['project','area','hub','--set','仕事','--hash',bare.hash,'--confirm'])).deduped).not.toBe(true);
+ expect((await project()).area).toBe('仕事');
+ expect(await readdir(join(root,'vault/90_system/project-areas'))).toHaveLength(3);
+ // プロジェクトの名前: 変える→戻す→もう一度変える。
+ const named=await project();
+ await json(['project','edit','hub','--title','集約の道具','--hash',named.hash,'--confirm']);
+ await json(['project','edit','hub','--title','集約ツール','--hash',(await project()).hash,'--confirm']);
+ expect((await project()).hash).toBe(named.hash);
+ expect((await json(['project','edit','hub','--title','集約の道具','--hash',named.hash,'--confirm'])).deduped).not.toBe(true);
+ expect((await project()).title).toBe('集約の道具');
+},60000);
+
+test('CLIの受付IDは、同じ確認内容の再実行では最後の記録のIDを使い、前の版が記録した形も回復として扱う',async()=>{
+ const{cliEventId}=await import('../src/cli-shared.js');
+ const base='cli:hub:'+'a'.repeat(64)+':area:仕事';
+ const fresh=cliEventId(base,[]);
+ expect(fresh).toMatch(/^cli:[0-9a-f]{64}$/);
+ // 記録の後に止まった操作の再実行は、同じ受付ID（回復）。
+ const r1={id:'PAREA-1',source:'cli',source_event_id:fresh};
+ expect(cliEventId(base,[r1])).toBe(fresh);
+ // 別の変更（元へ戻す）の後は、同じ確認内容でも別の受付ID。
+ const back=cliEventId('cli:hub:'+'b'.repeat(64)+':area:',[r1]),r2={id:'PAREA-2',source:'cli',source_event_id:back};
+ const again=cliEventId(base,[r1,r2]);
+ expect(again).not.toBe(fresh);
+ expect(cliEventId(base,[r1,r2,{id:'PAREA-3',source:'cli',source_event_id:again}])).toBe(again);
+ // 前の版が確認内容だけで作った受付IDの記録も、同じ確認内容の再実行なら回復として扱う。端末の記録の後は別の操作。
+ expect(cliEventId(base,[{id:'PAREA-0',source:'cli',source_event_id:base}])).toBe(base);
+ expect(cliEventId(base,[{id:'PAREA-0',source:'flutter',source_event_id:base}])).not.toBe(base);
+ // 受付IDの長さの上限（200文字）を超えない。
+ expect(cliEventId('cli:'+'x'.repeat(400),[]).length).toBeLessThan(200);
+});
+
 test('CLIで連絡待ちの印を付けるとHOMEの次の一手から外れて連絡待ちにまとまり、--clearで外せる',async()=>{
  const{root,config}=await setup();await cli(config,['init']);
  await cli(config,['project','add','hub','--title','集約ツール']);

@@ -9,7 +9,7 @@ import { orderAreas, readArea } from '../src/areas.js';
 import { readProjectAreaChanges, setProjectArea, withArea } from '../src/project-areas.js';
 import { setClientPreferences } from '../src/client-preferences.js';
 import { createProject } from '../src/project-creations.js';
-import { ingest, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
+import { ingest, intakeErrorSchema, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { buildWeeklyReview, weeklyReviewDigestLines, weeklyReviewListSchema } from '../src/weekly-review.js';
 import { doctor } from '../src/doctor.js';
@@ -86,6 +86,12 @@ test('受付の依頼で付けられ、別の端末からの同じ領域の依�
   await packet(config, { operation: 'project-area', project_id: 'garden', project_hash: hash(await raw(vault, 'garden')), area: null, confirmed: true }, '');
   expect((await ingest(config)).accepted).toBe(1);
   expect((await readProjects(config))[0]!.area).toBeUndefined();
+  // 古い定義を見たまま別の領域を頼んだ依頼は、何度受け付けても同じ結果なので、理由を付けて断り、再試行しない（停止回復も残さない）。
+  const stale = await packet(config, { operation: 'project-area', project_id: 'garden', project_hash: '0'.repeat(64), area: '仕事', confirmed: true }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  expect(intakeErrorSchema.parse(JSON.parse((await vault.read(`90_system/intake-errors/${hash(stale.path)}.json`))!))).toMatchObject({ code: 'プロジェクト定義が変更されています。再確認してください', reason: { code: 'project-change-refused', cause: 'changed' } });
+  expect(await vault.files('90_system/intake/pending')).toEqual([]);
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 0 });
   // 不正な名前の依頼は受け付けない。
   await packet(config, { operation: 'project-area', project_id: 'garden', project_hash: hash(await raw(vault, 'garden')), area: ' 家', confirmed: true }, '');
   expect((await ingest(config)).rejected).toBe(1);

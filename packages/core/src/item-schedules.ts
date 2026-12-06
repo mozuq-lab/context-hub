@@ -3,7 +3,7 @@ import { ulid } from 'ulid';
 import { Vault, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
 import { assertNotMerged, readProjects } from './projects.js';
-import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
+import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -123,7 +123,7 @@ export async function readItemSchedules(vault: Vault, options: { raw?: boolean }
 export interface ItemRecordLike { id: string; project_id: string; item_key: string; section: string; text: string; input_id: string; source_event_id?: string }
 /** 「やることに確定」で元の行の記録を行動へ写した記録の受付ID（行動の入力IDと、写した元の記録のID）。take-over-records.tsが書く。 */
 export const takeOverEvent = (inputId: string, recordId: string) => `take-over:${inputId}:${recordId}`;
-const takeOverPattern = /^take-over:IN-[0-9A-HJKMNP-TV-Z]{26}:((?:SCH|EFF|WAIT|AGD|SMD|CTX|STP)-[0-9A-HJKMNP-TV-Z]{26})$/;
+const takeOverPattern = /^take-over:IN-[0-9A-HJKMNP-TV-Z]{26}:((?:SCH|EFF|WAIT|AGD|SMD|CTX|STP|PROG|BLK)-[0-9A-HJKMNP-TV-Z]{26})$/;
 /** 行動へ写された（引き取られた）元の記録のID。元の置き場では、外した記録と同じに扱う。 */
 export function takenOverRecordIds(records: Pick<ItemRecordLike, 'source_event_id'>[]): Set<string> {
   const ids = new Set<string>();
@@ -196,6 +196,13 @@ export function effectiveItemRecords<T extends ItemRecordLike>(records: T[], pro
   // 行動の日付は、文面を直した後の行動を完了・外したときも、その行動のものとして付け直しを求めない（同じ入力の記録）。
   const orphaned = loose.filter(r => !items.some(i => same(r, i) && (!i.resolution || lineage(r, i))));
   return { byKey, orphaned };
+}
+/**
+ * 項目に最後に効いた記録（外した記録を含む）。同じ依頼が重なった二度目へ返す記録を探すのに使う。
+ * 引き継いだ印を外した記録は引き継ぎ元のキーで残るため、項目のキーの記録がなければ、引き継ぎの規則でたどる。
+ */
+export function lastItemRecord<T extends ItemRecordLike>(records: T[], projectId: string, items: EffectiveItem[], resolvedKeys: { has(key: string): boolean }, itemKey: string): T | undefined {
+  return records.filter(x => x.project_id === projectId && x.item_key === itemKey).at(-1) ?? effectiveItemRecords(records, projectId, items, resolvedKeys, () => false).byKey.get(itemKey);
 }
 
 /** 設定のタイムゾーンでの今日（YYYY-MM-DD）。 */
@@ -287,10 +294,11 @@ export function scheduleRepeatFor(rule: RepeatRule, due: string): ScheduleRepeat
  * プロジェクト未定（_unassigned）は、プロジェクトの定義を見ず、その一覧（unassigned-actions）だけを作り直す。
  * プロジェクトは、存在を確かめ、そのNOWを作り直す。統合済みかどうかは呼び出し側が、再送の照合の後に確かめる。
  */
-export async function itemRecordScope(config: HubConfig, vault: Vault, projectId: string): Promise<{ unassigned: boolean; rebuild: () => Promise<void>; assertOpen: () => void }> {
+export async function itemRecordScope(config: HubConfig, vault: Vault, projectId: string): Promise<{ unassigned: boolean; rebuild: (since?: string) => Promise<void>; assertOpen: () => void }> {
   if (projectId === UNASSIGNED_SCOPE) {
-    const { rebuildUnassignedLocked } = await import('./unassigned-actions.js');
-    return { unassigned: true, rebuild: () => rebuildUnassignedLocked(config, vault), assertOpen: () => {} };
+    const { rebuildUnassignedLocked, ensureUnassignedItemsSince } = await import('./unassigned-actions.js');
+    // sinceは、作った記録の時刻。一覧の内容が変わらない記録でも、項目一覧の作成時刻を記録より後にする（プロジェクトの項目一覧は毎回書く）。
+    return { unassigned: true, rebuild: async since => { await rebuildUnassignedLocked(config, vault); if (since) await ensureUnassignedItemsSince(vault, since); }, assertOpen: () => {} };
   }
   // NOWの再生成はviews.tsに依存するため、循環を避けて遅延読込する。
   const { rebuildNowLocked, readReceipts } = await import('./views.js');
@@ -344,13 +352,28 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
     if (!item && !(clearing && orphan)) throw new ItemTargetError({ code: 'item-missing' }, 'NOWに該当する項目がありません。最新のNOWで確認してください');
     if (item) assertRecordTarget(unassigned, item);
     const current = item ? byKey.get(r.itemKey) : orphan;
-    if (!clearing && resolved.has(r.itemKey)) throw new Error('解決済み・完了の項目には日付を付けられません');
-    if (clearing && !current) throw new Error('この項目に外す日付はありません');
+    // 片付いた項目・既に望んだ状態の依頼は、同じ内容で何度受け付けても結果が同じなので、理由を付けて断る（受付が再試行しない）。
+    // 片付いた項目の日付は付けも外しもしない（効いていないので外す日付はなく、戻したときは片付ける前の日付のまま戻る）。
+    // 外す依頼を「既に外れている」として受け付けると、何も記録していないのに、戻したときに日付が残る。
+    const closed = resolved.get(r.itemKey);
+    if (closed) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, clearing ? '解決済み・完了の項目の日付は外せません' : '解決済み・完了の項目には日付を付けられません');
+    if (clearing && !current) {
+      // 受付IDのある依頼（端末・CLI）で外す日付が既にない（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
+      // 一度も日付を付けていない項目には返す記録がないので、理由を付けて断る。
+      const latest = r.sourceEventId ? lastItemRecord(records, r.projectId, list, resolved, r.itemKey) : undefined;
+      if (latest) return { projectId: r.projectId, itemKey: r.itemKey, scheduleId: latest.id, deduped: true };
+      throw new ItemUnchangedError('この項目に外す日付はありません');
+    }
     // 繰り返しは、省略なら今のものを保つ。毎月の繰り返しは期日の日を覚え直す（期日を変えたときに付いていく）。
     // 期日を変えずに同じ間隔を送ったときは、覚えている日を保つ（31日の毎月が月末に丸められた期日のまま、日を30日に覚え直さない）。
     // 曜日の欄のない毎週は、今の曜日を保つ（曜日を知らない版のアプリの依頼で曜日の指定を外さない）。
     const kept = current ? repeatOf(current) : null, repeat = repeatForDue(current, resolveRequestedRepeat(kept, r.repeat), r.due);
-    if (current && current.due === r.due && current.review_after === r.reviewAfter && sameRepeat(kept, repeat)) throw new Error('この項目には既に同じ日付が付いています');
+    if (current && current.due === r.due && current.review_after === r.reviewAfter && sameRepeat(kept, repeat)) {
+      // 受付IDのある依頼（端末・CLI）が今の日付と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない
+      // （手間の目安などの印と同じ扱い）。
+      if (r.sourceEventId) return { projectId: r.projectId, itemKey: r.itemKey, scheduleId: current.id, deduped: true };
+      throw new ItemUnchangedError('この項目には既に同じ日付が付いています');
+    }
     // 引き継いだ日付を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = clearing && current && current.item_key !== r.itemKey ? current : item ?? orphan!;
     const record: ItemSchedule = {

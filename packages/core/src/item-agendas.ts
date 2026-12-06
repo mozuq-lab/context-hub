@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
-import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { assertRecordTarget, effectiveItemRecords, itemRecordScope } from './item-schedules.js';
+import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
+import { assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord } from './item-schedules.js';
 // people.tsはviews.tsを通してこのファイルを読み込むため、人のIDの形はここで書く（読み込みの順で未定義にならないように）。
 import { PersonDefinitionError, inspectPeople } from './people.js';
 import type { HubConfig } from './types.js';
@@ -100,11 +100,11 @@ export async function setItemAgenda(config: HubConfig, request: ItemAgendaReques
     if (unchanged && r.sourceEventId) {
       // 端末からの依頼が今の印と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
       // 再試行し続けないよう、今の印の記録（外した依頼なら、この項目の最後の記録）を返す。
-      const latest = current ?? records.filter(x => x.project_id === r.projectId && x.item_key === r.itemKey).at(-1);
+      const latest = current ?? lastItemRecord(records, r.projectId, list, resolved, r.itemKey);
       if (latest) return { projectId: r.projectId, itemKey: r.itemKey, agendaId: latest.id, deduped: true };
     }
-    if (r.person === null && !current) throw new Error('この項目に外す「次に話すこと」はありません');
-    if (current && current.person === r.person) throw new Error('この項目には既に同じ相手の「次に話すこと」が付いています');
+    if (r.person === null && !current) throw new ItemUnchangedError('この項目に外す「次に話すこと」はありません');
+    if (current && current.person === r.person) throw new ItemUnchangedError('この項目には既に同じ相手の「次に話すこと」が付いています');
     // 引き継いだ印を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = r.person === null && current && current.item_key !== r.itemKey ? { key: current.item_key, section: current.section, text: current.text, input_id: current.input_id } : item;
     const record: ItemAgendaRecord = {

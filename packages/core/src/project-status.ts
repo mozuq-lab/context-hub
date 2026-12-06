@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { frontmatterParts, replaceKeyLine, withFrontmatterBody } from './frontmatter-lines.js';
 import { ulid } from 'ulid';
 import { Vault, hash, parseMarkdown } from './storage.js';
-import { assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, projectSchema } from './projects.js';
+import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, projectSchema } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
 import { normalizeShortNote } from './markdown-text.js';
 import type { HubConfig, Project } from './types.js';
@@ -109,8 +109,14 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
     }
     // 統合済みのプロジェクトは統合先として読むため、状態だけを変えない（統合の取り消しで元の状態へ戻る）。
     if (project.merged_into) assertNotMerged((await inspectProjects(config)).projects, r.projectId);
-    if (current !== r.expectedHash) throw new Error('プロジェクト定義が変更されています。再確認してください');
-    if (project.status === r.status) throw new Error(`既に${projectStatusLabels[r.status]}です`);
+    if (current !== r.expectedHash && project.status === r.status && r.sourceEventId) {
+      // 同じ定義を見ていた別の端末（や二度押し）が先に同じ状態へ切り替えていたら、望んだ状態になっているので受け付けて何も記録しない。
+      // 締めのひとことが先の切り替えと違う依頼は、ひとことを黙って捨てないよう、下で理由を付けて断る。
+      const last = (await readProjectStatusChanges(vault)).filter(c => c.project_id === r.projectId).at(-1);
+      if (last && last.to === r.status && last.before_hash === r.expectedHash && last.after_hash === current && (note === null || (last.note ?? null) === note)) return { projectId: r.projectId, status: r.status, changeId: last.id, deduped: true };
+    }
+    if (current !== r.expectedHash) throw new ProjectChangeError('changed', 'プロジェクト定義が変更されています。再確認してください');
+    if (project.status === r.status) throw new ProjectChangeError('unchanged', `既に${projectStatusLabels[r.status]}です`);
     const next = withStatus(raw, r.status);
     const change: ProjectStatusChange = {
       schema_version: 1, id: `PST-${ulid()}`, project_id: r.projectId, from: project.status, to: r.status,

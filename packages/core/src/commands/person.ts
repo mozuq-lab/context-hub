@@ -1,10 +1,10 @@
 import type { Command } from 'commander';
 import { rebuildDashboard } from '../dashboard.js';
 import { userFacingError } from '../error-message.js';
-import { setPerson, inspectPeople, buildPerson, rebuildPeople } from '../people.js';
+import { setPerson, inspectPeople, buildPerson, rebuildPeople, readPersonChanges } from '../people.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
-import { collect, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { cliEventId, collect, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** person: 人ごとの見返し。本人が登録した人の名前・呼び名が出てくる記録と未完了の項目を40_people/に集める。 */
 export const registerPerson: RegisterCommand = (program, config) => {
@@ -25,6 +25,9 @@ async function peopleChanged(c: HubConfig): Promise<void> {
     process.stderr.write(`警告: 変更は保存しましたが、一覧を作り直せませんでした（次のcycleで作り直します）: ${userFacingError(error)}\n`);
   }
 }
+
+/** その人の変更の記録（古い順）。CLIの受付IDを決めるのに使う。 */
+const personHistory = async (c: HubConfig, id: string) => (await readPersonChanges(new Vault(c))).filter(change => change.person_id === id);
 
 function addCommand(person: Command, config: LoadConfig): void {
   person.command('add <id>').description('人を登録する（IDは英小文字・数字・ハイフン）')
@@ -64,9 +67,9 @@ function editCommand(person: Command, config: LoadConfig): void {
       const key = (s: string) => s.normalize('NFKC').toLocaleLowerCase().trim();
       const removing = new Set((opts.removeAlias as string[]).map(key)), missing = (opts.removeAlias as string[]).filter(r => !current.aliases.some(a => key(a) === key(r)));
       if (missing.length) throw new Error(`削除する呼び名が定義にありません: ${missing.join('、')}`);
-      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。
+      // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。元へ戻した後の同じ変更は、別の操作として記録する。
       const name = opts.name ?? current.name, aliases = [...current.aliases.filter(a => !removing.has(key(a))), ...opts.addAlias];
-      const result = await setPerson(c, { personId: id, action: 'edit', name, aliases, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:edit:${hash(JSON.stringify([name, aliases]))}` });
+      const result = await setPerson(c, { personId: id, action: 'edit', name, aliases, expectedHash: opts.hash, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:edit:${hash(JSON.stringify([name, aliases]))}`, await personHistory(c, id)) });
       await peopleChanged(c);
       output(result);
     });
@@ -78,7 +81,8 @@ function removeCommand(person: Command, config: LoadConfig): void {
     .requiredOption('--confirm', '定義を確認した本人による変更')
     .action(async (id, opts) => {
       const c = await config();
-      const result = await setPerson(c, { personId: id, action: 'remove', expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:remove` });
+      // 外した後に同じ名前・呼び名で登録し直すと定義が同じhashへ戻るので、もう一度外すときは別の操作として記録する。
+      const result = await setPerson(c, { personId: id, action: 'remove', expectedHash: opts.hash, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:remove`, await personHistory(c, id)) });
       await peopleChanged(c);
       output(result);
     });

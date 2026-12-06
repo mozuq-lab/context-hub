@@ -5,7 +5,8 @@ import { addProject } from '../src/projects.js';
 import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
-import { ingest, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
+import { ingest, intakeErrorMessage, intakeErrorSchema, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
+import { hash } from '../src/storage.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { doctor } from '../src/doctor.js';
 import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
@@ -127,4 +128,37 @@ test('端末から今と同じ目安を重ねて依頼しても、再試行さ�
   await expect(setItemEffort(config, { projectId: 'hub', itemKey: key, effort: null, source: 'cli' })).rejects.toThrow('解決済み');
   await setItemResolution(config, { projectId: 'hub', itemKey: key, action: 'reopen', source: 'cli' });
   expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === key)!.effort).toBe('quick');
+});
+
+test('引き継いだ目安を外す依頼が端末から重なっても2つ目を受け付け、外す目安がもともとない依頼は理由を付けて断って再試行しない', async () => {
+  const { config, vault, items } = await fixture();
+  const show = items[0]!;
+  await setItemEffort(config, { projectId: 'hub', itemKey: show.key, effort: 'quick', source: 'cli' });
+  // 作業要約が届いて同じ本文の項目が別のキーになり、目安を引き継ぐ。
+  await capture(config, { source: 'file', kind: 'work-summary', project: 'hub', occurredAt: '2026-11-01T00:00:00Z', receivedAt: '2026-11-01T00:00:00Z', text: '## 次の一手\n- [確認済み] 利用者に見せる\n- [確認済み] 名前を決め直す' });
+  await organize(config, new MockLlm());
+  const list = (await readNowItems(vault, 'hub'))!.items, again = list.find(i => i.section === 'next' && i.text === '利用者に見せる')!, other = list.find(i => i.text === '名前を決め直す')!;
+  expect(again.key).not.toBe(show.key);
+  expect(again.effort).toBe('quick');
+  // 2台の端末が、引き継いだ目安を外す依頼を送った。外した記録は引き継ぎ元のキーで残るので、2つ目もその記録を返して受け付ける。
+  const clear = { operation: 'item-effort', source: 'flutter', project_id: 'hub', item_key: again.key, effort: null, confirmed: true };
+  await packet(config, clear, ''); await packet(config, clear, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 2, rejected: 0 });
+  const { records } = await readItemEfforts(vault);
+  expect(records).toHaveLength(2);
+  expect(records[1]).toMatchObject({ item_key: show.key, effort: null });
+  const receipts = (await readIntakeReceipts(config)).filter(r => r.operation === 'item-effort');
+  expect(receipts.map(r => (r.result as { effortId: string }).effortId)).toEqual([records[1]!.id, records[1]!.id]);
+  expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === again.key)!.effort).toBeUndefined();
+  // 目安を一度も付けていない項目から外す依頼は、何度受け付けても同じ結果なので、理由を付けて断り、停止回復も残さない。
+  const refused = await packet(config, { ...clear, item_key: other.key }, '');
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 1 });
+  const error = intakeErrorSchema.parse(JSON.parse((await vault.read(`90_system/intake-errors/${hash(refused.path)}.json`))!));
+  expect(error.reason).toEqual({ code: 'item-unchanged' });
+  expect(intakeErrorMessage(error)).toBe('この項目に外す手間の目安はありません');
+  expect(await vault.files('90_system/intake/pending')).toEqual([]);
+  const before = error.updated_at;
+  expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 0 });
+  expect(JSON.parse((await vault.read(`90_system/intake-errors/${hash(refused.path)}.json`))!).updated_at).toBe(before);
+  expect((await doctor(config)).issues).toEqual([]);
 });

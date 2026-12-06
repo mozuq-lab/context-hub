@@ -159,6 +159,15 @@ export async function readProjectCandidate(config:HubConfig,id:string,coverage?:
   return{candidateId:meta.id,projectId:meta.project_id,path,rootInputId:meta.root_input_id,evidenceHash:meta.evidence_hash,candidateHash:hash(raw),confirmationToken:confirmation?.confirmation_token??'',proposal:meta.proposal,generatedAt:meta.generated_at,status:decision?decision.action==='approve'?'approved':'rejected':covered?covered.action==='approve'?'approved':'rejected':stale?'stale':'pending',...(!decision&&!covered&&(!confirmation||!chain)?{unsynced:true}:{}),...(covered?{coveredBy:covered.by}:{}),...(decision?.covers?{duplicates:decision.covers.map(c=>c.candidate_id)}:{})};
 }
 export {readDecision as readProjectDecision};
+/**
+ * プロジェクト案の判断を受け付けない理由。同じ内容の依頼は何度受け付けても同じ結果になるため、受付は理由を付けて断り、再試行しない。
+ * decided: 既に別の判断が記録されている / stale: 案が古くなった（元のメモの訂正・同じ名前のプロジェクトなど） / changed: 本人が確かめた後に案が作り直された。
+ */
+export const proposalRefusalCauses=['decided','stale','changed'] as const;
+export class ProposalDecisionError extends Error{
+ readonly reason:{code:'proposal-refused';cause:(typeof proposalRefusalCauses)[number]};
+ constructor(cause:(typeof proposalRefusalCauses)[number],message:string){super(message);this.name='ProposalDecisionError';this.reason={code:'proposal-refused',cause};}
+}
 export async function decideProject(config:HubConfig,request:ProjectDecisionRequest):Promise<ProjectDecisionResult>{
  requestSchema.parse(request);const vault=new Vault(config);
  // 望む結果は正規化して定義に書く。同じ判断の再送では、記録した定義の望む結果と比べる。
@@ -171,7 +180,7 @@ export async function decideProject(config:HubConfig,request:ProjectDecisionRequ
   // 同じ判断の再送は、同じ記録へまとめる。添えられた案が、記録した案と同じか、その一部（並びは問わない）なら同じ判断として扱う。
   // まとめる案を添えない再送（QuickAdd・CLI・対応前のアプリ）も、記録済みの判断に含まれる。記録にない案を添えた再送は受け付けない。
   const recorded=(known:typeof covers)=>covers.every(c=>known.some(r=>r.candidate_id===c.candidate_id&&r.candidate_hash===c.candidate_hash));
-  if(previous){if(previous.action!==request.action||previous.candidate_hash!==request.expectedHash||previous.confirmation_hash!==hash(request.confirmationToken)||!recorded(previous.covers??[])||(request.outcome!==undefined&&recordedOutcome(previous)!==outcome))throw new Error('この候補には異なる承認・却下記録があります');await materialize(vault,previous);const meta=parseCandidate(candidatePath(request.candidateId),previous.candidate_snapshot);return{candidateId:request.candidateId,projectId:meta.project_id,decisionId:previous.id,deduped:true};}
+  if(previous){if(previous.action!==request.action||previous.candidate_hash!==request.expectedHash||previous.confirmation_hash!==hash(request.confirmationToken)||!recorded(previous.covers??[])||(request.outcome!==undefined&&recordedOutcome(previous)!==outcome))throw new ProposalDecisionError('decided','この候補には異なる承認・却下記録があります');await materialize(vault,previous);const meta=parseCandidate(candidatePath(request.candidateId),previous.candidate_snapshot);return{candidateId:request.candidateId,projectId:meta.project_id,decisionId:previous.id,deduped:true};}
   const coverage=await readProjectCoverage(vault);
   // 読めない判断記録がある間は、この案がまとめて判断済みかどうかを確かめられない。
   if(coverage.unreadable.length)throw new Error('読めない判断記録があるため、プロジェクト案の判断を受け付けられません。doctorで確認してください');
@@ -180,22 +189,27 @@ export async function decideProject(config:HubConfig,request:ProjectDecisionRequ
   if(coveredBy){
    // 代表の案とまとめて判断された案への同じ判断は、代表の案の判断記録へまとめる。反対の判断は、先に確定した判断を保つ。
    const lead=await readDecision(vault,coveredBy.by);
-   if(!lead||covers.length||coveredBy.action!==request.action||coveredBy.candidateHash!==request.expectedHash||candidate.candidateHash!==request.expectedHash||candidate.confirmationToken!==request.confirmationToken)throw new Error('この候補には異なる承認・却下記録があります');
+   if(!lead||covers.length||coveredBy.action!==request.action||coveredBy.candidateHash!==request.expectedHash||candidate.candidateHash!==request.expectedHash||candidate.confirmationToken!==request.confirmationToken)throw new ProposalDecisionError('decided','この候補には異なる承認・却下記録があります');
    await materialize(vault,lead);
    return{candidateId:candidate.candidateId,projectId:parseCandidate(candidatePath(coveredBy.by),lead.candidate_snapshot).project_id,decisionId:lead.id,deduped:true};
   }
   // 古くなった案（同じ名前のプロジェクトが既にある・元のメモに新しい訂正があるなど）は採用できないが、1件ずつ却下して片付けられる。
   // 根拠のメモか確認情報が未同期の案は、本人が確かめた内容と結び付けられないので却下も受け付けない。
   const staleReject=candidate?.status==='stale'&&!candidate.unsynced&&request.action==='reject'&&!covers.length;
-  if(!candidate||(candidate.status!=='pending'&&!staleReject))throw new Error('候補が古いか確認情報が不足しています。同期後に最新候補を確認してください');
-  if(candidate.candidateHash!==request.expectedHash||candidate.confirmationToken!==request.confirmationToken)throw new Error('表示した候補と承認の確認情報が一致しません');
+  // 根拠のメモか確認情報が未同期の案は、同期が進めば受け付けられるので再試行する。古くなった案・作り直された案への判断は、
+  // 同じ内容で何度受け付けても結果が同じなので、理由を付けて断る（受付が再試行しない）。
+  if(!candidate||candidate.unsynced)throw new Error('候補が古いか確認情報が不足しています。同期後に最新候補を確認してください');
+  if(candidate.status!=='pending'&&!staleReject)throw new ProposalDecisionError('stale','候補が古いか確認情報が不足しています。同期後に最新候補を確認してください');
+  if(candidate.candidateHash!==request.expectedHash||candidate.confirmationToken!==request.confirmationToken)throw new ProposalDecisionError('changed','表示した候補と承認の確認情報が一致しません');
   const raw=(await vault.read(candidate.path))!;
-  if(hash(raw)!==request.expectedHash)throw new Error('候補の内容が変更されました');
+  if(hash(raw)!==request.expectedHash)throw new ProposalDecisionError('changed','候補の内容が変更されました');
   // まとめられるのは、いまも確認待ちで、この案と同じ対象を指し、本人が確認したときから内容が変わっていない案だけ。
   // 添えられた案だけを読む。ほかの候補が読めなくても、この判断を止めない。
   for(const c of covers){
    let other:ProjectCandidate|undefined;try{other=await readProjectCandidate(config,c.candidate_id,coverage);}catch{/* 読めない案はまとめられない。 */}
-   if(other?.status!=='pending'||other.candidateHash!==c.candidate_hash||!relatedProposals(candidate.proposal,other.proposal))throw new Error('まとめて判断する案が古いか、同じ対象の案ではありません。同期後に最新の一覧を確認してください');
+   // 読めない案・未同期の案は、同期が進めばまとめられることがあるので再試行する。
+   if(!other||other.unsynced)throw new Error('まとめて判断する案が古いか、同じ対象の案ではありません。同期後に最新の一覧を確認してください');
+   if(other.status!=='pending'||other.candidateHash!==c.candidate_hash||!relatedProposals(candidate.proposal,other.proposal))throw new ProposalDecisionError('stale','まとめて判断する案が古いか、同じ対象の案ではありません。同期後に最新の一覧を確認してください');
   }
   const definition={id:candidate.projectId,title:candidate.proposal.title,aliases:candidate.proposal.aliases,keywords:candidate.proposal.keywords,...(outcome?{outcome}:{}),status:'active'};
   const record=decisionSchema.parse({schema_version:1,id:`PAPR-${candidate.candidateId.slice(5)}`,candidate_id:candidate.candidateId,candidate_hash:candidate.candidateHash,confirmation_hash:hash(request.confirmationToken),action:request.action,source:request.source,source_event_id:request.sourceEventId,decided_at:new Date().toISOString(),candidate_snapshot:raw,...(covers.length?{covers}:{}),project_text:markdown(definition,`# ${definition.title}\n\n利用者がプロジェクト候補を明示承認した定義です。\n\n理由: ${candidate.proposal.rationale}\n候補: [${candidate.candidateId}](../../${candidate.path})\n根拠ID: ${candidate.rootInputId}\n`)});

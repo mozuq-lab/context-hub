@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
-import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -160,11 +160,11 @@ export async function setItemSomeday(config: HubConfig, request: ItemSomedayRequ
     const unchanged = sameSomeday(current?.someday ?? null, r.someday);
     if (unchanged && r.sourceEventId) {
       // 端末からの依頼が今の状態と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない。
-      const latest = current ?? records.filter(x => x.project_id === r.projectId && x.item_key === r.itemKey).at(-1);
+      const latest = current ?? lastItemRecord(records, r.projectId, list, resolved, r.itemKey);
       if (latest) return { projectId: r.projectId, itemKey: r.itemKey, somedayId: latest.id, deduped: true };
     }
     if (r.someday === null && !current) throw new SomedayError({ code: 'someday-refused', cause: 'not-someday' });
-    if (unchanged) throw new Error('この項目は既に同じ日付で「いつかやる」にあります');
+    if (unchanged) throw new ItemUnchangedError('この項目は既に同じ日付で「いつかやる」にあります');
     // 連絡待ちの項目は、自分では進められないが待つ相手がいる。「いつかやる」とは別の扱いなので、先に印を外してもらう。
     if (r.someday !== null && !current && item.waiting) throw new SomedayError({ code: 'someday-refused', cause: 'waiting' });
     // 見直した記録（移した日を変えない）は、今「いつかやる」にある項目にだけ付ける。

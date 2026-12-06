@@ -24,6 +24,16 @@ export const ASK_MAX_SENTENCES = 8;
 export const ASK_SENTENCE_CHARS = 300;
 export const ASK_QUOTE_CHARS = 200;
 export const ASK_MAX_EVIDENCE = 3;
+/**
+ * 答えの出力の上限（文字）。プロンプトが認める最大の答え（{@link ASK_MAX_SENTENCES}文、各文に引用{@link ASK_MAX_EVIDENCE}件）が
+ * JSONで約9000文字になるので、整理の上限（`organize.llm.maxOutputChars`、既定4000）では長い答えが出力の上限で失敗する。
+ * 整理の上限のほうが大きければ、そちらを使う。
+ */
+export const ASK_MAX_OUTPUT_CHARS = 12_000;
+/** 記録に聞くに使うモデルの設定。接続先は整理と同じで、出力の上限だけを答えに合わせる。 */
+export function askLlmConfig(config: HubConfig): HubConfig['organize']['llm'] {
+  return { ...config.organize.llm, maxOutputChars: Math.max(config.organize.llm.maxOutputChars, ASK_MAX_OUTPUT_CHARS) };
+}
 /** 引用として読める長さ。句読点や1〜3文字の語だけでは根拠にしない。 */
 const QUOTE_MIN_LETTERS = 4;
 /** 答え待ちの問いを試す回数。途中で止められた（再起動など）回も数え、呼び出しを重ねない。 */
@@ -221,7 +231,7 @@ export async function answerQuestion(config: HubConfig, llm: LlmClient, question
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const completion = await Promise.race([
-          completeRedacted(config, llm, buildAskPrompt(hide(question), chosen, attempt === 2), { timeoutSec: Math.max(1, Math.ceil(left / 1000)), maxOutputChars: config.organize.llm.maxOutputChars, model: config.organize.llm.model }),
+          completeRedacted(config, llm, buildAskPrompt(hide(question), chosen, attempt === 2), { timeoutSec: Math.max(1, Math.ceil(left / 1000)), maxOutputChars: askLlmConfig(config).maxOutputChars, model: config.organize.llm.model }),
           new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new AskTimeout()), left); }),
         ]);
         if (!completion || typeof completion.text !== 'string') throw new InvalidAskOutput();

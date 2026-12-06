@@ -70,7 +70,9 @@ test('最後の根拠以降のコミットから下書きを作り、未確認�
   expect(await vault.read('HOME.md')).toContain('作業記録の下書き（missing / other）: 設定したプロジェクトが見つかりません');
   expect(await vault.read('HOME.md')).toContain(`集約ツール / hub-app: コミット2件 — [${draft!.id}](${draft!.path}) / hash ${draft!.hash}`);
   // 見送った後は、下書きにしたコミットを再び拾わない。
-  await expect(dismissGitDraft(config, { draftId: draft!.id, expectedHash: '0'.repeat(64), source: 'cli' })).rejects.toThrow('変更されています');
+  // 変わった下書き・ない下書きへの依頼は、何度受け付けても同じ結果なので、理由を付けて断る（受付が再試行しない）。
+  await expect(dismissGitDraft(config, { draftId: draft!.id, expectedHash: '0'.repeat(64), source: 'cli' })).rejects.toMatchObject({ message: expect.stringContaining('変更されています'), reason: { code: 'git-draft-refused', cause: 'changed' } });
+  await expect(dismissGitDraft(config, { draftId: 'GDR-' + '0'.repeat(26), expectedHash: draft!.hash, source: 'cli' })).rejects.toMatchObject({ reason: { code: 'git-draft-refused', cause: 'missing' } });
   expect(await dismissGitDraft(config, { draftId: draft!.id, expectedHash: draft!.hash, source: 'cli' })).toMatchObject({ deduped: false });
   expect(await dismissGitDraft(config, { draftId: draft!.id, expectedHash: draft!.hash, source: 'cli' })).toMatchObject({ deduped: true });
   expect((await collectGitDrafts(config, { now })).created).toEqual([]);
@@ -95,7 +97,7 @@ test('下書きを入力にすると使用済みになり、休止中のプロ�
   const input = (await readInputs(config)).find(i => i.id === used.inputId)!;
   expect(input).toMatchObject({ kind: 'memo', project: 'hub', tool: 'git', occurred_at: '2026-11-01T01:00:00.000Z', meta: { git_draft: draft!.id } });
   expect((await readGitDrafts(config))[0]).toMatchObject({ status: 'used', inputId: used.inputId });
-  await expect(dismissGitDraft(config, { draftId: draft!.id, expectedHash: draft!.hash, source: 'cli' })).rejects.toThrow('見送れません');
+  await expect(dismissGitDraft(config, { draftId: draft!.id, expectedHash: draft!.hash, source: 'cli' })).rejects.toMatchObject({ message: expect.stringContaining('見送れません'), reason: { code: 'git-draft-refused', cause: 'used' } });
   await setProjectStatus(config, { projectId: 'hub', status: 'paused', expectedHash: hash((await vault.read('10_projects/hub/project.md'))!), source: 'cli' });
   await r.commit('次の変更', '2026-11-02T01:00:00Z');
   expect((await collectGitDrafts(config, { now })).skipped[0]).toMatchObject({ reason: '休止・完了のプロジェクトです' });

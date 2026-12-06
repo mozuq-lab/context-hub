@@ -114,6 +114,8 @@ export async function loadConfig(path?: string, overrides: ConfigOverrides = {})
     ask: { ...defaults.ask, ...raw.ask, ...overrides.ask },
     privacy: { ...defaults.privacy, ...raw.privacy, ...overrides.privacy },
     backup: { ...defaults.backup, ...raw.backup, ...overrides.backup },
+    // reviewDaysだけを書いた設定でも、projectRootsは既定（空）を使う。
+    policy: { ...defaults.policy, ...raw.policy, ...overrides.policy },
     calendar: { enabled: false, reviewDates: false, titles: 'item', ...raw.calendar, ...overrides.calendar },
     intake: { archiveAfterDays: null, ...raw.intake, ...overrides.intake },
   };

@@ -14,6 +14,10 @@ test('CLIのエラーは、既知の失敗を日本語にし、パス・本文�
  // 先頭が英字でも、本体が書いた日本語の文はそのまま示す。
  expect(userFacingError(new Error('frontmatter がありません'))).toBe('frontmatter がありません');
  expect(userFacingError(new Error('Vault内にsymlinkがあります'))).toBe('Vault内にsymlinkがあります');
+ // オプション名・開きかっこ・数字で始まる案内文も、本体が書いた文としてそのまま示す（一般的な案内に置き換えない）。
+ for(const own of ['--setか--clearのどちらかを指定してください','--from-keyと--from・--from-textは同時に指定できません','「いつかやる」の日付に先の日付は付けられません','1回にまとめる上限は1以上で指定してください','2026-plan は統合済みです','--due・--review・--repeat・--clearのいずれかを指定してください'])expect(userFacingError(new Error(own))).toBe(own);
+ // 英語の語が続く文・記号だけで始まる文は、外部の例外として扱う。
+ for(const foreign of ['--config requires a path: 社外秘','error: unknown option 社外秘','- 社外秘の箇条書き','「secret」is invalid','--a・b 社外秘'])expect(userFacingError(new Error(foreign))).toBe('処理に失敗しました。設定・引数とctx doctorを確認してください');
  // 外部の例外（パスを含む）や複数行は一般的な案内にする。
  expect(userFacingError(new Error("ENOENT: no such file or directory, open '/home/someone/秘密.md'"))).not.toContain('/home/someone');
  expect(userFacingError(new Error('失敗しました\n/home/someone/x'))).not.toContain('/home/someone');

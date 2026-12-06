@@ -3,7 +3,7 @@ import { ulid } from 'ulid';
 import { parse, parseDocument, isMap, isScalar, isSeq } from 'yaml';
 import { Vault, hash, parseMarkdown } from './storage.js';
 import { frontmatterParts, withFrontmatterBody } from './frontmatter-lines.js';
-import { PROJECT_OUTCOME_CHARS, assertNotMerged, cleanOutcome, normalizeOutcome, outcomeLines, projectIdSchema, projectSchema, readProjects } from './projects.js';
+import { PROJECT_OUTCOME_CHARS, ProjectChangeError, assertNotMerged, cleanOutcome, normalizeOutcome, outcomeLines, projectIdSchema, projectSchema, readProjects } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
 import type { HubConfig } from './types.js';
 
@@ -216,10 +216,10 @@ export async function setProjectDefinition(config: HubConfig, request: ProjectDe
     }
     // 統合済みのプロジェクトの名前・別名・キーワードは統合先へ足してある。統合先の定義を変えるか、統合を取り消してから変える。
     assertNotMerged(projects, r.projectId);
-    if (current !== r.expectedHash) throw new Error('プロジェクト定義が変更されています。再確認してください');
+    if (current !== r.expectedHash) throw new ProjectChangeError('changed', 'プロジェクト定義が変更されています。再確認してください');
     after = withoutUnchangedOutcome(before, after);
     const changed = changedFields(before, after);
-    if (!changed.length) throw new Error('名前・別名・キーワード・望む結果に変更がありません');
+    if (!changed.length) throw new ProjectChangeError('unchanged', '名前・別名・キーワード・望む結果に変更がありません');
     const next = withDefinition(raw, after);
     const change: ProjectDefinitionChange = {
       schema_version: 1, id: `PDEF-${ulid()}`, project_id: r.projectId, before: storedDefinitionSchema.parse(before), after,

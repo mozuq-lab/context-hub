@@ -46,6 +46,9 @@ export async function correctInput(config: HubConfig, targetId: string, request:
   const vault = new Vault(config);
   return vault.withLock(async () => {
     const chains = await readCorrectionChains(config), inputs = chains.flatMap(c => [c.root,...c.revisions]);
+    // 行動の文面を直すときは、ファイルから渡した文面の末尾の改行1つを行動の1行に含めない。
+    // 保存した訂正と同じ形で比べるため、再送の照合より前に落とす（後で落とすと、同じ受付IDの再送が別の内容として失敗し続ける）。
+    if (chains.find(c => [c.root,...c.revisions].some(i => i.id === targetId))?.root.kind === 'action') request = { ...request, text: request.text.replace(/\r?\n$/, '') };
     const event = request.sourceEventId ? inputs.find(i => i.source === request.source && i.source_event_id === request.sourceEventId) : undefined;
     if (event && (event.kind !== 'correction' || event.corrects_input_id !== targetId || event.text !== request.text)) throw new Error('訂正イベントと内容が一致しません');
     // 受付IDが一致しない同じ本文の訂正は、それが今も最新の訂正である間だけ再送と見なす。
@@ -73,8 +76,6 @@ export async function correctInput(config: HubConfig, targetId: string, request:
     if (!chain) throw new CorrectionTargetError({code:'missing-correction-target'});
     if (chain.latest.id !== targetId) throw new CorrectionTargetError({code:'stale-correction-target',latest_input_id:chain.latest.id});
     // 行動の文面を直すときも、行動と同じく1行・200文字以内にする（元の文面は元の入力に残る）。
-    // ファイルから渡した文面の末尾の改行1つは、行動の1行に含めない。
-    if (chain.root.kind === 'action') request = { ...request, text: request.text.replace(/\r?\n$/, '') };
     if (chain.root.kind === 'action') { const text = actionTextSchema.safeParse(request.text); if (!text.success) throw new Error(text.error.issues[0]?.message ?? '行動の文面が不正です'); }
     if (chain.revisions.length >= 32 || [chain.root,...chain.revisions].reduce((n,i) => n+i.text.length,request.text.length) > config.capture.maxInputChars*4) throw new Error('訂正履歴の上限を超えています');
     const meta = inputSchema.omit({ text:true,path:true }).parse({ schema_version:1,id:`IN-${ulid()}`,kind:'correction',corrects_input_id:targetId,source:request.source,source_event_id:request.sourceEventId??ulid(),occurred_at:request.occurredAt,received_at:request.receivedAt??new Date().toISOString(),origin:chain.root.origin,tool:chain.root.tool,meta:request.meta });

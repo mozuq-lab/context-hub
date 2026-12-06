@@ -20,9 +20,11 @@ function request(c:any,action:'approve'|'reject'='approve'){return{candidateId:c
 test('候補だけでは定義を作らず古い候補の承認を拒否する',async()=>{
  const{config}=await setup();const c=await candidate(config);expect(c).toBeDefined();expect(await readProjects(config)).toHaveLength(0);
  await organize(config,new MockLlm());expect(await listProjectCandidates(config)).toHaveLength(1);
- await expect(decideProject(config,{...request(c),confirmationToken:'0'.repeat(64)})).rejects.toThrow();await expect(decideProject(config,{...request(c),expectedHash:'0'.repeat(64)})).rejects.toThrow();
+ // 作り直された案・古くなった案への判断は、何度受け付けても同じ結果なので、理由を付けて断る（受付が再試行しない）。
+ const changed={reason:{code:'proposal-refused',cause:'changed'}};
+ await expect(decideProject(config,{...request(c),confirmationToken:'0'.repeat(64)})).rejects.toMatchObject(changed);await expect(decideProject(config,{...request(c),expectedHash:'0'.repeat(64)})).rejects.toMatchObject(changed);
  await correctInput(config,c.rootInputId,{source:'cli',occurredAt:'2026-10-03T11:00:00Z',text:'菜園案を取り消す'});
- expect((await listProjectCandidates(config))[0].status).toBe('stale');await expect(decideProject(config,request(c))).rejects.toThrow();expect(await readProjects(config)).toHaveLength(0);
+ expect((await listProjectCandidates(config))[0].status).toBe('stale');await expect(decideProject(config,request(c))).rejects.toMatchObject({reason:{code:'proposal-refused',cause:'stale'}});expect(await readProjects(config)).toHaveLength(0);
 });
 test('古くなった案は採用できないが、1件ずつ却下して片付けられる',async()=>{
  const{config}=await setup();const c=await candidate(config);await addProject(config,{id:'existing',title:'栽培日記',aliases:['菜園']});
@@ -32,12 +34,13 @@ test('古くなった案は採用できないが、1件ずつ却下して片付�
  await expect(decideProject(config,{...request(c,'reject'),confirmationToken:'0'.repeat(64)})).rejects.toThrow();
  expect(await decideProject(config,request(c,'reject'))).toMatchObject({candidateId:c.candidateId,deduped:false});
  expect((await listProjectCandidates(config))[0].status).toBe('rejected');expect(await readProjects(config)).toHaveLength(1);
- await expect(decideProject(config,request(c))).rejects.toThrow();
+ await expect(decideProject(config,request(c))).rejects.toMatchObject({reason:{code:'proposal-refused',cause:'decided'}});
 });
 test('根拠か確認情報が未同期の案は、却下も受け付けない',async()=>{
  const{config,vault}=await setup();const c=await candidate(config);await vault.remove(`90_system/project-confirmations/${c.candidateId}.json`);
  expect((await listProjectCandidates(config))[0]).toMatchObject({status:'stale',unsynced:true});
- await expect(decideProject(config,request(c,'reject'))).rejects.toThrow();
+ // 同期が進めば受け付けられるので、理由は付けない（受付が再試行する）。
+ await expect(decideProject(config,request(c,'reject'))).rejects.toSatisfy((e:unknown)=>e instanceof Error&&!('reason' in e));
 });
 test('承認記録後の停止を同じ定義へ回復する',async()=>{
  const{config,vault}=await setup();const c=await candidate(config);const create=Vault.prototype.create;
