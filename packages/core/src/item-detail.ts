@@ -26,6 +26,8 @@ export interface ItemDetail {
   prerequisites: { project_id: string; key: string; text: string; state: PrerequisiteState }[];
   /** この項目を「先に済ませること」に選んでいる、残っている項目（先に済ませることの逆向き）。 */
   dependents: { project_id: string; key: string; text: string }[];
+  /** 本人が添えた資料。記録は原文の場所（見つからなければnull）を添える。 */
+  references: ({ kind: 'input'; input_id: string; title: string | null; path: string | null } | { kind: 'url'; url: string; title: string | null })[];
   history: ItemHistoryEntry[];
   /** 読めなかった記録（経緯から外した）。 */
   problems: string[];
@@ -106,7 +108,10 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     if (label) history.push({ at: r.created_at, kind, label, id: r.id, former: r.item_key !== item.key });
   }
 
-  const input = (await readInputs(config)).find(i => i.id === item.input_id);
+  const inputs = await readInputs(config), input = inputs.find(i => i.id === item.input_id);
+  const references: ItemDetail['references'] = (item.references ?? []).map(r => r.kind === 'input'
+    ? { kind: 'input' as const, input_id: r.input_id, title: r.title ?? null, path: inputs.find(i => i.id === r.input_id)?.path ?? null }
+    : { kind: 'url' as const, url: r.url, title: r.title ?? null });
   const origin = input ? { input_id: input.id, kind: input.kind, path: input.path, occurred_at: input.occurred_at } : null;
   if (input) history.unshift({ at: input.occurred_at, kind: 'origin', label: item.action ? '次の一手として足した' : 'メモから読み取った', id: input.id, former: false });
   // 同じ時刻なら元のメモを先に、記録は作った順に並べる（Array.prototype.sortは安定）。
@@ -127,7 +132,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     const found = locatePrerequisite(a, prerequisites.lists, prerequisites.targets);
     return { project_id: found.scope, key: found.key, text: found.item ? `${found.item.label}${found.item.text}` : a.text, state: prerequisiteState(a, prerequisites.lists, prerequisites.resolutions, prerequisites.targets) };
   });
-  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, history, problems };
+  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, references, history, problems };
 }
 
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);

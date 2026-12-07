@@ -42,7 +42,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "day-close",
     "item-progress",
     "item-agenda",
-    "item-round-keep"
+    "item-round-keep",
+    "item-references"
   ],
   "capture_fields": [
     "happened_on",
@@ -130,6 +131,11 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "idea_close": true,
   "references": {
     "title_max_chars": 100
+  },
+  "item_references": {
+    "max": 5,
+    "title_max_chars": 100,
+    "url_max_chars": 500
   },
   "attachments": {
     "max_bytes": 26214400,

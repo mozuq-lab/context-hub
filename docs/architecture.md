@@ -41,6 +41,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/item-round-keeps/    続いていない定例を「そのまま」にした本人の記録
 90_system/item-efforts/        次の一手・未解決に本人が付けた手間の目安
 90_system/item-contexts/       次の一手・未解決に本人が付けた場所・道具の札
+90_system/item-references/     次の一手・未解決に本人が添えた資料（記録・URL）
 90_system/item-steps/          次の一手に本人が付けた手順と、終えた手順の数
 90_system/project-areas/       本人がプロジェクトに付けた領域の変更の記録
 90_system/organize-retries/    本人が頼んだ、整理に失敗したメモのやり直し

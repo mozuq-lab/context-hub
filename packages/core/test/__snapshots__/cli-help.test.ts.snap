@@ -469,6 +469,7 @@ Commands:
   schedule [options] <project> <key>                 項目に期日・次に見直す日・繰り返しを付ける（noneで外す。指定しなかったものは今のものを保つ）
   effort [options] <project> <key>                   項目に手間の目安を付ける（quick=15分ほど、hour=1時間ほど、half-day=半日以上。noneで外す）。空いた時間に合う項目を選ぶ手掛かりにする。AIは推測しない
   contexts [options] <project> <key> [tags...]       項目の場所・道具の札（例: 家・外出先・PC・電話）を、指定した札の全体に置き換える（8個まで・1つ20文字以内）。今いる場所や手元の道具でできる項目を選ぶ手掛かりにする。AIは付けない
+  refs [options] <project> <key>                     次の一手・未解決に、取りかかるときに見る資料（記録・URL）を添える。指定した資料の全体に置き換える（5件まで、記録を先・URLを後に並べる）。URLの中身は取得せず、NOWには件数だけを示す。AIは付けない
   steps [options] <project> <key> [steps...]         大きな次の一手を手順（2〜10個・1つ200文字以内）に分ける。手順を指定すると全体を置き換えて最初からにし、--nextで今の手順を終えて次へ進め、--backで1つ戻す。NOW・HOMEには今の1歩だけが出る。AIは手順を作らない
   wait [options] <project> <key>                     項目に「連絡待ち」の印を付ける（人に頼んだこと・返事を待っていること）。印を付けた項目はHOMEの「次の一手」から外れ、「連絡待ち」にまとまる。見直す日（schedule --review）が来ると「次の一手」の先頭に確認として出る。AIは付けない
   agenda [options] <project> <key>                   項目を、登録した人と「次に話すこと」にする（その人に会ったときに聞く・伝えること）。その人の画面（40_people/<id>/SUMMARY.md）の先頭にまとまる。相手はNOWとモデルへ渡す資料には載せない
@@ -590,6 +591,17 @@ Options:
   --clear         印を外して、ふつうの次の一手に戻す
   --confirm       項目を確認した本人による操作
   -h, --help      display help for command
+",
+  "ctx item refs": "Usage: ctx item refs [options] <project> <key>
+
+次の一手・未解決に、取りかかるときに見る資料（記録・URL）を添える。指定した資料の全体に置き換える（5件まで、記録を先・URLを後に並べる）。URLの中身は取得せず、NOWには件数だけを示す。AIは付けない
+
+Options:
+  --input <id>  資料にする記録の入力ID（メモ・作業要約。繰り返し指定できる）
+  --url <url>   資料にするURL（http・https。繰り返し指定できる）
+  --clear       資料をすべて外す
+  --confirm     項目を確認した本人による操作
+  -h, --help    display help for command
 ",
   "ctx item reopen": "Usage: ctx item reopen [options] <project> <key>
 

@@ -15,6 +15,7 @@ import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.j
 import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
 import { effectiveProgress, progressLabel, readItemProgress } from './item-progress.js';
 import { contextsLabel, effectiveContexts, readItemContexts } from './item-contexts.js';
+import { effectiveReferences, readItemReferences, referencesLabel } from './item-references.js';
 import { effectiveWaits, readItemWaits, waitingLabel } from './item-waits.js';
 import { effectiveAgendas, readItemAgendas } from './item-agendas.js';
 import { blockedLabel, effectiveBlocks, readItemBlocks, type ItemBlockRecord } from './item-blocks.js';
@@ -223,6 +224,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const scheduled = effectiveSchedules((await readItemSchedules(vault)).records, projectId, [...items.values()], resolved).byKey;
   const efforts = effectiveEfforts((await readItemEfforts(vault)).records, projectId, [...items.values()], resolved);
   const contexts = effectiveContexts((await readItemContexts(vault)).records, projectId, [...items.values()], resolved);
+  const references = effectiveReferences((await readItemReferences(vault)).records, projectId, [...items.values()], resolved);
   const waits = effectiveWaits((await readItemWaits(vault)).records, projectId, [...items.values()], resolved);
   const agendas = effectiveAgendas((await readItemAgendas(vault)).records, projectId, [...items.values()], resolved);
   const somedays = effectiveSomedays((await readItemSomedays(vault)).records, projectId, [...items.values()], resolved);
@@ -238,6 +240,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     if (e) item.effort = e;
     const t = contexts.get(item.key);
     if (t) item.contexts = t;
+    const f = references.get(item.key);
+    if (f) item.references = f;
     if (w) item.waiting = w;
     // 話す相手は項目一覧にだけ載せる（NOWの行末には付けない。NOWは別AI向けのcontext・bundleの元になるため）。
     const a = agendas.get(item.key);
@@ -256,13 +260,13 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const blockTargets = new Set<string>(), latestBlocks = new Map<string, ItemBlockRecord>();
   for (const r of blockRecords) latestBlocks.set(`${r.project_id}\n${r.item_key}`, r);
   for (const r of latestBlocks.values()) for (const a of r.after ?? []) blockTargets.add(a.item_key);
-  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, waits, agendas, somedays, steps, blocks, progress].some(m => m.has(key)));
+  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, somedays, steps, blocks, progress].some(m => m.has(key)));
   for (const key of copies.openKeys) items.delete(key);
   open.splice(0, open.length, ...open.filter(r => !copies.openKeys.has(r.slice(r.lastIndexOf(mark) + 1))));
   const proposalRows = proposals.filter((_, i) => !copies.proposalIndexes.has(i)).map(p => p.row);
   // 連絡待ちの印は行末に示す（相手の名前は載せない。NOWは別AI向けのcontext・bundleの元になるため。相手は項目一覧とHOMEに載せる）。
   // 「いつかやる」へ移した項目も、欄に置いたまま行末に示す（今は取り組まないことを、NOWを読む別AIにも伝える）。
-  const dated = (rows: string[]) => rows.map(r => r.replace(new RegExp(`${mark}([a-f0-9]{64})$`), (_, key: string) => { const s = scheduled.get(key), e = efforts.get(key), t = contexts.get(key), w = waits.get(key), d = somedays.get(key), p = steps.get(key), b = blocks.get(key), g = progress.get(key), label = [d ? SOMEDAY_LABEL : '', w ? waitingLabel(w) : '', b ? blockedLabel(b) : '', g && !w && !d ? progressLabel(g) : '', s ? scheduleLabel(s) : '', e ? effortLabel(e) : '', t ? contextsLabel(t) : '', p ? nowStepsLabel(p) : ''].filter(Boolean).join('・'); return label ? ` — ${label}` : ''; }));
+  const dated = (rows: string[]) => rows.map(r => r.replace(new RegExp(`${mark}([a-f0-9]{64})$`), (_, key: string) => { const s = scheduled.get(key), e = efforts.get(key), t = contexts.get(key), f = references.get(key), w = waits.get(key), d = somedays.get(key), p = steps.get(key), b = blocks.get(key), g = progress.get(key), label = [d ? SOMEDAY_LABEL : '', w ? waitingLabel(w) : '', b ? blockedLabel(b) : '', g && !w && !d ? progressLabel(g) : '', s ? scheduleLabel(s) : '', e ? effortLabel(e) : '', t ? contextsLabel(t) : '', f ? referencesLabel(f) : '', p ? nowStepsLabel(p) : ''].filter(Boolean).join('・'); return label ? ` — ${label}` : ''; }));
   next.splice(0, next.length, ...dated(next)); open.splice(0, open.length, ...dated(open));
   // 「片付いたかも」: 本人がこのプロジェクトを指定したメモの整理で、AIが示した既存項目。片付いていない項目にだけ付け、
   // 訂正が未反映のメモ・本人が「違う」と見送った組・最後の「未解決に戻す」より前の整理からは示さない。

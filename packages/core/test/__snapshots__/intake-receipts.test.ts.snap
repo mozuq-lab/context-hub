@@ -354,6 +354,25 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 "
 `;
 
+exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-references 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "item-references",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "projectId": "hub",
+    "itemKey": "<hash2>",
+    "referenceId": "IREF-<id1>",
+    "deduped": false
+  }
+}
+"
+`;
+
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-resolution 1`] = `
 "{
   "schema_version": 1,

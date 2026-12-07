@@ -29,6 +29,7 @@ export * from './item-resolutions.js';
 export * from './item-schedules.js';
 export * from './item-efforts.js';
 export * from './item-contexts.js';
+export * from './item-references.js';
 export * from './item-waits.js';
 export * from './item-agendas.js';
 export * from './item-progress.js';
