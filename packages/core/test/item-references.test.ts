@@ -69,13 +69,18 @@ test('資料の形を確かめ、見つからない記録・訂正・行動・�
   const action = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '電話する' });
   await expect(setItemReferences(config, { projectId: 'hub', itemKey: key, references: [{ kind: 'input', input_id: action.inputId }], source: 'cli' })).rejects.toThrow('メモと作業要約だけ');
   await expect(setItemReferences(config, { projectId: 'hub', itemKey: key, references: [{ kind: 'url', url: 'https://example.com/?token=abcd1234efgh' }], source: 'cli' })).rejects.toThrow('秘密情報');
+  await expect(setItemReferences(config, { projectId: 'hub', itemKey: key, references: [{ kind: 'url', url: 'https://example.com/b', title: 'token=abcd1234efgh5678' }], source: 'cli' })).rejects.toMatchObject({ reason: { cause: 'title-secret' } });
+  // 名前が変わらない資料は調べ直さない（設定を変えた後でも、ほかの資料を足せる）。
+  await setItemReferences(config, { projectId: 'hub', itemKey: key, references: [{ kind: 'url', url: 'https://example.com/b', title: '申込書' }], source: 'cli' });
+  await expect(setItemReferences(config, { projectId: 'hub', itemKey: key, references: [{ kind: 'url', url: 'https://example.com/b', title: 'password=hunter2hunter2' }], source: 'cli' })).rejects.toMatchObject({ reason: { cause: 'title-secret' } });
+  await setItemReferences(config, { projectId: 'hub', itemKey: key, references: null, source: 'cli' });
   // 受付では理由付きの拒否として記録し、再試行しない。
   const refused = await packet(config, { operation: 'item-references', source: 'flutter', project_id: 'hub', item_key: key, references: [{ kind: 'input', input_id: missing }], confirmed: true }, '');
   await ingest(config);
   const error = intakeErrorSchema.parse(JSON.parse((await vault.read(`90_system/intake-errors/${hash(refused.path)}.json`))!));
   expect(error.reason).toEqual({ code: 'item-references-refused', cause: 'input-missing' });
   expect(error.code).toContain('見つかりません');
-  expect((await readItemReferences(vault)).records).toHaveLength(0);
+  expect((await readItemReferences(vault)).records).toHaveLength(2);
 });
 
 test('受付ファイルの資料の依頼を反映し、同じ受付IDは重複させず、不正な記録はdoctorで示す', async () => {

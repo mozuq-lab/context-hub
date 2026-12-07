@@ -5,7 +5,6 @@ import { inputIdSchema, readInputs } from './capture.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
 import { assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord } from './item-schedules.js';
 import { REFERENCE_TITLE_CHARS, referenceTitleSchema } from './reference-marks.js';
-import { REFERENCE_URL_CHARS } from './references.js';
 import { findSecrets, secretSettings } from './secrets.js';
 import type { HubConfig } from './types.js';
 
@@ -16,12 +15,14 @@ import type { HubConfig } from './types.js';
  * URLの中身は取得しない。NOWには件数だけを示し（NOWは別AI向けのcontext・bundleの元になるため）、整理用のモデルへは渡さない。
  */
 export const ITEM_REFERENCES_MAX = 5;
+/** 資料にするURLの文字数の上限（資料棚のREFERENCE_URL_CHARSと同じ値。references.tsを読み込むと循環するので、ここに置く）。 */
+export const ITEM_REFERENCE_URL_CHARS = 500;
 /** 添える資料1件。inputは記録（メモ・作業要約。訂正を除いた元の入力のID）、urlはhttp・httpsのURL。titleは本人が付けた名前（任意）。 */
 export const itemReferenceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('input'), input_id: inputIdSchema, title: referenceTitleSchema.optional() }).strict(),
   z.object({
     kind: z.literal('url'),
-    url: z.string().max(REFERENCE_URL_CHARS, `URLは${REFERENCE_URL_CHARS}文字以内にしてください`).regex(/^https?:\/\/[^\s/?#]+[^\s]*$/, 'URLはhttp://かhttps://で始まる1行で書いてください')
+    url: z.string().max(ITEM_REFERENCE_URL_CHARS, `URLは${ITEM_REFERENCE_URL_CHARS}文字以内にしてください`).regex(/^https?:\/\/[^\s/?#]+[^\s]*$/, 'URLはhttp://かhttps://で始まる1行で書いてください')
       .regex(/^[^\p{Cc}\p{Cf}\p{Z}]+$/u, 'URLに空白や制御文字は使えません'),
     title: referenceTitleSchema.optional(),
   }).strict(),
@@ -35,8 +36,8 @@ export const itemReferencesSchema = z.array(itemReferenceSchema).min(1, '資料�
 export const referencesLabel = (list: readonly unknown[]): string => `資料${list.length}件`;
 export { REFERENCE_TITLE_CHARS as ITEM_REFERENCE_TITLE_CHARS };
 
-/** 添える資料を断る理由。input-missing: 記録がVaultにない / input-kind: メモ・作業要約でない（訂正・行動） / url-secret: URLに秘密情報らしい文字列がある。 */
-export const itemReferencesRefusalCauses = ['input-missing', 'input-kind', 'url-secret'] as const;
+/** 添える資料を断る理由。input-missing: 記録がVaultにない / input-kind: メモ・作業要約でない（訂正・行動） / url-secret: URLに秘密情報らしい文字列がある / title-secret: 名前に秘密情報らしい文字列がある。 */
+export const itemReferencesRefusalCauses = ['input-missing', 'input-kind', 'url-secret', 'title-secret'] as const;
 export type ItemReferencesReason = { code: 'item-references-refused'; cause: typeof itemReferencesRefusalCauses[number] };
 export class ItemReferencesError extends Error {
   constructor(readonly reason: ItemReferencesReason) { super(itemReferencesMessage(reason)); this.name = 'ItemReferencesError'; }
@@ -44,7 +45,8 @@ export class ItemReferencesError extends Error {
 export function itemReferencesMessage(reason: ItemReferencesReason): string {
   return reason.cause === 'input-missing' ? '資料にする記録がVaultに見つかりません。同期してから、資料棚や検索で選び直してください。'
     : reason.cause === 'input-kind' ? '資料にできるのはメモと作業要約だけです。訂正したメモは元のメモを選んでください。'
-    : 'URLに秘密情報らしい文字列（トークンなど）が含まれるため、資料に添えませんでした。その部分を除いたURLを添えてください。';
+    : reason.cause === 'url-secret' ? 'URLに秘密情報らしい文字列（トークンなど）が含まれるため、資料に添えませんでした。その部分を除いたURLを添えてください。'
+    : '資料の名前に秘密情報らしい文字列があります。名前は項目一覧に残り、同期先の端末とバックアップにも入るので、別の名前にしてください。';
 }
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -90,9 +92,10 @@ export function effectiveReferences(records: ItemReferenceRecord[], projectId: s
 
 /**
  * 添える資料を確かめる（Writerロック内）。記録は、Vaultにあるメモ・作業要約の元の入力だけ（訂正・本人の行動は資料にしない）。
- * URLは、秘密情報らしい文字列（クエリのトークンなど）を含むものを断る（項目一覧は同期先の端末とバックアップに残るため）。
+ * URLと名前は、秘密情報らしい文字列（クエリのトークンなど）を含むものを断る（項目一覧は同期先の端末とバックアップに残るため）。
+ * 秘密情報の検出を止める設定では調べない（資料棚の名前と同じ）。[references]は新しく加える資料、[titles]は新しく付けた・変えた名前。
  */
-async function assertReferencesLocked(config: HubConfig, references: readonly ItemReference[]): Promise<void> {
+async function assertReferencesLocked(config: HubConfig, references: readonly ItemReference[], titles: readonly string[]): Promise<void> {
   const inputs = references.some(r => r.kind === 'input') ? await readInputs(config) : [];
   const settings = secretSettings(config);
   for (const r of references) {
@@ -102,6 +105,7 @@ async function assertReferencesLocked(config: HubConfig, references: readonly It
       if (input.kind !== 'memo' && input.kind !== 'work-summary') throw new ItemReferencesError({ code: 'item-references-refused', cause: 'input-kind' });
     } else if (findSecrets(r.url, settings).length) throw new ItemReferencesError({ code: 'item-references-refused', cause: 'url-secret' });
   }
+  if (titles.some(t => findSecrets(t, settings).length)) throw new ItemReferencesError({ code: 'item-references-refused', cause: 'title-secret' });
 }
 
 export interface ItemReferencesRequest { projectId: string; itemKey: string; references: ItemReference[] | null; source: string; sourceEventId?: string }
@@ -146,8 +150,9 @@ export async function setItemReferences(config: HubConfig, request: ItemReferenc
     if (r.references === null && !current) throw new ItemUnchangedError('この項目に外す資料はありません');
     if (unchanged) throw new ItemUnchangedError('この項目には既に同じ資料が添えてあります');
     // 今と同じ資料はそのまま残せるよう、新しく加える資料だけを確かめる（添えた後に元のメモが整理し直されても、外す・名前を変えるはできる）。
-    const before = new Set((current?.references ?? []).map(referenceIdentity));
-    await assertReferencesLocked(config, (r.references ?? []).filter(x => !before.has(referenceIdentity(x))));
+    const before = new Map((current?.references ?? []).map(x => [referenceIdentity(x), x.title]));
+    const next = r.references ?? [];
+    await assertReferencesLocked(config, next.filter(x => !before.has(referenceIdentity(x))), next.flatMap(x => x.title !== undefined && before.get(referenceIdentity(x)) !== x.title ? [x.title] : []));
     // 引き継いだ資料を外すときは、引き継ぎ元の記録を外す（項目のキーで外しても引き継ぎ元が残るため）。
     const target = r.references === null && current && current.item_key !== r.itemKey ? { key: current.item_key, section: current.section, text: current.text, input_id: current.input_id } : item;
     const record: ItemReferenceRecord = {

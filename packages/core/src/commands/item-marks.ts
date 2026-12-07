@@ -119,16 +119,20 @@ function contextsCommand(item: Command, config: LoadConfig): void {
 
 function referencesCommand(item: Command, config: LoadConfig): void {
   const collect = (value: string, previous: string[] = []) => [...previous, value];
-  item.command('refs <project> <key>').description(`次の一手・未解決に、取りかかるときに見る資料（記録・URL）を添える。指定した資料の全体に置き換える（${ITEM_REFERENCES_MAX}件まで、記録を先・URLを後に並べる）。URLの中身は取得せず、NOWには件数だけを示す。AIは付けない`)
+  item.command('refs <project> <key>').description(`次の一手・未解決に、取りかかるときに見る資料（記録・URL）を添える。指定した資料の全体に置き換える（${ITEM_REFERENCES_MAX}件まで、記録を先・URLを後に並べる。今添えている同じ資料の名前は引き継ぐ）。URLの中身は取得せず、NOWには件数だけを示す。AIは付けない`)
     .option('--input <id>', '資料にする記録の入力ID（メモ・作業要約。繰り返し指定できる）', collect)
     .option('--url <url>', '資料にするURL（http・https。繰り返し指定できる）', collect)
     .option('--clear', '資料をすべて外す')
     .requiredOption('--confirm', '項目を確認した本人による操作')
     .action(async (id, key, opts: { input?: string[]; url?: string[]; clear?: boolean }) => {
-      const list: ItemReference[] = [...(opts.input ?? []).map(input_id => ({ kind: 'input' as const, input_id })), ...(opts.url ?? []).map(url => ({ kind: 'url' as const, url }))];
-      if (opts.clear && list.length) throw new Error('--clearと資料は同時に指定できません');
-      if (!opts.clear && !list.length) throw new Error('--input・--urlか--clearを指定してください');
-      const c = await config(), vault = new Vault(c), references = opts.clear ? null : list, body = references === null ? null : JSON.stringify(references);
+      const given: ItemReference[] = [...(opts.input ?? []).map(input_id => ({ kind: 'input' as const, input_id })), ...(opts.url ?? []).map(url => ({ kind: 'url' as const, url }))];
+      if (opts.clear && given.length) throw new Error('--clearと資料は同時に指定できません');
+      if (!opts.clear && !given.length) throw new Error('--input・--urlか--clearを指定してください');
+      const c = await config(), vault = new Vault(c);
+      // CLIでは名前を付けられないので、今添えている同じ資料（アプリで名前を付けたもの）の名前は引き継ぐ。
+      const current = (await readNowItems(vault, id))?.items.find(i => i.key === key)?.references ?? [];
+      const titled = (r: ItemReference) => { const same = current.find(x => x.kind === r.kind && (x.kind === 'input' ? x.input_id === (r as { input_id?: string }).input_id : x.url === (r as { url?: string }).url)); return same?.title ? { ...r, title: same.title } : r; };
+      const references = opts.clear ? null : given.map(titled), body = references === null ? null : JSON.stringify(references);
       // 直前の記録を含めて受付IDにする。直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する。
       const last = (await readItemReferences(vault)).records.filter(r => r.project_id === id && r.item_key === key).at(-1);
       const same = last !== undefined && (last.references === null ? body === null : body === JSON.stringify(last.references));

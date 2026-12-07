@@ -268,7 +268,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item add <project
 
 見積もりを出す・申請書を書く・手順書どおりに設定する、のように、取りかかるときに見る資料が決まっている次の一手・未解決（本人が追加した行動とプロジェクト未定の行動を含む）に、本人が**資料**を1〜5件添えられます。資料棚（REFERENCES.md）はプロジェクトごとに並ぶだけなので、「この項目をやるときに、この資料を見る」というつながりを付けて、取りかかるたびに探し直さずに済むようにします。
 
-- 添えられるのは、Vaultにあるメモ・作業要約（訂正したメモは元のメモのIDを指定します）と、`http://`・`https://`のURL（500文字まで）です。それぞれに本人が名前（100文字まで、1行）を付けられます。URLの中身は取得しません。秘密情報らしい文字列（クエリのトークンなど）を含むURLは、項目一覧が同期先の端末とバックアップに残るため断ります。
+- 添えられるのは、Vaultにあるメモ・作業要約（訂正したメモは元のメモのIDを指定します）と、`http://`・`https://`のURL（500文字まで）です。それぞれに本人が名前（100文字まで、1行）を付けられます。URLの中身は取得しません。秘密情報らしい文字列（クエリのトークンなど）を含むURLと名前は、項目一覧が同期先の端末とバックアップに残るため断ります（秘密情報の検出を止める設定では調べません）。
 - NOWの行末には「資料2件」と**件数だけ**を示します。名前とURLはNOWに載せません（NOWは別AI向けの`context`・`bundle`の元になるため）。資料は項目一覧（`now-items`の`references`）と`item show`・アプリの項目の詳細画面に示し、整理用のモデルへは渡しません。
 - 資料は項目ごとに全体を置き換える形で記録します。作業要約が届いて根拠が変わっても、同じ欄・同じ本文の項目には資料を引き継ぎます（札と同じ規則）。完了・解決した項目と、誤りとして外した項目の資料は付けも外しもできません。AIの行を「やることに確定」するとき・行動を別の置き場へ移すときは、資料も行動へ写します。統合したプロジェクトの資料は、統合先の項目の資料として読みます。
 - 添えた後に元のメモが整理し直されても、今添えている資料はそのまま外す・名前を変えることができます（確かめるのは新しく加える資料だけです）。
@@ -278,7 +278,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item refs <projec
 node packages/core/dist/cli.js --config "<設定ファイル>" item refs <project-id> <key> --clear --confirm   # 外す
 ```
 
-CLIでは名前を付けられず、記録を先・URLを後に並べます。アプリの対応版では`operation: item-references`の受付ファイル（`references`に変更後の全体。各要素は`{kind: input, input_id, title?}`か`{kind: url, url, title?}`、`null`で外す）として依頼します。指定ごとに`90_system/item-references/IREF-*.json`を残し、項目ごとに最後の記録を有効とします。本体が受け付けるかは`intake-features.json`の`item_references`（1項目の件数・名前の文字数・URLの文字数の上限）で分かります。記録が見つからない・メモと作業要約でない・URLに秘密情報らしい文字列がある依頼は、`item-references-refused`の理由（`cause`: `input-missing`・`input-kind`・`url-secret`）を付けて断ります。
+CLIでは名前を付けられず、記録を先・URLを後に並べます（今添えている同じ資料に名前があれば引き継ぎます）。アプリの対応版では`operation: item-references`の受付ファイル（`references`に変更後の全体。各要素は`{kind: input, input_id, title?}`か`{kind: url, url, title?}`、`null`で外す）として依頼します。指定ごとに`90_system/item-references/IREF-*.json`を残し、項目ごとに最後の記録を有効とします。本体が受け付けるかは`intake-features.json`の`item_references`（1項目の件数・名前の文字数・URLの文字数の上限）で分かります。記録が見つからない・メモと作業要約でない・URL・名前に秘密情報らしい文字列がある依頼は、`item-references-refused`の理由（`cause`: `input-missing`・`input-kind`・`url-secret`・`title-secret`）を付けて断ります。
 
 ### 連絡待ち
 
