@@ -8,6 +8,7 @@ import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemKey, readItem
 import { effectiveItemRecords, effectiveSchedules, readItemSchedules, repeatForDue, repeatRuleSchema, scheduleDateSchema, takeOverEvent, type ItemSchedule, type RepeatRule } from './item-schedules.js';
 import { itemEffortSchema, readItemEfforts, type ItemEffort, type ItemEffortRecord } from './item-efforts.js';
 import { contextCleared, contextPath, contextTagsSchema, readItemContexts, type ItemContextRecord } from './item-contexts.js';
+import { itemReferencePath, itemReferencesCleared, readItemReferences, type ItemReferenceRecord } from './item-references.js';
 import { readItemWaits, waitCleared, waitPath, type ItemWaitRecord } from './item-waits.js';
 import { agendaCleared, agendaPath, readItemAgendas, type ItemAgendaRecord } from './item-agendas.js';
 import { readItemSomedays, somedayCleared, somedayPath, type ItemSomedayRecord } from './item-somedays.js';
@@ -20,7 +21,7 @@ import type { HubConfig } from './types.js';
 export interface TakenOverAction { inputId: string; scope?: string; text: string; fromKey: string; source: string }
 
 /**
- * AIの行を「やることに確定」で引き取ったとき、元の行に効いていた期日・見直す日・繰り返しと手間の目安、場所・道具の札、連絡待ちの印、次に話すことの印、「いつかやる」、手順、取りかかり中の印、
+ * AIの行を「やることに確定」で引き取ったとき、元の行に効いていた期日・見直す日・繰り返しと手間の目安、場所・道具の札、添えた資料、連絡待ちの印、次に話すことの印、「いつかやる」、手順、取りかかり中の印、
  * 先に済ませること（行動をプロジェクトに置くときだけ）を、行動の記録として写す（Writerロック内）。
  * 元の行と行動は置き場もキーも違うことがあり（別のプロジェクト・プロジェクト未定）、元の行の日付は作業要約が届くたびに別のキーの記録から引き継がれているため、
  * 読むたびに元の行をたどるのではなく、引き取った時点で効いている記録を行動の記録にする。
@@ -46,6 +47,11 @@ export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vaul
   if (context && !contexts.records.some(r => r.source_event_id === takeOverEvent(action.inputId, context.id))) {
     const record: ItemContextRecord = { ...base, id: `CTX-${ulid()}`, contexts: context.contexts, source_event_id: takeOverEvent(action.inputId, context.id) };
     if (!await vault.create(contextPath(record.id), JSON.stringify(sorted(record, contextOrder), null, 2) + '\n')) throw new Error('札の記録が競合しました');
+  }
+  const references = await readItemReferences(vault), reference = effectiveItemRecords(references.records, source.scope, source.items, resolved, itemReferencesCleared).byKey.get(action.fromKey);
+  if (reference && !references.records.some(r => r.source_event_id === takeOverEvent(action.inputId, reference.id))) {
+    const record: ItemReferenceRecord = { ...base, id: `IREF-${ulid()}`, references: reference.references, source_event_id: takeOverEvent(action.inputId, reference.id) };
+    if (!await vault.create(itemReferencePath(record.id), JSON.stringify(sorted(record, referenceOrder), null, 2) + '\n')) throw new Error('資料の記録が競合しました');
   }
   const waits = await readItemWaits(vault), wait = effectiveItemRecords(waits.records, source.scope, source.items, resolved, waitCleared).byKey.get(action.fromKey);
   if (wait && !waits.records.some(r => r.source_event_id === takeOverEvent(action.inputId, wait.id))) {
@@ -187,6 +193,7 @@ const blocksOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section'
 const progressOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'progress', 'source', 'source_event_id', 'created_at'];
 const waitOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'waiting', 'source', 'source_event_id', 'created_at'];
 const agendaOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'person', 'source', 'source_event_id', 'created_at'];
+const referenceOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'references', 'source', 'source_event_id', 'created_at'];
 const contextOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'contexts', 'source', 'source_event_id', 'created_at'];
 const effortOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'effort', 'source', 'source_event_id', 'created_at'];
 function sorted<T extends object>(record: T, order: string[]): T {

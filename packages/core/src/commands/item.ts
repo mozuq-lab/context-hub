@@ -50,6 +50,7 @@ function itemSummary(i: NowItem) {
     repeat: i.schedule?.repeat ? repeatLabel(repeatOfListed(i.schedule)!) : null,
     effort: i.effort ?? null,
     contexts: i.contexts ?? [],
+    references: i.references ?? [],
     steps: i.steps ? { items: i.steps.items, done: i.steps.done, current: stepsLabel(i.steps) } : null,
     waiting: i.waiting ? { since: i.waiting.since, who: i.waiting.who ?? null } : null,
     agenda: i.agenda ? { id: i.agenda.id, person: i.agenda.person } : null,
@@ -70,6 +71,7 @@ function showCommand(item: Command, config: LoadConfig): void {
         origin: detail.origin,
         prerequisites: detail.prerequisites,
         dependents: detail.dependents,
+        references: detail.references,
         history: detail.history,
         problems: detail.problems,
       });

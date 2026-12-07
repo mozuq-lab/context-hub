@@ -6,6 +6,7 @@ import { completeOccurrence, occurrenceActionSchema, occurrenceIdSchema, request
 import { dismissResolutionHint, hintDismissalIdSchema } from '../../resolution-hints.js';
 import { effortIdSchema, itemEffortSchema, setItemEffort } from '../../item-efforts.js';
 import { contextIdSchema, contextTagsSchema, setItemContexts } from '../../item-contexts.js';
+import { itemReferenceIdSchema, itemReferencesSchema, setItemReferences } from '../../item-references.js';
 import { itemWaitingSchema, setItemWait, waitIdSchema } from '../../item-waits.js';
 import { agendaIdSchema, setItemAgenda } from '../../item-agendas.js';
 import { personIdSchema } from '../../people.js';
@@ -125,4 +126,12 @@ export const itemRoundKeep = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-round-keep'), project_id: itemScopeSchema, item_key: itemKeySchema, confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, keepId: roundKeepIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => keepItemRounds(config, { projectId: packet.project_id, itemKey: packet.item_key, source: packet.source, sourceEventId: id }),
+});
+
+// 次の一手・未解決に添える資料（記録・URL）。referencesは変更後の全体（添えた順）で、nullはすべて外す依頼。
+export const itemReferences = defineOperation({
+  operation: 'item-references',
+  request: z.object({ ...requestBase, operation: z.literal('item-references'), project_id: itemScopeSchema, item_key: itemKeySchema, references: itemReferencesSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, referenceId: itemReferenceIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemReferences(config, { projectId: packet.project_id, itemKey: packet.item_key, references: packet.references, source: packet.source, sourceEventId: id }),
 });

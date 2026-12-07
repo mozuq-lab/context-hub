@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { IntakeOperation } from '../operation.js';
 import { capture, correct, organizeRetry, referenceMark } from './memos.js';
 import { knowledgeApprove, knowledgeReject, knowledgeRetire, policyKeep, projectApprove, projectReject } from './decisions.js';
-import { itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemOccurrence, itemProgress, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait } from './items.js';
+import { itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemOccurrence, itemProgress, itemReferences, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait } from './items.js';
 import { projectArea, projectCreate, projectDefinition, projectMerge, projectStatus, projectUnmerge } from './projects.js';
 import { dayClose, ideaLink, insightReaction, somedayReview, weeklyReview } from './reviews.js';
 import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition } from './others.js';
@@ -17,7 +17,7 @@ export const intakeOperations = [
   itemResolution, itemHintDismiss, itemSchedule, itemOccurrence, itemEffort, itemContexts, itemWait, itemSomeday, somedayReview, weeklyReview,
   gitDraftDismiss, projectCreate, conflictResolve, ideaLink, projectMerge, projectUnmerge, insightReaction, ask, clientPreferences, policyKeep,
   personDefinition, organizeRetry, projectArea, itemSteps, referenceMark, itemBlocks, dayClose, itemProgress, itemAgenda,
-  itemRoundKeep,
+  itemRoundKeep, itemReferences,
 ] as const;
 export type RegisteredIntakeOperation = (typeof intakeOperations)[number];
 export type IntakeOperationName = RegisteredIntakeOperation['operation'];

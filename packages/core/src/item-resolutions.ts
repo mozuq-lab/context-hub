@@ -59,6 +59,11 @@ const nowItemSchema = z.object({
   effort: z.enum(['quick', 'hour', 'half-day']).optional(),
   // 本人が付けた場所・道具の札（item-contexts）。付けた順。札のない項目と旧版の一覧にはない。
   contexts: z.array(z.string().min(1).max(20)).min(1).max(8).optional(),
+  // 本人が添えた資料（item-references）。添えた順。kind: inputは記録（入力ID）、urlはURL。titleは本人が付けた名前（任意）。資料のない項目と旧版の一覧にはない。
+  references: z.array(z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('input'), input_id: inputIdSchema, title: z.string().min(1).max(100).optional() }).strict(),
+    z.object({ kind: z.literal('url'), url: z.string().min(1).max(500), title: z.string().min(1).max(100).optional() }).strict(),
+  ])).min(1).max(5).optional(),
   // 本人が付けた手順（item-steps）。itemsは手順、doneは終えた手順の数。手順のない項目と旧版の一覧にはない。
   steps: z.object({ id: z.string().regex(/^STP-[0-9A-HJKMNP-TV-Z]{26}$/), items: z.array(z.string().min(1).max(200)).min(2).max(10), done: z.number().int().min(0).max(10) }).strict().optional(),
   // 本人が付けた連絡待ちの印（item-waits）。sinceは頼んだ日、whoは相手（任意）。印のない項目と旧版の一覧にはない。

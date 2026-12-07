@@ -93,6 +93,7 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts['item-round-keep'] = await accept(config, { operation: 'item-round-keep', project_id: 'hub', item_key: key('請求書を出す'), confirmed: true });
   receipts['item-effort'] = await accept(config, { operation: 'item-effort', project_id: 'hub', item_key: key('利用者に見せる'), effort: 'hour', confirmed: true });
   receipts['item-contexts'] = await accept(config, { operation: 'item-contexts', project_id: 'hub', item_key: key('利用者に見せる'), contexts: ['自宅'], confirmed: true });
+  receipts['item-references'] = await accept(config, { operation: 'item-references', project_id: 'hub', item_key: key('利用者に見せる'), references: [{ kind: 'input', input_id: memoId, title: '説明の下書き' }, { kind: 'url', url: 'https://example.com/guide' }], confirmed: true });
   receipts['item-wait'] = await accept(config, { operation: 'item-wait', project_id: 'hub', item_key: key('見積もりを取る'), waiting: { who: '山田さん', since: '2026-11-10' }, confirmed: true });
   receipts['item-someday'] = await accept(config, { operation: 'item-someday', project_id: 'hub', item_key: key('配布先を探す'), someday: { since: '2026-11-10' }, confirmed: true });
   receipts['item-steps'] = await accept(config, { operation: 'item-steps', project_id: 'hub', item_key: key('説明を書く'), steps: { items: ['目次を作る', '下書きする'], done: 0 }, expected: null, confirmed: true });

@@ -13,6 +13,7 @@ import { effectiveEfforts, effortLabel, readItemEfforts, type ItemEffortRecord }
 import { effectiveSteps, readItemSteps, stepsLabel, type ItemStepsRecord } from './item-steps.js';
 import { effectiveProgress, progressLabel, readItemProgress, type ItemProgressRecord } from './item-progress.js';
 import { effectiveContexts, readItemContexts, type ItemContextRecord } from './item-contexts.js';
+import { effectiveReferences, readItemReferences, type ItemReferenceRecord } from './item-references.js';
 import { effectiveWaits, readItemWaits, waitingLabel, type ItemWaitRecord } from './item-waits.js';
 import { effectiveAgendas, readItemAgendas, type ItemAgendaRecord } from './item-agendas.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
@@ -84,7 +85,7 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[] }
+export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
@@ -116,6 +117,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const scheduled = effectiveSchedules(records.schedules ?? [], UNASSIGNED_SCOPE, ownItems, closed).byKey;
   const efforts = effectiveEfforts(records.efforts ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const contexts = effectiveContexts(records.contexts ?? [], UNASSIGNED_SCOPE, ownItems, closed);
+  const references = effectiveReferences(records.references ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const waits = effectiveWaits(records.waits ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const agendas = effectiveAgendas(records.agendas ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const somedays = effectiveSomedays(records.somedays ?? [], UNASSIGNED_SCOPE, ownItems, closed);
@@ -127,6 +129,8 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     if (e) item.effort = e;
     const t = contexts.get(item.key);
     if (t) item.contexts = t;
+    const f = references.get(item.key);
+    if (f) item.references = f;
     if (w) item.waiting = w;
     const a = agendas.get(item.key);
     if (a) item.agenda = a;
@@ -202,6 +206,7 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.schedules = (await readItemSchedules(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.efforts = (await readItemEfforts(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.contexts = (await readItemContexts(vault)).records; } catch { /* 上のとおり。 */ }
+  try { records.references = (await readItemReferences(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.waits = (await readItemWaits(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.agendas = (await readItemAgendas(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.somedays = (await readItemSomedays(vault)).records; } catch { /* 上のとおり。 */ }
