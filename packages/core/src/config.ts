@@ -61,6 +61,8 @@ const configSchema = z.object({
   backup: z.object({ dir: z.string().refine(v => isAbsolute(v) || v === '~' || v.startsWith('~/'), '絶対パスが必要です').nullable(), verifyMaxAgeDays: positive.max(3650),
     ageIdentity: z.string().refine(v => isAbsolute(v) || v === '~' || v.startsWith('~/'), '絶対パスが必要です').nullable().default(null), ageCommand: z.string().min(1).max(500).regex(/^[^\r\n\0]+$/).default('age') }).strict().default({ dir: null, verifyMaxAgeDays: 7, ageIdentity: null, ageCommand: 'age' }),
   // 既定では未設定（自動ではまとめない）。日数を書くと、cycleが受け付けてからその日数を過ぎた依頼をまとめる。
+  // 既定では無効。有効にすると、MCPの今日の見通しに取りかかり中のひとこと・連絡待ちの相手・明日へのひとことを載せる（別のAIへ渡る）。
+  mcp: z.object({ includePersonalNotes: z.boolean() }).strict().default({ includePersonalNotes: false }),
   intake: z.object({ archiveAfterDays: z.number().int().min(INTAKE_ARCHIVE_MIN_DAYS).max(3650).nullable() }).strict().default({ archiveAfterDays: null }),
 }).strict();
 export function validateConfig(value: unknown): HubConfig {
@@ -86,7 +88,8 @@ function patternReasons(error: ZodError): string {
   return reasons.length ? `（${[...new Set(reasons)].slice(0, 5).join('／')}）` : '';
 }
 /** 設定ファイルへ上書きする値。入れ子は部分指定でよい。 */
-export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'privacy' | 'backup' | 'calendar' | 'intake'>> & {
+export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'privacy' | 'backup' | 'calendar' | 'intake' | 'mcp'>> & {
+  mcp?: Partial<NonNullable<HubConfig['mcp']>>;
   intake?: Partial<NonNullable<HubConfig['intake']>>;
   calendar?: Partial<NonNullable<HubConfig['calendar']>>;
   synthesis?: Partial<HubConfig['synthesis']>; ask?: Partial<HubConfig['ask']>;
@@ -121,6 +124,7 @@ export async function loadConfig(path?: string, overrides: ConfigOverrides = {})
     policy: { ...defaults.policy, ...raw.policy, ...overrides.policy },
     calendar: { enabled: false, reviewDates: false, titles: 'item', ...raw.calendar, ...overrides.calendar },
     intake: { archiveAfterDays: null, ...raw.intake, ...overrides.intake },
+    mcp: { includePersonalNotes: false, ...raw.mcp, ...overrides.mcp },
   };
   // 値は秘密を含みうるので出さず、誤りのあるキーの場所だけを示す。
   try { return validateConfig(c); } catch (error) { throw new Error(error instanceof ZodError ? `設定のキー・型・値を確認してください: ${issuePaths(error).join('、')}${patternReasons(error)}` : error instanceof Error && (error.message.startsWith('ローカル状態') || error.message.startsWith('バックアップの秘密鍵')) ? error.message : '設定のキー・型・値、またはVaultと状態ディレクトリの分離を確認してください'); }

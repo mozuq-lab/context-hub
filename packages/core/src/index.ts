@@ -41,6 +41,7 @@ export * from './item-blocks.js';
 export * from './item-detail.js';
 export * from './day-closes.js';
 export * from './day-view.js';
+export * from './today.js';
 export * from './someday.js';
 export * from './weekly-review.js';
 export * from './ask.js';

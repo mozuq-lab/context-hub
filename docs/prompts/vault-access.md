@@ -53,8 +53,13 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 | `contexthub_find` | 読取 | 原文・アイデア・知識・NOWの検索（`ctx find`） |
 | `contexthub_policies` | 読取 | 有効方針（`ctx policies`） |
 | `contexthub_pending` | 読取 | 未整理・整理失敗の入力（`ctx pending`） |
+| `contexthub_today` | 読取 | 今日の見通し。取りかかり中・動けるようになった項目・見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。`project`で1つのプロジェクトに絞れる |
+| `contexthub_item` | 読取 | 1つの次の一手・未解決の詳細。手順の全体と今の1歩・添えた資料・先に済ませること・期日などの印・元のメモ・経緯（`ctx item show`）。`item`には項目キーか本文の一部を渡す |
+| `contexthub_day` | 読取 | ある1日に書いたメモ・完了と解決にした項目・片付けた定例の回・締めと週次レビュー（`ctx day show`）。`date`を省くと今日 |
 | `contexthub_save_work_summary` | 書込 | 作業要約を`Input/`へREQとして新規作成（`submit-input.mjs --kind work-summary`と同じ形式） |
 
+- 取りかかり中のひとこと・連絡待ちの相手・話す相手・1日の締めの明日へのひとことは、HOMEとアプリにだけ示す本人のメモなので、`contexthub_today`・`contexthub_item`・`contexthub_day`は既定では返さない（項目の欄は`null`にし、経緯の文からも外す）。別のAIに読ませてよい場合だけ、設定ファイルに`"mcp": { "includePersonalNotes": true }`を書いてサーバーを起動し直す。このときの`contexthub_item`・`contexthub_day`の結果は`ctx item show`・`ctx day show`と同じになる。
+- `contexthub_item`の`item`に本文の一部を渡して1件に決まらないときは、候補の本文と項目キーを失敗として返す。キーを選んで呼び直す。項目は片付いていないものから探し、なければ片付いた項目からも探す。
 - 読取の結果は同名のCLIと同じ。別のAIへ渡るため、秘密情報らしい文字列は`[伏せ字:種類]`に置き換える（`context`は元から伏せている）。読取ツールはVaultに書き込まない。
 - `resume`・`context`・`policies`でプロジェクトを省くと、クライアントが渡す作業フォルダー（MCPのroots。渡さないクライアントではサーバーを起動したフォルダー）を設定の`policy.projectRoots`に照らして決める。対応がない、複数のプロジェクトに分かれる、または対応付けたプロジェクトが未登録のときは、`resume`・`context`は登録済みプロジェクトの一覧を返して指定を求め、勝手に選ばない。`policies`は共通の方針だけを返す。`find`は作業フォルダーで絞らない。
 - 書込は作業要約の保存だけ。整理・承認・却下・訂正・状態変更・完了報告などの本人操作は出さず、モデルも呼ばない。保存前に、この端末の設定で受付と同じ検証（本文1〜`capture.maxInputChars`文字、作業日の範囲、指定したプロジェクトが登録済みか）を通し、通らなければREQを作らない。Miniの設定（上限など）がこの端末と違うと、ここで通ってもMiniで断られることがある。作業フォルダーから決めたプロジェクトが未登録（未作成・未同期）なら、未指定で保存する。結果はREQ IDと「端末保存済み（Mini未受領）」で、同期後にMiniが受け付けて整理する。受け付けた後の整理待ちは`contexthub_pending`に出るが、REQ IDは出ず、受付で断られたものも出ない。断られたかどうかは本人がHOMEで確かめる。
@@ -90,7 +95,10 @@ claude mcp add --scope user context-hub -- node "<リポジトリの絶対パス
       "mcp__context-hub__contexthub_context",
       "mcp__context-hub__contexthub_find",
       "mcp__context-hub__contexthub_policies",
-      "mcp__context-hub__contexthub_pending"
+      "mcp__context-hub__contexthub_pending",
+      "mcp__context-hub__contexthub_today",
+      "mcp__context-hub__contexthub_item",
+      "mcp__context-hub__contexthub_day"
     ]
   }
 }
@@ -114,7 +122,7 @@ approval_mode = "prompt"
 
 ### 使い方
 
-「ContextHubで今のプロジェクトの現在地と方針を確認して」のように頼むと、エージェントは`contexthub_policies`と`contexthub_resume`を呼ぶ。作業の終わりに「今回の作業結果をContextHubへ保存して」と頼むと、[作業要約の形式](handoff-summary.md)で`contexthub_save_work_summary`を呼ぶ。ツール名（`codex`・`claude-code`）は接続しているクライアントから決まり、プロジェクトは指定か作業フォルダーの対応から決まる（決まらなければ未指定で保存し、整理で判断する）。
+「ContextHubで今のプロジェクトの現在地と方針を確認して」のように頼むと、エージェントは`contexthub_policies`と`contexthub_resume`を呼ぶ。「今日やることを確かめて」なら`contexthub_today`、「この次の一手の手順と資料を見て」なら`contexthub_item`、「昨日どこまでやったか」なら`contexthub_day`を呼ぶ。作業の終わりに「今回の作業結果をContextHubへ保存して」と頼むと、[作業要約の形式](handoff-summary.md)で`contexthub_save_work_summary`を呼ぶ。ツール名（`codex`・`claude-code`）は接続しているクライアントから決まり、プロジェクトは指定か作業フォルダーの対応から決まる（決まらなければ未指定で保存し、整理で判断する）。
 
 ## 結果を保存する
 

@@ -41,6 +41,11 @@ export interface HubConfig {
    * titlesがprojectなら、件名と説明に項目の本文を入れず、プロジェクト名と「次の一手」「未解決」だけにする。
    */
   calendar?: { enabled: boolean; reviewDates: boolean; titles: 'item' | 'project' };
+  /**
+   * MCPサーバー（Codex・Claude Code向け）の設定。includePersonalNotesを有効にすると、今日の見通し（contexthub_today）に
+   * 取りかかり中のひとこと・連絡待ちの相手の名前・明日へのひとことを載せる。どれもHOMEとアプリにだけ示す本人のメモなので、既定では無効。
+   */
+  mcp?: { includePersonalNotes: boolean };
   /** 秘密情報らしい文字列（APIキー・トークン・パスワード等）を、モデルへ渡す前と別AI向けのcontextで伏せる。原文は変えない。 */
   privacy?: { redactSecrets: boolean; /** 追加の検出規則。labelは伏せ字に出す種類名、patternはJavaScriptの正規表現。 */ patterns: { label: string; pattern: string }[] };
 }

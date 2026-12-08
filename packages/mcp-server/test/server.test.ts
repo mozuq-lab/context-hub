@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { MockLlm, Vault, addProject, approve, capture, defaultConfig, ingest, propose, readInputs, runCycle, type HubConfig } from '@context-hub/core';
+import { MockLlm, Vault, addProject, approve, capture, defaultConfig, ingest, propose, readInputs, readNowItems, runCycle, setDayClose, setItemProgress, setItemSchedule, setItemSteps, setItemWait, todayIn, type HubConfig } from '@context-hub/core';
 import { clientTool, createServer, type ServerOptions } from '../src/server.js';
 
 const roots: string[] = [];
@@ -237,7 +237,8 @@ test('読取ツールはVaultに何も書かない', async () => {
     const client = await connect(config, { roots });
     for (const [name, args] of [['contexthub_resume', {}], ['contexthub_resume', { project: 'side-work' }], ['contexthub_context', {}], ['contexthub_context', { project: 'context-hub', max_chars: 900 }],
       ['contexthub_find', { query: '同期' }], ['contexthub_find', { kinds: ['now'] }], ['contexthub_find', { project: 'context-hub', limit: 1 }], ['contexthub_policies', {}],
-      ['contexthub_policies', { project: 'context-hub' }], ['contexthub_pending', {}]] as const) await call(client, name, args);
+      ['contexthub_policies', { project: 'context-hub' }], ['contexthub_pending', {}], ['contexthub_today', {}], ['contexthub_today', { project: 'context-hub' }],
+      ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }]] as const) await call(client, name, args);
   }
   expect(await vaultHash(config)).toBe(before);
 });
@@ -277,10 +278,89 @@ test('検索の続きはこのツールのoffset引数で案内する', async ()
   expect(withNotice).toContain('続きは offset: 1 で取得'); expect(withNotice).not.toContain('--offset');
 });
 
+/** 今日の見通し・項目の詳細・日付から振り返るを試すための印（期日・手順・取りかかり中・連絡待ち・1日の締め）を付ける。 */
+async function withMarks(config: HubConfig, now: Date) {
+  await capture(config, { source: 'cli', sourceEventId: 'm', occurredAt: '2026-09-14T00:00:00Z', project: 'context-hub', kind: 'work-summary', tool: 'codex',
+    text: '## 次の一手\n- [確認済み] 受付の検証を書く\n- [確認済み] 受付の文書を書く\n- [確認済み] 版を上げる' });
+  await runCycle(config, new MockLlm(), { limit: 1 });
+  const vault = new Vault(config), items = (await readNowItems(vault, 'context-hub'))!.items, key = (text: string) => items.find(i => i.text === text)!.key;
+  const today = todayIn(config.timezone, now);
+  await setItemSchedule(config, { projectId: 'context-hub', itemKey: key('受付の検証を書く'), due: today, reviewAfter: null, source: 'cli' });
+  await setItemSteps(config, { projectId: 'context-hub', itemKey: key('受付の検証を書く'), steps: { items: ['例を集める', '検証を書く'], done: 1 }, source: 'cli' });
+  await setItemProgress(config, { projectId: 'context-hub', itemKey: key('受付の文書を書く'), progress: { since: today, note: '見出しまで書いた' }, source: 'cli', now });
+  await setItemWait(config, { projectId: 'context-hub', itemKey: key('版を上げる'), waiting: { since: today, who: '山田さん' }, source: 'cli', now });
+  await setItemSchedule(config, { projectId: 'context-hub', itemKey: key('版を上げる'), due: null, reviewAfter: today, source: 'cli' });
+  await setDayClose(config, { action: 'close', on: today, note: '版の返事を確かめる', source: 'cli', now });
+  return { today, key };
+}
+
+test('今日の見通しは期日・取りかかり中・連絡待ちの確認を返し、本人のメモは設定で有効にしたときだけ載せる', async () => {
+  const { config } = await setup(); const now = new Date();
+  const { today } = await withMarks(config, now);
+  const hidden = await call(await connect(config), 'contexthub_today');
+  expect(hidden.isError).toBe(false);
+  expect(hidden.text).toContain(`# 今日の見通し（${today}）`);
+  expect(hidden.text).toContain('### 取りかかり中（1件）');
+  expect(hidden.text).toContain('受付の文書を書く');
+  expect(hidden.text).toContain('### 連絡待ちの確認（1件）');
+  expect(hidden.text).toContain('### 今日（1件）');
+  expect(hidden.text).toContain('受付の検証を書く（手順 2/2: 検証を書く）');
+  for (const note of ['見出しまで書いた', '山田さん', '版の返事を確かめる']) expect(hidden.text).not.toContain(note);
+  expect(hidden.text).toContain('mcp.includePersonalNotes');
+  // プロジェクトで絞ると、ほかのプロジェクトの項目は出さない。
+  expect((await call(await connect(config), 'contexthub_today', { project: 'side-work' })).text).toContain('期限切れ・今日・7日以内の期日はありません');
+  expect((await call(await connect(config), 'contexthub_today', { project: 'missing-one' })).text).toContain('見つかりません');
+
+  config.mcp = { includePersonalNotes: true };
+  const shown = await call(await connect(config), 'contexthub_today');
+  for (const note of ['どこまで: 見出しまで書いた', '相手: 山田さん', '版の返事を確かめる']) expect(shown.text).toContain(note);
+  expect(shown.text).not.toContain('mcp.includePersonalNotes');
+}, 30_000);
+
+test('項目の詳細は本文の一部かキーで引き、CLIのitem showと同じ内容を返す。本人のメモは設定で有効にしたときだけ返す', async () => {
+  const { config, configPath } = await setup(); const now = new Date();
+  const { key } = await withMarks(config, now);
+  const client = await connect(config);
+  // 本文で1件に決まらないときは、候補とキーを返す。
+  const many = await call(client, 'contexthub_item', { project: 'context-hub', item: '書く' });
+  expect(many.isError).toBe(true);
+  expect(many.text).toContain(`${key('受付の検証を書く')}: 受付の検証を書く`);
+  expect(many.text).toContain(`${key('受付の文書を書く')}: 受付の文書を書く`);
+  expect((await call(client, 'contexthub_item', { project: 'context-hub', item: '存在しない項目' })).text).toContain('見つかりません');
+
+  const wait = await call(client, 'contexthub_item', { project: 'context-hub', item: '版を上げ' });
+  expect(wait.isError).toBe(false);
+  const hidden = JSON.parse(wait.text);
+  expect(hidden).toMatchObject({ key: key('版を上げる'), waiting: { who: null }, notice: expect.stringContaining('mcp.includePersonalNotes') });
+  expect(wait.text).not.toContain('山田さん');
+  const progress = await call(client, 'contexthub_item', { project: 'context-hub', item: key('受付の文書を書く') });
+  expect(JSON.parse(progress.text).progress.note).toBeNull();
+  expect(progress.text).not.toContain('見出しまで書いた');
+  expect(JSON.parse((await call(client, 'contexthub_item', { project: 'context-hub', item: '受付の検証' })).text).steps).toMatchObject({ items: ['例を集める', '検証を書く'], done: 1 });
+
+  config.mcp = { includePersonalNotes: true };
+  const shown = await call(await connect(config), 'contexthub_item', { project: 'context-hub', item: key('版を上げる') });
+  expect(JSON.parse(shown.text)).toEqual(JSON.parse(await cli(configPath, ['item', 'show', 'context-hub', key('版を上げる')])));
+}, 30_000);
+
+test('日付から振り返るはCLIのday showと同じ内容を返し、明日へのひとことは設定で有効にしたときだけ返す', async () => {
+  const { config, configPath } = await setup(); const now = new Date();
+  const { today } = await withMarks(config, now);
+  const hidden = await call(await connect(config), 'contexthub_day');
+  expect(hidden.isError).toBe(false);
+  expect(JSON.parse(hidden.text)).toMatchObject({ date: today, day_close: { note: null, note_hidden: true } });
+  expect(hidden.text).not.toContain('版の返事を確かめる');
+  expect((await call(await connect(config), 'contexthub_day', { date: '2026-02-30' })).isError).toBe(true);
+  config.mcp = { includePersonalNotes: true };
+  const shown = await call(await connect(config), 'contexthub_day', { date: '2026-09-14' });
+  expect(JSON.parse(shown.text)).toEqual(JSON.parse(await cli(configPath, ['day', 'show', '2026-09-14'])));
+  expect(JSON.parse((await call(await connect(config), 'contexthub_day')).text).day_close.note).toBe('版の返事を確かめる');
+}, 30_000);
+
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_context', 'contexthub_find', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_context', 'contexthub_day', 'contexthub_find', 'contexthub_item', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
   for (const tool of tools) {
     const write = tool.name === 'contexthub_save_work_summary';
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);
