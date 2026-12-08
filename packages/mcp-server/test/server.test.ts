@@ -297,6 +297,7 @@ async function withMarks(config: HubConfig, now: Date) {
 test('今日の見通しは期日・取りかかり中・連絡待ちの確認を返し、本人のメモは設定で有効にしたときだけ載せる', async () => {
   const { config } = await setup(); const now = new Date();
   const { today } = await withMarks(config, now);
+  const before = await vaultHash(config);
   const hidden = await call(await connect(config), 'contexthub_today');
   expect(hidden.isError).toBe(false);
   expect(hidden.text).toContain(`# 今日の見通し（${today}）`);
@@ -309,12 +310,14 @@ test('今日の見通しは期日・取りかかり中・連絡待ちの確認�
   expect(hidden.text).toContain('mcp.includePersonalNotes');
   // プロジェクトで絞ると、ほかのプロジェクトの項目は出さない。
   expect((await call(await connect(config), 'contexthub_today', { project: 'side-work' })).text).toContain('期限切れ・今日・7日以内の期日はありません');
-  expect((await call(await connect(config), 'contexthub_today', { project: 'missing-one' })).text).toContain('見つかりません');
+  const missing = await call(await connect(config), 'contexthub_today', { project: 'missing-one' });
+  expect(missing).toMatchObject({ isError: true, text: expect.stringContaining('登録されていません') });
 
   config.mcp = { includePersonalNotes: true };
   const shown = await call(await connect(config), 'contexthub_today');
   for (const note of ['どこまで: 見出しまで書いた', '相手: 山田さん', '版の返事を確かめる']) expect(shown.text).toContain(note);
   expect(shown.text).not.toContain('mcp.includePersonalNotes');
+  expect(await vaultHash(config)).toBe(before);
 }, 30_000);
 
 test('項目の詳細は本文の一部かキーで引き、CLIのitem showと同じ内容を返す。本人のメモは設定で有効にしたときだけ返す', async () => {
@@ -327,6 +330,9 @@ test('項目の詳細は本文の一部かキーで引き、CLIのitem showと�
   expect(many.text).toContain(`${key('受付の検証を書く')}: 受付の検証を書く`);
   expect(many.text).toContain(`${key('受付の文書を書く')}: 受付の文書を書く`);
   expect((await call(client, 'contexthub_item', { project: 'context-hub', item: '存在しない項目' })).text).toContain('見つかりません');
+  expect((await call(client, 'contexthub_item', { project: 'context-hub', item: '0'.repeat(64) })).text).toContain(`${key('版を上げる')}: 版を上げる`);
+  // 本文がそのまま一致する項目は、ほかの項目の一部に含まれていても選べる。
+  expect(JSON.parse((await call(client, 'contexthub_item', { project: 'context-hub', item: '受付の検証を書く' })).text).key).toBe(key('受付の検証を書く'));
 
   const wait = await call(client, 'contexthub_item', { project: 'context-hub', item: '版を上げ' });
   expect(wait.isError).toBe(false);
@@ -355,6 +361,38 @@ test('日付から振り返るはCLIのday showと同じ内容を返し、明日
   const shown = await call(await connect(config), 'contexthub_day', { date: '2026-09-14' });
   expect(JSON.parse(shown.text)).toEqual(JSON.parse(await cli(configPath, ['day', 'show', '2026-09-14'])));
   expect(JSON.parse((await call(await connect(config), 'contexthub_day')).text).day_close.note).toBe('版の返事を確かめる');
+}, 30_000);
+
+test('今日の見通し・項目の詳細・日付から振り返るは、切る前の本文で秘密を伏せ、JSONを壊さない', async () => {
+  const { config } = await setup(); const now = new Date(), today = todayIn(config.timezone, now);
+  const apiKey = 'sk-ant-api03-' + 'AbCdEf0123456789'.repeat(3), password = 'hunter2 abc', pem = '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC';
+  // 120文字で切られる境目にAPIキーがかかる行動と、引用符付きの代入・終わりのない秘密鍵を含むメモ。
+  await capture(config, { source: 'cli', sourceEventId: 'act', kind: 'action', occurredAt: now.toISOString(), text: `${'あ'.repeat(100)} ${apiKey}` });
+  await capture(config, { source: 'cli', sourceEventId: 'memo', occurredAt: now.toISOString(), project: 'context-hub', text: `DBの設定 password="${password}" と "quoted\\"value" ${'い'.repeat(150)} ${pem}` });
+  await runCycle(config, new MockLlm(), { limit: 2 });
+  const action = (await readNowItems(new Vault(config), '_unassigned'))!.items.find(i => i.text.includes('sk-ant'))!;
+  await setItemSchedule(config, { projectId: '_unassigned', itemKey: action.key, due: today, reviewAfter: null, source: 'cli' });
+  const before = await vaultHash(config), client = await connect(config);
+
+  const overview = await call(client, 'contexthub_today');
+  expect(overview.text).toContain('### 今日（1件）');
+  expect(overview.text).not.toContain('sk-ant-api03-AbCdEf');
+  expect(overview.text).toContain('[伏せ字:');
+  expect((await call(client, 'contexthub_today', { project: '_unassigned' })).text).toContain('対象: プロジェクト未定（_unassigned）');
+
+  const item = await call(client, 'contexthub_item', { project: '_unassigned', item: action.key.toUpperCase() });
+  expect(item.isError).toBe(false);
+  expect(JSON.parse(item.text).key).toBe(action.key);
+  expect(item.text).not.toContain(apiKey.slice(0, 20));
+
+  const day = await call(client, 'contexthub_day');
+  const parsed = JSON.parse(day.text) as { inputs: { text: string }[] };
+  const memo = parsed.inputs.find(i => i.text.includes('DBの設定'))!;
+  expect(memo.text).not.toContain('hunter2');
+  expect(memo.text).toContain('[伏せ字:');
+  expect(memo.text).not.toContain('MIIEvQIBADAN');
+  expect(day.text).not.toContain('hunter2');
+  expect(await vaultHash(config)).toBe(before);
 }, 30_000);
 
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {

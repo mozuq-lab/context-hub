@@ -42,8 +42,9 @@ export interface HubConfig {
    */
   calendar?: { enabled: boolean; reviewDates: boolean; titles: 'item' | 'project' };
   /**
-   * MCPサーバー（Codex・Claude Code向け）の設定。includePersonalNotesを有効にすると、今日の見通し（contexthub_today）に
-   * 取りかかり中のひとこと・連絡待ちの相手の名前・明日へのひとことを載せる。どれもHOMEとアプリにだけ示す本人のメモなので、既定では無効。
+   * MCPサーバー（Codex・Claude Code向け）の設定。includePersonalNotesを有効にすると、今日の見通し・項目の詳細・日付から振り返る
+   * （contexthub_today・contexthub_item・contexthub_day）が、取りかかり中のひとこと・連絡待ちの相手・話す相手・明日へのひとことも返す。
+   * どれもHOMEとアプリにだけ示す本人のメモなので、既定では無効。
    */
   mcp?: { includePersonalNotes: boolean };
   /** 秘密情報らしい文字列（APIキー・トークン・パスワード等）を、モデルへ渡す前と別AI向けのcontextで伏せる。原文は変えない。 */

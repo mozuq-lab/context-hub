@@ -17,7 +17,7 @@ import type { CalendarItem } from '../calendar.js';
 import type { EffectiveInput } from '../effective-inputs.js';
 import type { Vault } from '../storage.js';
 import type { HubConfig, Project } from '../types.js';
-import { DAY,NEXT_PER_PROJECT,clip,daysSince,plain } from './shared.js';
+import { DAY,NEXT_PER_PROJECT,clip as clipText,daysSince,plain } from './shared.js';
 
 /** 「プロジェクト未定」の項目一覧を返す関数の結果。HOMEは作り直した結果を、読み取りだけの呼び出し元は書いてある一覧を渡す。 */
 export interface UnassignedSource { items: { items: NowItem[] } }
@@ -27,8 +27,12 @@ export type NextItems<U extends UnassignedSource = UnassignedSource> = Awaited<R
 /**
  * 進行中のプロジェクトの項目と、プロジェクト未定の行動を読み、HOMEの欄ごとに振り分ける（記録は書かない）。
  * プロジェクト未定の一覧は、プロジェクトを読み終えてから{@link unassigned}で受け取る（HOMEはここで作り直して書く）。
+ * hideは、項目の本文を抜粋する前にかける処理（別のAIへ渡すときの秘密情報の伏せ字）。切ってから伏せると、途中で切れた値が検出されずに残る。
  */
-export async function collectNextItems<U extends UnassignedSource>(config:HubConfig,vault:Vault,{clock,projects,effective,unassigned}:{clock:Date;projects:Project[];effective:EffectiveInput[];unassigned:()=>Promise<U>}){
+export async function collectNextItems<U extends UnassignedSource>(config:HubConfig,vault:Vault,{clock,projects,effective,unassigned,hide}:{clock:Date;projects:Project[];effective:EffectiveInput[];unassigned:()=>Promise<U>;hide?:(text:string)=>string}){
+ const clip=(s:string,n?:number)=>clipText(hide?hide(s):s,n);
+ /** NOW項目の記録を読めないプロジェクトのID（nextUnreadの名前と同じ順）。 */
+ const nextUnreadIds:string[]=[];
  const listed:{row:string;at:number;group:'active'|'stale'|'inactive'|'merged';area?:string}[]=[];
  // 本人が統合したプロジェクト。入力・完了報告・日付は統合先のものとして読み替えているので、一覧では統合先を示すだけにする。
  const mergedInto=mergeTargets(projects);
@@ -89,7 +93,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   if(lifecycle==='active'&&target===now)try{
    const list=await readNowItems(vault,project.id);
    // 旧版のNOWには項目一覧がない。次のcycleで作り直すまで「次の一手なし」と誤解させないよう分けて示す。
-   if(!list){nextUnread.push(project.title);continue;}
+   if(!list){nextUnread.push(project.title);nextUnreadIds.push(project.id);continue;}
    const front=new Set<string>(),{byKey:scheduled,orphaned:loose}=effectiveSchedules(schedules.records,project.id,list.items,activeResolutions(resolutionRecords,project.id));
    for(const i of list.items){
     // 「いつかやる」へ移した項目は、次の一手の一覧・期日の欄・連絡待ち・カレンダーのどれにも出さず、「いつかやる」の欄にだけ載せる。
@@ -120,7 +124,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
    // 本人が分けた手順は、今の1歩を添える（すべて終えたときは完了を確かめるよう促す）。
    const later=(i:{key:string;effort?:ItemEffort;steps?:ItemStepsValue})=>{const s=scheduled.get(i.key),label=[s?scheduleLabel(s):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・');return label?`（${label}）`:'';};
    if(items.length)nextGroups.push({at,id:project.id,rows:[`- [${plain(project.title)}](${now})${areaTag(project)}${stale?'（停滞）':''}`,...items.slice(0,NEXT_PER_PROJECT).map(i=>`  - ${clip(i.label+i.text)}${later(i)}${i.hints?.length?'（片付いたかも・要確認）':''}`),...(items.length>NEXT_PER_PROJECT?[`  - ほか${items.length-NEXT_PER_PROJECT}件はNOWで確認`]:[])]});
-  }catch{nextUnread.push(project.title);nextProblems.push(`- [NOW項目の記録が不正です](90_system/now-items/${project.id}.json)`);}
+  }catch{nextUnread.push(project.title);nextUnreadIds.push(project.id);nextProblems.push(`- [NOW項目の記録が不正です](90_system/now-items/${project.id}.json)`);}
  }
  // プロジェクトを決めずに本人が追加した行動と、どのプロジェクトにも結び付いていないメモから出たタスクの分類とAIの提案。アプリが読む一覧も同時に書く（内容が変わったときだけ）。
  const unassignedFront=new Set<string>(),unassignedBuilt=await unassigned();
@@ -138,5 +142,5 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   else if(awaitingRound({due:schedule.due,repeat},today))routines.push(schedule.due!);
   else if(bucket==='overdue'||bucket==='today'||bucket==='week'){unassignedFront.add(i.key);dated.push({bucket,due:schedule.due!,id:UNASSIGNED_SCOPE,row:`- 期日 ${schedule.due}${repeat?`（${repeatLabel(repeat)}）`:''} — ${UNASSIGNED_TITLE} 次の一手: ${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
  }
- return{today,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,dated,orphaned,resting,routines,waiting,progressing,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
+ return{today,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
 }

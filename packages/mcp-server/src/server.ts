@@ -68,7 +68,12 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   const hide = (value: string) => redactText(value, secretSettings(config)).text;
   /** 本人のメモを返すか（設定mcp.includePersonalNotes）。 */
   const personal = config.mcp?.includePersonalNotes === true;
-  const json = (value: unknown) => text(hide(JSON.stringify(value, null, 2)));
+  /** 文字列の値ごとに伏せてからJSONにする（JSONにしてから伏せると、引用符・改行のエスケープで規則に当たらない値が残り、JSONも壊れうる）。 */
+  const hideValues = (value: unknown): unknown => typeof value === 'string' ? hide(value)
+    : Array.isArray(value) ? value.map(hideValues)
+    : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, hideValues(v)]))
+    : value;
+  const json = (value: unknown) => text(JSON.stringify(hideValues(value), null, 2));
   const guard = async (run: () => Promise<CallToolResult>): Promise<CallToolResult> => {
     try { return await run(); } catch (error) { return text(`取得できませんでした: ${userFacingError(error)}`, true); }
   };
@@ -194,10 +199,13 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_today', {
     title: '今日の見通し',
-    description: `取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。${personal ? '' : personalNotice}${dataNotice}`,
-    inputSchema: { project: projectIdSchema.optional().describe('このプロジェクトの項目だけにする（統合したプロジェクトは統合先）') },
+    description: `取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。1日の締めの明日へのひとことは、projectを省いたときだけ載せる。${personal ? '' : personalNotice}${dataNotice}`,
+    inputSchema: { project: itemScopeSchema.optional().describe(`このプロジェクトの項目だけにする（統合したプロジェクトは統合先）。プロジェクト未定の行動だけなら ${UNASSIGNED_SCOPE}`) },
     annotations: { title: '今日の見通し', ...readOnly },
-  }, async ({ project }) => guard(async () => text(hide(await todayOverview(config, { ...(project !== undefined ? { projectId: project } : {}), personal, ...(options.now ? { now: options.now() } : {}) })))));
+  }, async ({ project }) => guard(async () => {
+    if (project !== undefined && project !== UNASSIGNED_SCOPE && !(await readProjects(config)).some(p => p.id === project)) return text(`プロジェクト ${project} は登録されていません。\n\n${await projectLines()}`, true);
+    return text(hide(await todayOverview(config, { ...(project !== undefined ? { projectId: project } : {}), personal, hide, ...(options.now ? { now: options.now() } : {}) })));
+  }));
 
   server.registerTool('contexthub_item', {
     title: '項目の詳細',
@@ -208,7 +216,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     ].join('\n'),
     inputSchema: {
       project: itemScopeSchema.describe(`項目の置き場。プロジェクトID、またはプロジェクト未定の行動なら ${UNASSIGNED_SCOPE}`),
-      item: z.string().min(1).max(500).describe('項目キー（64桁の16進数）か、項目の本文の一部'),
+      item: z.string().trim().min(1).max(500).describe('項目キー（64桁の16進数）か、項目の本文の一部'),
     },
     annotations: { title: '項目の詳細', ...readOnly },
   }, async ({ project, item }) => guard(async () => {
@@ -220,18 +228,23 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     }
     const list = await readNowItems(new Vault(config), scope);
     if (!list) return text(`${scope} の項目一覧（NOW項目の記録）がありません。Miniでcycleが済むのを待ってください。`, true);
+    /** 候補の本文とキーを示して、キーで呼び直すよう求める。 */
+    const choose = (lead: string, pool: NowItem[]) => {
+      const lines = pool.slice(0, ITEM_CANDIDATES).map(i => `- ${i.key}: ${hide(itemText(i)).replace(/[\r\n]+/g, ' ')}${i.section === 'open' ? '（未解決）' : ''}${i.resolution ? '（片付いた項目）' : ''}`);
+      const more = pool.length > ITEM_CANDIDATES ? `\n- ほか${pool.length - ITEM_CANDIDATES}件` : '';
+      return text(`${hide(lead)}。キーを選んでitemに渡し、呼び直してください。\n${lines.join('\n') || '（ありません）'}${more}`, true);
+    };
+    const unresolved = list.items.filter(i => i.resolution === null);
     let key: string;
-    if (/^[a-f0-9]{64}$/.test(item)) key = item;
-    else {
-      // 片付いていない項目を先に探し、なければ片付いた項目からも探す。
-      const query = fold(item), hits = list.items.filter(i => fold(itemText(i)).includes(query));
-      const open = hits.filter(i => i.resolution === null), found = open.length ? open : hits;
-      if (found.length !== 1) {
-        const pool = found.length ? found : list.items.filter(i => i.resolution === null);
-        const lines = pool.slice(0, ITEM_CANDIDATES).map(i => `- ${i.key}: ${itemText(i).replace(/[\r\n]+/g, ' ')}${i.section === 'open' ? '（未解決）' : ''}${i.resolution ? '（片付いた項目）' : ''}`);
-        const more = pool.length > ITEM_CANDIDATES ? `\n- ほか${pool.length - ITEM_CANDIDATES}件` : '';
-        return text(hide(`${found.length ? `「${item}」を含む項目が${found.length}件あります` : `「${item}」を含む項目は見つかりません。${scope}の片付いていない項目`}。キーを選んでitemに渡し、呼び直してください。\n${lines.join('\n') || '（ありません）'}${more}`), true);
-      }
+    if (/^[a-f0-9]{64}$/i.test(item)) {
+      key = item.toLowerCase();
+      if (!list.items.some(i => i.key === key)) return choose(`キー ${key} の項目は${scope}にありません。${scope}の片付いていない項目`, unresolved);
+    } else {
+      // 本文がそのまま一致する項目を先に、なければ本文の一部を含む項目を探す。どちらも片付いていない項目を先に、なければ片付いた項目から探す。
+      const query = fold(item), prefer = (hits: NowItem[]) => { const open = hits.filter(i => i.resolution === null); return open.length ? open : hits; };
+      const exact = prefer(list.items.filter(i => fold(itemText(i)) === query || fold(i.text) === query));
+      const found = exact.length === 1 ? exact : prefer(list.items.filter(i => fold(itemText(i)).includes(query)));
+      if (found.length !== 1) return choose(found.length ? `「${item}」を含む項目が${found.length}件あります` : `「${item}」を含む項目は見つかりません。${scope}の片付いていない項目`, found.length ? found : unresolved);
       key = found[0]!.key;
     }
     const detail = await itemDetail(config, scope, key, { personal });
@@ -256,7 +269,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   }, async ({ date }) => guard(async () => {
     const day = date ?? todayIn(config.timezone, options.now?.() ?? new Date());
     if (!calendarDateSchema.safeParse(day).success) return text('dateはYYYY-MM-DDの実在する日付で指定してください', true);
-    const view = await dayView(config, day);
+    const view = await dayView(config, day, { hide });
     if (personal || view.day_close === null || view.day_close.note === null) return json(view);
     return json({ ...view, day_close: { ...view.day_close, note: null, note_hidden: true } });
   }));

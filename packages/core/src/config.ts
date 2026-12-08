@@ -60,9 +60,10 @@ const configSchema = z.object({
   // ageIdentityは暗号化したバックアップ（.tar.gz.age）を確かめるときだけ使うageの秘密鍵のファイル。Vaultと同期フォルダーの外に置く。
   backup: z.object({ dir: z.string().refine(v => isAbsolute(v) || v === '~' || v.startsWith('~/'), '絶対パスが必要です').nullable(), verifyMaxAgeDays: positive.max(3650),
     ageIdentity: z.string().refine(v => isAbsolute(v) || v === '~' || v.startsWith('~/'), '絶対パスが必要です').nullable().default(null), ageCommand: z.string().min(1).max(500).regex(/^[^\r\n\0]+$/).default('age') }).strict().default({ dir: null, verifyMaxAgeDays: 7, ageIdentity: null, ageCommand: 'age' }),
-  // 既定では未設定（自動ではまとめない）。日数を書くと、cycleが受け付けてからその日数を過ぎた依頼をまとめる。
-  // 既定では無効。有効にすると、MCPの今日の見通しに取りかかり中のひとこと・連絡待ちの相手・明日へのひとことを載せる（別のAIへ渡る）。
+  // 既定では無効。有効にすると、MCPの読取ツール（今日の見通し・項目の詳細・日付から振り返る）が、取りかかり中のひとこと・連絡待ちの相手・
+  // 話す相手・明日へのひとことも返す（別のAIへ渡る）。
   mcp: z.object({ includePersonalNotes: z.boolean() }).strict().default({ includePersonalNotes: false }),
+  // 既定では未設定（自動ではまとめない）。日数を書くと、cycleが受け付けてからその日数を過ぎた依頼をまとめる。
   intake: z.object({ archiveAfterDays: z.number().int().min(INTAKE_ARCHIVE_MIN_DAYS).max(3650).nullable() }).strict().default({ archiveAfterDays: null }),
 }).strict();
 export function validateConfig(value: unknown): HubConfig {

@@ -84,6 +84,12 @@ test('経緯の文は、外す・戻す・定例の次の回・行動にした�
   expect(historyLabel('schedule', { due: null, review_after: null }, { due: '2026-12-01', review_after: null })).toBe('期日・見直す日を外した');
   expect(historyLabel('steps', { steps: { items: ['a', 'b'], done: 0 }, source_event_id: 'occurrence:OCC-01KAXQZ0000000000000000000' }, { steps: { items: ['a', 'b'], done: 2 } })).toBe('定例の回を終えて、手順を最初に戻した');
   expect(historyLabel('someday', { someday: { since: '2026-11-22', reviewed: '2026-11-23' } }, { someday: { since: '2026-11-22', reviewed: '2026-11-22' } })).toBe('「いつかやる」で見直した（そのまま）');
+  // HOMEとアプリの外へ渡すとき（MCP）は、相手・ひとことを文に入れない。
+  expect(historyLabel('wait', { waiting: { since: '2026-11-25', who: '田中さん' } }, undefined, false)).toBe('連絡待ちにした（頼んだ日 2026-11-25）');
+  expect(historyLabel('agenda', { person: 'tanaka' }, undefined, false)).toBe('次に話すことにした');
+  expect(historyLabel('agenda', { person: 'suzuki' }, { person: 'tanaka' }, false)).toBe('話す相手を変えた');
+  expect(historyLabel('progress', { progress: { since: '2026-11-24', note: 'A社分まで済' } }, undefined, false)).toBe('取りかかった');
+  expect(historyLabel('progress', { progress: { since: '2026-11-24', note: 'B社分まで済' } }, { progress: { since: '2026-11-24', note: 'A社分まで済' } }, false)).toBe('どこまで進んだかを書いた');
   expect(historyLabel('wait', { waiting: { since: '2026-11-25', who: '田中さん' } })).toBe('連絡待ちにした（頼んだ日 2026-11-25・相手 田中さん）');
   expect(historyLabel('contexts', { contexts: ['PC', '家'] })).toBe('場所・道具の札を「PC・家」にした');
   expect(historyLabel('effort', { effort: null })).toBe('手間の目安を外した');
