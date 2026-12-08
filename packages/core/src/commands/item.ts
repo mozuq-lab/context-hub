@@ -5,10 +5,9 @@ import { capture, readInputs } from '../capture.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { CONTEXT_TAGS_MAX } from '../item-contexts.js';
 import { itemEfforts, type ItemEffort } from '../item-efforts.js';
-import { itemDetail } from '../item-detail.js';
-import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons, exclusionReasonLabels, itemKey, UNASSIGNED_SCOPE, type NowItem } from '../item-resolutions.js';
+import { itemDetail, itemSummary } from '../item-detail.js';
+import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons, exclusionReasonLabels, itemKey, UNASSIGNED_SCOPE } from '../item-resolutions.js';
 import { repeatLabel, repeatOfListed } from '../item-schedules.js';
-import { stepsLabel } from '../item-steps.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { Vault } from '../storage.js';
 import { output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
@@ -32,34 +31,10 @@ function listCommand(item: Command, config: LoadConfig): void {
     .action(async id => {
       const items = await readNowItems(new Vault(await config()), id);
       if (!items) throw new Error('NOW項目の記録がありません。cycleを実行してください');
-      output(items.items.map(itemSummary));
+      output(items.items.map(i => itemSummary(i)));
     });
 }
 
-/** 項目一覧の1件を、CLIで示す形にする（item listとitem showで共通）。 */
-function itemSummary(i: NowItem) {
-  return {
-    key: i.key,
-    section: i.section,
-    text: `${i.label}${i.text}`,
-    input_id: i.input_id,
-    resolved: i.resolution && i.resolution.action !== 'exclude' ? i.resolution.id : null,
-    ...(i.resolution?.action === 'exclude' ? { excluded: { id: i.resolution.id, reason: i.resolution.reason, note: i.resolution.note ?? null } } : {}),
-    due: i.schedule?.due ?? null,
-    review_after: i.schedule?.review_after ?? null,
-    repeat: i.schedule?.repeat ? repeatLabel(repeatOfListed(i.schedule)!) : null,
-    effort: i.effort ?? null,
-    contexts: i.contexts ?? [],
-    references: i.references ?? [],
-    steps: i.steps ? { items: i.steps.items, done: i.steps.done, current: stepsLabel(i.steps) } : null,
-    waiting: i.waiting ? { since: i.waiting.since, who: i.waiting.who ?? null } : null,
-    agenda: i.agenda ? { id: i.agenda.id, person: i.agenda.person } : null,
-    progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: i.progress.note ?? null } : null,
-    someday: i.someday ? { since: i.someday.since, reviewed: i.someday.reviewed } : null,
-    ...(i.hints?.length ? { maybe_done: i.hints.map(h => ({ input_id: h.input_id, quote: h.quote })) } : {}),
-    ...(i.action ? { added_by_person: true, ...(i.action.from ? { from: i.action.from } : {}) } : {}),
-  };
-}
 
 function showCommand(item: Command, config: LoadConfig): void {
   item.command('show <project> <key>').description('1つの項目の詳細を表示（元のメモ・付いている印・この項目を先に済ませることに選んでいる項目・印と報告の経緯。記録は書かない）')

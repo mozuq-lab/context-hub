@@ -55,7 +55,8 @@ type DayRecords = Pick<DayView, 'inputs' | 'resolved' | 'occurrences' | 'day_clo
 const emptyDay = (): DayRecords => ({ inputs: [], resolved: [], occurrences: [], day_close: null, weekly_review: null });
 
 /** すべての日の記録を集める（日付→その日の記録）。1回の読み込みで、前後の日と月の件数も求める。 */
-async function collect(config: HubConfig): Promise<{ days: Map<string, DayRecords>; projects: Record<string, string>; problems: string[] }> {
+/** hideは抜粋の前に本文へかける処理（秘密情報の伏せ字）。切ってから伏せると、途中で切れた値が検出されずに残る。 */
+async function collect(config: HubConfig, hide: (text: string) => string = t => t): Promise<{ days: Map<string, DayRecords>; projects: Record<string, string>; problems: string[] }> {
   const vault = new Vault(config), tz = config.timezone, problems: string[] = [];
   const day = (iso: string) => localDate(iso, tz);
   const days = new Map<string, DayRecords>();
@@ -78,7 +79,7 @@ async function collect(config: HubConfig): Promise<{ days: Map<string, DayRecord
   for (const unit of effective) {
     const root = unit.chain.root, latest = unit.chain.latest;
     const related = unit.receipt ? associatedProjects(root, unit.receipt, config) : root.project ? [root.project] : [];
-    const text = latest.text.replace(/\s+/g, ' ').trim();
+    const text = hide(latest.text).replace(/\s+/g, ' ').trim();
     at(day(root.occurred_at)).inputs.push({
       id: root.id, kind: root.kind, path: root.path, occurred_at: root.occurred_at,
       recorded_on: root.happened_on !== undefined && root.recorded_at !== undefined ? day(root.recorded_at) : null,
@@ -116,9 +117,9 @@ async function collect(config: HubConfig): Promise<{ days: Map<string, DayRecord
 }
 
 /** 1日分の記録（dateはYYYY-MM-DD）。 */
-export async function dayView(config: HubConfig, date: string): Promise<DayView> {
+export async function dayView(config: HubConfig, date: string, options: { hide?: (text: string) => string } = {}): Promise<DayView> {
   calendarDateSchema.parse(date);
-  const { days, projects, problems } = await collect(config);
+  const { days, projects, problems } = await collect(config, options.hide);
   const dates = [...days.keys()].sort();
   const v = days.get(date) ?? emptyDay();
   const used = new Set([...v.inputs.flatMap(i => i.projects), ...v.resolved.map(r => r.project_id), ...v.occurrences.map(o => o.project_id)]);

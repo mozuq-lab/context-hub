@@ -4,10 +4,10 @@ import { readItemContexts } from './item-contexts.js';
 import { itemEffortLabels, readItemEfforts, type ItemEffort } from './item-efforts.js';
 import { readItemProgress } from './item-progress.js';
 import { activeResolutions, exclusionReasonLabels, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, readItemOccurrences, readItemSchedules, repeatLabel, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
+import { effectiveItemRecords, readItemOccurrences, readItemSchedules, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemSomedays } from './item-somedays.js';
 import { readItemRoundKeeps } from './item-rounds.js';
-import { readItemSteps } from './item-steps.js';
+import { readItemSteps, stepsLabel } from './item-steps.js';
 import { readItemWaits } from './item-waits.js';
 import { readItemAgendas } from './item-agendas.js';
 import { readProjects } from './projects.js';
@@ -47,7 +47,8 @@ const takeOverSource = (r: AnyRecord) => r.source_event_id?.startsWith('take-ove
  * いま効いている印はその記録のキー、本人が足した行動は同じ入力・同じ欄の記録）。「付けた・変えた」はそれらをまたいで比べ、
  * 行動にしたときに写した記録（take-over:）は、写す元の記録と重なるので出さない。
  */
-export async function itemDetail(config: HubConfig, projectId: string, key: string): Promise<ItemDetail> {
+export async function itemDetail(config: HubConfig, projectId: string, key: string, options: { personal?: boolean } = {}): Promise<ItemDetail> {
+  const personal = options.personal ?? true;
   const vault = new Vault(config);
   const list = await readNowItems(vault, projectId);
   if (!list) throw new Error('NOW項目の記録がありません。cycleを実行してください');
@@ -103,7 +104,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     const source = takeOverSource(r);
     if (source && chosenIds.has(source)) continue;
     const occurrence = kind === 'schedule' ? occurrenceOf.get(r.id) : undefined;
-    const label = historyLabel(kind, occurrence ? { ...r, occurrence: occurrence.action } : r, previous.get(kind));
+    const label = historyLabel(kind, occurrence ? { ...r, occurrence: occurrence.action } : r, previous.get(kind), personal);
     previous.set(kind, r);
     if (label) history.push({ at: r.created_at, kind, label, id: r.id, former: r.item_key !== item.key });
   }
@@ -139,8 +140,11 @@ const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{
 const stepsOf = (v: unknown): { items: string[]; done: number } | null =>
   v && typeof v === 'object' && Array.isArray((v as { items?: unknown }).items) && typeof (v as { done?: unknown }).done === 'number' ? v as { items: string[]; done: number } : null;
 
-/** 記録1件の経緯の文（アプリの詳細画面と同じ文）。[previous]は同じ種類の1つ前の記録。定例の次の回の記録には、itemDetailがoccurrence（done/skip）を足して渡す。 */
-export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, previous?: Record<string, unknown>): string | null {
+/**
+ * 記録1件の経緯の文（アプリの詳細画面と同じ文）。[previous]は同じ種類の1つ前の記録。定例の次の回の記録には、itemDetailがoccurrence（done/skip）を足して渡す。
+ * personalがfalseなら、連絡待ちの相手・話す相手・取りかかり中のひとことを文に入れない（HOMEとアプリの外へ渡すとき）。
+ */
+export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, previous?: Record<string, unknown>, personal = true): string | null {
   switch (kind) {
     case 'schedule': {
       const due = r.due, review = r.review_after, repeat = (r.repeat ?? null) as ScheduleRepeat | null;
@@ -179,22 +183,24 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
     case 'wait': {
       const w = r.waiting as { since: string; who?: string } | null;
       if (!w) return '連絡待ちを外した';
-      return `${previous?.waiting ? '連絡待ちを変えた' : '連絡待ちにした'}（頼んだ日 ${w.since}${w.who ? `・相手 ${w.who}` : ''}）`;
+      return `${previous?.waiting ? '連絡待ちを変えた' : '連絡待ちにした'}（頼んだ日 ${w.since}${personal && w.who ? `・相手 ${w.who}` : ''}）`;
     }
     case 'agenda': {
       // 相手は人のID（名前は人の画面で確かめる）。
       const person = r.person as string | null;
       if (!person) return '次に話すことから外した';
+      if (!personal) return previous?.person ? '話す相手を変えた' : '次に話すことにした';
       return previous?.person ? `話す相手を変えた（${person}）` : `次に話すことにした（相手 ${person}）`;
     }
     case 'progress': {
       const g = r.progress as { since: string; note?: string } | null;
       if (!g) return '取りかかり中を外した';
-      const note = g.note ? `「${g.note}」` : '';
+      const note = personal && g.note ? `「${g.note}」` : '';
       const before = previous?.progress as { since: string; note?: string } | null | undefined;
       if (!before) return note ? `取りかかった：${note}` : '取りかかった';
       if (before.since !== g.since) return note ? `取りかかった日を${g.since}にした：${note}` : `取りかかった日を${g.since}にした`;
       if ((before.note ?? '') === (g.note ?? '')) return null;
+      if (!personal) return g.note ? 'どこまで進んだかを書いた' : 'どこまで進んだかのひとことを消した';
       return note ? `どこまで進んだかを書いた：${note}` : 'どこまで進んだかのひとことを消した';
     }
     case 'someday':
@@ -214,4 +220,32 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
     case 'origin':
       return null;
   }
+}
+
+/**
+ * 項目一覧の1件を、CLIとMCPで示す形にする（item list・item show・contexthub_itemで共通）。
+ * personalがfalseなら、連絡待ちの相手・話す相手・取りかかり中のひとことをnullにする（HOMEとアプリの外へ渡すとき）。
+ */
+export function itemSummary(i: NowItem, personal = true) {
+  return {
+    key: i.key,
+    section: i.section,
+    text: `${i.label}${i.text}`,
+    input_id: i.input_id,
+    resolved: i.resolution && i.resolution.action !== 'exclude' ? i.resolution.id : null,
+    ...(i.resolution?.action === 'exclude' ? { excluded: { id: i.resolution.id, reason: i.resolution.reason, note: i.resolution.note ?? null } } : {}),
+    due: i.schedule?.due ?? null,
+    review_after: i.schedule?.review_after ?? null,
+    repeat: i.schedule?.repeat ? repeatLabel(repeatOfListed(i.schedule)!) : null,
+    effort: i.effort ?? null,
+    contexts: i.contexts ?? [],
+    references: i.references ?? [],
+    steps: i.steps ? { items: i.steps.items, done: i.steps.done, current: stepsLabel(i.steps) } : null,
+    waiting: i.waiting ? { since: i.waiting.since, who: personal ? i.waiting.who ?? null : null } : null,
+    agenda: i.agenda ? { id: i.agenda.id, person: personal ? i.agenda.person : null } : null,
+    progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: personal ? i.progress.note ?? null : null } : null,
+    someday: i.someday ? { since: i.someday.since, reviewed: i.someday.reviewed } : null,
+    ...(i.hints?.length ? { maybe_done: i.hints.map(h => ({ input_id: h.input_id, quote: h.quote })) } : {}),
+    ...(i.action ? { added_by_person: true, ...(i.action.from ? { from: i.action.from } : {}) } : {}),
+  };
 }

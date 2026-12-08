@@ -320,7 +320,8 @@ test('引き取った行の日付と繰り返しは行動の文面を直して�
   await rebuildDashboard(config);
   expect(await vault.read('HOME.md')).not.toContain('日付を付け直す項目');
   // 今回を完了して次の回へ進めた後、文面を前の形へ戻しても、前の回の期日には戻らない。
-  await completeOccurrence(config, { projectId: 'hub', itemKey: (await item()).key, action: 'done', due: '2026-12-01', source: 'cli' });
+  // 次の回は「今日」より後の回になるため、回の期日の日に完了したことにする（実行日に左右されないように）。
+  await completeOccurrence(config, { projectId: 'hub', itemKey: (await item()).key, action: 'done', due: '2026-12-01', source: 'cli', now: new Date('2026-12-01T03:00:00Z') });
   expect((await item()).schedule).toMatchObject({ due: '2026-12-08', repeat: weekly });
   await correctInput(config, fixed.inputId, { source: 'cli', occurredAt: '2026-11-05T00:00:00Z', text: '名前を決める' });
   expect((await item()).schedule).toMatchObject({ due: '2026-12-08', repeat: weekly });
