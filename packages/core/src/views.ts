@@ -9,7 +9,7 @@ import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
 import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonLabels, itemKey, nowItemsPath, readItemResolutions, type ItemSection, type NowItem } from './item-resolutions.js';
-import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, type ItemOccurrence } from './item-schedules.js';
+import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, todayIn, type ItemOccurrence } from './item-schedules.js';
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
 import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
@@ -292,6 +292,29 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
       if ((item.hints ??= []).some(h => h.input_id === chain.root.id) || item.hints.length >= 20) continue;
       item.hints.push({ input_id: chain.root.id, quote: hint.quote, at: receipt.organized_at });
       hinted.push({ item, input: chain.root, quote: hint.quote });
+    }
+  }
+  // 作業したAIが作業要約で名指しした項目（worked_items）。最後に名指しした作業を項目に添え（経緯・取りかかり中の最後に動いた日・アプリの札）、
+  // 「終えたかも」は片付いたかもの候補にもする。AIの読み取りと同じ作業要約・同じ項目なら1件にまとめ、本人が「違う」と見送った組・
+  // 最後の「未解決に戻す」より前の整理・訂正が未反映の作業要約からは示さない（上の片付いたかもと同じ条件）。
+  // AIの読み取りの候補と違い、統合元のプロジェクトで書いた作業要約の名指しも読む（キーはaliasで統合先の項目へ読み替える）。
+  for (const unit of units) {
+    const { chain, receipt } = unit, root = chain.root;
+    if (!root.worked_items?.length || root.project === undefined || !owners.includes(root.project)) continue;
+    const on = todayIn(config.timezone, new Date(root.occurred_at));
+    for (const w of root.worked_items) {
+      const item = items.get(w.key) ?? items.get(alias.get(w.key) ?? '');
+      if (!item || item.resolution || item.input_id === root.id) continue;
+      // この作業要約より後の根拠で改めて挙がった項目は、この作業の対象ではない。
+      if (evidenceBound(root) < Date.parse(occurredAt.get(item.input_id) ?? root.occurred_at)) continue;
+      if (!item.worked || item.worked.on < on || (item.worked.on === on && item.worked.input_id < root.id)) item.worked = { on, input_id: root.id, state: w.state, ...(root.tool ? { tool: root.tool } : {}) };
+      if (w.state !== 'maybe-done' || w.quote === undefined) continue;
+      if (unit.pendingCorrection || receipt?.status !== 'organized' || receipt.input_id !== chain.latest.id) continue;
+      if (dismissed.has(dismissalKey(projectId, item.key, root.id))) continue;
+      if (Date.parse(receipt.organized_at) <= (reopenedAt.get(item.key) ?? Number.NEGATIVE_INFINITY)) continue;
+      if ((item.hints ??= []).some(h => h.input_id === root.id) || item.hints.length >= 20) continue;
+      item.hints.push({ input_id: root.id, quote: w.quote, at: receipt.organized_at });
+      hinted.push({ item, input: root, quote: w.quote });
     }
   }
   for (const item of items.values()) if (item.hints && !item.hints.length) delete item.hints;

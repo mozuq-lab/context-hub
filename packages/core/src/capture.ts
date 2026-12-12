@@ -9,6 +9,7 @@ import { actionSource, actionTextSchema, assertActionMeta } from './actions.js';
 import { AttachmentError, assertFileNameSafe, attachmentPath, attachmentSchema, fileNameSchema, maxFileBytes } from './attachments.js';
 import { DEFAULT_MAX_BACKDATE_DAYS, HappenedOnError, calendarDateSchema, effectiveHappenedOn, happenedOnProblem, localNoon } from './happened.js';
 import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js';
+import { workedItemsProblem, workedItemsSchema } from './worked-items.js';
 export const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 const timestamp = z.string().refine(s => /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(s) && Number.isFinite(Date.parse(s)), 'タイムゾーン付き日時が必要です');
 export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdSchema, kind: z.enum(['memo', 'work-summary', 'action', 'correction']), corrects_input_id: inputIdSchema.optional(),
@@ -21,6 +22,8 @@ export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdS
   continues_input_id: inputIdSchema.optional(),
   // 本人がメモに添えたファイル（Vault内の場所・名前・大きさ・SHA-256）。メモにだけ付く（attachments.ts）。
   attachment: attachmentSchema.optional(),
+  // 作業したAIが作業要約に添えた、進めた次の一手（worked-items.ts）。プロジェクトを指定した作業要約にだけ付く。
+  worked_items: workedItemsSchema.optional(),
 }).strict();
 export function parseInput(path: string, content: string): Input {
   const { meta, text } = parseMarkdown(content);
@@ -29,6 +32,8 @@ export function parseInput(path: string, content: string): Input {
   if ((input.happened_on === undefined) !== (input.recorded_at === undefined) || (input.happened_on !== undefined && input.kind === 'correction')) throw new Error('出来事の日付と記録日時が一致しません');
   if (input.continues_input_id !== undefined && ((input.kind !== 'memo' && input.kind !== 'work-summary') || input.continues_input_id === input.id)) throw new Error('続きの参照と種別が一致しません');
   if (input.attachment !== undefined && input.kind !== 'memo') throw new Error('ファイルを添えられるのはメモだけです');
+  const worked = workedItemsProblem(input);
+  if (worked) throw new Error(worked);
   if (!path.endsWith(`_${input.id}.md`)) throw new Error('入力IDとファイル名が一致しません');
   return input;
 }
@@ -157,12 +162,19 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     inputIdSchema.parse(request.continues);
     if (request.kind === 'action') throw new Error('行動には前のメモを指定できません');
   }
+  if (request.workedItems !== undefined) {
+    const parsed = workedItemsSchema.safeParse(request.workedItems);
+    if (!parsed.success) throw new Error('進めた項目（キー・状態・引用）の形が不正です');
+    const problem = workedItemsProblem({ kind: request.kind ?? 'memo', project: request.project, text: request.text, worked_items: parsed.data });
+    if (problem) throw new Error(problem);
+  }
   const happenedOn = effectiveHappenedOn(request.happenedOn, request.occurredAt, config.timezone);
   const meta = inputSchema.omit({ text: true, path: true }).parse({ schema_version: 1, id: `IN-${ulid()}`,
     source: request.source, source_event_id: request.sourceEventId ?? ulid(), occurred_at: happenedOn !== undefined ? localNoon(happenedOn, config.timezone) : request.occurredAt,
     received_at: request.receivedAt ?? new Date().toISOString(), kind: request.kind ?? 'memo', project: request.project,
     tool: request.tool, meta: request.meta, origin: request.kind === 'work-summary' ? 'ai-self-report' : 'user-note',
-    ...(happenedOn !== undefined ? { happened_on: happenedOn, recorded_at: request.occurredAt } : {}) });
+    ...(happenedOn !== undefined ? { happened_on: happenedOn, recorded_at: request.occurredAt } : {}),
+    ...(request.workedItems !== undefined ? { worked_items: request.workedItems } : {}) });
   {
     const marker = eventMarker(meta.source, meta.source_event_id), existing = await vault.read(marker);
     // 再送の判定は、先にイベント記録を見て、その原文1件だけを読む（通常の経路で全原文を読まない）。

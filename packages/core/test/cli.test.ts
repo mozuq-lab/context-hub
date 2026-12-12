@@ -369,3 +369,15 @@ test('ctx policies --cwd は、見つからない作業フォルダー対応の�
  const result=await cli(config,['policies','--cwd',join(root,'work')]);expect(result.code,result.err).toBe(0);
  expect(result.out).toContain('見つからない作業フォルダー');expect(result.out).not.toContain('消したリポジトリ');
 },15000);
+test('ctx add --workedは項目ごとに繰り返し、本文を後ろに書いても本文として読む',async()=>{
+ const{config}=await setup();expect((await cli(config,['init'])).code).toBe(0);
+ expect((await cli(config,['project','add','hub','--title','集約ツール'])).code).toBe(0);
+ const key='a'.repeat(64),other='b'.repeat(64);
+ const saved=await cli(config,['add','--kind','work-summary','--project','hub','--worked',key,'--worked',`${other}:done:見積もりを送った`,'## 現在地\n- [確認済み] 見積もりを送った']);
+ expect(saved.code,saved.err).toBe(0);
+ const id=JSON.parse(saved.out).inputId;
+ const{readInputs}=await import('../src/capture.js');const{loadConfig}=await import('../src/config.js');
+ const input=(await readInputs(await loadConfig(config))).find(i=>i.id===id)!;
+ expect(input.text).toContain('見積もりを送った');
+ expect(input.worked_items).toEqual([{key,state:'progressed'},{key:other,state:'maybe-done',quote:'見積もりを送った'}]);
+});

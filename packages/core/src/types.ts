@@ -42,6 +42,11 @@ export interface HubConfig {
    */
   calendar?: { enabled: boolean; reviewDates: boolean; titles: 'item' | 'project' };
   /**
+   * 期日が重なる日（HOME・今日の見通し・ctx item load・アプリ）。今日からdays日の日ごとに期日の件数と手間の目安の合計を数え、
+   * 1日maxItems件を超えるか、手間の合計がmaxHours時間を超える日を示す。省いた値は既定（14日・5件・4時間）。
+   */
+  dueLoad?: { days: number; maxItems: number; maxHours: number };
+  /**
    * MCPサーバー（Codex・Claude Code向け）の設定。includePersonalNotesを有効にすると、今日の見通し・項目の詳細・日付から振り返る
    * （contexthub_today・contexthub_item・contexthub_day）が、取りかかり中のひとこと・連絡待ちの相手・話す相手・明日へのひとことも返す。
    * どれもHOMEとアプリにだけ示す本人のメモなので、既定では無効。
@@ -69,6 +74,8 @@ export interface CaptureRequest {
    * bytesとsha256は端末が送った値で、あれば複製した内容と比べ、違えば断る。
    */
   attachment?: { file: string; name: string; bytes?: number; sha256?: string };
+  /** 作業要約に添える、作業したAIが進めた次の一手（worked-items.ts）。プロジェクトを指定した作業要約にだけ付けられる。 */
+  workedItems?: { key: string; state: 'progressed' | 'maybe-done'; quote?: string }[];
 }
 export interface CaptureResult { inputId: string; deduped: boolean; path: string; receivedAt: string }
 export interface Input {
@@ -81,6 +88,8 @@ export interface Input {
   continues_input_id?: string;
   /** メモに添えたファイル（Vault内の場所・名前・大きさ・SHA-256）。 */
   attachment?: { path: string; name: string; bytes: number; sha256: string };
+  /** 作業したAIが作業要約に添えた、進めた次の一手（項目キー・進めた／終えたかも・根拠の引用）。 */
+  worked_items?: { key: string; state: 'progressed' | 'maybe-done'; quote?: string | undefined }[];
 }
 export interface Project {
   id: string; title: string; aliases: string[]; keywords: string[]; status: string;

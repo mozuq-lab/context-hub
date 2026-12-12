@@ -78,6 +78,9 @@ const nowItemSchema = z.object({
   someday: z.object({ id: z.string().regex(/^SMD-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reviewed: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict().optional(),
   // 本人がプロジェクトを指定したメモから、AIが「片付いたかも」と示したもの。未確認で、完了・解決ではない。片付いていない項目にだけ付く。
   hints: z.array(z.object({ input_id: inputIdSchema, quote: z.string().min(1).max(200), at: z.string().datetime({ offset: true }) }).strict()).max(20).optional(),
+  // 作業したAIが作業要約で最後に名指しした作業（worked_items）。onは作業要約の日、stateは進めた・終えたかも、toolは作業したAIのツール名。
+  // 本人の報告ではない（完了・解決ではない）。名指しのない項目と旧版の一覧にはない。
+  worked: z.object({ on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), input_id: inputIdSchema, state: z.enum(['progressed', 'maybe-done']), tool: z.string().min(1).max(100).optional() }).strict().optional(),
   // 本人が直接追加した行動（入力の種類action）。fromはAIが読み取った行を行動にしたときの元の行（根拠の入力ID・直す前の本文・項目キー）。旧版の一覧にはない。
   action: z.object({ from: z.object({ input_id: inputIdSchema, text: z.string().min(1).max(2000), key: digest.optional() }).strict().optional() }).strict().optional(),
 }).strict();

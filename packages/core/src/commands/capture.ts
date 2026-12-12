@@ -40,6 +40,7 @@ export const registerAdd: RegisterCommand = (program, config) => {
     .option('--continues <input-id>', '続きとして書く前のメモの入力ID（--projectを省くと、前のメモで指定したプロジェクトを引き継ぐ）')
     .option('--reference', '資料として保存する（AIの分類に関係なく資料棚に載せる）')
     .option('--reference-title <text>', '資料の名前（--referenceと一緒に指定。1行・100文字以内）')
+    .option('--worked <item>', '作業要約に添える、このセッションで取り組んだ項目（ctx item listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」。項目ごとに繰り返す（--kind work-summaryと--projectが必要。5件まで）', (value: string, previous: string[] | undefined) => [...(previous ?? []), value])
     .option('--attach <path>', 'メモに添えるファイル（PDF・画像など）。Vaultの05_filesに複製し、資料として保存する。本文を省くとファイル名を本文にする')
     .action(async (text, opts) => {
       const c = await config();
@@ -62,9 +63,21 @@ export const registerAdd: RegisterCommand = (program, config) => {
         ...(opts.reference || attach ? { reference: true } : {}),
         ...(opts.referenceTitle !== undefined ? { referenceTitle: opts.referenceTitle } : {}),
         ...(attach ? { attachment: attach } : {}),
+        ...(opts.worked !== undefined ? { workedItems: parseWorked(opts.worked as string[]) } : {}),
       }));
     });
 };
+
+/** --workedの指定（キー、またはキー:done:引用）を、作業要約に添える取り組んだ項目にする。 */
+export function parseWorked(specs: string[]): { key: string; state: 'progressed' | 'maybe-done'; quote?: string }[] {
+  return specs.map(spec => {
+    const [key = '', state, ...rest] = spec.split(':');
+    if (!/^[a-f0-9]{64}$/.test(key.toLowerCase())) throw new Error('--workedには項目キー（64文字）を指定してください');
+    if (state === undefined) return { key: key.toLowerCase(), state: 'progressed' as const };
+    if (state !== 'done' || !rest.length) throw new Error('終えたと思う項目は「キー:done:本文の引用」で指定してください');
+    return { key: key.toLowerCase(), state: 'maybe-done' as const, quote: rest.join(':') };
+  });
+}
 
 /** correct: 元の原文を保持したまま、最新の入力を訂正する。 */
 export const registerCorrect: RegisterCommand = (program, config) => {

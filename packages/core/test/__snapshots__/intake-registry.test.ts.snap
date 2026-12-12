@@ -50,8 +50,17 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "continues",
     "reference",
     "reference_title",
-    "attachment"
+    "attachment",
+    "worked_items"
   ],
+  "worked_items": {
+    "max": 5,
+    "quote_max_chars": 200,
+    "states": [
+      "progressed",
+      "maybe-done"
+    ]
+  },
   "capture_kinds": [
     "memo",
     "work-summary",
@@ -146,6 +155,16 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "max_question_chars": 500
   },
   "max_backdate_days": 365,
-  "calendar_titles": "item"
+  "calendar_titles": "item",
+  "due_load": {
+    "days": 14,
+    "max_items": 5,
+    "max_hours": 4,
+    "effort_hours": {
+      "quick": 0.25,
+      "hour": 1,
+      "half-day": 4
+    }
+  }
 }"
 `;
