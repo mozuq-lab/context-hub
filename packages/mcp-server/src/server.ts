@@ -9,6 +9,7 @@ import {
   lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects,
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
   UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
+  INTAKE_FEATURES_PATH, WORKED_ITEMS_MAX, WORKED_QUOTE_CHARS, workedStates, workedStateLabels, type WorkedItem,
 } from '@context-hub/core';
 
 /** 作業要約に付けるツール名の形。Codex・Claude Codeは `codex`・`claude-code` を使う。 */
@@ -287,11 +288,17 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       project: projectIdSchema.optional().describe('登録済みのプロジェクトID。省くと作業フォルダーの対応から決め、対応がなければプロジェクト未指定で保存する（整理で判断）'),
       tool: toolNameSchema.optional().describe('作業したAIのツール名（codex・claude-code）。省くと接続しているクライアントの名前から決める'),
       happened_on: z.string().max(10).optional().describe('過去の作業を後から記録するときの作業日（YYYY-MM-DD）。今日の作業なら省く'),
+      items: z.array(z.object({
+        key: z.string().max(64).describe('取り組んだ次の一手・未解決の項目キー（contexthub_today・contexthub_itemで確かめた64文字のキー）'),
+        state: z.enum(workedStates).describe('progressed: 進めた（まだ残っている） / maybe-done: 終えたと思う（片付いたかもの候補になる。完了の報告ではない）'),
+        quote: z.string().max(WORKED_QUOTE_CHARS).optional().describe(`根拠となる本文の一部（本文にそのまま含まれる${WORKED_QUOTE_CHARS}文字以内）。maybe-doneには必須`),
+      }).strict()).max(WORKED_ITEMS_MAX).optional().describe(`このセッションで取り組んだ、作業要約のプロジェクトの項目（${WORKED_ITEMS_MAX}件まで）。項目の経緯と取りかかり中の「最後に動いた日」に残り、maybe-doneは本人が確かめる「片付いたかも」に出る。完了・解決の確定は本人だけ`),
     },
     annotations: { title: '作業要約を保存', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, async ({ text: body, project, tool, happened_on }) => {
+  }, async ({ text: body, project, tool, happened_on, items }) => {
     const refuse = (reason: string) => text(`保存しませんでした（受付ファイルは作っていません）: ${reason}`, true);
     let request: { id: string; content: string; project?: string; basis: string };
+    let workedNotes: string[] = [];
     try {
       if (!body.trim() || body.length > config.capture.maxInputChars) return refuse(`本文が空か${config.capture.maxInputChars}文字を超えています`);
       const now = (options.now ?? (() => new Date()))().toISOString();
@@ -311,10 +318,13 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
         if (target?.kind === 'one') { chosen = target.projectId; basis = '作業フォルダーの対応から決定'; }
         else basis = `${target ? undecided(target) : '作業フォルダーの対応を確かめられません'}。未指定で保存し、整理で判断します`;
       }
+      // 取り組んだ項目は、保存の時点の項目一覧で確かめる。見つからない・片付いた・引用が本文にないものは、保存を断らずに外して結果に書く。
+      const worked = items?.length ? await checkWorkedItems(config, body, chosen, items) : { kept: [] as WorkedItem[], notes: [] as string[] };
+      workedNotes = worked.notes;
       const toolName = tool ?? clientTool(server.server.getClientVersion()?.name);
       const id = `REQ-${(options.requestToken ?? (() => randomBytes(16).toString('hex')))()}`;
       const meta = { schema_version: 1, request_id: id, operation: 'capture', source: SAVE_SOURCE, occurred_at: now, kind: 'work-summary',
-        ...(chosen ? { project: chosen } : {}), ...(toolName ? { tool: toolName } : {}), ...(happened_on ? { happened_on } : {}) };
+        ...(chosen ? { project: chosen } : {}), ...(toolName ? { tool: toolName } : {}), ...(happened_on ? { happened_on } : {}), ...(worked.kept.length ? { worked_items: worked.kept } : {}) };
       const content = `---\n${JSON.stringify(meta)}\n---\n${body}`;
       // 受付と同じ検証を、この端末の設定（本文の上限など）で保存前に通す（形式・上限の誤りでREQを作らない）。
       parseIntake(`Input/${id}.md`, content, config.capture.maxInputChars);
@@ -333,9 +343,36 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       `保存しました: ${request.id}（Input/${request.id}.md）`,
       '状態: 端末保存済み（Mini未受領）。同期後にMiniが受け付けて整理します。受け付けた後の整理待ちは contexthub_pending に出所 mac-agent の入力として出ます（REQ IDは出ません）。受付で断られたかどうかは本人がHOMEで確かめます。同じ内容を保存し直さないでください。',
       `プロジェクト: ${request.project ?? '未指定'}（${request.basis}）`,
+      ...workedNotes,
     ].join('\n'));
   });
   return server;
+}
+
+/**
+ * 作業要約に添える取り組んだ項目を、保存の時点の項目一覧と本文で確かめる。本体が対応していない・プロジェクトが決まらないときは添えない。
+ * 添えるものと、外したものの理由の行（結果に書く）を返す。
+ */
+async function checkWorkedItems(config: HubConfig, body: string, project: string | undefined, items: { key: string; state: WorkedItem['state']; quote?: string | undefined }[]): Promise<{ kept: WorkedItem[]; notes: string[] }> {
+  const skip = (reason: string) => ({ kept: [], notes: [`取り組んだ項目は添えていません: ${reason}`] });
+  if (project === undefined) return skip('プロジェクトが決まっていません（projectを指定してください）');
+  let fields: unknown;
+  try { fields = (JSON.parse((await new Vault(config).read(INTAKE_FEATURES_PATH)) ?? '{}') as { capture_fields?: unknown }).capture_fields; } catch { fields = undefined; }
+  if (!Array.isArray(fields) || !fields.includes('worked_items')) return skip('Mac miniの本体が対応していません（本体を更新すると添えられます）');
+  let list: NowItem[] = [];
+  try { list = (await readNowItems(new Vault(config), project))?.items ?? []; } catch { return skip('項目一覧を読めません'); }
+  const kept: WorkedItem[] = [], notes: string[] = [];
+  for (const i of items) {
+    const key = i.key.toLowerCase(), item = list.find(x => x.key === key), quote = i.quote?.trim() || undefined;
+    const name = item ? `「${redactText(itemText(item), secretSettings(config)).text.slice(0, 40)}」` : `キー ${key.slice(0, 12)}…`;
+    if (!item) notes.push(`外した項目: ${name}（${project}の項目一覧にありません）`);
+    else if (item.resolution) notes.push(`外した項目: ${name}（片付いた項目です）`);
+    else if (kept.some(k => k.key === key)) notes.push(`外した項目: ${name}（重ねて指定されています）`);
+    else if (i.state === 'maybe-done' && quote === undefined) notes.push(`外した項目: ${name}（終えたと思う項目には根拠の引用が必要です）`);
+    else if (quote !== undefined && !body.includes(quote)) notes.push(`外した項目: ${name}（引用が本文に含まれていません）`);
+    else { kept.push({ key, state: i.state, ...(quote !== undefined ? { quote } : {}) }); notes.push(`取り組んだ項目: ${name}（${workedStateLabels[i.state]}）`); }
+  }
+  return { kept, notes };
 }
 
 /** 接続しているクライアントの名前からツール名を決める。分からなければ付けない。 */

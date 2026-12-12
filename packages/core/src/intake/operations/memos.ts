@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { capture as captureInput, inputIdSchema, parseInput } from '../../capture.js';
+import { workedItemsSchema } from '../../worked-items.js';
 import { correctInput } from '../../corrections.js';
 import { projectIdSchema } from '../../projects.js';
 import { calendarDateSchema, effectiveHappenedOn } from '../../happened.js';
@@ -25,7 +26,7 @@ const inputResult = z.object({ inputId: inputIdSchema, path: z.string(), receive
 // attachmentは、メモに添えるファイルの名前・大きさ・SHA-256。端末はファイルをInput/files/<request_id>に置いてから依頼を書く（kind: memoでreference: trueのときだけ）。
 export const capture = defineOperation({
   operation: 'capture',
-  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), worked_items: workedItemsSchema.optional(), text: z.string() }).strict()
     .refine(v => v.kind !== 'action' || v.continues === undefined, '行動には前のメモを指定できません')
     .refine(v => v.kind === 'action' || (v.effort === undefined && v.contexts === undefined), '手間の目安と札は行動にだけ付けられます')
     .refine(v => v.kind === 'action' || (v.due === undefined && v.repeat === undefined), '期日と繰り返しは行動にだけ付けられます')
@@ -36,7 +37,7 @@ export const capture = defineOperation({
   result: inputResult,
   checkText: (text, _packet, max) => requireMemoText(text, max),
   async run({ config, vault, id, packet }) {
-    const result = await captureInput(config, { source: packet.source, sourceEventId: id, text: packet.text, kind: packet.kind, occurredAt: packet.occurred_at, project: packet.project, tool: packet.tool, meta: packet.meta, happenedOn: packet.happened_on, ...(packet.continues !== undefined ? { continues: packet.continues } : {}), ...(packet.effort !== undefined ? { effort: packet.effort } : {}), ...(packet.contexts !== undefined ? { contexts: packet.contexts } : {}), ...(packet.due !== undefined ? { due: packet.due } : {}), ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), ...(packet.reference ? { reference: true } : {}), ...(packet.reference_title !== undefined ? { referenceTitle: packet.reference_title } : {}), ...(packet.attachment ? { attachment: { file: await vault.path(attachmentTransportPath(id)), name: packet.attachment.name, bytes: packet.attachment.bytes, sha256: packet.attachment.sha256 } } : {}) });
+    const result = await captureInput(config, { source: packet.source, sourceEventId: id, text: packet.text, kind: packet.kind, occurredAt: packet.occurred_at, project: packet.project, tool: packet.tool, meta: packet.meta, happenedOn: packet.happened_on, ...(packet.continues !== undefined ? { continues: packet.continues } : {}), ...(packet.effort !== undefined ? { effort: packet.effort } : {}), ...(packet.contexts !== undefined ? { contexts: packet.contexts } : {}), ...(packet.due !== undefined ? { due: packet.due } : {}), ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), ...(packet.reference ? { reference: true } : {}), ...(packet.reference_title !== undefined ? { referenceTitle: packet.reference_title } : {}), ...(packet.worked_items !== undefined ? { workedItems: packet.worked_items } : {}), ...(packet.attachment ? { attachment: { file: await vault.path(attachmentTransportPath(id)), name: packet.attachment.name, bytes: packet.attachment.bytes, sha256: packet.attachment.sha256 } } : {}) });
     // 保存された原文1件だけを読み、依頼と一致するかを確かめる。
     const inputId = result.inputId, stored = await vault.read(result.path), saved = stored === undefined ? undefined : parseInput(result.path, stored); if (saved && saved.id !== inputId) throw new Error('event-conflict');
     // 出来事の日付を付けた原文は、occurred_atがその日の正午になり、送った日時はrecorded_atに残る。

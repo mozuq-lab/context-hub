@@ -435,3 +435,47 @@ test('起動はstdioでinitializeに応答し、設定がなければ理由を�
   });
   expect(failed.code).toBe(2); expect(failed.out).toBe(''); expect(failed.err).toContain('設定ファイル、または --vault');
 });
+
+test('作業要約に取り組んだ項目を添えると、確かめた項目だけを受付ファイルに載せ、整理後は項目の作業・片付いたかも・経緯に出る', async () => {
+  const { root, config } = await setup(); await withRecords(config);
+  // 作業要約の次の一手は次の作業要約で置き換わるので、名指しが残るのは本人が足した行動・未解決など置き換わらない項目。
+  await capture(config, { source: 'cli', sourceEventId: 'act', occurredAt: '2026-09-16T00:00:00Z', project: 'context-hub', kind: 'action', text: '受付の検証を書き切る' });
+  await runCycle(config, new MockLlm(), { limit: 5 });
+  const items = (await readNowItems(new Vault(config), 'context-hub'))!.items;
+  const next = items.find(i => i.text === '受付の検証を書き切る')!, open = items.find(i => i.section === 'open' && i.text === '端末の版')!;
+  const client = await connect(config, { roots: [join(root, 'repo')], name: 'claude-code' });
+  const body = '## 現在地\n- [確認済み] 受付の検証を半分書いた\n- [確認済み] 端末の版はAndroid 15で確かめた\n\n## 次の一手\n- [提案] 残りの検証を書く';
+  const saved = await call(client, 'contexthub_save_work_summary', { text: body, items: [
+    { key: next.key, state: 'progressed' },
+    { key: open.key, state: 'maybe-done', quote: '端末の版はAndroid 15で確かめた' },
+    { key: 'a'.repeat(64), state: 'progressed' },
+    { key: next.key, state: 'maybe-done', quote: '受付の検証を半分書いた' },
+    { key: items.find(i => i.text === '受付の検証を書く')!.key, state: 'maybe-done' },
+  ] });
+  expect(saved.isError).toBe(false);
+  expect(saved.text).toContain('取り組んだ項目: 「本人が追加: 受付の検証を書き切る」（進めた）');
+  expect(saved.text).toContain('取り組んだ項目: 「未解決: 端末の版」（終えたかも）');
+  expect(saved.text).toContain('（終えたと思う項目には根拠の引用が必要です）');
+  expect(saved.text).toContain('（context-hubの項目一覧にありません）');
+  expect(saved.text).toContain('（重ねて指定されています）');
+  const id = /保存しました: (REQ-[a-f0-9]{32})/.exec(saved.text)![1]!;
+  const raw = await readFile(join(config.vaultPath, 'Input', `${id}.md`), 'utf8');
+  expect(JSON.parse(raw.split('\n')[1]!).worked_items).toEqual([{ key: next.key, state: 'progressed' }, { key: open.key, state: 'maybe-done', quote: '端末の版はAndroid 15で確かめた' }]);
+  await settle(config);
+  expect((await ingest(config)).accepted).toBe(1);
+  await runCycle(config, new MockLlm(), { limit: 5 });
+  const after = (await readNowItems(new Vault(config), 'context-hub'))!.items;
+  const today = todayIn(config.timezone);
+  expect(after.find(i => i.key === next.key)!.worked).toMatchObject({ on: today, state: 'progressed', tool: 'claude-code' });
+  expect(after.find(i => i.key === open.key)!.hints?.map(h => h.quote)).toContain('端末の版はAndroid 15で確かめた');
+  expect(after.find(i => i.key === next.key)!.hints).toBeUndefined();
+  const detail = await call(client, 'contexthub_item', { project: 'context-hub', item: next.key });
+  expect(detail.text).toContain('作業したAI（claude-code）が作業要約で「進めた」と添えた');
+  // 本体が対応していないVaultでは添えずに保存し、そのことを書く。
+  const features = join(config.vaultPath, '90_system/intake-features.json'), list = JSON.parse(await readFile(features, 'utf8'));
+  await writeFile(features, JSON.stringify({ ...list, capture_fields: list.capture_fields.filter((f: string) => f !== 'worked_items') }));
+  const old = await call(client, 'contexthub_save_work_summary', { text: '## 現在地\n- [確認済み] 続き', items: [{ key: next.key, state: 'progressed' }] });
+  expect(old.text).toContain('取り組んだ項目は添えていません: Mac miniの本体が対応していません');
+  const oldId = /保存しました: (REQ-[a-f0-9]{32})/.exec(old.text)![1]!;
+  expect(JSON.parse((await readFile(join(config.vaultPath, 'Input', `${oldId}.md`), 'utf8')).split('\n')[1]!).worked_items).toBeUndefined();
+});

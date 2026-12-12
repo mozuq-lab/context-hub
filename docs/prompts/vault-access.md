@@ -56,7 +56,7 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 | `contexthub_today` | 読取 | 今日の見通し。取りかかり中・動けるようになった項目・見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。`project`で1つのプロジェクト（`_unassigned`ならプロジェクト未定の行動）に絞れる |
 | `contexthub_item` | 読取 | 1つの次の一手・未解決の詳細。手順の全体と今の1歩・添えた資料・先に済ませること・期日などの印・元のメモ・経緯（`ctx item show`）。`item`には項目キーか本文の一部を渡す |
 | `contexthub_day` | 読取 | ある1日に書いたメモ・完了と解決にした項目・片付けた定例の回・締めと週次レビュー（`ctx day show`）。`date`を省くと今日 |
-| `contexthub_save_work_summary` | 書込 | 作業要約を`Input/`へREQとして新規作成（`submit-input.mjs --kind work-summary`と同じ形式） |
+| `contexthub_save_work_summary` | 書込 | 作業要約を`Input/`へREQとして新規作成（`submit-input.mjs --kind work-summary`と同じ形式）。`items`でこのセッションで取り組んだ項目（キーと、進めた／終えたと思う）を添えられる |
 
 - 取りかかり中のひとこと・連絡待ちの相手・話す相手・1日の締めの明日へのひとことは、HOMEとアプリにだけ示す本人のメモなので、`contexthub_today`・`contexthub_item`・`contexthub_day`は既定では返さない（項目の欄は`null`にし、経緯の文からも外す）。別のAIに読ませてよい場合だけ、設定ファイルに`"mcp": { "includePersonalNotes": true }`を書いてサーバーを起動し直す。このときの`contexthub_item`・`contexthub_day`の結果は`ctx item show`・`ctx day show`と同じになる。
 - `contexthub_item`の`item`に本文の一部を渡して1件に決まらないときは、候補の本文と項目キーを失敗として返す。キーを選んで呼び直す。項目は片付いていないものから探し、なければ片付いた項目からも探す。
@@ -123,7 +123,7 @@ approval_mode = "prompt"
 
 ### 使い方
 
-「ContextHubで今のプロジェクトの現在地と方針を確認して」のように頼むと、エージェントは`contexthub_policies`と`contexthub_resume`を呼ぶ。「今日やることを確かめて」なら`contexthub_today`、「この次の一手の手順と資料を見て」なら`contexthub_item`、「昨日どこまでやったか」なら`contexthub_day`を呼ぶ。作業の終わりに「今回の作業結果をContextHubへ保存して」と頼むと、[作業要約の形式](handoff-summary.md)で`contexthub_save_work_summary`を呼ぶ。ツール名（`codex`・`claude-code`）は接続しているクライアントから決まり、プロジェクトは指定か作業フォルダーの対応から決まる（決まらなければ未指定で保存し、整理で判断する）。
+「ContextHubで今のプロジェクトの現在地と方針を確認して」のように頼むと、エージェントは`contexthub_policies`と`contexthub_resume`を呼ぶ。「今日やることを確かめて」なら`contexthub_today`、「この次の一手の手順と資料を見て」なら`contexthub_item`、「昨日どこまでやったか」なら`contexthub_day`を呼ぶ。作業の終わりに「今回の作業結果をContextHubへ保存して」と頼むと、[作業要約の形式](handoff-summary.md)で`contexthub_save_work_summary`を呼ぶ。ツール名（`codex`・`claude-code`）は接続しているクライアントから決まり、プロジェクトは指定か作業フォルダーの対応から決まる（決まらなければ未指定で保存し、整理で判断する）。作業の前に`contexthub_today`・`contexthub_item`で取り組む項目のキーを確かめていれば、保存のときに`items`で名指しして添える（終えたと思う項目には本文からの引用を付ける）。添えた項目は項目の経緯に残り、終えたと思う項目は本人が確かめる「片付いたかも」に出る。完了の報告ではない（[作業したAIが進めた項目を添える](../work-records.md#作業したaiが進めた項目を添える)）。
 
 ## 結果を保存する
 

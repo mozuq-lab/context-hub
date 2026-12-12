@@ -10,7 +10,9 @@ import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons,
 import { repeatLabel, repeatOfListed } from '../item-schedules.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { Vault } from '../storage.js';
-import { output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { readDueLoad } from '../today.js';
+import { DUE_LOAD_DAYS_MAX } from '../item-load.js';
+import { output, positive, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 import { parseRepeat, registerItemMarkCommands } from './item-marks.js';
 
 /** item: NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、未解決へ戻す。印（期日・手間の目安など）はitem-marks.ts。 */
@@ -18,6 +20,7 @@ export const registerItem: RegisterCommand = (program, config) => {
   const item = program.command('item').description('NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、または未解決へ戻す');
   listCommand(item, config);
   showCommand(item, config);
+  loadCommand(item, config);
   resolveCommands(item, config);
   excludeCommand(item, config);
   addCommand(item, config);
@@ -50,6 +53,17 @@ function showCommand(item: Command, config: LoadConfig): void {
         history: detail.history,
         problems: detail.problems,
       });
+    });
+}
+
+function loadCommand(item: Command, config: LoadConfig): void {
+  item.command('load').description('期日が重なる日: 今日から日ごとに、期日の来る項目の件数と手間の目安の合計を表示（定例の次の回も推定して数える。記録は書かない）')
+    .option('--days <n>', `数える日数（1〜${DUE_LOAD_DAYS_MAX}。省くと設定のdueLoad.days）`, positive)
+    .option('--json', '日ごとの件数・手間の合計・項目をJSONで出す')
+    .action(async (opts: { days?: number; json?: boolean }) => {
+      if (opts.days !== undefined && opts.days > DUE_LOAD_DAYS_MAX) throw new Error(`日数は${DUE_LOAD_DAYS_MAX}日以内にしてください`);
+      const { load, text } = await readDueLoad(await config(), opts.days !== undefined ? { days: opts.days } : {});
+      output(opts.json ? load : text);
     });
 }
 

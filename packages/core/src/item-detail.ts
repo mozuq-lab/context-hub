@@ -12,10 +12,11 @@ import { readItemWaits } from './item-waits.js';
 import { readItemAgendas } from './item-agendas.js';
 import { readProjects } from './projects.js';
 import { Vault } from './storage.js';
+import { workedStateLabels, type WorkedState } from './worked-items.js';
 import type { HubConfig } from './types.js';
 
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'progress' | 'someday' | 'round-keep' | 'resolution';
+export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'progress' | 'someday' | 'round-keep' | 'resolution';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -114,6 +115,14 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     ? { kind: 'input' as const, input_id: r.input_id, title: r.title ?? null, path: inputs.find(i => i.id === r.input_id)?.path ?? null }
     : { kind: 'url' as const, url: r.url, title: r.title ?? null });
   const origin = input ? { input_id: input.id, kind: input.kind, path: input.path, occurred_at: input.occurred_at } : null;
+  // 作業したAIが作業要約でこの項目を名指しした作業（worked_items）。本人の報告ではないので、完了・解決とは別に並べる。
+  for (const w of inputs) {
+    if (w.kind !== 'work-summary' || w.project !== projectId || w.id === item.input_id) continue;
+    for (const named of w.worked_items ?? []) {
+      if (!keys.has(named.key)) continue;
+      history.push({ at: w.occurred_at, kind: 'work', label: workLabel(named.state, w.tool), id: w.id, former: named.key !== item.key });
+    }
+  }
   if (input) history.unshift({ at: input.occurred_at, kind: 'origin', label: item.action ? '次の一手として足した' : 'メモから読み取った', id: input.id, former: false });
   // 同じ時刻なら元のメモを先に、記録は作った順に並べる（Array.prototype.sortは安定）。
   history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -136,6 +145,8 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, references, history, problems };
 }
 
+/** 作業したAIの名指しの経緯の文。 */
+export const workLabel = (state: WorkedState, tool?: string) => `作業したAI${tool ? `（${tool}）` : ''}が作業要約で「${workedStateLabels[state]}」と添えた`;
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 const stepsOf = (v: unknown): { items: string[]; done: number } | null =>
   v && typeof v === 'object' && Array.isArray((v as { items?: unknown }).items) && typeof (v as { done?: unknown }).done === 'number' ? v as { items: string[]; done: number } : null;
@@ -218,6 +229,7 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       }
       return null;
     case 'origin':
+    case 'work':
       return null;
   }
 }
@@ -245,6 +257,7 @@ export function itemSummary(i: NowItem, personal = true) {
     agenda: i.agenda ? { id: i.agenda.id, person: personal ? i.agenda.person : null } : null,
     progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: personal ? i.progress.note ?? null : null } : null,
     someday: i.someday ? { since: i.someday.since, reviewed: i.someday.reviewed } : null,
+    ...(i.worked ? { worked: { on: i.worked.on, state: i.worked.state, tool: i.worked.tool ?? null, input_id: i.worked.input_id } } : {}),
     ...(i.hints?.length ? { maybe_done: i.hints.map(h => ({ input_id: h.input_id, quote: h.quote })) } : {}),
     ...(i.action ? { added_by_person: true, ...(i.action.from ? { from: i.action.from } : {}) } : {}),
   };

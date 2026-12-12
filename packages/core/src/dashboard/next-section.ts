@@ -2,6 +2,7 @@ import { NO_AREA_LABEL,orderAreas } from '../areas.js';
 import { PROGRESS_LIMIT,progressDetail } from '../item-progress.js';
 import { waitingDays } from '../item-waits.js';
 import { scheduleBucketLabels } from '../item-schedules.js';
+import { crowdedSection } from '../item-load.js';
 import type { HubConfig } from '../types.js';
 import { BLOCKED_ROWS,NEXT_PER_PROJECT,WAITING_ROWS,plain } from './shared.js';
 import type { NextItems } from './next-items.js';
@@ -21,7 +22,7 @@ function parts(s:NextItems,personal:boolean){
  const {today,dated,waiting,ready,progressing,resting,routines,orphaned}=s;
  // 日付を使っていない間は、これまでと同じ見出し・本文にする。
  const order={overdue:0,today:1,week:2} as const,datedRows=dated.sort((a,b)=>order[a.bucket]-order[b.bucket]||a.due.localeCompare(b.due)||a.id.localeCompare(b.id));
- const usesDates=dated.length>0||resting>0||routines.length>0||orphaned.length>0;
+ const usesDates=dated.length>0||resting>0||routines.length>0||orphaned.length>0||s.load.days.some(d=>d.crowded);
  // 頼んだ日の古い順（同じ日は置き場の順）。
  const waitingRows=waiting.sort((a,b)=>a.since.localeCompare(b.since)||a.id.localeCompare(b.id)),checks=waitingRows.filter(w=>w.check);
  const waitCheckPart=checks.length?`### 連絡待ちの確認（${checks.length}件）\n見直す日が来た連絡待ちです。返事が来ていれば印を外すか完了にし、まだなら催促して見直す日を付け直してください。\n${checks.map(w=>`- ${w.place} 連絡待ちの確認: ${w.text}（${waitLabel(w,w.dates,today,personal)}）`).join('\n')}\n`:'';
@@ -37,7 +38,7 @@ function parts(s:NextItems,personal:boolean){
 /** 取りかかり中・動けるようになった項目・連絡待ちの確認の欄と、期日の欄（期限切れ・今日・7日以内）。HOMEと同じ行で示す。 */
 export function todayParts(s:NextItems,{personal=true}:{personal?:boolean}={}):{check:string;dated:string}{
  const {datedRows,checkPart}=parts(s,personal);
- return{check:checkPart,dated:datedBuckets(datedRows)};
+ return{check:checkPart,dated:datedBuckets(datedRows)+crowdedSection(s.load)};
 }
 /** HOMEの「次の一手（進行中のプロジェクト）」の欄。載せるものがなければ空文字。 */
 export function nextSection(s:NextItems):string{
@@ -45,7 +46,7 @@ export function nextSection(s:NextItems):string{
  const {datedRows,usesDates,checkPart}=parts(s,true);
  // 最近動いたプロジェクトから順に並べる。
  const nextRows=nextGroups.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).flatMap(g=>g.rows);
- const datedPart=!usesDates?(checkPart?`${checkPart}\n### プロジェクトごと\n`:''):`${checkPart?checkPart+'\n':''}期日・見直す日は本人が付けたものです。アプリの次の一手から付けるか、\`ctx item schedule\`を使ってください。\n${datedBuckets(datedRows)}\n### プロジェクトごと\n`;
+ const datedPart=!usesDates?(checkPart?`${checkPart}\n### プロジェクトごと\n`:''):`${checkPart?checkPart+'\n':''}期日・見直す日は本人が付けたものです。アプリの次の一手から付けるか、\`ctx item schedule\`を使ってください。\n${datedBuckets(datedRows)}${crowdedSection(s.load)}\n### プロジェクトごと\n`;
  const restingPart=`${routines.length?`\n\n定例（次の回を待っているもの）: ${routines.length}件（最も近い回は${[...routines].sort()[0]}。期日が来た回だけを上の欄に出します。各NOW・プロジェクト未定の一覧とアプリで確認できます）`:''}${resting?`\n\n見直す日まで休ませている項目: ${resting}件（各NOW・プロジェクト未定の一覧とアプリで確認できます）`:''}${orphaned.length?`\n\n日付を付け直す項目（本文が変わったかNOWから外れたため、日付を移していません。${orphaned.length}件。新しい項目に付け直し、この日付は\`ctx item schedule <project> <key> --clear\`で外してください）:\n${orphaned.join('\n')}`:''}`;
  const text=!listed.some(x=>x.group==='active'||x.group==='stale')&&!unassignedFront.size&&!checkPart?'':`## 次の一手（進行中のプロジェクト）\n${datedPart}${nextRows.length?`プロジェクトごとに${NEXT_PER_PROJECT}件まで載せます。終わった項目はアプリで完了を報告するか、\`ctx item list\`でキーを確認して\`ctx item resolve\`を使ってください。\n${nextRows.join('\n')}`:nextUnread.length?'':usesDates||checkPart?'ほかに期日のない次の一手はありません。':'進行中のプロジェクトに次の一手はありません。'}${nextUnread.length?`${nextRows.length?'\n':''}NOW項目の記録を読めないプロジェクト: ${nextUnread.map(plain).join('、')}（cycleを実行するか、失敗と競合を確認してください）`:''}${restingPart}`;
  return text;

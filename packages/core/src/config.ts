@@ -8,6 +8,7 @@ import { dartPatternProblem } from './secrets.js';
 import type { HubConfig } from './types.js';
 import { MAX_FILE_BYTES_LIMIT } from './attachments.js';
 import { INTAKE_ARCHIVE_MIN_DAYS } from './intake/archive-days.js';
+import { DEFAULT_DUE_LOAD, DUE_LOAD_DAYS_MAX } from './item-load.js';
 
 export function expandPath(value: string): string {
   return resolve(value === '~' ? homedir() : value.startsWith('~/') ? join(homedir(), value.slice(2)) : value);
@@ -63,6 +64,8 @@ const configSchema = z.object({
   // 既定では無効。有効にすると、MCPの読取ツール（今日の見通し・項目の詳細・日付から振り返る）が、取りかかり中のひとこと・連絡待ちの相手・
   // 話す相手・明日へのひとことも返す（別のAIへ渡る）。
   mcp: z.object({ includePersonalNotes: z.boolean() }).strict().default({ includePersonalNotes: false }),
+  // 期日が重なる日の数え方。既定は14日・1日5件・手間の合計4時間。
+  dueLoad: z.object({ days: positive.max(DUE_LOAD_DAYS_MAX), maxItems: positive.max(1000), maxHours: z.number().min(0.25).max(24) }).strict().default({ ...DEFAULT_DUE_LOAD }),
   // 既定では未設定（自動ではまとめない）。日数を書くと、cycleが受け付けてからその日数を過ぎた依頼をまとめる。
   intake: z.object({ archiveAfterDays: z.number().int().min(INTAKE_ARCHIVE_MIN_DAYS).max(3650).nullable() }).strict().default({ archiveAfterDays: null }),
 }).strict();
@@ -89,7 +92,8 @@ function patternReasons(error: ZodError): string {
   return reasons.length ? `（${[...new Set(reasons)].slice(0, 5).join('／')}）` : '';
 }
 /** 設定ファイルへ上書きする値。入れ子は部分指定でよい。 */
-export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'privacy' | 'backup' | 'calendar' | 'intake' | 'mcp'>> & {
+export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'privacy' | 'backup' | 'calendar' | 'intake' | 'mcp' | 'dueLoad'>> & {
+  dueLoad?: Partial<NonNullable<HubConfig['dueLoad']>>;
   mcp?: Partial<NonNullable<HubConfig['mcp']>>;
   intake?: Partial<NonNullable<HubConfig['intake']>>;
   calendar?: Partial<NonNullable<HubConfig['calendar']>>;
@@ -126,6 +130,7 @@ export async function loadConfig(path?: string, overrides: ConfigOverrides = {})
     calendar: { enabled: false, reviewDates: false, titles: 'item', ...raw.calendar, ...overrides.calendar },
     intake: { archiveAfterDays: null, ...raw.intake, ...overrides.intake },
     mcp: { includePersonalNotes: false, ...raw.mcp, ...overrides.mcp },
+    dueLoad: { ...DEFAULT_DUE_LOAD, ...raw.dueLoad, ...overrides.dueLoad },
   };
   // 値は秘密を含みうるので出さず、誤りのあるキーの場所だけを示す。
   try { return validateConfig(c); } catch (error) { throw new Error(error instanceof ZodError ? `設定のキー・型・値を確認してください: ${issuePaths(error).join('、')}${patternReasons(error)}` : error instanceof Error && (error.message.startsWith('ローカル状態') || error.message.startsWith('バックアップの秘密鍵')) ? error.message : '設定のキー・型・値、またはVaultと状態ディレクトリの分離を確認してください'); }

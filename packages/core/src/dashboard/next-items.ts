@@ -17,6 +17,7 @@ import type { CalendarItem } from '../calendar.js';
 import type { EffectiveInput } from '../effective-inputs.js';
 import type { Vault } from '../storage.js';
 import type { HubConfig, Project } from '../types.js';
+import { dueLoad,dueLoadSettings,type DueLoadEntry } from '../item-load.js';
 import { DAY,NEXT_PER_PROJECT,clip as clipText,daysSince,plain } from './shared.js';
 
 /** 「プロジェクト未定」の項目一覧を返す関数の結果。HOMEは作り直した結果を、読み取りだけの呼び出し元は書いてある一覧を渡す。 */
@@ -53,7 +54,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  const waiting:{since:string;id:string;place:string;text:string;who?:string;dates:string;check:boolean}[]=[];
  // 本人が「取りかかり中」の印を付けた次の一手。「次の一手」の一覧・期日の欄から外し、「次の一手」の先頭の「取りかかり中」にまとめる（期日は行に添える）。
  // ひとことはHOMEとアプリにだけ示す（NOWには載せない）。連絡待ち・いつかやる・先待ちの項目には付けられないが、付けた後にそうなった項目はそちらを優先する。
- const progressing:{updated:string;id:string;place:string;text:string;progress:NowItemProgress;dates:string}[]=[];
+ const progressing:{updated:string;id:string;place:string;text:string;progress:NowItemProgress&{worked?:string};dates:string}[]=[];
  // 行動に引き取った行の項目キー。その行の日付は行動へ引き継ぐ（置き場が違っても）ため、元の置き場で付け直しを求めない。
  const takenKeys=new Set<string>();
  for(const unit of effective){const key=actionSource(unit.chain.root)?.key;if(key)takenKeys.add(key);}
@@ -61,6 +62,8 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  const movedInputs=movedActionIds(effective.map(u=>u.chain.root));
  // カレンダーに書き出す、進行中のプロジェクトの日付付きの項目（HOMEの「次の一手」と同じ範囲）。
  const calendarItems:CalendarItem[]=[];
+ // 期日が重なる日を数える項目（連絡待ち・いつかやるを除く、期日のある項目。取りかかり中・先待ちの項目も期日は来るので数える）。
+ const loadEntries:DueLoadEntry[]=[];
  // 本人が「先に済ませること」を付けた項目。先の項目が残っていれば「次の一手」の一覧・期日の欄から外して「先待ち」にまとめ、
  // すべて片付いた（見当たらないものを含む）項目は「次の一手」の先頭の「動けるようになった項目」に示す。先の項目の状態は、いまの項目一覧と完了・外す記録から決める。
  const prerequisites=await prerequisiteLists(vault,[...projects.map(p=>p.id),UNASSIGNED_SCOPE]);
@@ -104,9 +107,10 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
     // 取りかかり中の項目は、先に済ませることが片付いていれば取りかかり中の欄に出す（先待ちの間は先待ちとして扱う）。
     const working=i.resolution===null&&!!i.progress&&!i.waiting&&!(block&&!block.settled);
     if(block&&!working){front.add(i.key);(block.settled?ready:blocked).push({at,id:project.id,row:`- [${plain(project.title)}](${now}) ${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}（${block.text}${schedule?`・${scheduleLabel(schedule)}`:''}）`});}
-    if(working&&i.progress){front.add(i.key);progressing.push({updated:i.progress.updated,id:project.id,place:`[${plain(project.title)}](${now})`,text:`次の一手: ${clip(i.label+i.text)}`,progress:i.progress,dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
+    if(working&&i.progress){front.add(i.key);progressing.push({updated:i.progress.updated,id:project.id,place:`[${plain(project.title)}](${now})`,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
     if(i.resolution===null&&i.waiting){front.add(i.key);waiting.push({since:i.waiting.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:schedule?scheduleLabel(schedule):'',check:schedule?.review_after!=null&&schedule.review_after<=today});}
     if(!schedule)continue;
+    if(schedule.due&&!i.waiting)loadEntries.push({scope:project.id,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat:schedule.repeat??null,effort:i.effort});
     calendarItems.push({projectId:project.id,projectTitle:project.title,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,scheduledAt:schedule.created_at});
     // 連絡待ちは期日の欄にも、見直す日まで休ませている件数にも入れない（「連絡待ち」の欄で日付と一緒に示す）。先に済ませることが付いた項目も同じ。
     if(i.waiting||block||i.progress)continue;
@@ -131,10 +135,11 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // プロジェクト未定の行動に本人が付けた期日も、プロジェクトの項目と一緒に期日順で前に出し、見直す日が先の行動はたたむ。
  for(const i of unassignedBuilt.items.items){
   if(!i.action||i.resolution!==null||i.someday)continue;
-  if(i.progress&&!i.waiting)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:i.progress,dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
+  if(i.progress&&!i.waiting)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
   if(i.waiting)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
   if(!i.schedule)continue;
   const schedule={due:i.schedule.due,review_after:i.schedule.review_after},repeat=repeatOfListed(i.schedule);
+  if(schedule.due&&!i.waiting)loadEntries.push({scope:UNASSIGNED_SCOPE,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat,effort:i.effort});
   calendarItems.push({projectId:UNASSIGNED_SCOPE,projectTitle:UNASSIGNED_TITLE,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,scheduledAt:schedules.records.find(r=>r.id===i.schedule!.id)?.created_at??clock.toISOString()});
   if(i.waiting||i.progress)continue;
   const {bucket,hidden}=scheduleBucket(schedule,today);
@@ -142,5 +147,6 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   else if(awaitingRound({due:schedule.due,repeat},today))routines.push(schedule.due!);
   else if(bucket==='overdue'||bucket==='today'||bucket==='week'){unassignedFront.add(i.key);dated.push({bucket,due:schedule.due!,id:UNASSIGNED_SCOPE,row:`- 期日 ${schedule.due}${repeat?`（${repeatLabel(repeat)}）`:''} — ${UNASSIGNED_TITLE} 次の一手: ${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
  }
- return{today,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
+ const load=dueLoad(loadEntries,today,dueLoadSettings(config));
+ return{today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
 }

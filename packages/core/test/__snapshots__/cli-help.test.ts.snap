@@ -82,6 +82,9 @@ Options:
   --continues <input-id>    続きとして書く前のメモの入力ID（--projectを省くと、前のメモで指定したプロジェクトを引き継ぐ）
   --reference               資料として保存する（AIの分類に関係なく資料棚に載せる）
   --reference-title <text>  資料の名前（--referenceと一緒に指定。1行・100文字以内）
+  --worked <item...>        作業要約に添える、このセッションで取り組んだ項目（ctx item
+                            listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」（--kind
+                            work-summaryと--projectが必要。5件まで）
   --attach <path>           メモに添えるファイル（PDF・画像など）。Vaultの05_filesに複製し、資料として保存する。本文を省くとファイル名を本文にする
   -h, --help                display help for command
 ",
@@ -460,6 +463,7 @@ Options:
 Commands:
   list <project>                                     直近に生成したNOWの項目とキーを表示
   show <project> <key>                               1つの項目の詳細を表示（元のメモ・付いている印・この項目を先に済ませることに選んでいる項目・印と報告の経緯。記録は書かない）
+  load [options]                                     期日が重なる日: 今日から日ごとに、期日の来る項目の件数と手間の目安の合計を表示（定例の次の回も推定して数える。記録は書かない）
   resolve [options] <project> <key>                  項目を完了・解決にする
   reopen [options] <project> <key>                   解決済み、または誤りとして外した項目を未解決へ戻す
   exclude [options] <project> <key>                  AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す
@@ -569,6 +573,15 @@ Options:
 直近に生成したNOWの項目とキーを表示
 
 Options:
+  -h, --help  display help for command
+",
+  "ctx item load": "Usage: ctx item load [options]
+
+期日が重なる日: 今日から日ごとに、期日の来る項目の件数と手間の目安の合計を表示（定例の次の回も推定して数える。記録は書かない）
+
+Options:
+  --days <n>  数える日数（1〜60。省くと設定のdueLoad.days）
+  --json      日ごとの件数・手間の合計・項目をJSONで出す
   -h, --help  display help for command
 ",
   "ctx item move": "Usage: ctx item move [options] <project> <key> <to>

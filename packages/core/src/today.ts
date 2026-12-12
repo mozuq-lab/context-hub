@@ -8,6 +8,7 @@ import type { HubConfig } from './types.js';
 import { collectNextItems } from './dashboard/next-items.js';
 import { todayParts } from './dashboard/next-section.js';
 import { plain } from './dashboard/shared.js';
+import { dueLoadSettings, dueLoadText, type DueLoad } from './item-load.js';
 
 export interface TodayOptions {
   /**
@@ -64,4 +65,22 @@ export async function todayOverview(config: HubConfig, options: TodayOptions): P
   }
   const personalLine = options.personal ? '' : '\n取りかかり中のひとこと・連絡待ちの相手・明日へのひとことは載せていません（本人のメモのため、設定mcp.includePersonalNotesを有効にしたときだけ示します）。\n';
   return `# 今日の見通し（${all.today}）\n${title}HOMEの「次の一手」の先頭と期日の欄と同じ規則で集めています。終わった項目の完了は本人がアプリかCLIで報告します。\n\n${dayNote ? `${dayNote}\n\n` : ''}${body}${unreadLine}${personalLine}`;
+}
+
+/**
+ * 期日が重なる日（`ctx item load`）。HOMEと同じ項目を読み、今日から日数分の日ごとの件数と手間の合計を返す。記録は書かない。
+ * daysを省くと設定（dueLoad.days）の日数。
+ */
+export async function readDueLoad(config: HubConfig, options: { days?: number; now?: Date } = {}): Promise<{ load: DueLoad; text: string }> {
+  const vault = new Vault(config), clock = options.now ?? new Date(), projects = await readProjects(config);
+  const effective = await readEffectiveInputs(config);
+  const unassigned = async () => {
+    let items: NowItem[] = [];
+    try { items = (await readNowItems(vault, UNASSIGNED_SCOPE))?.items ?? []; } catch { /* 読めなければプロジェクトの項目だけを数える。 */ }
+    return { items: { items } };
+  };
+  const settings = { ...dueLoadSettings(config), ...(options.days !== undefined ? { days: options.days } : {}) };
+  const all = await collectNextItems({ ...config, dueLoad: settings }, vault, { clock, projects, effective, unassigned });
+  const placeTitle = (scope: string) => scope === UNASSIGNED_SCOPE ? UNASSIGNED_TITLE : plain(projects.find(p => p.id === scope)?.title ?? scope);
+  return { load: all.load, text: dueLoadText(all.load, placeTitle) };
 }
