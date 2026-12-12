@@ -158,5 +158,5 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   else if(bucket==='overdue'||bucket==='today'||bucket==='week'){unassignedFront.add(i.key);dated.push({bucket,due:schedule.due!,id:UNASSIGNED_SCOPE,row:`- 期日 ${schedule.due}${repeat?`（${repeatLabel(repeat)}）`:''} — ${UNASSIGNED_TITLE} 次の一手: ${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
  }
  const load=dueLoad(loadEntries,today,dueLoadSettings(config));
- return{today,load,schedules,listed,milestoneLabels,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
+ return{today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
 }

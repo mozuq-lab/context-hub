@@ -16,6 +16,7 @@ import { readItemSteps, stepsCleared, stepsPath, type ItemStepsRecord } from './
 import { blocksCleared, blocksPath, readItemBlocks, type ItemBlockRecord } from './item-blocks.js';
 import { progressCleared, progressPath, readItemProgress, type ItemProgressRecord } from './item-progress.js';
 import { itemMilestoneCleared, itemMilestonePath, readItemMilestones, type ItemMilestoneRecord } from './item-milestones.js';
+import { latestMilestones, readProjectMilestones } from './project-milestones.js';
 import type { HubConfig } from './types.js';
 
 /** 引き取った行動。scopeは行動の置き場のプロジェクト（省略はプロジェクト未定）、textは保存した行動の本文。 */
@@ -86,7 +87,9 @@ export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vaul
   // 節目はプロジェクトのものなので、同じプロジェクトの行動へ引き取ったときだけ写す（別のプロジェクト・プロジェクト未定では節目なし）。
   if (scope !== UNASSIGNED_SCOPE && scope === source.scope) {
     const milestones = await readItemMilestones(vault), placed = effectiveItemRecords(milestones.records, source.scope, source.items, resolved, itemMilestoneCleared).byKey.get(action.fromKey);
-    if (placed && !milestones.records.some(r => r.source_event_id === takeOverEvent(action.inputId, placed.id))) {
+    // 今の並びにあり、越えていない節目だけを引き継ぐ（越えた節目には新しく入れられないのと同じ）。
+    const open = placed?.milestone ? latestMilestones((await readProjectMilestones(vault)).records, scope)?.milestones.find(m => m.id === placed.milestone && m.passed_on === undefined) : undefined;
+    if (placed && open && !milestones.records.some(r => r.source_event_id === takeOverEvent(action.inputId, placed.id))) {
       const record: ItemMilestoneRecord = { ...base, project_id: scope, id: `IMS-${ulid()}`, milestone: placed.milestone, source_event_id: takeOverEvent(action.inputId, placed.id) };
       if (!await vault.create(itemMilestonePath(record.id), JSON.stringify(sorted(record, milestoneOrder), null, 2) + '\n')) throw new Error('節目の振り分けの記録が競合しました');
     }

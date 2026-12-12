@@ -168,3 +168,33 @@ test('同じプロジェクトの行動に引き取ると節目を引き継ぎ�
   list = (await readNowItems(vault, 'hub'))!.items;
   expect(list.some(i => i.milestone)).toBe(false);
 });
+
+test('新しい作業要約で項目のキーが変わっても、片付けた項目を節目に数え、越えた順に関係なく今の節目の位置を示す', async () => {
+  const { config, vault, find } = await fixture();
+  const { milestoneIds: [first, second], milestonesId } = await setProjectMilestones(config, { projectId: 'hub', base: null, milestones: [{ title: '試作' }, { title: 'β版を配る' }], source: 'cli' });
+  await setItemMilestone(config, { projectId: 'hub', itemKey: find('利用者に見せる').key, milestone: first!, source: 'cli' });
+  // 新しい作業要約で同じ行のキーが変わる。振り分けは引き継ぐ。
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-11-01T00:00:00Z', receivedAt: '2026-11-01T00:00:00Z', text: summary });
+  await organize(config, new MockLlm());
+  let items = (await readNowItems(vault, 'hub'))!.items;
+  const moved = items.find(i => i.text === '利用者に見せる')!;
+  expect(moved.key).not.toBe(find('利用者に見せる').key);
+  expect(moved.milestone?.milestone).toBe(first);
+  await setItemResolution(config, { projectId: 'hub', itemKey: moved.key, action: 'resolve', source: 'cli' });
+  items = (await readNowItems(vault, 'hub'))!.items;
+  expect(milestoneSummary((await latest(vault))!.milestones, items, '2026-11-02')).toMatchObject({ remaining: 0, ready: true });
+  // 2番目だけを先に越えても、今の節目は1番目（位置は1/2）。
+  await setProjectMilestones(config, { projectId: 'hub', base: milestonesId, milestones: [{ id: first!, title: '試作' }, { id: second!, title: 'β版を配る', passedOn: '2026-11-02' }], source: 'cli' });
+  expect(milestoneSummaryLabel(milestoneSummary((await latest(vault))!.milestones, items, '2026-11-02')!)).toMatch(/^節目 1\/2: 試作/);
+});
+
+test('ひとことだけの節目・同じ節目を2回指定した依頼は、受け付ける前に断る（再試行しない）', async () => {
+  const { config, vault } = await fixture();
+  const { milestoneIds: [beta], milestonesId } = await setProjectMilestones(config, { projectId: 'hub', base: null, milestones: [{ title: 'β版を配る' }], source: 'cli' });
+  const fields = { operation: 'project-milestones', source: 'flutter', project_id: 'hub', base: milestonesId, confirmed: true };
+  await packet(config, { ...fields, milestones: [{ id: beta, title: 'β版を配る', note: '越えていない' }] }, '');
+  expect((await ingest(config)).rejected).toBe(1);
+  await packet(config, { ...fields, milestones: [{ id: beta, title: 'β版を配る' }, { id: beta, title: '別の名前' }] }, '');
+  expect((await ingest(config)).rejected).toBe(1);
+  expect((await readProjectMilestones(vault)).records).toHaveLength(1);
+});

@@ -196,7 +196,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
       }
     }
     const summary = list ? milestoneSummary(latestMilestones(milestoneRecords, project.id)?.milestones ?? [], list, today) : null;
-    const milestone = summary ? { title: summary.current?.title ?? null, position: summary.passed + 1, total: summary.total, target: summary.current?.target ?? null, days_left: summary.daysLeft, remaining: summary.remaining, ready: summary.ready } : undefined;
+    const milestone = summary ? { title: summary.current?.title ?? null, position: summary.position, total: summary.total, target: summary.current?.target ?? null, days_left: summary.daysLeft, remaining: summary.remaining, ready: summary.ready } : undefined;
     ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale, ...(milestone ? { milestone } : {}) }, at });
   }
   rows.push(...ordered.sort((a, b) => b.at - a.at || a.row.project_id.localeCompare(b.row.project_id)).map(x => x.row));

@@ -118,16 +118,19 @@ function milestoneCommand(project: Command, config: LoadConfig): void {
         return;
       }
       if (!opts.confirm) throw new Error('節目を変えるときは--confirmを指定してください');
-      const action = actions[0]!, pick = (ref: string): Milestone => {
+      const action = actions[0]!;
+      let picked: string | undefined;
+      const pick = (ref: string): Milestone => {
         const found = /^\d+$/.test(ref) ? current[Number(ref) - 1] : current.find(m => m.id === ref);
         if (!found) throw new Error(`節目が見つかりません: ${ref}（ctx project milestone ${id} で番号とIDを確かめてください）`);
+        picked = found.id;
         return found;
       };
       const position = (n: number) => { const at = Number(opts.at); if (!Number.isInteger(at) || at < 1 || at > n) throw new Error(`--atは1から${n}までの番号で指定してください`); return at - 1; };
       const drafts: MilestoneDraft[] = current.map(m => ({ id: m.id, title: m.title, target: m.target ?? null, passedOn: m.passed_on ?? null, note: m.note ?? null }));
       const index = (m: Milestone) => current.findIndex(x => x.id === m.id);
       if (action === 'add') {
-        const draft: MilestoneDraft = { title: String(opts.add).normalize('NFC'), target: opts.target ?? null };
+        const draft: MilestoneDraft = { title: String(opts.add).normalize('NFC'), target: opts.target === undefined || opts.target === 'none' ? null : opts.target };
         drafts.splice(opts.at === undefined ? drafts.length : position(drafts.length + 1), 0, draft);
       } else {
         const m = pick(String(opts[action])), at = index(m), draft = drafts[at]!;
@@ -139,8 +142,12 @@ function milestoneCommand(project: Command, config: LoadConfig): void {
         else drafts.splice(at, 1);
       }
       // 同じ変更の再実行は、記録後・NOW再生成前の停止からの回復として扱う（前の記録がCLIの同じ変更なら、同じ受付IDで再送する）。
-      const history = records.filter(r => r.project_id === id), event = cliEventId(`cli:${id}:milestone:${JSON.stringify([action, opts[action], opts.title, opts.target, opts.at, opts.on, opts.note])}`, history);
+      // 番号で指した節目は、指した節目のIDで比べる（「1番目を外す」を続けて実行したときは、別の節目を外す別の変更になる）。
+      const history = records.filter(r => r.project_id === id), event = cliEventId(`cli:${id}:milestone:${JSON.stringify([action, picked ?? opts[action], opts.title, opts.target, opts.at, opts.on, opts.note])}`, history);
       const resend = latest && latest.source === 'cli' && latest.source_event_id === event;
+      // 今と同じ並びになる変更は、理由を示して断る（本人の見間違いのため。アプリからの重なった依頼とは違う）。
+      const same = drafts.length === current.length && drafts.every((d, n) => { const m = current[n]!; return d.id === m.id && d.title === m.title && (d.target ?? undefined) === m.target && (d.passedOn ?? undefined) === m.passed_on && (d.note ?? undefined) === m.note; });
+      if (!resend && same) throw new Error('節目は今と同じです');
       const result = resend
         ? await setProjectMilestones(c, { projectId: id, base: latest.base, milestones: latest.milestones.map(m => ({ id: m.id, title: m.title })), source: 'cli', sourceEventId: event })
         : await setProjectMilestones(c, { projectId: id, base: latest?.id ?? null, milestones: drafts, source: 'cli', sourceEventId: event });

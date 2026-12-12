@@ -7,7 +7,7 @@ import { scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig } from './types.js';
 
 /**
- * プロジェクトの節目（マイルストーン）。本人がプロジェクトの途中に置く2〜6個の区切りで、順番に越えていく。
+ * プロジェクトの節目（マイルストーン）。本人がプロジェクトの途中に置く6個までの区切りで、順番に越えていく（越えていない最初の節目が今の節目）。
  * 記録（90_system/project-milestones/PMS-*.json）は、そのときの節目の並びの全体を1件に書く。プロジェクトごとに最後の記録が効く。
  * 節目のID（MS-*）は、改名・並べ替え・目標日の変更で変わらない（次の一手・未解決の振り分け（item-milestones）が節目をIDで指すため）。
  * 越えたこと（passed_on）は本人の報告だけで記録し、AIは節目を作らない・越えたことにしない。節目は整理用のモデルへ渡さない。
@@ -141,6 +141,7 @@ export async function setProjectMilestones(config: HubConfig, request: ProjectMi
 /** HOME・週次レビュー・アプリに出す、プロジェクトの節目のまとめ。 */
 export interface MilestoneSummary {
   /** 節目の数と、越えた数。 */ total: number; passed: number;
+  /** 今の節目の番号（1から。越えた順は問わないので、並びの位置）。すべて越えていればtotal+1。 */ position: number;
   /** 今の節目。すべて越えていればnull。 */ current: Milestone | null;
   /** 今の節目に入れた、片付いていない項目の数（いつかやる・連絡待ちも含む）。 */ remaining: number;
   /** 今の節目の目標日までの日数（過ぎていれば負）。目標日がなければnull。 */ daysLeft: number | null;
@@ -155,7 +156,7 @@ export function milestoneSummary(milestones: readonly Milestone[], items: readon
   const assigned = current ? items.filter(i => i.milestone?.milestone === current.id && i.resolution?.action !== 'exclude') : [];
   const remaining = assigned.filter(i => !i.resolution).length;
   return {
-    total: milestones.length, passed: milestones.filter(m => m.passed_on !== undefined).length, current, remaining,
+    total: milestones.length, passed: milestones.filter(m => m.passed_on !== undefined).length, position: current ? milestones.indexOf(current) + 1 : milestones.length + 1, current, remaining,
     daysLeft: current?.target ? Math.round((Date.parse(`${current.target}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) : null,
     ready: assigned.length > 0 && remaining === 0,
   };
@@ -164,5 +165,5 @@ export function milestoneSummary(milestones: readonly Milestone[], items: readon
 export function milestoneSummaryLabel(s: MilestoneSummary): string {
   if (!s.current) return `節目 ${s.total}/${s.total}: すべて越えました`;
   const due = s.daysLeft === null ? '' : s.daysLeft > 0 ? `・目標日まであと${s.daysLeft}日` : s.daysLeft === 0 ? '・目標日は今日' : `・目標日を${-s.daysLeft}日過ぎています`;
-  return `節目 ${s.passed + 1}/${s.total}: ${s.current.title}・${s.ready ? '項目はすべて片付きました（越えたら報告してください）' : `残り${s.remaining}件`}${due}`;
+  return `節目 ${s.position}/${s.total}: ${s.current.title}・${s.ready ? '項目はすべて片付きました（越えたら報告してください）' : `残り${s.remaining}件`}${due}`;
 }

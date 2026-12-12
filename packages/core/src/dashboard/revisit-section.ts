@@ -21,5 +21,5 @@ export async function revisitSection(config: HubConfig, vault: Vault, errors: st
   });
   const more = due.length > REVISIT_HOME_LIMIT ? `\n- ほか${due.length - REVISIT_HOME_LIMIT}件（アプリのホームか\`ctx revisit list\`で確認できます）` : '';
   const lost = missing ? `\n- 元の記録が見つからない予約 ${missing}件（同期を待つか、\`ctx revisit list --all\`で確かめて\`ctx revisit cancel\`で外してください）` : '';
-  return `## 今日読み返す（${due.length}件）\n本人が「また読む日」を付けた記録です。読んだらアプリの「読んだ」か\`ctx revisit done <入力ID> --confirm\`で外し、まだなら日を進めてください。\n${rows.join('\n')}${more}${lost}`;
+  return `## 今日読み返す（${due.length}件）\n本人が「また読む日」を付けた記録です。読んだらアプリの「読んだ」か\`ctx revisit done <入力ID> --confirm\`で外し、まだなら日を進めてください。${rows.length ? `\n${rows.join('\n')}` : ''}${more}${lost}`;
 }

@@ -71,7 +71,7 @@ export function activeRevisits(records: readonly RecordRevisit[]): Map<string, R
 }
 
 /** 訂正を指定されたときに、元の入力（訂正のチェーンの根）を返す。 */
-function rootOf(inputs: readonly Input[], id: string): Input | undefined {
+export function revisitRoot(inputs: readonly Input[], id: string): Input | undefined {
   const byId = new Map(inputs.map(i => [i.id, i]));
   let input = byId.get(id);
   for (let depth = 0; input?.kind === 'correction' && input.corrects_input_id && depth < 100; depth++) input = byId.get(input.corrects_input_id);
@@ -98,14 +98,14 @@ export async function setRecordRevisit(config: HubConfig, request: RecordRevisit
   return vault.withLock(async () => {
     const { records } = await readRecordRevisits(vault);
     const note = r.on === null ? undefined : r.note?.normalize('NFC') ?? undefined;
+    const input = revisitRoot(await readInputs(config), r.inputId);
     if (r.sourceEventId) {
       const previous = records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
-        if (previous.on !== r.on || previous.note !== note) throw new Error('同じ受付IDで別の読み返しの予約が記録されています');
+        if (previous.input_id !== (input?.id ?? r.inputId) || previous.on !== r.on || previous.note !== note) throw new Error('同じ受付IDで別の読み返しの予約が記録されています');
         return { inputId: previous.input_id, revisitId: previous.id, on: previous.on, deduped: true };
       }
     }
-    const input = rootOf(await readInputs(config), r.inputId);
     if (!input) throw new RevisitError({ code: 'revisit-refused', cause: 'missing' });
     if (input.kind !== 'memo' && input.kind !== 'work-summary') throw new RevisitError({ code: 'revisit-refused', cause: 'kind' });
     const current = latestRevisits(records).get(input.id);
@@ -128,7 +128,7 @@ export async function setRecordRevisit(config: HubConfig, request: RecordRevisit
   });
 }
 
-/** HOME・今日の見通し・アプリに出す、読み返す記録。 */
+/** HOME・アプリ・`ctx revisit list`に出す、読み返す記録。 */
 export interface DueRevisit { inputId: string; revisitId: string; on: string; note?: string; title: string; occurredAt: string; path: string; reservedOn: string; overdueDays: number }
 /**
  * その日が来た予約（今日以前）を、読み返す日の古い順・予約の古い順に返す。元の記録が見つからない予約は返さない（missingに数える）。
@@ -149,7 +149,7 @@ export function dueRevisits(records: readonly RecordRevisit[], inputs: readonly 
 /** 訂正があれば最新の訂正の本文。 */
 function latestText(inputs: readonly Input[], root: Input): string {
   let latest = root;
-  for (const i of inputs) if (i.kind === 'correction' && i.corrects_input_id !== undefined && rootOf(inputs, i.id)?.id === root.id && (Date.parse(i.occurred_at) > Date.parse(latest.occurred_at) || (i.occurred_at === latest.occurred_at && i.id > latest.id))) latest = i;
+  for (const i of inputs) if (i.kind === 'correction' && i.corrects_input_id !== undefined && revisitRoot(inputs, i.id)?.id === root.id && (Date.parse(i.occurred_at) > Date.parse(latest.occurred_at) || (i.occurred_at === latest.occurred_at && i.id > latest.id))) latest = i;
   return latest.text;
 }
 export function revisitTitle(text: string): string {

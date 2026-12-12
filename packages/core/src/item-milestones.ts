@@ -46,15 +46,15 @@ export async function readItemMilestones(vault: Vault, options: { raw?: boolean 
 }
 
 /**
- * 今のNOW項目に効く振り分け。引き継ぎの規則は期日と同じ（片付いた項目は、そのキーの最後の記録）。振り分けた節目が今の並び（[milestoneIds]）にないものは使わない。
+ * 今のNOW項目に効く振り分け。引き継ぎの規則は期日と同じ（片付いた項目にも、片付く前と同じ規則で探した振り分けを残す）。振り分けた節目が今の並び（[milestoneIds]）にないものは使わない。
  */
 export function effectiveItemMilestones(records: ItemMilestoneRecord[], projectId: string, items: Parameters<typeof effectiveItemRecords>[2], resolvedKeys: { has(key: string): boolean }, milestoneIds: ReadonlySet<string>): Map<string, NowItemMilestone> {
   const { byKey } = effectiveItemRecords(records, projectId, items, resolvedKeys, itemMilestoneCleared);
-  // 片付いた項目も、片付けたときの節目に残す（節目の残りと「すべて片付いた」を数えるため）。項目自身のキーの最後の記録を使う。
-  for (const item of items) {
-    if (!item.resolution || byKey.has(item.key)) continue;
-    const own = records.filter(r => r.project_id === projectId && r.item_key === item.key).at(-1);
-    if (own) byKey.set(item.key, own);
+  // 片付いた項目も、片付けたときの節目に残す（節目の残りと「すべて片付いた」を数えるため）。片付いていない項目と同じ引き継ぎの規則で探す
+  // （AIの行は新しい作業要約でキーが変わるので、前のキーに付けた振り分けも引き継ぐ）。
+  if (items.some(i => i.resolution)) {
+    const reopened = effectiveItemRecords(records, projectId, items.map(i => i.resolution ? { ...i, resolution: null } : i), resolvedKeys, itemMilestoneCleared).byKey;
+    for (const item of items) if (item.resolution && !byKey.has(item.key)) { const r = reopened.get(item.key); if (r) byKey.set(item.key, r); }
   }
   return new Map([...byKey].flatMap(([key, r]) => r.milestone && milestoneIds.has(r.milestone) ? [[key, { id: r.id, milestone: r.milestone }] as const] : []));
 }

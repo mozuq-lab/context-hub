@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { readInputs } from '../capture.js';
 import { rebuildDashboard } from '../dashboard.js';
-import { REVISIT_NOTE_CHARS, activeRevisits, dueRevisits, readRecordRevisits, setRecordRevisit } from '../record-revisits.js';
+import { REVISIT_NOTE_CHARS, activeRevisits, revisitRoot, dueRevisits, readRecordRevisits, setRecordRevisit } from '../record-revisits.js';
 import { Vault } from '../storage.js';
 import type { HubConfig } from '../types.js';
 import { output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
@@ -16,7 +16,9 @@ export const registerRevisit: RegisterCommand = (program, config) => {
 };
 
 // 同じ操作を続けて実行しても記録を重ねない（前の記録がCLIの同じ操作なら、同じ受付IDで再送する）。
-async function revisitEvent(c: HubConfig, inputId: string, on: string | null, note: string | null): Promise<string> {
+// 訂正のIDを指定しても、予約は元の入力に付くので、元の入力のIDで比べる。
+async function revisitEvent(c: HubConfig, id: string, on: string | null, note: string | null): Promise<string> {
+  const inputId = revisitRoot(await readInputs(c), id)?.id ?? id;
   const records = (await readRecordRevisits(new Vault(c))).records.filter(r => r.input_id === inputId)
     .sort((a, b) => Date.parse(a.decided_at) - Date.parse(b.decided_at) || a.id.localeCompare(b.id));
   const last = records.at(-1);

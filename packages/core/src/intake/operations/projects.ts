@@ -87,7 +87,9 @@ export const projectMilestones = defineOperation({
     ...requestBase, operation: z.literal('project-milestones'), project_id: projectIdSchema, base: milestonesRecordIdSchema.nullable(),
     milestones: z.array(z.object({ id: milestoneIdSchema.optional(), title: milestoneTitleSchema, target: scheduleDateSchema.nullable().optional(), passed_on: scheduleDateSchema.nullable().optional(), note: milestoneNoteSchema.nullable().optional() }).strict()).max(MILESTONES_MAX),
     confirmed: z.literal(true), text: z.string(),
-  }).strict(),
+  }).strict()
+    .refine(v => v.milestones.every(m => (m.note ?? null) === null || (m.passed_on ?? null) !== null), 'ひとことは越えた節目にだけ付けられます')
+    .refine(v => { const ids = v.milestones.flatMap(m => m.id === undefined ? [] : [m.id]); return new Set(ids).size === ids.length; }, '同じ節目を2回指定しています'),
   result: z.object({ projectId: projectIdSchema, milestonesId: milestonesRecordIdSchema, milestoneIds: z.array(milestoneIdSchema), deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setProjectMilestones(config, {
     projectId: packet.project_id, base: packet.base, source: packet.source, sourceEventId: id,
