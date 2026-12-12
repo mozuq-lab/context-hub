@@ -297,6 +297,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   // 作業したAIが作業要約で名指しした項目（worked_items）。最後に名指しした作業を項目に添え（経緯・取りかかり中の最後に動いた日・アプリの札）、
   // 「終えたかも」は片付いたかもの候補にもする。AIの読み取りと同じ作業要約・同じ項目なら1件にまとめ、本人が「違う」と見送った組・
   // 最後の「未解決に戻す」より前の整理・訂正が未反映の作業要約からは示さない（上の片付いたかもと同じ条件）。
+  // AIの読み取りの候補と違い、統合元のプロジェクトで書いた作業要約の名指しも読む（キーはaliasで統合先の項目へ読み替える）。
   for (const unit of units) {
     const { chain, receipt } = unit, root = chain.root;
     if (!root.worked_items?.length || root.project === undefined || !owners.includes(root.project)) continue;

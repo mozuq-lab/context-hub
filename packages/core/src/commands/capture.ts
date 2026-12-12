@@ -40,7 +40,7 @@ export const registerAdd: RegisterCommand = (program, config) => {
     .option('--continues <input-id>', '続きとして書く前のメモの入力ID（--projectを省くと、前のメモで指定したプロジェクトを引き継ぐ）')
     .option('--reference', '資料として保存する（AIの分類に関係なく資料棚に載せる）')
     .option('--reference-title <text>', '資料の名前（--referenceと一緒に指定。1行・100文字以内）')
-    .option('--worked <item...>', '作業要約に添える、このセッションで取り組んだ項目（ctx item listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」（--kind work-summaryと--projectが必要。5件まで）')
+    .option('--worked <item>', '作業要約に添える、このセッションで取り組んだ項目（ctx item listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」。項目ごとに繰り返す（--kind work-summaryと--projectが必要。5件まで）', (value: string, previous: string[] | undefined) => [...(previous ?? []), value])
     .option('--attach <path>', 'メモに添えるファイル（PDF・画像など）。Vaultの05_filesに複製し、資料として保存する。本文を省くとファイル名を本文にする')
     .action(async (text, opts) => {
       const c = await config();

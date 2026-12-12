@@ -36,9 +36,9 @@ function parts(s:NextItems,personal:boolean){
  return{datedRows,usesDates,waitingRows,checkPart};
 }
 /** 取りかかり中・動けるようになった項目・連絡待ちの確認の欄と、期日の欄（期限切れ・今日・7日以内）。HOMEと同じ行で示す。 */
-export function todayParts(s:NextItems,{personal=true}:{personal?:boolean}={}):{check:string;dated:string}{
+export function todayParts(s:NextItems,{personal=true,scope}:{personal?:boolean;scope?:string}={}):{check:string;dated:string}{
  const {datedRows,checkPart}=parts(s,personal);
- return{check:checkPart,dated:datedBuckets(datedRows)+crowdedSection(s.load)};
+ return{check:checkPart,dated:datedBuckets(datedRows)+crowdedSection(s.load,scope===undefined?{}:{scope})};
 }
 /** HOMEの「次の一手（進行中のプロジェクト）」の欄。載せるものがなければ空文字。 */
 export function nextSection(s:NextItems):string{

@@ -3,14 +3,14 @@ import { locatePrerequisite, prerequisiteLists, prerequisiteState, readItemBlock
 import { readItemContexts } from './item-contexts.js';
 import { itemEffortLabels, readItemEfforts, type ItemEffort } from './item-efforts.js';
 import { readItemProgress } from './item-progress.js';
-import { activeResolutions, exclusionReasonLabels, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
+import { activeResolutions, exclusionReasonLabels, itemKey, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
 import { effectiveItemRecords, readItemOccurrences, readItemSchedules, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemSomedays } from './item-somedays.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { readItemSteps, stepsLabel } from './item-steps.js';
 import { readItemWaits } from './item-waits.js';
 import { readItemAgendas } from './item-agendas.js';
-import { readProjects } from './projects.js';
+import { mergedSources, readProjects } from './projects.js';
 import { Vault } from './storage.js';
 import { workedStateLabels, type WorkedState } from './worked-items.js';
 import type { HubConfig } from './types.js';
@@ -116,18 +116,20 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     : { kind: 'url' as const, url: r.url, title: r.title ?? null });
   const origin = input ? { input_id: input.id, kind: input.kind, path: input.path, occurred_at: input.occurred_at } : null;
   // 作業したAIが作業要約でこの項目を名指しした作業（worked_items）。本人の報告ではないので、完了・解決とは別に並べる。
+  // 項目一覧のworked（views.ts）と同じく、統合元のプロジェクトの作業要約も読み、統合元でのこの項目のキーも同じ項目とみなす。
+  // 1つの作業要約が今のキーと前のキーの両方を挙げていても1件にする（今のキーを優先）。
+  const projects = await readProjects(config), sources = projectId === UNASSIGNED_SCOPE ? [] : mergedSources(projects, projectId);
+  const owners = new Set([projectId, ...sources]);
+  const workKeys = new Set([...keys, ...sources.map(s => itemKey(s, item.section, item.input_id, item.text))]);
   for (const w of inputs) {
-    if (w.kind !== 'work-summary' || w.project !== projectId || w.id === item.input_id) continue;
-    for (const named of w.worked_items ?? []) {
-      if (!keys.has(named.key)) continue;
-      history.push({ at: w.occurred_at, kind: 'work', label: workLabel(named.state, w.tool), id: w.id, former: named.key !== item.key });
-    }
+    if (w.kind !== 'work-summary' || w.project === undefined || !owners.has(w.project) || w.id === item.input_id) continue;
+    const named = (w.worked_items ?? []).filter(n => workKeys.has(n.key)).sort((a, b) => Number(a.key !== item.key) - Number(b.key !== item.key))[0];
+    if (named) history.push({ at: w.occurred_at, kind: 'work', label: workLabel(named.state, w.tool), id: w.id, former: named.key !== item.key });
   }
   if (input) history.unshift({ at: input.occurred_at, kind: 'origin', label: item.action ? '次の一手として足した' : 'メモから読み取った', id: input.id, former: false });
   // 同じ時刻なら元のメモを先に、記録は作った順に並べる（Array.prototype.sortは安定）。
   history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
-  const projects = await readProjects(config);
   const prerequisites = await prerequisiteLists(vault, [UNASSIGNED_SCOPE, ...projects.map(p => p.id)]);
   const dependents: ItemDetail['dependents'] = [];
   for (const [scope, items] of prerequisites.lists) {

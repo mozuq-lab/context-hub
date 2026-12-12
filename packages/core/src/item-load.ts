@@ -49,7 +49,9 @@ export function dueRounds(due: string, repeat: ScheduleRepeat | null, today: str
 /** 日ごとの件数と手間の合計。期日の古い順・同じ日は置き場とキーの順に並べる。 */
 export function dueLoad(entries: DueLoadEntry[], today: string, settings: DueLoadSettings = DEFAULT_DUE_LOAD): DueLoad {
   const end = addDays(today, settings.days - 1), byDate = new Map<string, DueLoadItem[]>(), everyDay: DueLoadItem[] = [];
-  const order = (a: { scope: string; key: string }, b: { scope: string; key: string }) => a.scope.localeCompare(b.scope) || a.key.localeCompare(b.key);
+  // 文字コードの順で比べる（アプリのcompareToと同じ。localeCompareは数字で始まるIDと_unassignedの順が環境で変わる）。
+  const cmp = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  const order = (a: { scope: string; key: string }, b: { scope: string; key: string }) => cmp(a.scope, b.scope) || cmp(a.key, b.key);
   for (const e of [...entries].sort(order)) {
     const base = { scope: e.scope, key: e.key, section: e.section, text: e.text, ...(e.effort ? { effort: e.effort } : {}) };
     if (everyDayRepeat(e.repeat)) { everyDay.push({ ...base, round: false }); continue; }
@@ -85,11 +87,16 @@ export function dayLoadLabel(day: Pick<DueLoadDay, 'count' | 'hours' | 'unestima
 /** 判定の目安の説明。 */
 export const dueLoadRule = (s: DueLoadSettings) => `今後${s.days}日のうち、期日が1日${s.maxItems}件を超えるか、手間の目安の合計が${hoursLabel(s.maxHours)}を超える日`;
 
-/** HOME・今日の見通しの「期日が重なる日」の欄。重なる日がなければ空文字。 */
-export function crowdedSection(load: DueLoad): string {
-  const crowded = load.days.filter(d => d.crowded);
+/**
+ * HOME・今日の見通しの「期日が重なる日」の欄。重なる日がなければ空文字。
+ * scopeを指定すると（今日の見通しを1つのプロジェクトに絞ったとき）、その置き場の項目がある重なる日だけを示す。
+ * 重なるかどうかは本人の1日の量なので、件数と手間はほかのプロジェクトとプロジェクト未定を合わせて数え、その置き場の件数を添える。
+ */
+export function crowdedSection(load: DueLoad, { scope }: { scope?: string } = {}): string {
+  const crowded = load.days.filter(d => d.crowded && (scope === undefined || d.items.some(x => x.scope === scope)));
   if (!crowded.length) return '';
-  return `\n### 期日が重なる日（${crowded.length}日）\n${dueLoadRule(load.settings)}です（手間は${(Object.keys(EFFORT_HOURS) as ItemEffort[]).map(k => `${itemEffortLabels[k]}=${hoursLabel(EFFORT_HOURS[k])}`).join('・')}として足し、毎日・平日の定例は数えません）。ずらせる項目は、アプリか\`ctx item schedule\`で期日を付け直してください。日ごとの項目は\`ctx item load\`で確かめられます。\n${crowded.map(d => `- ${dateWithWeekday(d.date)}: ${dayLoadLabel(d)}`).join('\n')}\n`;
+  const own = (d: DueLoadDay) => scope === undefined ? '' : `（うちこのプロジェクト${d.items.filter(x => x.scope === scope).length}件）`;
+  return `\n### 期日が重なる日（${crowded.length}日）\n${dueLoadRule(load.settings)}です（手間は${(Object.keys(EFFORT_HOURS) as ItemEffort[]).map(k => `${itemEffortLabels[k]}=${hoursLabel(EFFORT_HOURS[k])}`).join('・')}として足し、毎日・平日の定例は数えません${scope === undefined ? '' : '。件数と手間は、ほかのプロジェクトとプロジェクト未定の項目も合わせた1日の量です'}）。ずらせる項目は、アプリか\`ctx item schedule\`で期日を付け直してください。日ごとの項目は\`ctx item load\`で確かめられます。\n${crowded.map(d => `- ${dateWithWeekday(d.date)}: ${dayLoadLabel(d)}${own(d)}`).join('\n')}\n`;
 }
 
 /** `ctx item load`の表。 */

@@ -51,7 +51,8 @@ export async function todayOverview(config: HubConfig, options: TodayOptions): P
   const all = await collectNextItems(config, vault, { clock, projects, effective, unassigned, ...(options.hide ? { hide: options.hide } : {}) });
   const keep = <T extends { id: string }>(rows: T[]) => target === undefined ? rows : rows.filter(r => r.id === target);
   const next = { ...all, dated: keep(all.dated), waiting: keep(all.waiting), progressing: keep(all.progressing), ready: keep(all.ready) };
-  const { check, dated } = todayParts(next, { personal: options.personal });
+  // 期日が重なる日は本人の1日の量なので全体で数え、絞ったときはそのプロジェクトの項目がある日だけを示す。
+  const { check, dated } = todayParts(next, { personal: options.personal, ...(target === undefined ? {} : { scope: target }) });
   const name = target === UNASSIGNED_SCOPE ? UNASSIGNED_TITLE : plain(projects.find(p => p.id === target)?.title ?? target ?? '');
   const title = target === undefined ? '' : `対象: ${name}（${target}）${target !== options.projectId ? `。${options.projectId}は統合済みのため統合先を示します` : ''}\n`;
   const body = check || dated ? [check, dated ? `### 期日\n期日・見直す日は本人が付けたものです。${dated}` : ''].filter(Boolean).join('\n')

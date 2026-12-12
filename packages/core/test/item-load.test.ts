@@ -80,6 +80,10 @@ test('HOMEの期日の欄・今日の見通し・ctx item loadに重なる日を
   home = (await vault.read('HOME.md'))!;
   expect(home).toContain('- 2026-12-16（水）: 3件・手間 約1時間（目安なし2件）');
   expect(await todayOverview(config, { personal: false, now })).toContain('- 2026-12-16（水）: 3件');
+  // 1つのプロジェクトに絞ると、そのプロジェクトの項目がある重なる日だけを、全体の量とそのプロジェクトの件数で示す。
+  expect(await todayOverview(config, { personal: false, now, projectId: 'hub' })).toContain('- 2026-12-16（水）: 3件・手間 約1時間（目安なし2件）（うちこのプロジェクト3件）');
+  await addProject(config, { id: 'side', title: '別の仕事' });
+  expect(await todayOverview(config, { personal: false, now, projectId: 'side' })).not.toContain('期日が重なる日');
   const { load, text } = await readDueLoad(config, { now, days: 7 });
   expect(load.days).toHaveLength(7);
   expect(text).toContain('## 2026-12-16（水） 3件・手間 約1時間（目安なし2件） — 重なる');
