@@ -15,6 +15,7 @@ import { readItemSomedays, somedayCleared, somedayPath, type ItemSomedayRecord }
 import { readItemSteps, stepsCleared, stepsPath, type ItemStepsRecord } from './item-steps.js';
 import { blocksCleared, blocksPath, readItemBlocks, type ItemBlockRecord } from './item-blocks.js';
 import { progressCleared, progressPath, readItemProgress, type ItemProgressRecord } from './item-progress.js';
+import { itemMilestoneCleared, itemMilestonePath, readItemMilestones, type ItemMilestoneRecord } from './item-milestones.js';
 import type { HubConfig } from './types.js';
 
 /** 引き取った行動。scopeは行動の置き場のプロジェクト（省略はプロジェクト未定）、textは保存した行動の本文。 */
@@ -80,6 +81,14 @@ export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vaul
     if (block && !blocks.records.some(r => r.source_event_id === takeOverEvent(action.inputId, block.id))) {
       const record: ItemBlockRecord = { ...base, id: `BLK-${ulid()}`, after: block.after, source_event_id: takeOverEvent(action.inputId, block.id) };
       if (!await vault.create(blocksPath(record.id), JSON.stringify(sorted(record, blocksOrder), null, 2) + '\n')) throw new Error('先に済ませることの記録が競合しました');
+    }
+  }
+  // 節目はプロジェクトのものなので、同じプロジェクトの行動へ引き取ったときだけ写す（別のプロジェクト・プロジェクト未定では節目なし）。
+  if (scope !== UNASSIGNED_SCOPE && scope === source.scope) {
+    const milestones = await readItemMilestones(vault), placed = effectiveItemRecords(milestones.records, source.scope, source.items, resolved, itemMilestoneCleared).byKey.get(action.fromKey);
+    if (placed && !milestones.records.some(r => r.source_event_id === takeOverEvent(action.inputId, placed.id))) {
+      const record: ItemMilestoneRecord = { ...base, project_id: scope, id: `IMS-${ulid()}`, milestone: placed.milestone, source_event_id: takeOverEvent(action.inputId, placed.id) };
+      if (!await vault.create(itemMilestonePath(record.id), JSON.stringify(sorted(record, milestoneOrder), null, 2) + '\n')) throw new Error('節目の振り分けの記録が競合しました');
     }
   }
   const somedays = await readItemSomedays(vault), someday = effectiveItemRecords(somedays.records, source.scope, source.items, resolved, somedayCleared).byKey.get(action.fromKey);
@@ -192,6 +201,7 @@ const somedayOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section
 const blocksOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'after', 'source', 'source_event_id', 'created_at'];
 const progressOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'progress', 'source', 'source_event_id', 'created_at'];
 const waitOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'waiting', 'source', 'source_event_id', 'created_at'];
+const milestoneOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'milestone', 'source', 'source_event_id', 'created_at'];
 const agendaOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'person', 'source', 'source_event_id', 'created_at'];
 const referenceOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'references', 'source', 'source_event_id', 'created_at'];
 const contextOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'contexts', 'source', 'source_event_id', 'created_at'];

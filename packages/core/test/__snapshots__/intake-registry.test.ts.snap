@@ -43,7 +43,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-progress",
     "item-agenda",
     "item-round-keep",
-    "item-references"
+    "item-references",
+    "project-milestones",
+    "item-milestone",
+    "record-revisit"
   ],
   "capture_fields": [
     "happened_on",
@@ -165,6 +168,16 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "hour": 1,
       "half-day": 4
     }
+  },
+  "project_milestones": {
+    "max": 6,
+    "title_max_chars": 40,
+    "note_max_chars": 80
+  },
+  "record_revisits": {
+    "note_max_chars": 80,
+    "home_limit": 5,
+    "overdue_days": 7
   }
 }"
 `;

@@ -22,6 +22,7 @@ Commands:
   history [project]                    プロジェクトの経緯HISTORY.mdを根拠と処理記録から作り直す（省略時は全プロジェクト）
   references [project]                 プロジェクトの資料REFERENCES.md（本人が資料にしたメモとAIが参考資料に分類したメモ、URLの一覧）を整理結果と資料の記録から作り直す（省略時は全プロジェクト）
   reference                            資料棚に載せる資料を本人が決める（AIの分類より優先する）。本文やURLを直すときはcorrectを使う
+  revisit                              メモ・作業要約に「また読む日」を付ける（読み返しの予約）。その日が来るとHOMEの「今日読み返す」に出て、読んだと報告するまで残る。予約は整理用のモデルにも別のAIへ渡す資料にも載せない
   git                                  設定したローカルリポジトリのコミット履歴から作業記録の下書きを作る（既定は無効）
   person                               人ごとの見返し:
                                        本人が登録した人の名前・呼び名が出てくる記録と未完了の項目を40_people/に集める（AIは使わない）
@@ -477,6 +478,7 @@ Commands:
   steps [options] <project> <key> [steps...]         大きな次の一手を手順（2〜10個・1つ200文字以内）に分ける。手順を指定すると全体を置き換えて最初からにし、--nextで今の手順を終えて次へ進め、--backで1つ戻す。NOW・HOMEには今の1歩だけが出る。AIは手順を作らない
   wait [options] <project> <key>                     項目に「連絡待ち」の印を付ける（人に頼んだこと・返事を待っていること）。印を付けた項目はHOMEの「次の一手」から外れ、「連絡待ち」にまとまる。見直す日（schedule --review）が来ると「次の一手」の先頭に確認として出る。AIは付けない
   agenda [options] <project> <key>                   項目を、登録した人と「次に話すこと」にする（その人に会ったときに聞く・伝えること）。その人の画面（40_people/<id>/SUMMARY.md）の先頭にまとまる。相手はNOWとモデルへ渡す資料には載せない
+  milestone [options] <project> <key>                次の一手・未解決をプロジェクトの節目（ctx project milestone）に振り分ける。HOMEに今の節目までの残りが出る。プロジェクト未定の行には付けられない。AIは振り分けない
   progress [options] <project> <key>                 次の一手に「取りかかり中」の印を付ける（数日かけて進めている項目）。印を付けた項目はHOMEの「次の一手」の先頭の「取りかかり中」にまとまり、14日更新がないと週次レビューとふりかえりに出る。--noteでどこまで進んだかを書き直せる。AIは付けない
   after [options] <project> <key>                    項目に「先に済ませること」を付ける（別の項目が済むまで手を付けられない）。先の項目が残っている間はHOMEの「次の一手」から外れて「先待ち」にまとまり、すべて片付くと「動けるようになった項目」に出る。付けられるのはプロジェクトの項目だけ。AIは付けない
   someday [options] <project> <key>                  項目を「いつかやる」へ移す（今はやらないが残しておく）。移した項目はHOMEの「次の一手」の一覧・件数・期日の欄から外れ、「いつかやる」の一覧で30日ごとに見直す。AIは移さない
@@ -583,6 +585,17 @@ Options:
   --days <n>  数える日数（1〜60。省くと設定のdueLoad.days）
   --json      日ごとの件数・手間の合計・項目をJSONで出す
   -h, --help  display help for command
+",
+  "ctx item milestone": "Usage: ctx item milestone [options] <project> <key>
+
+次の一手・未解決をプロジェクトの節目（ctx project
+milestone）に振り分ける。HOMEに今の節目までの残りが出る。プロジェクト未定の行には付けられない。AIは振り分けない
+
+Options:
+  --milestone <milestone>  振り分ける節目（節目のIDか、1からの番号。越えた節目は選べない）
+  --clear                  振り分けを外す（節目なしに戻す）
+  --confirm                項目を確認した本人による操作
+  -h, --help               display help for command
 ",
   "ctx item move": "Usage: ctx item move [options] <project> <key> <to>
 
@@ -831,6 +844,8 @@ Commands:
   status [options] <id>     本人の判断でプロジェクトを進行中・休止・完了に切り替える
   area [options] <id>       本人の判断でプロジェクトに領域（責任範囲。例:
                             仕事・家）を付ける・外す。HOMEと週次レビューで領域ごとにまとめて見る。AIは付けず、帰属の推定にも使わない
+  milestone [options] <id>  プロジェクトの節目（途中の区切り。6個まで）を見る・本人が置く。節目は順に越え、次の一手・未解決を節目に振り分けると（item
+                            milestone）、HOMEに今の節目までの残りが出る。AIは節目を作らず、越えたことにもしない。指定がなければ今の節目を示す
   edit [options] <id>       本人の確認でプロジェクトの名前・別名・キーワード・望む結果を書き換える（帰属未確定のメモは次のcycleで再関連付けの対象になる）
   merge [options] <from>    同じものを指すプロジェクトを、本人の確認で統合先へまとめる（統合元の入力・完了報告・日付は統合先のものとして読み替える。原文と記録は動かさない）
   unmerge [options] <from>  統合を取り消し、統合元を統合前の状態へ戻す（統合で統合先へ足した別名・キーワードのうち残っているものを外す）
@@ -906,6 +921,27 @@ Options:
   --into-hash <sha256>  project listで確認した統合先のproject.mdのハッシュ
   --confirm             2つの定義を確認した本人による統合
   -h, --help            display help for command
+",
+  "ctx project milestone": "Usage: ctx project milestone [options] <id>
+
+プロジェクトの節目（途中の区切り。6個まで）を見る・本人が置く。節目は順に越え、次の一手・未解決を節目に振り分けると（item
+milestone）、HOMEに今の節目までの残りが出る。AIは節目を作らず、越えたことにもしない。指定がなければ今の節目を示す
+
+Options:
+  --add <title>           節目を足す（40文字以内。--atを省くと最後に足す）
+  --pass <milestone>      節目を越えたと報告する（節目のIDか、1からの番号）
+  --unpass <milestone>    越えたことを取り消す
+  --rename <milestone>    節目の名前を変える（--titleと一緒に）
+  --retarget <milestone>  節目の目標日を変える（--targetと一緒に。noneで外す）
+  --move <milestone>      節目の順番を変える（--atと一緒に）
+  --remove <milestone>    節目を外す（振り分けていた項目は節目なしに戻る）
+  --title <text>          新しい名前
+  --target <date>         目標日（YYYY-MM-DD）
+  --at <n>                何番目に置くか（1から）
+  --on <date>             越えた日（YYYY-MM-DD。既定は今日）
+  --note <text>           越えたときのひとこと（1行80文字以内）
+  --confirm               節目を確認した本人による変更（変えるときに必要）
+  -h, --help              display help for command
 ",
   "ctx project reject": "Usage: ctx project reject [options] <id>
 
@@ -1022,6 +1058,54 @@ Options:
 Options:
   --confirm   失敗したメモを確認した本人による依頼
   -h, --help  display help for command
+",
+  "ctx revisit": "Usage: ctx revisit [options] [command]
+
+メモ・作業要約に「また読む日」を付ける（読み返しの予約）。その日が来るとHOMEの「今日読み返す」に出て、読んだと報告するまで残る。予約は整理用のモデルにも別のAIへ渡す資料にも載せない
+
+Options:
+  -h, --help                   display help for command
+
+Commands:
+  set [options] <input-id>     また読む日を付ける。日を変える・ひとことを書き直すのも同じ（訂正のIDを指定しても元のメモに付く）
+  done [options] <input-id>    読み返したと報告して、予約を外す
+  cancel [options] <input-id>  読み返さずに予約を取りやめる
+  list [options]               その日が来た読み返し（今日以前）と、この先の予約
+  help [command]               display help for command
+",
+  "ctx revisit cancel": "Usage: ctx revisit cancel [options] <input-id>
+
+読み返さずに予約を取りやめる
+
+Options:
+  --confirm   記録を確かめた本人による操作
+  -h, --help  display help for command
+",
+  "ctx revisit done": "Usage: ctx revisit done [options] <input-id>
+
+読み返したと報告して、予約を外す
+
+Options:
+  --confirm   記録を読んだ本人による操作
+  -h, --help  display help for command
+",
+  "ctx revisit list": "Usage: ctx revisit list [options]
+
+その日が来た読み返し（今日以前）と、この先の予約
+
+Options:
+  --all       この先の予約も一覧にする
+  -h, --help  display help for command
+",
+  "ctx revisit set": "Usage: ctx revisit set [options] <input-id>
+
+また読む日を付ける。日を変える・ひとことを書き直すのも同じ（訂正のIDを指定しても元のメモに付く）
+
+Options:
+  --on <date>    読み返す日（YYYY-MM-DD）
+  --note <text>  なぜ読み返すかのひとこと（1行80文字以内）
+  --confirm      記録を確かめた本人による操作
+  -h, --help     display help for command
 ",
   "ctx someday": "Usage: ctx someday [options] [command]
 

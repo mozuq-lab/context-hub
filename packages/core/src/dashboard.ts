@@ -25,6 +25,7 @@ import { candidateSections } from './dashboard/review-section.js';
 import { collectNextItems } from './dashboard/next-items.js';
 import { blockedSection,nextSection,projectSections,waitingSection } from './dashboard/next-section.js';
 import { receiptStatus } from './dashboard/status-section.js';
+import { revisitSection } from './dashboard/revisit-section.js';
 import { backupSection,policyReviewSection,recordProblems,rereadProblems } from './dashboard/problems.js';
 export { daysSince } from './dashboard/shared.js';
 export { secretInputRows } from './dashboard/secrets-section.js';
@@ -82,7 +83,9 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   let somedayText='';
   try{somedayText=somedaySection(await rebuildSomedayLocked(config,vault,clock,projects),today);}catch{/* 一覧を作れなくてもHOMEは作る。記録の不正は「失敗と競合」に示す。 */}
   if(somedayOrphans.length)somedayText=`${somedayText||'## いつかやる'}\n\n「いつかやる」から外れた項目（本文が変わったかNOWから外れたため、移したままにできませんでした。${somedayOrphans.length}件。新しい項目をアプリの「…」から移し直し、この記録は\`ctx item someday <project> <key> --clear --confirm\`で外してください）:\n${somedayOrphans.join('\n')}`;
-  const lead=[dayNote,insightsText,nextText,unassignedActions,waitingSection(next),blockedSection(next),somedayText].filter(Boolean).map(x=>x+'\n\n').join('');
+  // 本人が「また読む日」を付けた記録のうち、その日が来たもの。記録の不正は「失敗と競合」に示す（errorsはこの後で作るので、ここでは一時的に集める）。
+  const revisitProblems:string[]=[],revisitText=await revisitSection(config,vault,revisitProblems,{clock,effective});
+  const lead=[dayNote,insightsText,nextText,revisitText,unassignedActions,waitingSection(next),blockedSection(next),somedayText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));
   // 似ているアイデアの索引。束ねの記録が壊れていてもHOMEは作り、壊れた記録を示す。
@@ -90,6 +93,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   try{ideaText=ideaSection(await rebuildIdeaIndexLocked(config,vault,clock));}catch(error){ideaProblem=error instanceof Error?error.message:String(error);}
   const errors:string[]=[];
   if(ideaProblem)errors.push(`- ${plain(ideaProblem)}（似ているアイデアの一覧を更新できません。\`ctx doctor\`で確認してください）`);
+  errors.push(...revisitProblems);
   const referenceMarks=await recordProblems(config,vault,errors,{clock,acks,modifiedKnowledge,projects,draftRecords,nextProblems,insightsLines,schedules,people});
   // 期日のカレンダー用ファイル。書けなくてもHOMEは作り、「失敗と競合」に示す。
   // NOW項目を読めないプロジェクトがある間は、予定が一時的に消えないよう前回のファイルを残す。

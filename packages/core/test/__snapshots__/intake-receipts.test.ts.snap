@@ -314,6 +314,25 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 "
 `;
 
+exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-milestone 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "item-milestone",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "projectId": "hub",
+    "itemKey": "<hash2>",
+    "itemMilestoneId": "IMS-<id1>",
+    "deduped": false
+  }
+}
+"
+`;
+
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > item-occurrence 1`] = `
 "{
   "schema_version": 1,
@@ -569,6 +588,28 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 "
 `;
 
+exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > project-milestones 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "project-milestones",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "projectId": "hub",
+    "milestonesId": "PMS-<id1>",
+    "milestoneIds": [
+      "MS-<id2>",
+      "MS-<id3>"
+    ],
+    "deduped": false
+  }
+}
+"
+`;
+
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > project-status 1`] = `
 "{
   "schema_version": 1,
@@ -582,6 +623,25 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
     "projectId": "hub",
     "status": "paused",
     "changeId": "PST-<id1>",
+    "deduped": false
+  }
+}
+"
+`;
+
+exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > record-revisit 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "record-revisit",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "inputId": "IN-<id1>",
+    "revisitId": "RRV-<id2>",
+    "on": "2026-12-20",
     "deduped": false
   }
 }

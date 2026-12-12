@@ -15,6 +15,8 @@ import { itemStepsValueSchema, setItemSteps, stepsIdSchema } from '../../item-st
 import { ITEM_BLOCKS_MAX, blocksIdSchema, setItemBlocks } from '../../item-blocks.js';
 import { itemProgressSchema, progressIdSchema, setItemProgress } from '../../item-progress.js';
 import { keepItemRounds, roundKeepIdSchema } from '../../item-rounds.js';
+import { itemMilestoneIdSchema, setItemMilestone } from '../../item-milestones.js';
+import { milestoneIdSchema } from '../../project-milestones.js';
 import { defineOperation } from '../operation.js';
 import { digest, requestBase } from '../fields.js';
 
@@ -134,4 +136,12 @@ export const itemReferences = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-references'), project_id: itemScopeSchema, item_key: itemKeySchema, references: itemReferencesSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, referenceId: itemReferenceIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemReferences(config, { projectId: packet.project_id, itemKey: packet.item_key, references: packet.references, source: packet.source, sourceEventId: id }),
+});
+
+// 項目をプロジェクトの節目に振り分ける。milestoneは振り分け先の節目のID（今の並びにあり、越えていないもの）で、nullは外す依頼。プロジェクト未定の行には付けない。
+export const itemMilestone = defineOperation({
+  operation: 'item-milestone',
+  request: z.object({ ...requestBase, operation: z.literal('item-milestone'), project_id: projectIdSchema, item_key: itemKeySchema, milestone: milestoneIdSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, itemKey: digest, itemMilestoneId: itemMilestoneIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemMilestone(config, { projectId: packet.project_id, itemKey: packet.item_key, milestone: packet.milestone, source: packet.source, sourceEventId: id }),
 });

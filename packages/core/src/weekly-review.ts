@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { latestMilestones, milestoneSummary, readProjectMilestones, type ProjectMilestonesRecord } from './project-milestones.js';
 import { ulid } from 'ulid';
 import { clipText, listText } from './markdown-text.js';
 import { Vault } from './storage.js';
@@ -85,7 +86,9 @@ const progressStaleSchema = itemRef.extend({ since: scheduleDateSchema, updated:
  * waitingは連絡待ちの次の一手・未解決の数、hintsは「片付いたかも」の付いた項目の数。staleは最終根拠からretrieve.staleDaysを超え、その間に定例の回の完了もないもの。
  * last_occurrenceは定例の回を最後に完了した日時（完了した回のあるプロジェクトだけ）。
  */
-const projectSchema = z.object({ project_id: projectIdSchema, title: z.string(), area: z.string().optional(), next: z.number().int().nonnegative().nullable(), open: z.number().int().nonnegative().nullable(), waiting: z.number().int().nonnegative(), hints: z.number().int().nonnegative(), last_evidence: z.string().nullable(), last_occurrence: z.string().optional(), stale: z.boolean() }).strict();
+const projectSchema = z.object({ project_id: projectIdSchema, title: z.string(), area: z.string().optional(), next: z.number().int().nonnegative().nullable(), open: z.number().int().nonnegative().nullable(), waiting: z.number().int().nonnegative(), hints: z.number().int().nonnegative(), last_evidence: z.string().nullable(), last_occurrence: z.string().optional(), stale: z.boolean(),
+  /** 本人が置いた節目の今の状態（節目がなければない）。positionは今の節目の番号（すべて越えたらtotal+1）、remainingは今の節目に入れた片付いていない項目の数、days_leftは目標日までの日数（過ぎていれば負）。 */
+  milestone: z.object({ title: z.string().nullable(), position: z.number().int().positive(), total: z.number().int().positive(), target: scheduleDateSchema.nullable(), days_left: z.number().int().nullable(), remaining: z.number().int().nonnegative(), ready: z.boolean() }).strict().optional() }).strict();
 /**
  * 領域ごとのまとめ。areaがnullは領域なし。active・paused・doneはその状態のプロジェクトの数（統合済みは数えない）、
  * last_evidenceは進行中・休止のプロジェクトの最終根拠の最も新しいもの。no_activeは進行中のプロジェクトが1つもないこと、
@@ -160,6 +163,9 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   const addStalled = (scope: string, i: NowItem) => {
     if (i.progress && !held(i) && progressStale({ ...i.progress, worked: i.worked?.on }, today)) stalled.push({ ...ref(scope, i), since: i.progress.since, updated: i.progress.updated, ...(i.progress.note !== undefined ? { note: i.progress.note } : {}) });
   };
+  // 本人が置いた節目。読めなければ節目なしとして扱う（不正な記録はHOMEとdoctorで示す）。
+  let milestoneRecords: ProjectMilestonesRecord[] = [];
+  try { milestoneRecords = (await readProjectMilestones(vault)).records; } catch { /* 上のとおり。 */ }
   const ordered: { row: WeeklyReviewList['projects'][number]; at: number }[] = [];
   for (const project of projects) {
     if (merged.has(project.id) || lifecycleOf(project) !== 'active') continue;
@@ -189,7 +195,9 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
         if (!schedule && !i.progress && since !== undefined && waitingDays(since, today) >= (i.section === 'next' ? WEEKLY_NEXT_STALE_DAYS : WEEKLY_OPEN_STALE_DAYS)) lingering.push({ ...ref(project.id, i), since });
       }
     }
-    ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale }, at });
+    const summary = list ? milestoneSummary(latestMilestones(milestoneRecords, project.id)?.milestones ?? [], list, today) : null;
+    const milestone = summary ? { title: summary.current?.title ?? null, position: summary.passed + 1, total: summary.total, target: summary.current?.target ?? null, days_left: summary.daysLeft, remaining: summary.remaining, ready: summary.ready } : undefined;
+    ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale, ...(milestone ? { milestone } : {}) }, at });
   }
   rows.push(...ordered.sort((a, b) => b.at - a.at || a.row.project_id.localeCompare(b.row.project_id)).map(x => x.row));
   // プロジェクト未定: 本人が追加した行動（期日・連絡待ちを付けられる）と、メモから出たAIの行。
@@ -306,6 +314,16 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
     lines.push(`   - 止まった取りかかり中（${list.progress_stale_days ?? PROGRESS_STALE_DAYS}日以上更新なし ${total}件。続けるならどこまで進んだかを書き直し、手を止めているなら印を外すか「いつかやる」へ移す）:`);
     for (const r of list.progress_stale.slice(0, DIGEST_ROWS)) lines.push(`     - ${place(r.scope, titles)} ${rowText(r)}（${r.since}から・${waitingDays(r.updated, today)}日更新なし${r.note ? `・どこまで: ${listText(r.note)}` : ''}）`);
     lines.push(...more(Math.min(DIGEST_ROWS, list.progress_stale.length), total).map(l => `  ${l}`));
+  }
+  const withMilestone = list.projects.filter(p => p.milestone?.title != null);
+  const lateMilestones = withMilestone.filter(p => (p.milestone!.days_left ?? 0) < 0), readyMilestones = withMilestone.filter(p => p.milestone!.ready), emptyMilestones = withMilestone.filter(p => !p.milestone!.ready && p.milestone!.remaining === 0);
+  if (lateMilestones.length || readyMilestones.length || emptyMilestones.length) {
+    const name = (p: WeeklyReviewList['projects'][number]) => `[${listText(p.title)}](10_projects/${p.project_id}/NOW.md)の「${listText(p.milestone!.title!)}」`;
+    lines.push(`   - 節目（越えたら報告する・目標日を付け直す・次の一手を振り分ける）: ${[
+      lateMilestones.length ? `目標日を過ぎた ${lateMilestones.map(p => `${name(p)}（${-p.milestone!.days_left!}日過ぎ・残り${p.milestone!.remaining}件）`).join('、')}` : '',
+      readyMilestones.length ? `項目がすべて片付いた ${readyMilestones.map(name).join('、')}` : '',
+      emptyMilestones.length ? `項目を入れていない ${emptyMilestones.map(name).join('、')}` : '',
+    ].filter(Boolean).join(' / ')}`);
   }
   if (list.growing?.length) lines.push(`   - 残りが${list.growing_weeks ?? FLOW_GROWING_WEEKS}週続けて増えているもの（足すより減らす判断が要るか。「いつかやる」へ移す・やめる）: ${list.growing.map(g => `${place(g.scope, titles)}（残り${g.open}件）`).join('、')}`);
   const stale = list.projects.filter(p => p.stale);

@@ -87,7 +87,7 @@ test('受付ファイルの資料の依頼を反映し、同じ受付IDは重複
   const { config, vault, items, memoId } = await fixture();
   const key = items[0]!.key, references = [{ kind: 'input', input_id: memoId }], fields = { operation: 'item-references', source: 'flutter', project_id: 'hub', item_key: key, references, confirmed: true };
   expect(intakeFeatures(config)).toMatchObject({ item_references: { max: 5, title_max_chars: 100, url_max_chars: 500 } });
-  expect(intakeFeatures(config).operations.at(-1)).toBe('item-references');
+  expect(intakeFeatures(config).operations).toContain('item-references');
   await packet(config, { ...fields, references: [] }, ''); expect((await ingest(config)).rejected).toBe(1);
   await packet(config, fields, '本文は不可'); expect((await ingest(config)).rejected).toBe(1);
   const p = await packet(config, fields, '');

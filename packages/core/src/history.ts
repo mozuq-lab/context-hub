@@ -2,6 +2,7 @@ import { clipText, listText } from './markdown-text.js';
 import { z } from 'zod';
 import { Vault, hash, parseMarkdown } from './storage.js';
 import { readProjects, outcomeOneLine } from './projects.js';
+import { readProjectMilestones, type ProjectMilestonesRecord } from './project-milestones.js';
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact, readReceipts } from './views.js';
 import { groundedResult, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { lifecycleOf, projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf, type ProjectStatusChange } from './project-status.js';
@@ -39,6 +40,7 @@ interface Event { at: string; order: number; line: string }
 interface HistorySources {
   config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
+  milestones: ProjectMilestonesRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
 }
 
@@ -66,6 +68,7 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
     config, projects: await readProjects(config), units: await readEffectiveInputs(config), receipts: await readReceipts(config),
     resolutions: await tolerant('完了・解決の報告', () => readItemResolutions(vault)),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
+    milestones: await tolerant('節目', async () => { const read = await readProjectMilestones(vault); if (read.problems.length) throw new Error(); return read.records; }),
     creations: await tolerant('プロジェクトの作成', () => readProjectCreations(vault)), definitions: await tolerant('定義の変更', () => readProjectDefinitionChanges(vault)), merges: await tolerant('プロジェクトの統合', () => readProjectMerges(vault)), knowledge, problems,
   };
 }
@@ -117,6 +120,13 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     // 締めのひとことは全文を載せる（上限があるため切り詰めない）。行は「 / 」でつなぐ。
     const note = s.note !== undefined && s.to !== 'active' ? `\n  - ${statusNoteLabels[s.to]}: ${plain(s.note.split('\n').join(' / '))}` : '';
     events.push({ at: s.changed_at, order: 3, line: `- ${day(s.changed_at)} 状態: ${plain(from)} → ${projectStatusLabels[s.to]}（${s.id}）${note}` });
+  }
+  // 節目を越えた報告。前の並び（base）で越えていなかった節目が、この記録で越えたものを載せる（越えた日は本人が報告した日）。
+  const milestoneRecords = sources.milestones.filter(m => m.project_id === id), milestoneById = new Map(milestoneRecords.map(m => [m.id, m]));
+  for (const record of milestoneRecords) {
+    const before = new Map((record.base ? milestoneById.get(record.base)?.milestones ?? [] : []).map(m => [m.id, m]));
+    for (const m of record.milestones) if (m.passed_on !== undefined && before.get(m.id)?.passed_on === undefined)
+      events.push({ at: record.changed_at, order: 3, line: `- ${day(record.changed_at)} 節目を越えた: ${clip(m.title, 60)}（越えた日 ${m.passed_on}${m.target ? `・目標日 ${m.target}` : ''}・${record.id}）${m.note ? `\n  - ひとこと: ${plain(m.note)}` : ''}` });
   }
   for (const c of sources.creations.filter(c => c.project_id === id))
     events.push({ at: c.created_at, order: 0, line: `- ${day(c.created_at)} プロジェクトを作成: ${clip(c.title)}${outcomeOneLine(c.outcome) ? `（望む結果: ${clip(outcomeOneLine(c.outcome))}）` : ''}（${c.id}）` });

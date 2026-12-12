@@ -8,17 +8,21 @@ import { mergeProjects, unmergeProject, readProjectMerges } from '../project-mer
 import { listProjectCandidates, decideProject } from '../project-proposals.js';
 import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STATUS_NOTE_LINES } from '../project-status.js';
 import { addProject, readProjects } from '../projects.js';
+import { MILESTONES_MAX, MILESTONE_NOTE_CHARS, MILESTONE_TITLE_CHARS, latestMilestones, milestoneSummary, milestoneSummaryLabel, readProjectMilestones, setProjectMilestones, type Milestone, type MilestoneDraft } from '../project-milestones.js';
+import { readNowItems } from '../item-resolutions.js';
+import { todayIn } from '../item-schedules.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
 import { cliEventId, collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
-/** project: 人によるプロジェクト管理（作成・状態・領域・定義の編集・統合・候補の採否）。 */
+/** project: 人によるプロジェクト管理（作成・状態・領域・節目・定義の編集・統合・候補の採否）。 */
 export const registerProject: RegisterCommand = (program, config) => {
   const project = program.command('project').description('人によるプロジェクト管理');
   addCommand(project, config);
   listCommand(project, config);
   statusCommand(project, config);
   areaCommand(project, config);
+  milestoneCommand(project, config);
   editCommand(project, config);
   mergeCommand(project, config);
   unmergeCommand(project, config);
@@ -82,6 +86,64 @@ function areaCommand(project: Command, config: LoadConfig): void {
       // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う。外した後の付け直しなど、元へ戻した後の同じ変更は、別の操作として記録する。
       const history = (await readProjectAreaChanges(new Vault(c))).records.filter(change => change.project_id === id);
       const result = await setProjectArea(c, { projectId: id, area, expectedHash: opts.hash, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:area:${area ?? ''}`, history) });
+      await rebuildDashboard(c);
+      output(result);
+    });
+}
+
+function milestoneCommand(project: Command, config: LoadConfig): void {
+  project.command('milestone <id>').description(`プロジェクトの節目（途中の区切り。${MILESTONES_MAX}個まで）を見る・本人が置く。節目は順に越え、次の一手・未解決を節目に振り分けると（item milestone）、HOMEに今の節目までの残りが出る。AIは節目を作らず、越えたことにもしない。指定がなければ今の節目を示す`)
+    .option('--add <title>', `節目を足す（${MILESTONE_TITLE_CHARS}文字以内。--atを省くと最後に足す）`)
+    .option('--pass <milestone>', '節目を越えたと報告する（節目のIDか、1からの番号）')
+    .option('--unpass <milestone>', '越えたことを取り消す')
+    .option('--rename <milestone>', '節目の名前を変える（--titleと一緒に）')
+    .option('--retarget <milestone>', '節目の目標日を変える（--targetと一緒に。noneで外す）')
+    .option('--move <milestone>', '節目の順番を変える（--atと一緒に）')
+    .option('--remove <milestone>', '節目を外す（振り分けていた項目は節目なしに戻る）')
+    .option('--title <text>', '新しい名前')
+    .option('--target <date>', '目標日（YYYY-MM-DD）')
+    .option('--at <n>', '何番目に置くか（1から）')
+    .option('--on <date>', '越えた日（YYYY-MM-DD。既定は今日）')
+    .option('--note <text>', `越えたときのひとこと（1行${MILESTONE_NOTE_CHARS}文字以内）`)
+    .option('--confirm', '節目を確認した本人による変更（変えるときに必要）')
+    .action(async (id, opts) => {
+      const c = await config(), vault = new Vault(c);
+      const actions = ['add', 'pass', 'unpass', 'rename', 'retarget', 'move', 'remove'].filter(k => opts[k] !== undefined);
+      if (actions.length > 1) throw new Error('節目の変更は1つずつ指定してください');
+      const records = (await readProjectMilestones(vault)).records, latest = latestMilestones(records, id), current = latest?.milestones ?? [];
+      const today = todayIn(c.timezone);
+      if (!actions.length) {
+        const items = (await readNowItems(vault, id))?.items ?? [], summary = milestoneSummary(current, items, today);
+        output({ projectId: id, milestonesId: latest?.id ?? null, summary: summary ? milestoneSummaryLabel(summary) : null, milestones: current.map((m, n) => ({ number: n + 1, ...m, items: items.filter(i => i.milestone?.milestone === m.id && !i.resolution).length })) });
+        return;
+      }
+      if (!opts.confirm) throw new Error('節目を変えるときは--confirmを指定してください');
+      const action = actions[0]!, pick = (ref: string): Milestone => {
+        const found = /^\d+$/.test(ref) ? current[Number(ref) - 1] : current.find(m => m.id === ref);
+        if (!found) throw new Error(`節目が見つかりません: ${ref}（ctx project milestone ${id} で番号とIDを確かめてください）`);
+        return found;
+      };
+      const position = (n: number) => { const at = Number(opts.at); if (!Number.isInteger(at) || at < 1 || at > n) throw new Error(`--atは1から${n}までの番号で指定してください`); return at - 1; };
+      const drafts: MilestoneDraft[] = current.map(m => ({ id: m.id, title: m.title, target: m.target ?? null, passedOn: m.passed_on ?? null, note: m.note ?? null }));
+      const index = (m: Milestone) => current.findIndex(x => x.id === m.id);
+      if (action === 'add') {
+        const draft: MilestoneDraft = { title: String(opts.add).normalize('NFC'), target: opts.target ?? null };
+        drafts.splice(opts.at === undefined ? drafts.length : position(drafts.length + 1), 0, draft);
+      } else {
+        const m = pick(String(opts[action])), at = index(m), draft = drafts[at]!;
+        if (action === 'pass') { draft.passedOn = opts.on ?? today; draft.note = opts.note ?? null; }
+        else if (action === 'unpass') { draft.passedOn = null; draft.note = null; }
+        else if (action === 'rename') { if (opts.title === undefined) throw new Error('--titleで新しい名前を指定してください'); draft.title = String(opts.title).normalize('NFC'); }
+        else if (action === 'retarget') { if (opts.target === undefined) throw new Error('--targetで目標日を指定してください（外すときはnone）'); draft.target = opts.target === 'none' ? null : opts.target; }
+        else if (action === 'move') { drafts.splice(at, 1); drafts.splice(position(drafts.length + 1), 0, draft); }
+        else drafts.splice(at, 1);
+      }
+      // 同じ変更の再実行は、記録後・NOW再生成前の停止からの回復として扱う（前の記録がCLIの同じ変更なら、同じ受付IDで再送する）。
+      const history = records.filter(r => r.project_id === id), event = cliEventId(`cli:${id}:milestone:${JSON.stringify([action, opts[action], opts.title, opts.target, opts.at, opts.on, opts.note])}`, history);
+      const resend = latest && latest.source === 'cli' && latest.source_event_id === event;
+      const result = resend
+        ? await setProjectMilestones(c, { projectId: id, base: latest.base, milestones: latest.milestones.map(m => ({ id: m.id, title: m.title })), source: 'cli', sourceEventId: event })
+        : await setProjectMilestones(c, { projectId: id, base: latest?.id ?? null, milestones: drafts, source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       output(result);
     });
