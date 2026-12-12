@@ -18,6 +18,7 @@ import type { EffectiveInput } from '../effective-inputs.js';
 import type { Vault } from '../storage.js';
 import type { HubConfig, Project } from '../types.js';
 import { dueLoad,dueLoadSettings,type DueLoadEntry } from '../item-load.js';
+import { latestMilestones,milestoneSummary,milestoneSummaryLabel,readProjectMilestones,type ProjectMilestonesRecord } from '../project-milestones.js';
 import { DAY,NEXT_PER_PROJECT,clip as clipText,daysSince,plain } from './shared.js';
 
 /** 「プロジェクト未定」の項目一覧を返す関数の結果。HOMEは作り直した結果を、読み取りだけの呼び出し元は書いてある一覧を渡す。 */
@@ -66,6 +67,11 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  const loadEntries:DueLoadEntry[]=[];
  // 本人が「先に済ませること」を付けた項目。先の項目が残っていれば「次の一手」の一覧・期日の欄から外して「先待ち」にまとめ、
  // すべて片付いた（見当たらないものを含む）項目は「次の一手」の先頭の「動けるようになった項目」に示す。先の項目の状態は、いまの項目一覧と完了・外す記録から決める。
+ // 本人が置いたプロジェクトの節目。進行中のプロジェクトの行と「次の一手」の見出しに今の節目までの残りを添え、今の節目に入れた項目を先に並べる。記録を読めなくてもHOMEは作る（不正は「失敗と競合」に示す）。
+ let milestoneRecords:ProjectMilestonesRecord[]=[];
+ try{milestoneRecords=(await readProjectMilestones(vault)).records;}catch{/* 上のとおり。 */}
+ /** プロジェクトごとの節目のまとめの1行（節目がなければ空）。 */
+ const milestoneLabels=new Map<string,string>();
  const prerequisites=await prerequisiteLists(vault,[...projects.map(p=>p.id),UNASSIGNED_SCOPE]);
  const blocked:{at:number;id:string;row:string}[]=[],ready:{at:number;id:string;row:string}[]=[];
  const placeTitle=(scope:string)=>scope===UNASSIGNED_SCOPE?UNASSIGNED_TITLE:plain(projects.find(p=>p.id===scope)?.title??scope);
@@ -97,6 +103,8 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
    const list=await readNowItems(vault,project.id);
    // 旧版のNOWには項目一覧がない。次のcycleで作り直すまで「次の一手なし」と誤解させないよう分けて示す。
    if(!list){nextUnread.push(project.title);nextUnreadIds.push(project.id);continue;}
+   const milestones=latestMilestones(milestoneRecords,project.id)?.milestones??[],summary=milestoneSummary(milestones,list.items,today);
+   if(summary){const label=milestoneSummaryLabel(summary);milestoneLabels.set(project.id,label);const row=listed.at(-1)!;row.row+=` / ${plain(label)}`;}
    const front=new Set<string>(),{byKey:scheduled,orphaned:loose}=effectiveSchedules(schedules.records,project.id,list.items,activeResolutions(resolutionRecords,project.id));
    for(const i of list.items){
     // 「いつかやる」へ移した項目は、次の一手の一覧・期日の欄・連絡待ち・カレンダーのどれにも出さず、「いつかやる」の欄にだけ載せる。
@@ -123,11 +131,13 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
    for(const s of loose)if(!takenKeys.has(s.item_key)&&!movedInputs.has(s.input_id))orphaned.push(`- [${plain(project.title)}](${now}): ${clip(s.text)}（${scheduleLabel(s)}） / key ${s.item_key}`);
    // 「いつかやる」へ移した項目がNOWから外れたときも、黙って消さずに示す（AIの行は言い回しが変わることがある）。
    for(const s of orphanedSomedays(somedayRecords,project.id,list.items,activeResolutions(resolutionRecords,project.id)))if(!takenKeys.has(s.item_key)&&!movedInputs.has(s.input_id))somedayOrphans.push(`- [${plain(project.title)}](${now}): ${clip(s.text)}（移した日 ${s.someday!.since}） / ${project.id} ${s.item_key}`);
-   const items=list.items.filter(i=>i.section==='next'&&i.resolution===null&&!front.has(i.key));
+   // 今の節目に入れた項目を先に並べる（同じ順位の中は項目一覧の順）。
+   const currentMilestone=summary?.current?.id;
+   const items=list.items.filter(i=>i.section==='next'&&i.resolution===null&&!front.has(i.key)).map((i,n)=>({i,n})).sort((a,b)=>Number(b.i.milestone?.milestone===currentMilestone&&!!currentMilestone)-Number(a.i.milestone?.milestone===currentMilestone&&!!currentMilestone)||a.n-b.n).map(x=>x.i);
    // 本人が付けた手間の目安も、日付と並べて行末に示す（NOWの項目一覧に載っている）。
    // 本人が分けた手順は、今の1歩を添える（すべて終えたときは完了を確かめるよう促す）。
    const later=(i:{key:string;effort?:ItemEffort;steps?:ItemStepsValue})=>{const s=scheduled.get(i.key),label=[s?scheduleLabel(s):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・');return label?`（${label}）`:'';};
-   if(items.length)nextGroups.push({at,id:project.id,rows:[`- [${plain(project.title)}](${now})${areaTag(project)}${stale?'（停滞）':''}`,...items.slice(0,NEXT_PER_PROJECT).map(i=>`  - ${clip(i.label+i.text)}${later(i)}${i.hints?.length?'（片付いたかも・要確認）':''}`),...(items.length>NEXT_PER_PROJECT?[`  - ほか${items.length-NEXT_PER_PROJECT}件はNOWで確認`]:[])]});
+   if(items.length)nextGroups.push({at,id:project.id,rows:[`- [${plain(project.title)}](${now})${areaTag(project)}${stale?'（停滞）':''}${milestoneLabels.has(project.id)?` — ${plain(milestoneLabels.get(project.id)!)}`:''}`,...items.slice(0,NEXT_PER_PROJECT).map(i=>`  - ${clip(i.label+i.text)}${currentMilestone&&i.milestone?.milestone===currentMilestone?'（今の節目）':''}${later(i)}${i.hints?.length?'（片付いたかも・要確認）':''}`),...(items.length>NEXT_PER_PROJECT?[`  - ほか${items.length-NEXT_PER_PROJECT}件はNOWで確認`]:[])]});
   }catch{nextUnread.push(project.title);nextUnreadIds.push(project.id);nextProblems.push(`- [NOW項目の記録が不正です](90_system/now-items/${project.id}.json)`);}
  }
  // プロジェクトを決めずに本人が追加した行動と、どのプロジェクトにも結び付いていないメモから出たタスクの分類とAIの提案。アプリが読む一覧も同時に書く（内容が変わったときだけ）。

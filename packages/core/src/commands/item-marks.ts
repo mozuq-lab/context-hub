@@ -12,6 +12,8 @@ import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday }
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
 import { setItemWait, readItemWaits, effectiveWaits, WAIT_WHO_CHARS, type ItemWaiting } from '../item-waits.js';
 import { setItemAgenda, readItemAgendas } from '../item-agendas.js';
+import { setItemMilestone, readItemMilestones } from '../item-milestones.js';
+import { latestMilestones, readProjectMilestones } from '../project-milestones.js';
 import { keepItemRounds } from '../item-rounds.js';
 import { rebuildPeople } from '../people.js';
 import { SOMEDAY_REVIEW_DAYS } from '../someday.js';
@@ -19,7 +21,7 @@ import { Vault, hash } from '../storage.js';
 import { output, type LoadConfig } from '../cli-shared.js';
 
 /**
- * itemの下の、本人が項目に付ける印（期日・手間の目安・札・手順・連絡待ち・取りかかり中・先に済ませること・いつかやる・定例の回）。
+ * itemの下の、本人が項目に付ける印（期日・手間の目安・札・手順・連絡待ち・次に話すこと・節目・取りかかり中・先に済ませること・いつかやる・定例の回）。
  * どの印も、直前の記録を受付IDに含め、直前がCLIの同じ内容なら同じ受付IDで再送して記録後の停止から回復する。
  */
 export function registerItemMarkCommands(item: Command, config: LoadConfig): void {
@@ -30,6 +32,7 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
   stepsCommand(item, config);
   waitCommand(item, config);
   agendaCommand(item, config);
+  milestoneCommand(item, config);
   progressCommand(item, config);
   afterCommand(item, config);
   somedayCommand(item, config);
@@ -219,6 +222,31 @@ function agendaCommand(item: Command, config: LoadConfig): void {
       // 人の画面の「次に話すこと」をすぐに直す（cycleを待たない）。
       await rebuildPeople(c);
       output({ ...result, person });
+    });
+}
+
+function milestoneCommand(item: Command, config: LoadConfig): void {
+  item.command('milestone <project> <key>').description('次の一手・未解決をプロジェクトの節目（ctx project milestone）に振り分ける。HOMEに今の節目までの残りが出る。プロジェクト未定の行には付けられない。AIは振り分けない')
+    .option('--milestone <milestone>', '振り分ける節目（節目のIDか、1からの番号。越えた節目は選べない）')
+    .option('--clear', '振り分けを外す（節目なしに戻す）')
+    .requiredOption('--confirm', '項目を確認した本人による操作')
+    .action(async (id, key, opts) => {
+      if (Boolean(opts.clear) === (opts.milestone !== undefined)) throw new Error('--milestoneか--clearのどちらか一方を指定してください');
+      const c = await config(), vault = new Vault(c);
+      const milestones = latestMilestones((await readProjectMilestones(vault)).records, id)?.milestones ?? [];
+      const ref = opts.clear ? null : String(opts.milestone);
+      const milestone = ref === null ? null : /^\d+$/.test(ref) ? milestones[Number(ref) - 1]?.id ?? ref : ref;
+      if (milestone !== null && !/^MS-/.test(milestone)) throw new Error(`節目が見つかりません: ${ref}（ctx project milestone ${id} で番号とIDを確かめてください）`);
+      // 次に話すことと同じく、直前の記録がCLIの同じ内容で、まだ項目一覧に反映されていないときだけ同じ受付IDで再送する。
+      const last = (await readItemMilestones(vault)).records.filter(r => r.project_id === id && r.item_key === key).at(-1);
+      const item = (await readNowItems(vault, id))?.items.find(i => i.key === key), shown = item && !item.resolution ? item.milestone : undefined;
+      const unreflected = !!last && (milestone === null ? !!shown && last.id > shown.id : last.id !== shown?.id && (!shown || last.id > shown.id));
+      const resend = !!last && unreflected && last.source === 'cli' && last.milestone === milestone && !!last.source_event_id;
+      if (!resend && item && !item.resolution && (shown?.milestone ?? null) === milestone) throw new Error(milestone === null ? 'この項目は、どの節目にも入っていません' : 'この項目は、既にこの節目に入っています');
+      const event = resend ? last.source_event_id! : `cli:${key}:milestone:${milestone ?? 'none'}:${last?.id ?? 'none'}`;
+      const result = await setItemMilestone(c, { projectId: id, itemKey: key, milestone, source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      output({ ...result, milestone });
     });
 }
 

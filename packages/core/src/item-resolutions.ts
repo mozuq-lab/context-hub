@@ -70,6 +70,8 @@ const nowItemSchema = z.object({
   waiting: z.object({ id: z.string().regex(/^WAIT-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), who: z.string().min(1).max(40).optional() }).strict().optional(),
   // 本人が付けた「次に話すこと」の印（item-agendas）。personは相手の人のID（登録した人）。印のない項目と旧版の一覧にはない。
   agenda: z.object({ id: z.string().regex(/^AGD-[0-9A-HJKMNP-TV-Z]{26}$/), person: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/) }).strict().optional(),
+  // 本人が振り分けたプロジェクトの節目（item-milestones）。milestoneは節目のID（今の並びにある節目だけ）。振り分けのない項目・プロジェクト未定の行と旧版の一覧にはない。
+  milestone: z.object({ id: z.string().regex(/^IMS-[0-9A-HJKMNP-TV-Z]{26}$/), milestone: z.string().regex(/^MS-[0-9A-HJKMNP-TV-Z]{26}$/) }).strict().optional(),
   // 本人が付けた「取りかかり中」の印（item-progress）。sinceは始めた日、updatedは効いている記録を書いた日、noteはどこまで進んだか（任意）。印のない項目と旧版の一覧にはない。
   progress: z.object({ id: z.string().regex(/^PROG-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), updated: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().min(1).max(80).optional() }).strict().optional(),
   // 本人が付けた「先に済ませること」（item-blocks）。itemsは先の項目（置き場・キー・欄・本文・根拠の入力。根拠は統合先への読み替えに使う）。先の項目の今の状態は、読む側が先の項目の一覧から決める。印のない項目と旧版の一覧にはない。

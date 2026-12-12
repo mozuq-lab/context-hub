@@ -104,6 +104,10 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts['project-create'] = await accept(config, { operation: 'project-create', project_id: 'project-01jabcdefghjkmnpqrstvwxyz1', title: '読書', aliases: [], keywords: ['本'], area: '家', action_text: '読む本を選ぶ', confirmed: true }, '最初のメモ');
   receipts['person-definition'] = await accept(config, { operation: 'person-definition', person_id: 'person-01jabcdefghjkmnpqrstvwxyz0', action: 'add', name: '鈴木さん', aliases: ['鈴木'], confirmed: true });
   receipts['item-agenda'] = await accept(config, { operation: 'item-agenda', project_id: 'hub', item_key: key('見積もりを取る'), person: 'person-01jabcdefghjkmnpqrstvwxyz0', confirmed: true });
+  receipts['project-milestones'] = await accept(config, { operation: 'project-milestones', project_id: 'hub', base: null, milestones: [{ title: 'β版を配る', target: '2026-12-31' }, { title: '正式版' }], confirmed: true });
+  const milestoneId = (await lastReceipt(config)).result.milestoneIds![0]!;
+  receipts['item-milestone'] = await accept(config, { operation: 'item-milestone', project_id: 'hub', item_key: key('説明を書く'), milestone: milestoneId, confirmed: true });
+  receipts['record-revisit'] = await accept(config, { operation: 'record-revisit', input_id: memoId, on: '2026-12-20', note: '月末の前に', confirmed: true });
   receipts['client-preferences'] = await accept(config, { operation: 'client-preferences', confirmed: true }, JSON.stringify({ schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T01:00:00Z', value: { ids: ['hub'] } } } }));
   receipts.ask = await accept(config, { operation: 'ask', project: 'hub' }, '配布方法はどうなった？');
   receipts['weekly-review'] = await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });

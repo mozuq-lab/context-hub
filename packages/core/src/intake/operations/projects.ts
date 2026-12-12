@@ -9,10 +9,12 @@ import { createProject, newProjectIdSchema, projectCreateFieldsSchema, projectCr
 import { mergeProjects, projectMergeActions, projectMergeIdSchema, unmergeProject } from '../../project-merges.js';
 import { setProjectArea } from '../../project-areas.js';
 import { areaSchema } from '../../areas.js';
+import { MILESTONES_MAX, milestoneIdSchema, milestoneNoteSchema, milestoneTitleSchema, milestonesRecordIdSchema, setProjectMilestones } from '../../project-milestones.js';
+import { scheduleDateSchema } from '../../item-schedules.js';
 import { defineOperation } from '../operation.js';
 import { digest, outcomeField, requestBase } from '../fields.js';
 
-// プロジェクトの状態・定義・作成・統合・領域。ハッシュは本人が確認した時点のproject.mdのもの。
+// プロジェクトの状態・定義・作成・統合・領域・節目。ハッシュは本人が確認した時点のproject.mdのもの。
 
 // 本文は締めのひとこと（任意。休止・完了にするときだけ。空なら付けない）。対応前の本体は本文のある依頼を断るため、端末はintake-features.jsonのproject_status_noteを見て送る。
 export const projectStatus = defineOperation({
@@ -75,4 +77,22 @@ export const projectArea = defineOperation({
     const changed = await setProjectArea(config, { projectId: packet.project_id, area: packet.area, expectedHash: packet.project_hash, source: packet.source, sourceEventId: id });
     return { projectId: changed.projectId, area: changed.area, areaChangeId: changed.changeId, deduped: changed.deduped };
   },
+});
+
+// プロジェクトの節目。milestonesは変更後の並びの全体（空はすべて外す）。idは今ある節目で、省くと新しい節目。
+// baseは本人が確かめた時点の節目の記録のID（記録がなければnull）で、今の記録と違えば受け付けない（別の端末の変更を上書きしないため）。
+export const projectMilestones = defineOperation({
+  operation: 'project-milestones',
+  request: z.object({
+    ...requestBase, operation: z.literal('project-milestones'), project_id: projectIdSchema, base: milestonesRecordIdSchema.nullable(),
+    milestones: z.array(z.object({ id: milestoneIdSchema.optional(), title: milestoneTitleSchema, target: scheduleDateSchema.nullable().optional(), passed_on: scheduleDateSchema.nullable().optional(), note: milestoneNoteSchema.nullable().optional() }).strict()).max(MILESTONES_MAX),
+    confirmed: z.literal(true), text: z.string(),
+  }).strict()
+    .refine(v => v.milestones.every(m => (m.note ?? null) === null || (m.passed_on ?? null) !== null), 'ひとことは越えた節目にだけ付けられます')
+    .refine(v => { const ids = v.milestones.flatMap(m => m.id === undefined ? [] : [m.id]); return new Set(ids).size === ids.length; }, '同じ節目を2回指定しています'),
+  result: z.object({ projectId: projectIdSchema, milestonesId: milestonesRecordIdSchema, milestoneIds: z.array(milestoneIdSchema), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setProjectMilestones(config, {
+    projectId: packet.project_id, base: packet.base, source: packet.source, sourceEventId: id,
+    milestones: packet.milestones.map(m => ({ ...(m.id !== undefined ? { id: m.id } : {}), title: m.title, target: m.target ?? null, passedOn: m.passed_on ?? null, note: m.note ?? null })),
+  }),
 });

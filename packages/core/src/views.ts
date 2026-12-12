@@ -18,6 +18,8 @@ import { contextsLabel, effectiveContexts, readItemContexts } from './item-conte
 import { effectiveReferences, readItemReferences, referencesLabel } from './item-references.js';
 import { effectiveWaits, readItemWaits, waitingLabel } from './item-waits.js';
 import { effectiveAgendas, readItemAgendas } from './item-agendas.js';
+import { effectiveItemMilestones, readItemMilestones } from './item-milestones.js';
+import { latestMilestones, readProjectMilestones } from './project-milestones.js';
 import { blockedLabel, effectiveBlocks, readItemBlocks, type ItemBlockRecord } from './item-blocks.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL } from './item-somedays.js';
 import { evidenceBound, inputWhen } from './happened.js';
@@ -227,6 +229,12 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const references = effectiveReferences((await readItemReferences(vault)).records, projectId, [...items.values()], resolved);
   const waits = effectiveWaits((await readItemWaits(vault)).records, projectId, [...items.values()], resolved);
   const agendas = effectiveAgendas((await readItemAgendas(vault)).records, projectId, [...items.values()], resolved);
+  // 節目の振り分けは、今の節目の並びにある節目だけを載せる（外した節目の項目は「節目なし」）。読めない記録はHOMEとdoctorで示し、ここでは付けない。
+  let milestones = new Map<string, { id: string; milestone: string }>();
+  try {
+    const ids = new Set(latestMilestones((await readProjectMilestones(vault)).records, projectId)?.milestones.map(m => m.id) ?? []);
+    if (ids.size) milestones = effectiveItemMilestones((await readItemMilestones(vault)).records, projectId, [...items.values()], resolved, ids);
+  } catch { /* 上のとおり。 */ }
   const somedays = effectiveSomedays((await readItemSomedays(vault)).records, projectId, [...items.values()], resolved);
   const steps = effectiveSteps((await readItemSteps(vault)).records, projectId, [...items.values()], resolved);
   const blockRecords = (await readItemBlocks(vault)).records, blocks = effectiveBlocks(blockRecords, projectId, [...items.values()], resolved);
@@ -246,6 +254,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     // 話す相手は項目一覧にだけ載せる（NOWの行末には付けない。NOWは別AI向けのcontext・bundleの元になるため）。
     const a = agendas.get(item.key);
     if (a) item.agenda = a;
+    const m = milestones.get(item.key);
+    if (m) item.milestone = m;
     if (d) item.someday = d;
     const p = steps.get(item.key);
     if (p) item.steps = p;
@@ -260,7 +270,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const blockTargets = new Set<string>(), latestBlocks = new Map<string, ItemBlockRecord>();
   for (const r of blockRecords) latestBlocks.set(`${r.project_id}\n${r.item_key}`, r);
   for (const r of latestBlocks.values()) for (const a of r.after ?? []) blockTargets.add(a.item_key);
-  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, somedays, steps, blocks, progress].some(m => m.has(key)));
+  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, milestones, somedays, steps, blocks, progress].some(m => m.has(key)));
   for (const key of copies.openKeys) items.delete(key);
   open.splice(0, open.length, ...open.filter(r => !copies.openKeys.has(r.slice(r.lastIndexOf(mark) + 1))));
   const proposalRows = proposals.filter((_, i) => !copies.proposalIndexes.has(i)).map(p => p.row);

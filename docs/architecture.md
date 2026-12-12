@@ -47,6 +47,9 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/organize-retries/    本人が頼んだ、整理に失敗したメモのやり直し
 90_system/item-waits/          次の一手・未解決に本人が付けた連絡待ちの印（相手・頼んだ日）
 90_system/item-agendas/        次の一手・未解決に本人が付けた「次に話すこと」の印（登録した人）
+90_system/project-milestones/  本人が置いたプロジェクトの節目の並び（変更ごとに並びの全体を1件）
+90_system/item-milestones/     次の一手・未解決を本人が節目に振り分けた記録
+90_system/record-revisits/     メモ・作業要約に本人が付けた「また読む日」と、読んだ・取りやめた記録
 90_system/item-progress/       次の一手に本人が付けた取りかかり中の印（始めた日・どこまで進んだかのひとこと）
 90_system/item-blocks/         プロジェクトの次の一手・未解決に本人が付けた「先に済ませること」（先の項目の置き場・キー・本文）
 90_system/day-closes/          本人が1日を締めた記録と明日へのひとこと、ひとことを消した記録

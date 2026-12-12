@@ -11,6 +11,7 @@ import { contextTagsSchema } from '../../item-contexts.js';
 import { referenceMarkActions, referenceMarkActionSchema, referenceMarkIdSchema, referenceTitleSchema, setReferenceMark } from '../../reference-marks.js';
 import { attachmentRequestSchema, attachmentTransportPath } from '../../attachments.js';
 import { organizeRetryIdSchema, requestOrganizeRetry } from '../../organize-retries.js';
+import { revisitClearReasonSchema, revisitIdSchema, revisitNoteSchema, setRecordRevisit } from '../../record-revisits.js';
 import { defineOperation } from '../operation.js';
 import { requestBase, requireMemoText } from '../fields.js';
 
@@ -69,4 +70,14 @@ export const organizeRetry = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('organize-retry'), input_id: inputIdSchema, attempts: z.number().int().min(1).max(1000), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ inputId: inputIdSchema, retryId: organizeRetryIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => requestOrganizeRetry(config, { inputId: packet.input_id, attempts: packet.attempts, source: packet.source, sourceEventId: id }),
+});
+
+// 保存済みのメモ・作業要約に「また読む日」を付ける（日・ひとことを変えるのも同じ）か、予約を外す（onをnullにして、reasonに読んだ・取りやめたを書く）。
+// noteはなぜ読み返すかのひとこと（任意。予約にだけ付ける）。判断した日時はoccurred_atで、古い端末の判断で後の予約を消さないために使う。
+export const recordRevisit = defineOperation({
+  operation: 'record-revisit',
+  request: z.object({ ...requestBase, operation: z.literal('record-revisit'), input_id: inputIdSchema, on: scheduleDateSchema.nullable(), note: revisitNoteSchema.optional(), reason: revisitClearReasonSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .refine(v => v.on === null ? v.reason !== undefined && v.note === undefined : v.reason === undefined, '外すときは理由を指定し、ひとことは予約にだけ付けます'),
+  result: z.object({ inputId: inputIdSchema, revisitId: revisitIdSchema, on: scheduleDateSchema.nullable(), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setRecordRevisit(config, { inputId: packet.input_id, on: packet.on, ...(packet.note !== undefined ? { note: packet.note } : {}), ...(packet.reason !== undefined ? { reason: packet.reason } : {}), source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at }),
 });

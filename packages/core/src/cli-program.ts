@@ -5,6 +5,7 @@ import { registerInit, registerAdd, registerCorrect } from './commands/capture.j
 import { registerProject } from './commands/project.js';
 import { registerItem } from './commands/item.js';
 import { registerHistory, registerReferences, registerReference } from './commands/references.js';
+import { registerRevisit } from './commands/revisits.js';
 import { registerGit } from './commands/git.js';
 import { registerPerson } from './commands/person.js';
 import { registerIdea } from './commands/idea.js';
@@ -20,7 +21,7 @@ import { registerPolicies, registerPolicy, registerRetire, registerCandidates, r
  */
 const commands: RegisterCommand[] = [
   registerInit, registerAdd, registerProject, registerCorrect, registerItem,
-  registerHistory, registerReferences, registerReference, registerGit, registerPerson, registerIdea,
+  registerHistory, registerReferences, registerReference, registerRevisit, registerGit, registerPerson, registerIdea,
   registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerConflict,
   registerOrganize, registerFind, registerTags, registerAsk, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
   registerRecent, registerPending, registerResume, registerContext, registerBundle,

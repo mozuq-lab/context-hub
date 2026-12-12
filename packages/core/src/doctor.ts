@@ -23,6 +23,9 @@ import { readItemContexts } from './item-contexts.js';
 import { readItemReferences } from './item-references.js';
 import { readItemWaits } from './item-waits.js';
 import { readItemAgendas } from './item-agendas.js';
+import { readItemMilestones } from './item-milestones.js';
+import { readProjectMilestones } from './project-milestones.js';
+import { readRecordRevisits } from './record-revisits.js';
 import { readItemBlocks } from './item-blocks.js';
 import { readDayCloses } from './day-closes.js';
 import { readItemSomedays } from './item-somedays.js';
@@ -93,6 +96,9 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readItemReferences(vault)).problems) issues.push(`次の一手に添えた資料の記録が不正です: ${path}`); } catch { issues.push('次の一手に添えた資料の記録を走査できません'); }
   try { for (const path of (await readItemWaits(vault)).problems) issues.push(`連絡待ちの記録が不正です: ${path}`); } catch { issues.push('連絡待ちの記録を走査できません'); }
   try { for (const path of (await readItemAgendas(vault)).problems) issues.push(`次に話すことの記録が不正です: ${path}`); } catch { issues.push('次に話すことの記録を走査できません'); }
+  try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
+  try { for (const path of (await readItemMilestones(vault)).problems) issues.push(`節目の振り分けの記録が不正です: ${path}`); } catch { issues.push('節目の振り分けの記録を走査できません'); }
+  try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
   try { for (const path of (await readItemBlocks(vault)).problems) issues.push(`先に済ませることの記録が不正です: ${path}`); } catch { issues.push('先に済ませることの記録を走査できません'); }
   try { for (const path of (await readDayCloses(vault)).problems) issues.push(`1日の締めの記録が不正です: ${path}`); } catch { issues.push('1日の締めの記録を走査できません'); }
   try { for (const path of [...(await readItemSomedays(vault)).problems, ...(await readSomedayReviews(vault)).problems]) issues.push(`「いつかやる」の記録が不正です: ${path}`); } catch { issues.push('「いつかやる」の記録を走査できません'); }
