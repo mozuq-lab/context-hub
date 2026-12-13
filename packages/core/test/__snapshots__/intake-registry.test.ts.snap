@@ -46,7 +46,9 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-references",
     "project-milestones",
     "item-milestone",
-    "record-revisit"
+    "record-revisit",
+    "item-promise",
+    "item-delegation"
   ],
   "capture_fields": [
     "happened_on",
@@ -178,6 +180,16 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "note_max_chars": 80,
     "home_limit": 5,
     "overdue_days": 7
+  },
+  "item_promises": {
+    "who_max_chars": 40,
+    "undated_days": 14,
+    "returned_days": 30
+  },
+  "item_delegations": {
+    "to_max_chars": 40,
+    "note_max_chars": 200,
+    "stale_days": 14
   }
 }"
 `;

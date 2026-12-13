@@ -10,6 +10,8 @@ import { readItemRoundKeeps } from './item-rounds.js';
 import { readItemSteps, stepsLabel } from './item-steps.js';
 import { readItemWaits } from './item-waits.js';
 import { readItemAgendas } from './item-agendas.js';
+import { readItemPromises } from './item-promises.js';
+import { readItemDelegations } from './item-delegations.js';
 import { readItemMilestones } from './item-milestones.js';
 import { mergedSources, readProjects } from './projects.js';
 import { Vault } from './storage.js';
@@ -17,7 +19,7 @@ import { workedStateLabels, type WorkedState } from './worked-items.js';
 import type { HubConfig } from './types.js';
 
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'milestone' | 'progress' | 'someday' | 'round-keep' | 'resolution';
+export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'round-keep' | 'resolution';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -61,7 +63,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const problems: string[] = [];
   const read = <T>(kind: string, p: Promise<{ records: T[]; problems: string[] }>) =>
     p.then(r => { problems.push(...r.problems); return r.records as unknown as AnyRecord[]; }, (e: unknown) => { problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`); return [] as AnyRecord[]; });
-  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'agenda', 'progress', 'someday', 'round-keep', 'resolution', 'milestone'];
+  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'agenda', 'progress', 'someday', 'round-keep', 'resolution', 'milestone', 'promise', 'delegation'];
   const [lists, occurrences] = await Promise.all([
     Promise.all([
       read('schedule', readItemSchedules(vault)), read('effort', readItemEfforts(vault)), read('contexts', readItemContexts(vault)),
@@ -70,6 +72,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
       read('progress', readItemProgress(vault)), read('someday', readItemSomedays(vault)), read('round-keep', readItemRoundKeeps(vault)),
       read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
       read('milestone', readItemMilestones(vault)),
+      read('promise', readItemPromises(vault)), read('delegation', readItemDelegations(vault)),
     ]),
     read('occurrence', readItemOccurrences(vault)) as unknown as Promise<ItemOccurrence[]>,
   ]);
@@ -78,7 +81,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   // 定例の回を片付けたときに書かれる次の期日の記録（IDは回の記録のschedule_id）。
   const occurrenceOf = new Map(occurrences.map(o => [o.schedule_id, o]));
 
-  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
+  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   // 手間の目安と札は一覧に記録IDを載せないので、一覧と同じ規則で今効いている記録を探す（キーが変わった項目も前のキーの記録をたどる）。
   const resolvedKeys = activeResolutions(lists[10] as unknown as ItemResolution[], projectId), items = list.items as unknown as Parameters<typeof effectiveItemRecords>[2];
   for (const [i, field] of [[1, 'effort'], [2, 'contexts']] as const) {
@@ -207,6 +210,19 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       if (!personal) return previous?.person ? '話す相手を変えた' : '次に話すことにした';
       return previous?.person ? `話す相手を変えた（${person}）` : `次に話すことにした（相手 ${person}）`;
     }
+    case 'promise': {
+      // 登録した人の相手はID（名前は人の画面で確かめる）、登録していない相手は名前。
+      const o = r.promise as { since: string; person?: string; who?: string } | null;
+      if (!o) return '「頼まれたこと」から外した';
+      const who = o.person ?? o.who;
+      return `${previous?.promise ? '「頼まれたこと」を変えた' : '頼まれたことにした'}（頼まれた日 ${o.since}${personal && who ? `・相手 ${who}` : ''}）`;
+    }
+    case 'delegation': {
+      const l = r.delegation as { since: string; to?: string; note?: string } | null;
+      if (!l) return 'AIに任せるのをやめた';
+      const to = l.to ? `・相手 ${l.to}` : '';
+      return previous?.delegation ? `AIへの任せ方を変えた（${l.since}${to}）` : `AIに任せた（${l.since}${to}）`;
+    }
     case 'milestone':
       // 節目は名前を変えられるので、経緯には付けた・移した・外したことだけを書く（今の節目は項目の詳細で示す）。
       if (!r.milestone) return '節目から外した';
@@ -264,6 +280,9 @@ export function itemSummary(i: NowItem, personal = true) {
     waiting: i.waiting ? { since: i.waiting.since, who: personal ? i.waiting.who ?? null : null } : null,
     agenda: i.agenda ? { id: i.agenda.id, person: personal ? i.agenda.person : null } : null,
     milestone: i.milestone?.milestone ?? null,
+    // 頼まれたこと・AIに任せるは、印のある項目にだけ載せる（印のない項目の形は今までと同じ）。任せるときのひとことは、本人がAIへ書いたものなので返す。
+    ...(i.promise ? { promise: { since: i.promise.since, person: personal ? i.promise.person ?? null : null, who: personal ? i.promise.who ?? null : null } } : {}),
+    ...(i.delegation ? { delegation: { since: i.delegation.since, to: i.delegation.to ?? null, note: i.delegation.note ?? null } } : {}),
     progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: personal ? i.progress.note ?? null : null } : null,
     someday: i.someday ? { since: i.someday.since, reviewed: i.someday.reviewed } : null,
     ...(i.worked ? { worked: { on: i.worked.on, state: i.worked.state, tool: i.worked.tool ?? null, input_id: i.worked.input_id } } : {}),

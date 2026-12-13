@@ -12,6 +12,9 @@ import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday }
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
 import { setItemWait, readItemWaits, effectiveWaits, WAIT_WHO_CHARS, type ItemWaiting } from '../item-waits.js';
 import { setItemAgenda, readItemAgendas } from '../item-agendas.js';
+import { setItemPromise, readItemPromises, effectivePromises, PROMISE_UNDATED_DAYS, type ItemPromise } from '../item-promises.js';
+import { setItemDelegation, readItemDelegations, effectiveDelegations, DELEGATION_NOTE_CHARS, DELEGATION_STALE_DAYS, DELEGATION_TO_CHARS, type ItemDelegation } from '../item-delegations.js';
+import { listDelegated } from '../delegated-items.js';
 import { setItemMilestone, readItemMilestones } from '../item-milestones.js';
 import { latestMilestones, readProjectMilestones } from '../project-milestones.js';
 import { keepItemRounds } from '../item-rounds.js';
@@ -21,7 +24,7 @@ import { Vault, hash } from '../storage.js';
 import { output, type LoadConfig } from '../cli-shared.js';
 
 /**
- * itemの下の、本人が項目に付ける印（期日・手間の目安・札・手順・連絡待ち・次に話すこと・節目・取りかかり中・先に済ませること・いつかやる・定例の回）。
+ * itemの下の、本人が項目に付ける印（期日・手間の目安・札・手順・連絡待ち・次に話すこと・頼まれたこと・AIに任せる・節目・取りかかり中・先に済ませること・いつかやる・定例の回）。
  * どの印も、直前の記録を受付IDに含め、直前がCLIの同じ内容なら同じ受付IDで再送して記録後の停止から回復する。
  */
 export function registerItemMarkCommands(item: Command, config: LoadConfig): void {
@@ -32,6 +35,8 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
   stepsCommand(item, config);
   waitCommand(item, config);
   agendaCommand(item, config);
+  promiseCommand(item, config);
+  delegateCommand(item, config);
   milestoneCommand(item, config);
   progressCommand(item, config);
   afterCommand(item, config);
@@ -196,6 +201,66 @@ function waitCommand(item: Command, config: LoadConfig): void {
       const result = await setItemWait(c, { projectId: id, itemKey: key, waiting, source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       output({ ...result, waiting });
+    });
+}
+
+function promiseCommand(item: Command, config: LoadConfig): void {
+  item.command('promise <project> <key>').description(`項目に「頼まれたこと」の印を付ける（人から頼まれて、自分が返すもの）。HOMEの「頼まれたこと」にまとまり、期日を過ぎたものが先頭に出る。登録した人を相手にすると、その人の画面（40_people/<id>/SUMMARY.md）の先頭にも載る。返すと言った日は期日（schedule）で付ける。頼まれて${PROMISE_UNDATED_DAYS}日たっても期日のないものは週次レビューに出る。相手はNOWとモデルへ渡す資料には載せない。AIは付けない`)
+    .option('--person <id>', '頼んだ相手（ctx person addで登録した人のID）')
+    .option('--who <name>', `頼んだ相手の名前（登録していない人。${WAIT_WHO_CHARS}文字以内）`)
+    .option('--since <date>', '頼まれた日（YYYY-MM-DD。既定は、印が付いていれば今の頼まれた日、なければ今日）')
+    .option('--clear', '印を外す（断った・ほかの人に渡したとき。返したら完了にする）')
+    .requiredOption('--confirm', '項目を確認した本人による操作')
+    .action(async (id, key, opts) => {
+      if (opts.clear && (opts.person !== undefined || opts.who !== undefined || opts.since !== undefined)) throw new Error('--clearと--person・--who・--sinceは同時に指定できません');
+      if (opts.person !== undefined && opts.who !== undefined) throw new Error('--personか--whoのどちらか一方を指定してください');
+      const c = await config(), vault = new Vault(c), records = (await readItemPromises(vault)).records;
+      // 既に印が付いている項目では、省いた相手・頼まれた日は今の印のままにする。
+      const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectivePromises(records, id, list, activeResolutions(await readItemResolutions(vault), id)).get(key) : undefined;
+      const from = opts.person !== undefined ? { person: String(opts.person) } : opts.who !== undefined ? { who: String(opts.who) } : current?.person !== undefined ? { person: current.person } : current?.who !== undefined ? { who: current.who } : undefined;
+      if (!opts.clear && !from) throw new Error('--personか--whoで頼んだ相手を指定してください');
+      const promise: ItemPromise | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c.timezone), ...from };
+      // 受付IDには相手の名前ではなく、内容の短いハッシュを入れる。
+      const tag = promise ? hash(JSON.stringify(promise)).slice(0, 16) : 'none';
+      const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
+      const event = last && last.source === 'cli' && last.source_event_id?.startsWith(`cli:${key}:promise:${tag}:`) ? last.source_event_id : `cli:${key}:promise:${tag}:${last?.id ?? 'none'}`;
+      const result = await setItemPromise(c, { projectId: id, itemKey: key, promise, source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      // 人の画面の「この人に頼まれていること」をすぐに直す（cycleを待たない）。
+      await rebuildPeople(c);
+      output({ ...result, promise });
+    });
+}
+
+function delegateCommand(item: Command, config: LoadConfig): void {
+  item.command('delegate <project> <key>').description(`項目に「AIに任せる」の印を付ける（調査・下書き・コード修正など、AIエージェントに頼める作業）。HOMEの「次の一手」の「AIに任せた」にまとまり、エージェントはMCPのcontexthub_delegated（ctx item delegated）で一覧を受け取る。エージェントが作業要約で項目を名指しすると最後に動いた日が残り、${DELEGATION_STALE_DAYS}日動きがないと週次レビューに出る。自動で作業を始める仕組みではない。AIは付けない`)
+    .option('--to <name>', `任せる相手のAI（任意・${DELEGATION_TO_CHARS}文字以内。codex・Claude Codeなど）`)
+    .option('--no-to', '相手を外す')
+    .option('--note <text>', `頼むときのひとこと（任意・1行${DELEGATION_NOTE_CHARS}文字以内。エージェントに渡し、NOWとモデルへ渡す資料には載せない）`)
+    .option('--no-note', 'ひとことを外す')
+    .option('--since <date>', '任せた日（YYYY-MM-DD。既定は、印が付いていれば今の任せた日、なければ今日）')
+    .option('--clear', '印を外す（自分でやる・任せるのをやめるとき）')
+    .requiredOption('--confirm', '項目を確認した本人による操作')
+    .action(async (id, key, opts) => {
+      if (opts.clear && (opts.to !== undefined || opts.note !== undefined || opts.since !== undefined)) throw new Error('--clearと--to・--note・--sinceは同時に指定できません');
+      const c = await config(), vault = new Vault(c), records = (await readItemDelegations(vault)).records;
+      // 既に印が付いている項目では、省いた相手・ひとこと・任せた日は今の印のままにする。
+      const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectiveDelegations(records, id, list, activeResolutions(await readItemResolutions(vault), id)).get(key) : undefined;
+      const to = opts.to === false ? undefined : opts.to !== undefined ? String(opts.to) : current?.to;
+      const note = opts.note === false ? undefined : opts.note !== undefined ? String(opts.note) : current?.note;
+      const delegation: ItemDelegation | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c.timezone), ...(to !== undefined ? { to } : {}), ...(note !== undefined ? { note } : {}) };
+      const tag = delegation ? hash(JSON.stringify(delegation)).slice(0, 16) : 'none';
+      const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
+      const event = last && last.source === 'cli' && last.source_event_id?.startsWith(`cli:${key}:delegate:${tag}:`) ? last.source_event_id : `cli:${key}:delegate:${tag}:${last?.id ?? 'none'}`;
+      const result = await setItemDelegation(c, { projectId: id, itemKey: key, delegation, source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      output({ ...result, delegation });
+    });
+  item.command('delegated').description('本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（MCPのcontexthub_delegatedと同じ。任せた日の古い順）')
+    .option('--project <id>', 'このプロジェクトの項目だけにする（プロジェクト未定の行動は _unassigned）')
+    .option('--to <name>', '任せる相手がこの名前の項目と、相手を決めていない項目だけにする')
+    .action(async (opts) => {
+      output(await listDelegated(await config(), { ...(opts.project !== undefined ? { projectId: String(opts.project) } : {}), ...(opts.to !== undefined ? { to: String(opts.to) } : {}) }));
     });
 }
 

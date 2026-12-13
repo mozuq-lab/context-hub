@@ -347,6 +347,46 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item agenda <proj
 
 アプリの対応版では`operation: item-agenda`の受付ファイル（`person`に相手の人のID、`null`で外す）として依頼します。指定ごとに`90_system/item-agendas/AGD-*.json`を残し、項目ごとに最後の記録を有効とします。項目一覧（`90_system/now-items/`）の各項目にも、そのときの印を`agenda`（`id`・`person`）として書きます。人の画面は次の`cycle`で作り直します（CLIでは付けたときに作り直します）。読めない記録はNOW・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。
 
+### 頼まれたこと
+
+[連絡待ち](#連絡待ち)は「人に頼んで、返事を待っていること」です。その逆の「人から頼まれて、自分が返すもの」は、ふつうの次の一手に紛れると、誰に何を約束したかを相手ごとに見返せません。次の一手・未解決（本人が追加した行動とプロジェクト未定の行動を含む）に、本人が**頼まれたこと**の印を付けられます。印には、頼んだ相手と頼まれた日（既定は付けた日）を残します。相手は登録した[人](operations.md#人ごとの見返し)（人のID）か、登録していない人の名前（1行40文字まで）のどちらか1つです。返すと言った日は、別の印ではなく[期日](#期日と次に見直す日)で付けます。AIは印を付けません。
+
+- 印を付けた項目は、HOMEの「次の一手」の一覧から外し、「連絡待ち」の前の「頼まれたこと（N件）」にまとめます。期日を過ぎたもの（「期日切れ: 」と付けます）を先頭に、次に期日の近い順、期日のないものは頼まれた日の古い順で、相手と頼まれてからの日数を添えます（20件まで）。期日は今までどおり期日の欄（期限切れ・今日・7日以内）とカレンダーにも出ます。
+- 登録した人を相手にすると、その人の画面（`40_people/<id>/SUMMARY.md`）の先頭の「この人に頼まれていること（N件）」に載ります（頼まれた日の古い順）。登録していない名前を相手にしたときは、その人の名前・呼び名を含む名前なら、その人の画面に載ります。その人の画面では、下の「次に話すこと」「未完了の次の一手・未解決」には重ねません。件数はfrontmatterの`promised_items`にも書きます。
+- 返したら完了・解決にします。完了・解決にしてから30日の間は、その人の画面の「返したこと」に「12月10日に返した: …」として残します（未解決へ戻すと、また「頼まれていること」に戻ります）。断った・ほかの人に渡したときは、完了にせずに印を外します。
+- 頼まれて14日以上たち、期日のないものは、[週次レビュー](project-lifecycle.md#週次レビュー)の「5. 連絡待ち」に件数を出します（期日を付ける・断ったとして外す・そのまま）。点検の一覧（`weekly-review`）では`promise_undated`です。
+- 連絡待ちの印と同時に付けられます。両方付いた項目は、HOMEでは「頼まれたこと」の欄にだけ出します（返すのは自分なので）。
+- **相手はNOWに載せません。** 相手は項目一覧（`now-items`の`promise.person`・`promise.who`）とHOME・人の画面・アプリにだけ示し、整理用のモデルへ渡す資料にも足しません。NOWの行末には「頼まれたこと 2026-11-10から」とだけ示します。MCPの`contexthub_item`は、`includePersonalNotes`を設定しない限り相手を返しません。
+- 新しく付けるときに登録していない人のIDを指定した依頼は、理由付きで断ります（`person-missing`）。「いつかやる」の項目には付けられません（「いつかやる」から戻してから付けます）。頼まれた日に先の日付は付けられません。そのほかの規則（完了・解決した項目の印は付けも外しもしない、同じ印を重ねた依頼の扱い、作業要約が届いたときの引き継ぎ、行動を移したときに写すこと）は[連絡待ち](#連絡待ち)と同じです。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" item promise <project-id> <key> --person tanaka --since 2026-11-10 --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" item promise <project-id> <key> --who "山田さん" --confirm   # 登録していない相手
+node packages/core/dist/cli.js --config "<設定ファイル>" item schedule <project-id> <key> --due 2026-12-20 --confirm  # 返すと言った日
+node packages/core/dist/cli.js --config "<設定ファイル>" item promise <project-id> <key> --clear --confirm            # 断った・渡したとき
+```
+
+アプリの対応版では`operation: item-promise`の受付ファイル（`promise`に変更後の全体`{since, person}`か`{since, who}`、`null`で外す）として依頼します。指定ごとに`90_system/item-promises/PROM-*.json`を残し、項目ごとに最後の記録を有効とします。項目一覧の各項目にも、そのときの印を`promise`（`id`・`since`・`person`か`who`）として書きます。人の画面は次の`cycle`で作り直します（CLIでは付けたときに作り直します）。読めない記録はNOW・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。上限は`intake-features.json`の`item_promises`（`who_max_chars`・`undated_days`・`returned_days`）です。
+
+### AIに任せる
+
+調査・下書き・コード修正のように、Codex・Claude CodeなどのAIエージェントに頼める次の一手があります。何をAIに任せたかが本人の頭の中にしかないと、エージェントは「どれを任されているか」を知らず、本人も任せたまま止まっていることに気づけません。次の一手・未解決（本人が追加した行動とプロジェクト未定の行動を含む）に、本人が**AIに任せる**の印を付けられます。印には、任せた日（既定は付けた日）と、任意の相手のAI（1行40文字まで。`codex`・`Claude Code`など）と頼むときのひとこと（1行200文字まで）を残します。AIは印を付けず、**印を付けても作業は自動では始まりません。** 本人がエージェントに「任せた項目をやって」と頼んだときに、エージェントが一覧を読みます。
+
+- 印を付けた項目は、HOMEの「次の一手」の一覧・期日の欄・連絡待ち・取りかかり中・先待ちから外し、「次の一手」の先頭の「AIに任せた（N件）」に、任せた日の古い順で、相手・最後に動いた日・ひとことを添えてまとめます（20件まで）。今日の見通し（`ctx today`・MCPの`contexthub_today`）にも同じ欄を出します。プロジェクト未定の次の一手の欄では件数だけを示します。
+- エージェントはMCPの読み取り専用ツール`contexthub_delegated`（CLIでは`ctx item delegated`）で、片付いていない任された項目の一覧（置き場・項目キー・本文・任せた日・相手・ひとこと・最後に動いた日・期日・手順・添えた資料）を受け取ります。`project`で置き場、`to`で相手を絞れます（相手を決めていない項目も含みます。全角・半角、大文字・小文字、空白・`-`・`_`の違いは無視します）。手順・資料の中身は`contexthub_item`で読みます。
+- エージェントが作業要約で[項目を名指し](#作業したaiが進めた項目を添える)すると、その日が「最後に動いた日」になります。任せた日と名指しの日の新しいほうから14日動きがない項目は、HOMEに「N日動きなし」と添え、[週次レビュー](project-lifecycle.md#週次レビュー)の「3. 進行中のプロジェクト」に出します（自分でやる・任せ直す・外す）。点検の一覧（`weekly-review`）では`delegated_stale`です。
+- 自分でやることにしたら、印を外すとふつうの次の一手に戻ります。任せ直すときは、任せた日を今日にして付け直します。済んだら本人が完了にします（終えたと思う項目は、作業要約の名指しで[片付いたかも](#片付いたかもaiが見つける完了解決の候補)に出ます）。
+- **相手とひとことはNOWに載せません。** NOWの行末には「AIに任せた 2026-11-10から」とだけ示し、整理用のモデルへ渡す資料にも足しません。ひとことは任されたエージェントに渡すためのものなので、`contexthub_delegated`と`contexthub_today`では返します（秘密情報らしい文字列は伏せ字にします）。
+- 「いつかやる」の項目には付けられません。任せた日に先の日付は付けられません。そのほかの規則は[連絡待ち](#連絡待ち)と同じです。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" item delegate <project-id> <key> --to codex --note "候補を3つ挙げて比べる" --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" item delegated --to codex          # 任された項目の一覧（JSON）
+node packages/core/dist/cli.js --config "<設定ファイル>" item delegate <project-id> <key> --clear --confirm   # 自分でやる
+```
+
+アプリの対応版では`operation: item-delegation`の受付ファイル（`delegation`に変更後の全体`{since, to?, note?}`、`null`で外す）として依頼します。指定ごとに`90_system/item-delegations/DELEG-*.json`を残し、項目ごとに最後の記録を有効とします。項目一覧の各項目にも、そのときの印を`delegation`（`id`・`since`・`to`・`note`）として書きます。読めない記録はNOW・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。上限は`intake-features.json`の`item_delegations`（`to_max_chars`・`note_max_chars`・`stale_days`）です。
+
 ### 節目に振り分ける
 
 プロジェクトの次の一手・未解決は、本人が置いた[節目](project-lifecycle.md#節目)の1つに振り分けられます（`ctx item milestone <project> <key> --milestone <番号かID> --confirm`、アプリの対応版は`operation: item-milestone`）。HOMEの「次の一手」では今の節目に入れた項目を先に並べ、見出しに今の節目までの残りを示します。振り分けは項目一覧（`now-items`の`milestone`）・HOME・アプリにだけ示し、NOWと整理用のモデルへ渡す資料には載せません。プロジェクト未定の行動には付けられません。

@@ -70,6 +70,10 @@ const nowItemSchema = z.object({
   waiting: z.object({ id: z.string().regex(/^WAIT-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), who: z.string().min(1).max(40).optional() }).strict().optional(),
   // 本人が付けた「次に話すこと」の印（item-agendas）。personは相手の人のID（登録した人）。印のない項目と旧版の一覧にはない。
   agenda: z.object({ id: z.string().regex(/^AGD-[0-9A-HJKMNP-TV-Z]{26}$/), person: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/) }).strict().optional(),
+  // 本人が付けた「頼まれたこと」の印（item-promises）。sinceは頼まれた日、personは登録した相手のID、whoは登録していない相手の名前（どちらか一方）。印のない項目と旧版の一覧にはない。
+  promise: z.object({ id: z.string().regex(/^PROM-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), person: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/).optional(), who: z.string().min(1).max(40).optional() }).strict().optional(),
+  // 本人が付けた「AIに任せる」の印（item-delegations）。sinceは任せた日、toは任せる相手のAI、noteは頼むときのひとこと（どちらも任意）。印のない項目と旧版の一覧にはない。
+  delegation: z.object({ id: z.string().regex(/^DELEG-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().min(1).max(40).optional(), note: z.string().min(1).max(200).optional() }).strict().optional(),
   // 本人が振り分けたプロジェクトの節目（item-milestones）。milestoneは節目のID（今の並びにある節目だけ）。振り分けのない項目・プロジェクト未定の行と旧版の一覧にはない。
   milestone: z.object({ id: z.string().regex(/^IMS-[0-9A-HJKMNP-TV-Z]{26}$/), milestone: z.string().regex(/^MS-[0-9A-HJKMNP-TV-Z]{26}$/) }).strict().optional(),
   // 本人が付けた「取りかかり中」の印（item-progress）。sinceは始めた日、updatedは効いている記録を書いた日、noteはどこまで進んだか（任意）。印のない項目と旧版の一覧にはない。

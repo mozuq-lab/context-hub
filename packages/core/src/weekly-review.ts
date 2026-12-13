@@ -7,6 +7,8 @@ import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems,
 import { addDays, awaitingRound, effectiveSchedules, readItemSchedules, repeatOfListed, scheduleBucket, scheduleDateSchema, todayIn, type ItemSchedule } from './item-schedules.js';
 import { WAITING_LONG_DAYS, waitingDays } from './item-waits.js';
 import { PROGRESS_STALE_DAYS, prerequisiteHold, progressStale } from './item-progress.js';
+import { DELEGATION_STALE_DAYS, delegationMoved, delegationStale } from './item-delegations.js';
+import { PROMISE_UNDATED_DAYS, promiseUndated } from './item-promises.js';
 import { ROUNDS_RECENT, ROUNDS_SKIP_STREAK } from './item-rounds.js';
 import { FLOW_GROWING_WEEKS, buildItemFlow } from './item-flow.js';
 import { SOMEDAY_REVIEW_DAYS, buildSomedayList, somedayStale } from './someday.js';
@@ -81,6 +83,10 @@ const laggingRepeatSchema = itemRef.extend({ due: scheduleDateSchema.nullable(),
 const waitingSchema = itemRef.extend({ since: scheduleDateSchema, check: z.boolean() }).strict();
 /** 止まった取りかかり中。sinceは始めた日、updatedは印かひとことを最後に更新した日。 */
 const progressStaleSchema = itemRef.extend({ since: scheduleDateSchema, updated: scheduleDateSchema, note: z.string().optional() }).strict();
+/** 動きのないAIに任せた項目。sinceは任せた日、movedは任せた日と作業したAIが最後に名指しした日の新しいほう、toは任せる相手。 */
+const delegatedStaleSchema = itemRef.extend({ since: scheduleDateSchema, moved: scheduleDateSchema, to: z.string().optional() }).strict();
+/** 期日のない頼まれたこと。sinceは頼まれた日、personは登録した相手のID、whoは登録していない相手の名前。 */
+const promiseUndatedSchema = itemRef.extend({ since: scheduleDateSchema, person: z.string().optional(), who: z.string().optional() }).strict();
 /**
  * 進行中のプロジェクト。nextは連絡待ち・「いつかやる」を除いた未完了の次の一手の数（項目一覧を読めないときはnull）、
  * waitingは連絡待ちの次の一手・未解決の数、hintsは「片付いたかも」の付いた項目の数。staleは最終根拠からretrieve.staleDaysを超え、その間に定例の回の完了もないもの。
@@ -124,6 +130,10 @@ export const weeklyReviewListSchema = z.object({
   growing: z.array(z.object({ scope: z.string(), title: z.string(), open: z.number().int().nonnegative() }).strict()).optional(), growing_weeks: z.number().int().min(1).optional(),
   /** 6. 続いていない定例（見送りの続きの多い順）。1件でもあるときだけある。連絡待ち・「いつかやる」の項目は除く。 */
   lagging_repeats: z.array(laggingRepeatSchema).max(ROWS_MAX).optional(), lagging_repeats_total: z.number().int().nonnegative().optional(),
+  /** 3. 動きのないAIに任せた項目（任せてから、または作業したAIが最後に名指ししてから delegated_stale_days 日以上。動いた日の古い順）。1件でもあるときだけある。 */
+  delegated_stale: z.array(delegatedStaleSchema).max(ROWS_MAX).optional(), delegated_stale_total: z.number().int().nonnegative().optional(), delegated_stale_days: z.number().int().min(1).optional(),
+  /** 5. 期日のない頼まれたこと（頼まれてから promise_undated_days 日以上たち、期日のないもの。頼まれた日の古い順）。1件でもあるときだけある。 */
+  promise_undated: z.array(promiseUndatedSchema).max(ROWS_MAX).optional(), promise_undated_total: z.number().int().nonnegative().optional(), promise_undated_days: z.number().int().min(1).optional(),
 }).strict();
 export type WeeklyReviewList = z.infer<typeof weeklyReviewListSchema>;
 type ItemRow = z.infer<typeof itemRef>;
@@ -158,6 +168,12 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   const addWaiting = (scope: string, i: NowItem, schedule: Pick<ItemSchedule, 'review_after'> | undefined) => {
     if (i.waiting) waiting.push({ ...ref(scope, i), since: i.waiting.since, check: schedule?.review_after != null && schedule.review_after <= today });
   };
+  const handed: z.infer<typeof delegatedStaleSchema>[] = [], undated: z.infer<typeof promiseUndatedSchema>[] = [];
+  /** 動きのないAIに任せた項目と、期日のない頼まれたこと。「いつかやる」の項目は呼ぶ側で除く。 */
+  const addHanded = (scope: string, i: NowItem, due: string | null | undefined) => {
+    if (i.delegation && delegationStale(i.delegation, i.worked?.on, today)) handed.push({ ...ref(scope, i), since: i.delegation.since, moved: delegationMoved(i.delegation, i.worked?.on), ...(i.delegation.to !== undefined ? { to: i.delegation.to } : {}) });
+    if (i.promise && promiseUndated(i.promise, due, today)) undated.push({ ...ref(scope, i), since: i.promise.since, ...(i.promise.person !== undefined ? { person: i.promise.person } : {}), ...(i.promise.who !== undefined ? { who: i.promise.who } : {}) });
+  };
   /** 止まった取りかかり中。連絡待ち・「いつかやる」の項目は呼ぶ側で除き、先待ちの項目（今は手を動かせない）はここで除く。 */
   const held = await prerequisiteHold(vault, [UNASSIGNED_SCOPE, ...projects.map(p => p.id)]);
   const addStalled = (scope: string, i: NowItem) => {
@@ -184,6 +200,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
         if (i.resolution !== null || i.someday) continue;
         const schedule = scheduled.get(i.key);
         if (i.hints?.length) hints++;
+        addHanded(project.id, i, schedule?.due);
         if (i.waiting) { waits++; addWaiting(project.id, i, schedule); continue; }
         if (i.section === 'next') next++; else open++;
         addDated(project.id, i, schedule);
@@ -207,6 +224,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
       if (i.resolution !== null || i.someday) continue;
       if (!i.action) { suggestions++; continue; }
       const schedule = i.schedule ? { due: i.schedule.due, review_after: i.schedule.review_after, repeat: repeatOfListed(i.schedule) } : undefined;
+      addHanded(UNASSIGNED_SCOPE, i, schedule?.due);
       if (i.waiting) { addWaiting(UNASSIGNED_SCOPE, i, schedule); continue; }
       actions++;
       addDated(UNASSIGNED_SCOPE, i, schedule);
@@ -239,6 +257,8 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   waiting.sort((a, b) => a.since.localeCompare(b.since) || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
   laggingRepeats.sort((a, b) => b.skip_streak - a.skip_streak || a.recent.filter(x => x === 'done').length / a.recent.length - b.recent.filter(x => x === 'done').length / b.recent.length || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
   stalled.sort((a, b) => a.updated.localeCompare(b.updated) || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
+  handed.sort((a, b) => a.moved.localeCompare(b.moved) || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
+  undated.sort((a, b) => a.since.localeCompare(b.since) || a.scope.localeCompare(b.scope) || a.item_key.localeCompare(b.item_key));
   return {
     schema_version: 1, generated_at: now.toISOString(),
     interval_days: WEEKLY_REVIEW_INTERVAL_DAYS, next_stale_days: WEEKLY_NEXT_STALE_DAYS, open_stale_days: WEEKLY_OPEN_STALE_DAYS, project_stale_days: config.retrieve.staleDays, someday_review_days: SOMEDAY_REVIEW_DAYS,
@@ -256,6 +276,8 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
     ...(stalled.length ? { progress_stale: stalled.slice(0, ROWS_MAX), progress_stale_total: stalled.length, progress_stale_days: PROGRESS_STALE_DAYS } : {}),
     ...(growing.length ? { growing, growing_weeks: FLOW_GROWING_WEEKS } : {}),
     ...(laggingRepeats.length ? { lagging_repeats: laggingRepeats.slice(0, ROWS_MAX), lagging_repeats_total: laggingRepeats.length } : {}),
+    ...(handed.length ? { delegated_stale: handed.slice(0, ROWS_MAX), delegated_stale_total: handed.length, delegated_stale_days: DELEGATION_STALE_DAYS } : {}),
+    ...(undated.length ? { promise_undated: undated.slice(0, ROWS_MAX), promise_undated_total: undated.length, promise_undated_days: PROMISE_UNDATED_DAYS } : {}),
   };
 }
 
@@ -315,6 +337,12 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
     for (const r of list.progress_stale.slice(0, DIGEST_ROWS)) lines.push(`     - ${place(r.scope, titles)} ${rowText(r)}（${r.since}から・${waitingDays(r.updated, today)}日更新なし${r.note ? `・どこまで: ${listText(r.note)}` : ''}）`);
     lines.push(...more(Math.min(DIGEST_ROWS, list.progress_stale.length), total).map(l => `  ${l}`));
   }
+  if (list.delegated_stale?.length) {
+    const total = list.delegated_stale_total ?? list.delegated_stale.length;
+    lines.push(`   - 動きのないAIに任せた項目（${list.delegated_stale_days ?? DELEGATION_STALE_DAYS}日以上動きなし ${total}件。自分でやる・任せ直す・外す）:`);
+    for (const r of list.delegated_stale.slice(0, DIGEST_ROWS)) lines.push(`     - ${place(r.scope, titles)} ${rowText(r)}（${r.since}から${r.to ? `・相手 ${listText(r.to)}` : ''}・${waitingDays(r.moved, today)}日動きなし）`);
+    lines.push(...more(Math.min(DIGEST_ROWS, list.delegated_stale.length), total).map(l => `  ${l}`));
+  }
   const withMilestone = list.projects.filter(p => p.milestone?.title != null);
   const lateMilestones = withMilestone.filter(p => (p.milestone!.days_left ?? 0) < 0), readyMilestones = withMilestone.filter(p => p.milestone!.ready), emptyMilestones = withMilestone.filter(p => !p.milestone!.ready && p.milestone!.remaining === 0);
   if (lateMilestones.length || readyMilestones.length || emptyMilestones.length) {
@@ -337,6 +365,13 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
   const checks = list.waiting.filter(w => w.check).length, long = list.waiting.filter(w => waitingDays(w.since, today) >= WAITING_LONG_DAYS).length;
   lines.push(`5. 連絡待ち: ${list.waiting.length}件（見直す日が来た ${checks}件・${WAITING_LONG_DAYS}日以上 ${long}件。催促する・待つ・片付ける）`);
   for (const w of list.waiting.filter(w => w.check).slice(0, DIGEST_ROWS)) lines.push(`   - 見直す日が来た: ${place(w.scope, titles)} ${rowText(w)}（頼んでから${waitingDays(w.since, today)}日）`);
+  if (list.promise_undated?.length) {
+    // 相手の名前はふりかえりに載せない（人の画面とアプリで確かめる）。
+    const total = list.promise_undated_total ?? list.promise_undated.length;
+    lines.push(`   - 期日のない頼まれたこと（頼まれて${list.promise_undated_days ?? PROMISE_UNDATED_DAYS}日以上 ${total}件。期日を付ける・断ったとして外す・そのまま）:`);
+    for (const r of list.promise_undated.slice(0, DIGEST_ROWS)) lines.push(`     - ${place(r.scope, titles)} ${rowText(r)}（頼まれてから${waitingDays(r.since, today)}日）`);
+    lines.push(...more(Math.min(DIGEST_ROWS, list.promise_undated.length), total).map(l => `  ${l}`));
+  }
   const count = list.dated_counts;
   lines.push(`6. 期日: 期限切れ ${count.overdue}件・今日 ${count.today}件・7日以内 ${count.week}件（期限切れは日付を付け直すか片付け、来週の期日を確かめる）`);
   for (const d of list.dated.slice(0, DIGEST_ROWS)) lines.push(`   - ${d.bucket === 'overdue' ? '期限切れ' : d.bucket === 'today' ? '今日' : '7日以内'} ${d.due} — ${place(d.scope, titles)} ${rowText(d)}`);

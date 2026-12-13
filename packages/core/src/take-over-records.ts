@@ -11,6 +11,8 @@ import { contextCleared, contextPath, contextTagsSchema, readItemContexts, type 
 import { itemReferencePath, itemReferencesCleared, readItemReferences, type ItemReferenceRecord } from './item-references.js';
 import { readItemWaits, waitCleared, waitPath, type ItemWaitRecord } from './item-waits.js';
 import { agendaCleared, agendaPath, readItemAgendas, type ItemAgendaRecord } from './item-agendas.js';
+import { promiseCleared, promisePath, readItemPromises, type ItemPromiseRecord } from './item-promises.js';
+import { delegationCleared, delegationPath, readItemDelegations, type ItemDelegationRecord } from './item-delegations.js';
 import { readItemSomedays, somedayCleared, somedayPath, type ItemSomedayRecord } from './item-somedays.js';
 import { readItemSteps, stepsCleared, stepsPath, type ItemStepsRecord } from './item-steps.js';
 import { blocksCleared, blocksPath, readItemBlocks, type ItemBlockRecord } from './item-blocks.js';
@@ -23,7 +25,7 @@ import type { HubConfig } from './types.js';
 export interface TakenOverAction { inputId: string; scope?: string; text: string; fromKey: string; source: string }
 
 /**
- * AIの行を「やることに確定」で引き取ったとき、元の行に効いていた期日・見直す日・繰り返しと手間の目安、場所・道具の札、添えた資料、連絡待ちの印、次に話すことの印、「いつかやる」、手順、取りかかり中の印、
+ * AIの行を「やることに確定」で引き取ったとき、元の行に効いていた期日・見直す日・繰り返しと手間の目安、場所・道具の札、添えた資料、連絡待ちの印、次に話すことの印、頼まれたことの印、AIに任せるの印、「いつかやる」、手順、取りかかり中の印、
  * 先に済ませること（行動をプロジェクトに置くときだけ）を、行動の記録として写す（Writerロック内）。
  * 元の行と行動は置き場もキーも違うことがあり（別のプロジェクト・プロジェクト未定）、元の行の日付は作業要約が届くたびに別のキーの記録から引き継がれているため、
  * 読むたびに元の行をたどるのではなく、引き取った時点で効いている記録を行動の記録にする。
@@ -64,6 +66,16 @@ export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vaul
   if (agenda && !agendas.records.some(r => r.source_event_id === takeOverEvent(action.inputId, agenda.id))) {
     const record: ItemAgendaRecord = { ...base, id: `AGD-${ulid()}`, person: agenda.person, source_event_id: takeOverEvent(action.inputId, agenda.id) };
     if (!await vault.create(agendaPath(record.id), JSON.stringify(sorted(record, agendaOrder), null, 2) + '\n')) throw new Error('次に話すことの記録が競合しました');
+  }
+  const promises = await readItemPromises(vault), promise = effectiveItemRecords(promises.records, source.scope, source.items, resolved, promiseCleared).byKey.get(action.fromKey);
+  if (promise && !promises.records.some(r => r.source_event_id === takeOverEvent(action.inputId, promise.id))) {
+    const record: ItemPromiseRecord = { ...base, id: `PROM-${ulid()}`, promise: promise.promise, source_event_id: takeOverEvent(action.inputId, promise.id) };
+    if (!await vault.create(promisePath(record.id), JSON.stringify(sorted(record, promiseOrder), null, 2) + '\n')) throw new Error('「頼まれたこと」の記録が競合しました');
+  }
+  const delegations = await readItemDelegations(vault), delegation = effectiveItemRecords(delegations.records, source.scope, source.items, resolved, delegationCleared).byKey.get(action.fromKey);
+  if (delegation && !delegations.records.some(r => r.source_event_id === takeOverEvent(action.inputId, delegation.id))) {
+    const record: ItemDelegationRecord = { ...base, id: `DELEG-${ulid()}`, delegation: delegation.delegation, source_event_id: takeOverEvent(action.inputId, delegation.id) };
+    if (!await vault.create(delegationPath(record.id), JSON.stringify(sorted(record, delegationOrder), null, 2) + '\n')) throw new Error('「AIに任せる」の記録が競合しました');
   }
   const steps = await readItemSteps(vault), step = effectiveItemRecords(steps.records, source.scope, source.items, resolved, stepsCleared).byKey.get(action.fromKey);
   if (step && !steps.records.some(r => r.source_event_id === takeOverEvent(action.inputId, step.id))) {
@@ -206,6 +218,8 @@ const progressOrder = ['schema_version', 'id', 'project_id', 'item_key', 'sectio
 const waitOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'waiting', 'source', 'source_event_id', 'created_at'];
 const milestoneOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'milestone', 'source', 'source_event_id', 'created_at'];
 const agendaOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'person', 'source', 'source_event_id', 'created_at'];
+const promiseOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'promise', 'source', 'source_event_id', 'created_at'];
+const delegationOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'delegation', 'source', 'source_event_id', 'created_at'];
 const referenceOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'references', 'source', 'source_event_id', 'created_at'];
 const contextOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'contexts', 'source', 'source_event_id', 'created_at'];
 const effortOrder = ['schema_version', 'id', 'project_id', 'item_key', 'section', 'text', 'input_id', 'effort', 'source', 'source_event_id', 'created_at'];

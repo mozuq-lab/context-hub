@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { MockLlm, Vault, addProject, approve, capture, defaultConfig, ingest, propose, readInputs, readNowItems, runCycle, setDayClose, setItemProgress, setItemSchedule, setItemSteps, setItemWait, todayIn, type HubConfig } from '@context-hub/core';
+import { MockLlm, Vault, addProject, approve, capture, defaultConfig, ingest, listDelegated, propose, readInputs, readNowItems, runCycle, setDayClose, setItemDelegation, setItemProgress, setItemSchedule, setItemSteps, setItemWait, todayIn, type HubConfig } from '@context-hub/core';
 import { clientTool, createServer, type ServerOptions } from '../src/server.js';
 
 const roots: string[] = [];
@@ -395,10 +395,32 @@ test('今日の見通し・項目の詳細・日付から振り返るは、切�
   expect(await vaultHash(config)).toBe(before);
 }, 30_000);
 
+test('AIに任された項目はCLIのitem delegatedと同じ一覧を返し、ひとことの秘密は伏せ、Vaultに何も書かない', async () => {
+  const { config, configPath } = await setup(); const now = new Date();
+  const { today, key } = await withMarks(config, now);
+  await setItemDelegation(config, { projectId: 'context-hub', itemKey: key('受付の検証を書く'), delegation: { since: today, to: 'codex', note: '例を足して ghp_abcdefghijklmnopqrstuvwxyz0123456789 は使わない' }, source: 'cli', now });
+  const before = await vaultHash(config), client = await connect(config, { server: { now: () => now } });
+  const result = await call(client, 'contexthub_delegated');
+  expect(result.isError).toBe(false);
+  const parsed = JSON.parse(result.text) as { items: { text: string; to: string; note: string; steps: { current: string } | null }[] };
+  expect(parsed.items).toHaveLength(1);
+  expect(parsed.items[0]).toMatchObject({ text: '受付の検証を書く', to: 'codex', steps: { current: '手順 2/2: 検証を書く' } });
+  expect(parsed.items[0]!.note).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+  const viaCli = JSON.parse(await cli(configPath, ['item', 'delegated'])) as { items: unknown[] };
+  expect(viaCli.items).toHaveLength(1);
+  expect((await listDelegated(config, { now })).items[0]!.item_key).toBe(key('受付の検証を書く'));
+  // 相手で絞ると、別の相手に任せた項目は出ない。
+  expect((JSON.parse((await call(client, 'contexthub_delegated', { to: 'claude-code' })).text) as { items: unknown[]; notice?: string }).items).toHaveLength(0);
+  expect((await call(client, 'contexthub_delegated', { project: 'missing-one' })).isError).toBe(true);
+  expect(await vaultHash(config)).toBe(before);
+  const { tools } = await client.listTools();
+  expect(tools.find(t => t.name === 'contexthub_delegated')?.description).toContain('本人に頼まれたときだけ');
+}, 30_000);
+
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_context', 'contexthub_day', 'contexthub_find', 'contexthub_item', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_context', 'contexthub_day', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
   for (const tool of tools) {
     const write = tool.name === 'contexthub_save_work_summary';
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);
