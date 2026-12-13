@@ -39,7 +39,7 @@ export interface NowItemSomeday { id: string; since: string; reviewed: string }
  * not-listed: 「いつかやる」に置いていないアイデア / listed: 既に「いつかやる」に置いたアイデア / not-paused: 休止中でないプロジェクト /
  * closed: 既にしまった（始めた・やめた）アイデア / not-closed: しまっていないアイデアは戻せない。
  */
-export const somedayRefusalCauses = ['waiting', 'someday', 'not-someday', 'missing', 'not-listed', 'listed', 'not-paused', 'changed', 'closed', 'not-closed'] as const;
+export const somedayRefusalCauses = ['waiting', 'someday', 'not-someday', 'missing', 'not-listed', 'listed', 'not-paused', 'changed', 'closed', 'not-closed', 'promise', 'delegation'] as const;
 export type SomedayReason = { code: 'someday-refused'; cause: typeof somedayRefusalCauses[number] };
 export class SomedayError extends Error {
   constructor(readonly reason: SomedayReason) {
@@ -59,6 +59,8 @@ export function somedayMessage(reason: SomedayReason): string {
     changed: 'この項目は別の日に「いつかやる」へ移し直されています。同期して表示を確認し直してください。',
     closed: 'このアイデアは既にしまっています。同期して表示を確認し直してください。',
     'not-closed': 'このアイデアはしまっていません。同期して表示を確認し直してください。',
+    promise: '頼まれたことは「いつかやる」へ移せません。返せないなら相手に伝えて、先に「頼まれたこと」の印を外してください。',
+    delegation: 'AIに任せた項目は「いつかやる」へ移せません。先に「AIに任せる」の印を外してください。',
   }[reason.cause];
 }
 
@@ -167,6 +169,9 @@ export async function setItemSomeday(config: HubConfig, request: ItemSomedayRequ
     if (unchanged) throw new ItemUnchangedError('この項目は既に同じ日付で「いつかやる」にあります');
     // 連絡待ちの項目は、自分では進められないが待つ相手がいる。「いつかやる」とは別の扱いなので、先に印を外してもらう。
     if (r.someday !== null && !current && item.waiting) throw new SomedayError({ code: 'someday-refused', cause: 'waiting' });
+    // 頼まれたこと（返す相手がいる）とAIに任せた項目も、黙ってHOMEと一覧から消えないよう、先に印を外してもらう（印を付けるときも「いつかやる」の項目は断る）。
+    if (r.someday !== null && !current && item.promise) throw new SomedayError({ code: 'someday-refused', cause: 'promise' });
+    if (r.someday !== null && !current && item.delegation) throw new SomedayError({ code: 'someday-refused', cause: 'delegation' });
     // 見直した記録（移した日を変えない）は、今「いつかやる」にある項目にだけ付ける。
     // 別の端末が先に戻して移し直した、または別の日に移した後に届いた依頼は、今の状態と食い違うので理由を付けて断る。
     if (r.someday !== null && current?.someday && r.someday.since !== current.someday.since) {

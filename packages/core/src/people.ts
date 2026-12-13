@@ -5,7 +5,8 @@ import { clipText, listText } from './markdown-text.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { readProjects, mergeTargets } from './projects.js';
 import { lifecycleOf } from './project-status.js';
-import { readNowItems, UNASSIGNED_SCOPE, type NowItems } from './item-resolutions.js';
+import { readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type NowItems } from './item-resolutions.js';
+import { PROMISE_RETURNED_DAYS, promiseBeforeResolution, readItemPromises, type ItemPromiseRecord } from './item-promises.js';
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact } from './views.js';
 import { redactText, secretSettings } from './secrets.js';
 import type { HubConfig, Project } from './types.js';
@@ -261,11 +262,15 @@ export interface PersonRecord { inputId: string; path: string; occurredAt: strin
  * projectIdがプロジェクト未定の置き場（_unassigned）の項目は、本人が追加したプロジェクト未定の行動（「次に話すこと」にだけ載る）。
  */
 export interface PersonItem { projectId: string; projectTitle: string; paused: boolean; section: 'next' | 'open'; text: string; due: string | null; inputId: string; waiting?: string; someday?: true }
-/** agendaは、本人が「次に話すこと」の相手にこの人を選んだ未完了の項目。名前の出てくる項目（items）とは重ねない。 */
-export interface PersonSummary { person: Person; records: PersonRecord[]; items: PersonItem[]; agenda: PersonItem[]; lastSeen: string | null }
+/**
+ * agendaは、本人が「次に話すこと」の相手にこの人を選んだ未完了の項目。名前の出てくる項目（items）とは重ねない。
+ * promisedは、本人が「頼まれたこと」の相手にこの人を選んだ（登録していない相手の名前にこの人の名前が出てくる）未完了の項目。itemsとagendaには重ねない。
+ * returnedは、この人に頼まれたことのうち、PROMISE_RETURNED_DAYS日以内に完了・解決にしたもの（onは片付けた日）。
+ */
+export interface PersonSummary { person: Person; records: PersonRecord[]; items: PersonItem[]; agenda: PersonItem[]; promised: (PersonItem & { since: string })[]; returned: (PersonItem & { on: string })[]; lastSeen: string | null }
 
 /** 登録した人ごとに、名前が出てくる記録（訂正があれば最新の訂正の本文で判定）と未完了の項目を集める。 */
-export async function collectPeople(config: HubConfig, vault: Vault, people: Person[], units?: EffectiveInput[]): Promise<PersonSummary[]> {
+export async function collectPeople(config: HubConfig, vault: Vault, people: Person[], units?: EffectiveInput[], now = new Date()): Promise<PersonSummary[]> {
   if (!people.length) return [];
   const settings = secretSettings(config), projects = await readProjects(config), merged = mergeTargets(projects);
   const resolve = (id: string) => merged.get(id) ?? id;
@@ -284,30 +289,47 @@ export async function collectPeople(config: HubConfig, vault: Vault, people: Per
     for (const hit of hits) records.get(hit.id)!.push({ inputId: root.id, path: root.path, occurredAt: root.occurred_at, kind: root.kind as 'memo' | 'work-summary', excerpt: mentionExcerpt(text, hit.at), projects: linked, corrected: chain.revisions.length > 0 });
   }
   const items = new Map<string, PersonItem[]>(people.map(p => [p.id, []])), agenda = new Map<string, PersonItem[]>(people.map(p => [p.id, []]));
+  const promised = new Map<string, (PersonItem & { since: string })[]>(people.map(p => [p.id, []])), returned = new Map<string, (PersonItem & { on: string })[]>(people.map(p => [p.id, []]));
+  // 頼まれたことの相手。登録した人はID、登録していない相手は名前にその人の名前か呼び名が出てくるか。
+  const promisedBy = (p: { person?: string; who?: string }) => p.person !== undefined ? (people.some(x => x.id === p.person) ? [p.person] : []) : terms.filter(t => p.who !== undefined && findMention(p.who, t.terms)).map(t => t.id);
+  // 片付けた頼まれたことを「返した」として残すために、片付けた時点の印を記録から探す。読めない記録は使わない（HOMEとdoctorで示す）。
+  let promiseRecords: ItemPromiseRecord[] = [], resolutionRecords: Awaited<ReturnType<typeof readItemResolutions>> = [];
+  try { promiseRecords = (await readItemPromises(vault)).records; if (promiseRecords.length) resolutionRecords = await readItemResolutions(vault); } catch { promiseRecords = []; }
+  const returnedSince = now.getTime() - PROMISE_RETURNED_DAYS * 86_400_000;
   const scopes: { id: string; title: string; paused: boolean }[] = [
     ...projects.filter(p => !merged.has(p.id) && lifecycleOf(p) !== 'done').map(p => ({ id: p.id, title: p.title, paused: lifecycleOf(p) === 'paused' })),
     // プロジェクト未定の本人の行動は、「次に話すこと」の相手にした項目だけを載せる（名前の一致では数えない。今までの一覧と同じ）。
     { id: UNASSIGNED_SCOPE, title: 'プロジェクト未定', paused: false },
   ];
   for (const scope of scopes) {
-    let now: NowItems | undefined; try { now = await readNowItems(vault, scope.id); } catch { continue; /* 壊れた項目一覧はNOWとdoctorで示す。 */ }
-    for (const item of now?.items ?? []) {
-      if (item.resolution) continue;
+    let list: NowItems | undefined; try { list = await readNowItems(vault, scope.id); } catch { continue; /* 壊れた項目一覧はNOWとdoctorで示す。 */ }
+    const listedKeys = new Set((list?.items ?? []).map(i => i.key));
+    for (const item of list?.items ?? []) {
       const text = redactText(item.text, settings).text;
       const row: PersonItem = { projectId: scope.id, projectTitle: scope.title, paused: scope.paused, section: item.section, text, due: item.schedule?.due ?? null, inputId: item.input_id, ...(item.waiting ? { waiting: item.waiting.since } : {}), ...(item.someday ? { someday: true as const } : {}) };
+      if (item.resolution) {
+        // 完了・解決にした頼まれたことは、片付けてからPROMISE_RETURNED_DAYS日の間「返した」として残す（誤りとして外したものは残さない）。
+        if (item.resolution.action === 'exclude' || Date.parse(item.resolution.at) < returnedSince || !promiseRecords.length) continue;
+        const was = promiseBeforeResolution(promiseRecords, { projectId: scope.id, itemKey: item.key, section: item.section, text: item.text, ...(item.action ? { inputId: item.input_id } : {}) }, item.resolution.at, resolutionRecords, listedKeys);
+        if (was) for (const id of promisedBy(was)) returned.get(id)?.push({ ...row, on: dateLabel(item.resolution.at, config.timezone).slice(0, 10) });
+        continue;
+      }
+      // 「頼まれたこと」の相手にした項目は、その人の「この人に頼まれていること」に載せ、ほかの一覧には重ねない。
+      const from = item.promise ? promisedBy(item.promise) : [];
+      for (const id of from) promised.get(id)?.push({ ...row, since: item.promise!.since });
       // 「次に話すこと」の相手にした項目は、その人の「次に話すこと」に載せ、名前の一致の一覧には重ねない。
       const talk = item.agenda?.person;
-      if (talk !== undefined) agenda.get(talk)?.push(row);
+      if (talk !== undefined && !from.includes(talk)) agenda.get(talk)?.push(row);
       if (scope.id === UNASSIGNED_SCOPE) continue;
       // 連絡待ちの相手として名前を付けた項目も、その人の未完了の項目に含める（本文に名前がなくても）。
       const who = item.waiting?.who;
-      for (const p of terms) if (p.id !== talk && (findMention(text, p.terms) || (who !== undefined && findMention(who, p.terms)))) items.get(p.id)!.push(row);
+      for (const p of terms) if (p.id !== talk && !from.includes(p.id) && (findMention(text, p.terms) || (who !== undefined && findMention(who, p.terms)))) items.get(p.id)!.push(row);
     }
   }
   const order = (a: PersonItem, b: PersonItem) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || a.projectId.localeCompare(b.projectId) || (a.section === b.section ? 0 : a.section === 'next' ? -1 : 1);
   return people.map(person => {
     const mine = records.get(person.id)!.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || b.inputId.localeCompare(a.inputId));
-    return { person, records: mine, items: items.get(person.id)!.sort(order), agenda: agenda.get(person.id)!.sort(order), lastSeen: mine[0]?.occurredAt ?? null };
+    return { person, records: mine, items: items.get(person.id)!.sort(order), agenda: agenda.get(person.id)!.sort(order), promised: promised.get(person.id)!.sort((a, b) => order(a, b) || a.since.localeCompare(b.since)), returned: returned.get(person.id)!.sort((a, b) => b.on.localeCompare(a.on) || a.projectId.localeCompare(b.projectId)), lastSeen: mine[0]?.occurredAt ?? null };
   });
 }
 
@@ -322,23 +344,36 @@ export function buildPersonText(config: HubConfig, summary: PersonSummary, proje
   const day = (iso: string) => dateLabel(iso, tz).slice(0, 10);
   const lines = [`# ${plain(person.name)}`, ''];
   if (person.aliases.length) lines.push(`呼び名: ${person.aliases.map(plain).join('、')}`, '');
-  lines.push(`最後に出てきた日: ${summary.lastSeen ? day(summary.lastSeen) : 'まだありません'} / 記録 ${records.length}件 / 未完了の項目 ${items.length}件${summary.agenda.length ? ` / 次に話すこと ${summary.agenda.length}件` : ''}`, '');
+  lines.push(`最後に出てきた日: ${summary.lastSeen ? day(summary.lastSeen) : 'まだありません'} / 記録 ${records.length}件 / 未完了の項目 ${items.length}件${summary.promised.length ? ` / 頼まれていること ${summary.promised.length}件` : ''}${summary.agenda.length ? ` / 次に話すこと ${summary.agenda.length}件` : ''}`, '');
   lines.push('本人が登録した名前・呼び名が本文に出てくる記録と、名前が出てくる（または連絡待ちの相手にした）進行中・休止中のプロジェクトの次の一手・未解決を、モデルを使わずに集めた一覧です。同じ名前の別人や、名前を含む別の語も拾うことがあります。抜粋は記録の本文（訂正があれば最新の訂正）で、秘密情報らしい文字列は伏せています。定義は[person.md](person.md)、一覧は[PEOPLE.md](../PEOPLE.md)です。', '');
-  const row = (item: PersonItem) => {
-    const notes = [item.someday ? 'いつかやる' : '', item.waiting ? `連絡待ち ${item.waiting}から` : '', item.due ? `期日 ${item.due}` : '', item.paused ? '休止中のプロジェクト' : ''].filter(Boolean);
+  const row = (item: PersonItem, lead: string[] = []) => {
+    const notes = [...lead, item.someday ? 'いつかやる' : '', item.waiting ? `連絡待ち ${item.waiting}から` : '', item.due ? `期日 ${item.due}` : '', item.paused ? '休止中のプロジェクト' : ''].filter(Boolean);
     const where = item.projectId === UNASSIGNED_SCOPE ? plain(item.projectTitle) : `[${plain(item.projectTitle)}](../../10_projects/${item.projectId}/NOW.md)`;
     return `- ${where} ${sectionLabel[item.section]}: ${clip(item.text)}${notes.length ? `（${notes.join(' / ')}）` : ''}`;
   };
+  // 本人が「頼まれたこと」の相手にした項目は、会う前・連絡する前に返していないものを確かめられるよう先頭に置く（ないときは見出しも出さない）。
+  if (summary.promised.length || summary.returned.length) {
+    lines.push(`## この人に頼まれていること（${summary.promised.length}件）`);
+    if (!summary.promised.length) lines.push('返していない頼まれたことはありません。');
+    lines.push(...summary.promised.slice(0, PERSON_ITEMS_SHOWN).map(item => row(item, [`頼まれた日 ${item.since}`])));
+    if (summary.promised.length > PERSON_ITEMS_SHOWN) lines.push(`ほか${summary.promised.length - PERSON_ITEMS_SHOWN}件は載せていません。`);
+    // 返したもの（完了・解決にしたもの）は、相手に伝えたかを確かめられるよう、片付けてからPROMISE_RETURNED_DAYS日の間だけ残す。
+    if (summary.returned.length) {
+      lines.push('', `### 返したこと（${PROMISE_RETURNED_DAYS}日以内に完了・解決にしたもの）`);
+      lines.push(...summary.returned.slice(0, PERSON_ITEMS_SHOWN).map(item => `- ${Number(item.on.slice(5, 7))}月${Number(item.on.slice(8, 10))}日に返した: ${row({ projectId: item.projectId, projectTitle: item.projectTitle, paused: item.paused, section: item.section, text: item.text, due: null, inputId: item.inputId }).slice(2)}`));
+    }
+    lines.push('');
+  }
   // 本人が「次に話すこと」の相手にした項目は、会ったときにすぐ見られるよう先頭に置く（ないときは見出しも出さない）。
   if (summary.agenda.length) {
     lines.push(`## 次に話すこと（${summary.agenda.length}件）`);
-    lines.push(...summary.agenda.slice(0, PERSON_ITEMS_SHOWN).map(row));
+    lines.push(...summary.agenda.slice(0, PERSON_ITEMS_SHOWN).map(i => row(i)));
     if (summary.agenda.length > PERSON_ITEMS_SHOWN) lines.push(`ほか${summary.agenda.length - PERSON_ITEMS_SHOWN}件は載せていません。`);
     lines.push('');
   }
   lines.push(`## 未完了の次の一手・未解決（${items.length}件）`);
   if (!items.length) lines.push('名前が出てくる未完了の項目はありません。');
-  lines.push(...items.slice(0, PERSON_ITEMS_SHOWN).map(row));
+  lines.push(...items.slice(0, PERSON_ITEMS_SHOWN).map(i => row(i)));
   if (items.length > PERSON_ITEMS_SHOWN) lines.push(`ほか${items.length - PERSON_ITEMS_SHOWN}件は載せていません。`);
   lines.push('');
   const counts = new Map<string, number>(); let loose = 0;
@@ -380,7 +415,7 @@ export function buildPeopleIndexText(config: HubConfig, summaries: PersonSummary
 
 export interface PeopleWrite { path: string; written: boolean; stopped?: boolean; removed?: boolean }
 // 次に話すことの件数は、あるときだけ載せる（ない人の画面は今までと同じ内容のまま）。
-const summaryMeta = (s: PersonSummary) => ({ records: s.records.length, open_items: s.items.length, ...(s.agenda.length ? { agenda_items: s.agenda.length } : {}), last_seen: s.lastSeen });
+const summaryMeta = (s: PersonSummary) => ({ records: s.records.length, open_items: s.items.length, ...(s.agenda.length ? { agenda_items: s.agenda.length } : {}), ...(s.promised.length ? { promised_items: s.promised.length } : {}), last_seen: s.lastSeen });
 
 /**
  * 人ごとの画面と一覧を作り直す。本文が前回と同じなら書き込まない。手で書き換えた画面は上書きせず更新を止める（消すと次のcycleで作り直す）。

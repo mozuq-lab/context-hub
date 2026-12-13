@@ -478,6 +478,9 @@ Commands:
   steps [options] <project> <key> [steps...]         大きな次の一手を手順（2〜10個・1つ200文字以内）に分ける。手順を指定すると全体を置き換えて最初からにし、--nextで今の手順を終えて次へ進め、--backで1つ戻す。NOW・HOMEには今の1歩だけが出る。AIは手順を作らない
   wait [options] <project> <key>                     項目に「連絡待ち」の印を付ける（人に頼んだこと・返事を待っていること）。印を付けた項目はHOMEの「次の一手」から外れ、「連絡待ち」にまとまる。見直す日（schedule --review）が来ると「次の一手」の先頭に確認として出る。AIは付けない
   agenda [options] <project> <key>                   項目を、登録した人と「次に話すこと」にする（その人に会ったときに聞く・伝えること）。その人の画面（40_people/<id>/SUMMARY.md）の先頭にまとまる。相手はNOWとモデルへ渡す資料には載せない
+  promise [options] <project> <key>                  項目に「頼まれたこと」の印を付ける（人から頼まれて、自分が返すもの）。HOMEの「頼まれたこと」にまとまり、期日を過ぎたものが先頭に出る。登録した人を相手にすると、その人の画面（40_people/<id>/SUMMARY.md）の先頭にも載る。返すと言った日は期日（schedule）で付ける。頼まれて14日たっても期日のないものは週次レビューに出る。相手はNOWとモデルへ渡す資料には載せない。AIは付けない
+  delegate [options] <project> <key>                 項目に「AIに任せる」の印を付ける（調査・下書き・コード修正など、AIエージェントに頼める作業）。HOMEの「次の一手」の「AIに任せた」にまとまり、エージェントはMCPのcontexthub_delegated（ctx item delegated）で一覧を受け取る。エージェントが作業要約で項目を名指しすると最後に動いた日が残り、14日動きがないと週次レビューに出る。自動で作業を始める仕組みではない。AIは付けない
+  delegated [options]                                本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（MCPのcontexthub_delegatedと同じ。任せた日の古い順）
   milestone [options] <project> <key>                次の一手・未解決をプロジェクトの節目（ctx project milestone）に振り分ける。HOMEに今の節目までの残りが出る。プロジェクト未定の行には付けられない。AIは振り分けない
   progress [options] <project> <key>                 次の一手に「取りかかり中」の印を付ける（数日かけて進めている項目）。印を付けた項目はHOMEの「次の一手」の先頭の「取りかかり中」にまとまり、14日更新がないと週次レビューとふりかえりに出る。--noteでどこまで進んだかを書き直せる。AIは付けない
   after [options] <project> <key>                    項目に「先に済ませること」を付ける（別の項目が済むまで手を付けられない）。先の項目が残っている間はHOMEの「次の一手」から外れて「先待ち」にまとまり、すべて片付くと「動けるようになった項目」に出る。付けられるのはプロジェクトの項目だけ。AIは付けない
@@ -533,6 +536,31 @@ Options:
   --clear     札をすべて外す
   --confirm   項目を確認した本人による操作
   -h, --help  display help for command
+",
+  "ctx item delegate": "Usage: ctx item delegate [options] <project> <key>
+
+項目に「AIに任せる」の印を付ける（調査・下書き・コード修正など、AIエージェントに頼める作業）。HOMEの「次の一手」の「AIに任せた」にまとまり、エージェントはMCPのcontexthub_delegated（ctx
+item
+delegated）で一覧を受け取る。エージェントが作業要約で項目を名指しすると最後に動いた日が残り、14日動きがないと週次レビューに出る。自動で作業を始める仕組みではない。AIは付けない
+
+Options:
+  --to <name>     任せる相手のAI（任意・40文字以内。codex・Claude Codeなど）
+  --no-to         相手を外す
+  --note <text>   頼むときのひとこと（任意・1行200文字以内。エージェントに渡し、NOWとモデルへ渡す資料には載せない）
+  --no-note       ひとことを外す
+  --since <date>  任せた日（YYYY-MM-DD。既定は、印が付いていれば今の任せた日、なければ今日）
+  --clear         印を外す（自分でやる・任せるのをやめるとき）
+  --confirm       項目を確認した本人による操作
+  -h, --help      display help for command
+",
+  "ctx item delegated": "Usage: ctx item delegated [options]
+
+本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（MCPのcontexthub_delegatedと同じ。任せた日の古い順）
+
+Options:
+  --project <id>  このプロジェクトの項目だけにする（プロジェクト未定の行動は _unassigned）
+  --to <name>     任せる相手がこの名前の項目と、相手を決めていない項目だけにする
+  -h, --help      display help for command
 ",
   "ctx item dismiss-hint": "Usage: ctx item dismiss-hint [options] <project> <key> <input-id>
 
@@ -615,6 +643,18 @@ Options:
   --no-note       ひとことを外す
   --since <date>  始めた日（YYYY-MM-DD。既定は、印が付いていれば今の始めた日、なければ今日）
   --clear         印を外して、ふつうの次の一手に戻す
+  --confirm       項目を確認した本人による操作
+  -h, --help      display help for command
+",
+  "ctx item promise": "Usage: ctx item promise [options] <project> <key>
+
+項目に「頼まれたこと」の印を付ける（人から頼まれて、自分が返すもの）。HOMEの「頼まれたこと」にまとまり、期日を過ぎたものが先頭に出る。登録した人を相手にすると、その人の画面（40_people/<id>/SUMMARY.md）の先頭にも載る。返すと言った日は期日（schedule）で付ける。頼まれて14日たっても期日のないものは週次レビューに出る。相手はNOWとモデルへ渡す資料には載せない。AIは付けない
+
+Options:
+  --person <id>   頼んだ相手（ctx person addで登録した人のID）
+  --who <name>    頼んだ相手の名前（登録していない人。40文字以内）
+  --since <date>  頼まれた日（YYYY-MM-DD。既定は、印が付いていれば今の頼まれた日、なければ今日）
+  --clear         印を外す（断った・ほかの人に渡したとき。返したら完了にする）
   --confirm       項目を確認した本人による操作
   -h, --help      display help for command
 ",

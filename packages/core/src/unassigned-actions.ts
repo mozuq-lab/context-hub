@@ -16,6 +16,8 @@ import { effectiveContexts, readItemContexts, type ItemContextRecord } from './i
 import { effectiveReferences, readItemReferences, type ItemReferenceRecord } from './item-references.js';
 import { effectiveWaits, readItemWaits, waitingLabel, type ItemWaitRecord } from './item-waits.js';
 import { effectiveAgendas, readItemAgendas, type ItemAgendaRecord } from './item-agendas.js';
+import { effectivePromises, promiseLabel, readItemPromises, type ItemPromiseRecord } from './item-promises.js';
+import { delegationLabel, effectiveDelegations, readItemDelegations, type ItemDelegationRecord } from './item-delegations.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
 import type { HubConfig } from './types.js';
 
@@ -85,7 +87,7 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[] }
+export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
@@ -120,6 +122,8 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const references = effectiveReferences(records.references ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const waits = effectiveWaits(records.waits ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const agendas = effectiveAgendas(records.agendas ?? [], UNASSIGNED_SCOPE, ownItems, closed);
+  const promises = effectivePromises(records.promises ?? [], UNASSIGNED_SCOPE, ownItems, closed);
+  const delegations = effectiveDelegations(records.delegations ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const somedays = effectiveSomedays(records.somedays ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const steps = effectiveSteps(records.steps ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const progress = effectiveProgress(records.progress ?? [], UNASSIGNED_SCOPE, ownItems, closed, config.timezone);
@@ -134,6 +138,10 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     if (w) item.waiting = w;
     const a = agendas.get(item.key);
     if (a) item.agenda = a;
+    const o = promises.get(item.key);
+    if (o) item.promise = o;
+    const l = delegations.get(item.key);
+    if (l) item.delegation = l;
     if (d) item.someday = d;
     const p = steps.get(item.key);
     if (p) item.steps = p;
@@ -209,6 +217,8 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.references = (await readItemReferences(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.waits = (await readItemWaits(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.agendas = (await readItemAgendas(vault)).records; } catch { /* 上のとおり。 */ }
+  try { records.promises = (await readItemPromises(vault)).records; } catch { /* 上のとおり。 */ }
+  try { records.delegations = (await readItemDelegations(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.somedays = (await readItemSomedays(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.steps = (await readItemSteps(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.progress = (await readItemProgress(vault)).records; } catch { /* 上のとおり。 */ }
@@ -241,8 +251,8 @@ const clip = (s: string, n = 120) => clipText(s, n);
 /** 原文へのリンク先。空白や括弧を含むパスは、リンクが途中で切れないよう山括弧で囲む。 */
 const destination = (path: string) => /[\s()]/.test(path) ? `<${path}>` : path;
 /** 行動の行末に付ける、本人が付けた連絡待ち・日付・手間の目安の表示（なければ空文字）。連絡待ちの相手は、呼び出し側が必要なときだけ示す。 */
-export function unassignedItemLabel(item: Pick<NowItem, 'schedule' | 'effort' | 'waiting' | 'someday' | 'steps' | 'progress'>): string {
-  const label = [item.someday ? SOMEDAY_LABEL : '', item.waiting ? waitingLabel(item.waiting) : '', item.progress && !item.waiting && !item.someday ? progressLabel(item.progress) : '', item.schedule ? scheduleLabel({ due: item.schedule.due, review_after: item.schedule.review_after, repeat: repeatOfListed(item.schedule) }) : '', item.effort ? effortLabel(item.effort) : '', item.steps ? clipText(stepsLabel(item.steps), 80) : ''].filter(Boolean).join('・');
+export function unassignedItemLabel(item: Pick<NowItem, 'schedule' | 'effort' | 'waiting' | 'someday' | 'steps' | 'progress' | 'promise' | 'delegation'>): string {
+  const label = [item.someday ? SOMEDAY_LABEL : '', item.promise ? promiseLabel(item.promise) : '', item.delegation ? delegationLabel(item.delegation) : '', item.waiting ? waitingLabel(item.waiting) : '', item.progress && !item.waiting && !item.someday ? progressLabel(item.progress) : '', item.schedule ? scheduleLabel({ due: item.schedule.due, review_after: item.schedule.review_after, repeat: repeatOfListed(item.schedule) }) : '', item.effort ? effortLabel(item.effort) : '', item.steps ? clipText(stepsLabel(item.steps), 80) : ''].filter(Boolean).join('・');
   return label ? `（${label}）` : '';
 }
 /**
@@ -252,12 +262,16 @@ export function unassignedItemLabel(item: Pick<NowItem, 'schedule' | 'effort' | 
  * 連絡待ちの行動は、HOMEの「連絡待ち」の欄に載せ、ここでは件数だけを示す（waitingを渡したときだけ。旧来の呼び出しでは数えない）。
  */
 export function unassignedActionsSection(config: HubConfig, built: { actions: UnassignedActions; items: NowItems }, paths: ReadonlyMap<string, string> = new Map(), front: ReadonlySet<string> = new Set(), waiting = false): string {
-  const { actions } = built, all = built.items.items.filter(i => i.action && i.resolution === null), waits = waiting ? all.filter(i => i.waiting && !i.someday).length : 0;
+  const { actions } = built, all = built.items.items.filter(i => i.action && i.resolution === null);
+  // AIに任せた行動は「AIに任せた」、頼まれたこと（連絡待ちの印があっても）は「頼まれたこと」の欄に載せ、ここでは件数だけを示す（waitingを渡したときだけ。HOMEの次の一手と同じ扱い）。
+  const handed = waiting ? all.filter(i => i.delegation && !i.someday).length : 0, promised = waiting ? all.filter(i => i.promise && !i.delegation && !i.someday).length : 0;
+  const aside = (i: typeof all[number]) => !!(i.delegation || i.promise);
+  const waits = waiting ? all.filter(i => i.waiting && !i.someday && !aside(i)).length : 0;
   // 「いつかやる」へ移した行動は、HOMEの「いつかやる」の欄に載せ、ここでは件数だけを示す（waitingを渡したときだけ）。
   const somedays = waiting ? all.filter(i => i.someday).length : 0;
   // 取りかかり中の行動は、HOMEの「次の一手」の先頭の「取りかかり中」に載せ、ここでは件数だけを示す（waitingを渡したときだけ）。
-  const started = waiting ? all.filter(i => i.progress && !i.waiting && !i.someday).length : 0;
-  const open = waiting ? all.filter(i => !i.waiting && !i.someday && !i.progress) : all, own = open.filter(i => !front.has(i.key));
+  const started = waiting ? all.filter(i => i.progress && !i.waiting && !i.someday && !aside(i)).length : 0;
+  const open = waiting ? all.filter(i => !i.waiting && !i.someday && !i.progress && !aside(i)) : all, own = open.filter(i => !front.has(i.key));
   // 連絡待ちの行動しかないときは、「連絡待ち」の欄にだけ載せる。
   if (!actions.memos.length && !open.length) return '';
   const link = (inputId: string) => { const path = paths.get(inputId); return path ? `[${inputId}](${destination(path)})` : inputId; };
@@ -266,7 +280,9 @@ export function unassignedActionsSection(config: HubConfig, built: { actions: Un
     ...own.slice(0, UNASSIGNED_HOME_ACTIONS).map(i => `- ${ACTION_LABEL}${clip(i.text)}${unassignedItemLabel(i)} — ${link(i.input_id)}`),
     ...(own.length > UNASSIGNED_HOME_ACTIONS ? [`- ほか本人が追加した行動${own.length - UNASSIGNED_HOME_ACTIONS}件（アプリの「次の一手」で確認）`] : []),
     ...(moved ? [`- 期日が近い行動${moved}件は、「次の一手」の期日の欄で示します`] : []),
+    ...(handed ? [`- AIに任せた行動${handed}件は、「次の一手」の「AIに任せた」の欄で示します`] : []),
     ...(started ? [`- 取りかかり中の行動${started}件は、「次の一手」の「取りかかり中」の欄で示します`] : []),
+    ...(promised ? [`- 頼まれたことの行動${promised}件は、「頼まれたこと」の欄で示します`] : []),
     ...(waits ? [`- 連絡待ちの行動${waits}件は、「連絡待ち」の欄で示します`] : []),
     ...(somedays ? [`- 「いつかやる」へ移した行動${somedays}件は、「いつかやる」の欄で示します`] : []),
   ];

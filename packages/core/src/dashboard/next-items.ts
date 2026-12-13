@@ -20,6 +20,9 @@ import type { HubConfig, Project } from '../types.js';
 import { dueLoad,dueLoadSettings,type DueLoadEntry } from '../item-load.js';
 import { latestMilestones,milestoneSummary,milestoneSummaryLabel,readProjectMilestones,type ProjectMilestonesRecord } from '../project-milestones.js';
 import { DAY,NEXT_PER_PROJECT,clip as clipText,daysSince,plain } from './shared.js';
+import { inspectPeople } from '../people.js';
+import type { NowItemPromise } from '../item-promises.js';
+import type { NowItemDelegation } from '../item-delegations.js';
 
 /** 「プロジェクト未定」の項目一覧を返す関数の結果。HOMEは作り直した結果を、読み取りだけの呼び出し元は書いてある一覧を渡す。 */
 export interface UnassignedSource { items: { items: NowItem[] } }
@@ -56,6 +59,12 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // 本人が「取りかかり中」の印を付けた次の一手。「次の一手」の一覧・期日の欄から外し、「次の一手」の先頭の「取りかかり中」にまとめる（期日は行に添える）。
  // ひとことはHOMEとアプリにだけ示す（NOWには載せない）。連絡待ち・いつかやる・先待ちの項目には付けられないが、付けた後にそうなった項目はそちらを優先する。
  const progressing:{updated:string;id:string;place:string;text:string;progress:NowItemProgress&{worked?:string};dates:string}[]=[];
+ // 本人が「AIに任せる」の印を付けた項目。「次の一手」の一覧・期日の欄・連絡待ち・取りかかり中・先待ちから外し、「次の一手」の先頭の「AIに任せた」にまとめる（期日は行に添える）。
+ // 相手とひとことはHOME・アプリ・MCPのcontexthub_delegatedにだけ示す（NOWには載せない）。workedは作業したAIが作業要約で最後に名指しした日。
+ const delegated:{since:string;id:string;place:string;text:string;delegation:NowItemDelegation;worked?:string;dates:string}[]=[];
+ // 本人が「頼まれたこと」の印を付けた項目。「次の一手」の一覧からは外し、「頼まれたこと」の欄にまとめる（期日の欄・取りかかり中などには今までどおり出す）。
+ // 相手はHOMEとアプリにだけ示す（NOWには載せない）。dueは返すと言った日（項目の期日）。
+ const promised:{since:string;due:string|null;id:string;place:string;text:string;promise:NowItemPromise;dates:string}[]=[];
  // 行動に引き取った行の項目キー。その行の日付は行動へ引き継ぐ（置き場が違っても）ため、元の置き場で付け直しを求めない。
  const takenKeys=new Set<string>();
  for(const unit of effective){const key=actionSource(unit.chain.root)?.key;if(key)takenKeys.add(key);}
@@ -110,18 +119,23 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
     // 「いつかやる」へ移した項目は、次の一手の一覧・期日の欄・連絡待ち・カレンダーのどれにも出さず、「いつかやる」の欄にだけ載せる。
     if(i.resolution===null&&i.someday){front.add(i.key);continue;}
     const schedule=i.resolution===null?scheduled.get(i.key):undefined;
+    if(i.resolution===null&&i.promise){front.add(i.key);promised.push({since:i.promise.since,due:schedule?.due??null,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,promise:i.promise,dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):''].filter(Boolean).join('・')});}
+    // AIに任せた項目は、連絡待ち・取りかかり中・先待ちより「AIに任せた」を優先する（今は本人の手を離れているため）。
+    const handed=i.resolution===null&&!!i.delegation;
+    if(handed&&i.delegation){front.add(i.key);delegated.push({since:i.delegation.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),dates:[schedule?scheduleLabel(schedule):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
     // 先に済ませることが付いた項目（連絡待ちの項目は連絡待ちとして扱う）。
-    const block=i.resolution===null&&!i.waiting&&i.after?blockNote(project.id,i.after):undefined;
+    const block=i.resolution===null&&!handed&&!i.waiting&&i.after?blockNote(project.id,i.after):undefined;
     // 取りかかり中の項目は、先に済ませることが片付いていれば取りかかり中の欄に出す（先待ちの間は先待ちとして扱う）。
-    const working=i.resolution===null&&!!i.progress&&!i.waiting&&!(block&&!block.settled);
+    const working=i.resolution===null&&!handed&&!!i.progress&&!i.waiting&&!(block&&!block.settled);
     if(block&&!working){front.add(i.key);(block.settled?ready:blocked).push({at,id:project.id,row:`- [${plain(project.title)}](${now}) ${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}（${block.text}${schedule?`・${scheduleLabel(schedule)}`:''}）`});}
     if(working&&i.progress){front.add(i.key);progressing.push({updated:i.progress.updated,id:project.id,place:`[${plain(project.title)}](${now})`,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
-    if(i.resolution===null&&i.waiting){front.add(i.key);waiting.push({since:i.waiting.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:schedule?scheduleLabel(schedule):'',check:schedule?.review_after!=null&&schedule.review_after<=today});}
+    // 頼まれたことにも連絡待ちにも印がある項目は、「頼まれたこと」にだけ寄せる（返すのは自分なので）。
+    if(i.resolution===null&&!handed&&!i.promise&&i.waiting){front.add(i.key);waiting.push({since:i.waiting.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:schedule?scheduleLabel(schedule):'',check:schedule?.review_after!=null&&schedule.review_after<=today});}
     if(!schedule)continue;
     if(schedule.due&&!i.waiting)loadEntries.push({scope:project.id,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat:schedule.repeat??null,effort:i.effort});
     calendarItems.push({projectId:project.id,projectTitle:project.title,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,scheduledAt:schedule.created_at});
     // 連絡待ちは期日の欄にも、見直す日まで休ませている件数にも入れない（「連絡待ち」の欄で日付と一緒に示す）。先に済ませることが付いた項目も同じ。
-    if(i.waiting||block||i.progress)continue;
+    if(i.waiting||block||i.progress||handed)continue;
     const {bucket,hidden}=scheduleBucket(schedule,today);
     if(hidden){resting++;front.add(i.key);}
     else if(awaitingRound(schedule,today)){routines.push(schedule.due!);front.add(i.key);}
@@ -145,18 +159,25 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // プロジェクト未定の行動に本人が付けた期日も、プロジェクトの項目と一緒に期日順で前に出し、見直す日が先の行動はたたむ。
  for(const i of unassignedBuilt.items.items){
   if(!i.action||i.resolution!==null||i.someday)continue;
-  if(i.progress&&!i.waiting)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
-  if(i.waiting)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
+  const dates=i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'';
+  if(i.promise)promised.push({since:i.promise.since,due:i.schedule?.due??null,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,promise:i.promise,dates:[dates,i.effort?effortLabel(i.effort):''].filter(Boolean).join('・')});
+  const handed=!!i.delegation;
+  if(i.delegation)delegated.push({since:i.delegation.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),dates:[dates,i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
+  if(i.progress&&!i.waiting&&!handed)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
+  if(i.waiting&&!handed&&!i.promise)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
   if(!i.schedule)continue;
   const schedule={due:i.schedule.due,review_after:i.schedule.review_after},repeat=repeatOfListed(i.schedule);
   if(schedule.due&&!i.waiting)loadEntries.push({scope:UNASSIGNED_SCOPE,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat,effort:i.effort});
   calendarItems.push({projectId:UNASSIGNED_SCOPE,projectTitle:UNASSIGNED_TITLE,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,scheduledAt:schedules.records.find(r=>r.id===i.schedule!.id)?.created_at??clock.toISOString()});
-  if(i.waiting||i.progress)continue;
+  if(i.waiting||i.progress||handed)continue;
   const {bucket,hidden}=scheduleBucket(schedule,today);
   if(hidden)resting++;
   else if(awaitingRound({due:schedule.due,repeat},today))routines.push(schedule.due!);
   else if(bucket==='overdue'||bucket==='today'||bucket==='week'){unassignedFront.add(i.key);dated.push({bucket,due:schedule.due!,id:UNASSIGNED_SCOPE,row:`- 期日 ${schedule.due}${repeat?`（${repeatLabel(repeat)}）`:''} — ${UNASSIGNED_TITLE} 次の一手: ${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
  }
  const load=dueLoad(loadEntries,today,dueLoadSettings(config));
- return{today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
+ // 頼んだ相手の名前（登録した人は登録した名前、読めない・外した人はID）。頼まれたことがあるときだけ人の定義を読む。
+ const personNames=new Map<string,string>();
+ if(promised.some(p=>p.promise.person!==undefined))try{for(const p of (await inspectPeople(vault)).people)personNames.set(p.id,p.name);}catch{/* 読めない定義はHOMEとdoctorで示す。 */}
+ return{today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,delegated,promised,personNames,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
 }

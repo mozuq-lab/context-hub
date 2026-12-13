@@ -23,6 +23,8 @@ import { readItemContexts } from './item-contexts.js';
 import { readItemReferences } from './item-references.js';
 import { readItemWaits } from './item-waits.js';
 import { readItemAgendas } from './item-agendas.js';
+import { readItemPromises } from './item-promises.js';
+import { readItemDelegations } from './item-delegations.js';
 import { readItemMilestones } from './item-milestones.js';
 import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
@@ -96,6 +98,8 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readItemReferences(vault)).problems) issues.push(`次の一手に添えた資料の記録が不正です: ${path}`); } catch { issues.push('次の一手に添えた資料の記録を走査できません'); }
   try { for (const path of (await readItemWaits(vault)).problems) issues.push(`連絡待ちの記録が不正です: ${path}`); } catch { issues.push('連絡待ちの記録を走査できません'); }
   try { for (const path of (await readItemAgendas(vault)).problems) issues.push(`次に話すことの記録が不正です: ${path}`); } catch { issues.push('次に話すことの記録を走査できません'); }
+  try { for (const path of (await readItemPromises(vault)).problems) issues.push(`頼まれたことの記録が不正です: ${path}`); } catch { issues.push('頼まれたことの記録を走査できません'); }
+  try { for (const path of (await readItemDelegations(vault)).problems) issues.push(`AIに任せるの記録が不正です: ${path}`); } catch { issues.push('AIに任せるの記録を走査できません'); }
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
   try { for (const path of (await readItemMilestones(vault)).problems) issues.push(`節目の振り分けの記録が不正です: ${path}`); } catch { issues.push('節目の振り分けの記録を走査できません'); }
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }

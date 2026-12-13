@@ -180,7 +180,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     let waitingKeys = new Set<string>();
     // 「いつかやる」へ移した行動も「残っている行動」に数えず、下の「いつかやる」に示す。
     let somedayKeys = new Set<string>();
-    try { const items = (await readNowItems(vault, UNASSIGNED_SCOPE))?.items ?? []; waitingKeys = new Set(items.filter(i => i.resolution === null && i.waiting && !i.someday).map(i => i.key)); somedayKeys = new Set(items.filter(i => i.resolution === null && i.someday).map(i => i.key)); } catch { /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
+    try { const items = (await readNowItems(vault, UNASSIGNED_SCOPE))?.items ?? []; waitingKeys = new Set(items.filter(i => i.resolution === null && i.waiting && !i.promise && !i.delegation && !i.someday).map(i => i.key)); somedayKeys = new Set(items.filter(i => i.resolution === null && i.someday).map(i => i.key)); } catch { /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
     const keyOf = (u: Unit) => itemKey(UNASSIGNED_SCOPE, 'next', u.input.id, text(u));
     const waitingOwn = (u: Unit) => !state(u) && waitingKeys.has(keyOf(u)), somedayOwn = (u: Unit) => !state(u) && somedayKeys.has(keyOf(u));
     const remaining = own.filter(u => !state(u) && !waitingOwn(u) && !somedayOwn(u)), parked = own.filter(waitingOwn).length, someday = own.filter(somedayOwn).length, added = ownAll.filter(u => inWindow(u.input.received_at));
@@ -199,7 +199,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     const lists: { id: string; place: string }[] = [...projects.filter(p => !merged.has(p.id) && lifecycleOf(p) === 'active').map(p => ({ id: p.id, place: `[${plain(p.title)}](10_projects/${p.id}/NOW.md)` })), { id: UNASSIGNED_SCOPE, place: UNASSIGNED_TITLE }];
     for (const { id, place } of lists) {
       let list; try { list = await readNowItems(vault, id); } catch { continue; /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
-      for (const i of list?.items ?? []) if (i.resolution === null && i.waiting && !i.someday && (id !== UNASSIGNED_SCOPE || i.action)) waits.push({ days: waitingDays(i.waiting.since, today), since: i.waiting.since, place, text: `${i.section === 'next' ? '次の一手: ' : i.label ? '' : '未解決: '}${clip(i.label + i.text)}`, ...(i.waiting.who ? { who: i.waiting.who } : {}) });
+      for (const i of list?.items ?? []) if (i.resolution === null && i.waiting && !i.promise && !i.delegation && !i.someday && (id !== UNASSIGNED_SCOPE || i.action)) waits.push({ days: waitingDays(i.waiting.since, today), since: i.waiting.since, place, text: `${i.section === 'next' ? '次の一手: ' : i.label ? '' : '未解決: '}${clip(i.label + i.text)}`, ...(i.waiting.who ? { who: i.waiting.who } : {}) });
     }
     if (waits.length) {
       const long = waits.filter(w => w.days >= WAITING_LONG_DAYS).length;
@@ -218,7 +218,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
       let list; try { list = await readNowItems(vault, id); } catch { continue; /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
       // 本人が追加した行動の入力（文面を直してキーが変わっても、同じ行動の印を探すため）。
       actions.set(id, new Map((list?.items ?? []).filter(i => i.action !== undefined).map(i => [i.key, i.input_id])));
-      for (const i of list?.items ?? []) if (i.resolution === null && i.progress && !i.waiting && !i.someday && !held(i)) started.push({ updated: i.progress.updated, since: i.progress.since, place, text: clip(i.label + i.text), ...(i.worked ? { worked: i.worked.on } : {}), ...(i.progress.note !== undefined ? { note: i.progress.note } : {}) });
+      for (const i of list?.items ?? []) if (i.resolution === null && i.progress && !i.waiting && !i.delegation && !i.someday && !held(i)) started.push({ updated: i.progress.updated, since: i.progress.since, place, text: clip(i.label + i.text), ...(i.worked ? { worked: i.worked.on } : {}), ...(i.progress.note !== undefined ? { note: i.progress.note } : {}) });
     }
     let records: Awaited<ReturnType<typeof readItemProgress>>['records'] = [];
     try { records = (await readItemProgress(vault)).records; } catch { /* 不正な記録はdoctorで示す。 */ }

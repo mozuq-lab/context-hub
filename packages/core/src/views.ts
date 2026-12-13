@@ -18,6 +18,8 @@ import { contextsLabel, effectiveContexts, readItemContexts } from './item-conte
 import { effectiveReferences, readItemReferences, referencesLabel } from './item-references.js';
 import { effectiveWaits, readItemWaits, waitingLabel } from './item-waits.js';
 import { effectiveAgendas, readItemAgendas } from './item-agendas.js';
+import { effectivePromises, promiseLabel, readItemPromises } from './item-promises.js';
+import { delegationLabel, effectiveDelegations, readItemDelegations } from './item-delegations.js';
 import { effectiveItemMilestones, readItemMilestones } from './item-milestones.js';
 import { latestMilestones, readProjectMilestones } from './project-milestones.js';
 import { blockedLabel, effectiveBlocks, readItemBlocks, type ItemBlockRecord } from './item-blocks.js';
@@ -229,6 +231,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const references = effectiveReferences((await readItemReferences(vault)).records, projectId, [...items.values()], resolved);
   const waits = effectiveWaits((await readItemWaits(vault)).records, projectId, [...items.values()], resolved);
   const agendas = effectiveAgendas((await readItemAgendas(vault)).records, projectId, [...items.values()], resolved);
+  const promises = effectivePromises((await readItemPromises(vault)).records, projectId, [...items.values()], resolved);
+  const delegations = effectiveDelegations((await readItemDelegations(vault)).records, projectId, [...items.values()], resolved);
   // 節目の振り分けは、今の節目の並びにある節目だけを載せる（外した節目の項目は「節目なし」）。読めない記録はHOMEとdoctorで示し、ここでは付けない。
   let milestones = new Map<string, { id: string; milestone: string }>();
   try {
@@ -254,6 +258,11 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     // 話す相手は項目一覧にだけ載せる（NOWの行末には付けない。NOWは別AI向けのcontext・bundleの元になるため）。
     const a = agendas.get(item.key);
     if (a) item.agenda = a;
+    // 頼まれたことの相手・AIに任せるときの相手とひとことも、項目一覧にだけ載せる（NOWの行末には印と日付だけを付ける）。
+    const o = promises.get(item.key);
+    if (o) item.promise = o;
+    const l = delegations.get(item.key);
+    if (l) item.delegation = l;
     const m = milestones.get(item.key);
     if (m) item.milestone = m;
     if (d) item.someday = d;
@@ -270,13 +279,13 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const blockTargets = new Set<string>(), latestBlocks = new Map<string, ItemBlockRecord>();
   for (const r of blockRecords) latestBlocks.set(`${r.project_id}\n${r.item_key}`, r);
   for (const r of latestBlocks.values()) for (const a of r.after ?? []) blockTargets.add(a.item_key);
-  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, milestones, somedays, steps, blocks, progress].some(m => m.has(key)));
+  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, promises, delegations, milestones, somedays, steps, blocks, progress].some(m => m.has(key)));
   for (const key of copies.openKeys) items.delete(key);
   open.splice(0, open.length, ...open.filter(r => !copies.openKeys.has(r.slice(r.lastIndexOf(mark) + 1))));
   const proposalRows = proposals.filter((_, i) => !copies.proposalIndexes.has(i)).map(p => p.row);
   // 連絡待ちの印は行末に示す（相手の名前は載せない。NOWは別AI向けのcontext・bundleの元になるため。相手は項目一覧とHOMEに載せる）。
   // 「いつかやる」へ移した項目も、欄に置いたまま行末に示す（今は取り組まないことを、NOWを読む別AIにも伝える）。
-  const dated = (rows: string[]) => rows.map(r => r.replace(new RegExp(`${mark}([a-f0-9]{64})$`), (_, key: string) => { const s = scheduled.get(key), e = efforts.get(key), t = contexts.get(key), f = references.get(key), w = waits.get(key), d = somedays.get(key), p = steps.get(key), b = blocks.get(key), g = progress.get(key), label = [d ? SOMEDAY_LABEL : '', w ? waitingLabel(w) : '', b ? blockedLabel(b) : '', g && !w && !d ? progressLabel(g) : '', s ? scheduleLabel(s) : '', e ? effortLabel(e) : '', t ? contextsLabel(t) : '', f ? referencesLabel(f) : '', p ? nowStepsLabel(p) : ''].filter(Boolean).join('・'); return label ? ` — ${label}` : ''; }));
+  const dated = (rows: string[]) => rows.map(r => r.replace(new RegExp(`${mark}([a-f0-9]{64})$`), (_, key: string) => { const s = scheduled.get(key), e = efforts.get(key), t = contexts.get(key), f = references.get(key), w = waits.get(key), d = somedays.get(key), p = steps.get(key), b = blocks.get(key), g = progress.get(key), o = promises.get(key), l = delegations.get(key), label = [d ? SOMEDAY_LABEL : '', o ? promiseLabel(o) : '', l ? delegationLabel(l) : '', w ? waitingLabel(w) : '', b ? blockedLabel(b) : '', g && !w && !d ? progressLabel(g) : '', s ? scheduleLabel(s) : '', e ? effortLabel(e) : '', t ? contextsLabel(t) : '', f ? referencesLabel(f) : '', p ? nowStepsLabel(p) : ''].filter(Boolean).join('・'); return label ? ` — ${label}` : ''; }));
   next.splice(0, next.length, ...dated(next)); open.splice(0, open.length, ...dated(open));
   // 「片付いたかも」: 本人がこのプロジェクトを指定したメモの整理で、AIが示した既存項目。片付いていない項目にだけ付け、
   // 訂正が未反映のメモ・本人が「違う」と見送った組・最後の「未解決に戻す」より前の整理からは示さない。

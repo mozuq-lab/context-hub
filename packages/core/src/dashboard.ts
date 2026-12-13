@@ -23,7 +23,7 @@ import { plain } from './dashboard/shared.js';
 import { secretInputRows } from './dashboard/secrets-section.js';
 import { candidateSections } from './dashboard/review-section.js';
 import { collectNextItems } from './dashboard/next-items.js';
-import { blockedSection,nextSection,projectSections,waitingSection } from './dashboard/next-section.js';
+import { blockedSection,nextSection,projectSections,promisedSection,waitingSection } from './dashboard/next-section.js';
 import { receiptStatus } from './dashboard/status-section.js';
 import { revisitSection } from './dashboard/revisit-section.js';
 import { backupSection,policyReviewSection,recordProblems,rereadProblems } from './dashboard/problems.js';
@@ -85,7 +85,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   if(somedayOrphans.length)somedayText=`${somedayText||'## いつかやる'}\n\n「いつかやる」から外れた項目（本文が変わったかNOWから外れたため、移したままにできませんでした。${somedayOrphans.length}件。新しい項目をアプリの「…」から移し直し、この記録は\`ctx item someday <project> <key> --clear --confirm\`で外してください）:\n${somedayOrphans.join('\n')}`;
   // 本人が「また読む日」を付けた記録のうち、その日が来たもの。記録の不正は「失敗と競合」に示す（errorsはこの後で作るので、ここでは一時的に集める）。
   const revisitProblems:string[]=[],revisitText=await revisitSection(config,vault,revisitProblems,{clock,effective});
-  const lead=[dayNote,insightsText,nextText,revisitText,unassignedActions,waitingSection(next),blockedSection(next),somedayText].filter(Boolean).map(x=>x+'\n\n').join('');
+  const lead=[dayNote,insightsText,nextText,revisitText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));
   // 似ているアイデアの索引。束ねの記録が壊れていてもHOMEは作り、壊れた記録を示す。

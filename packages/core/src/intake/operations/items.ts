@@ -9,6 +9,8 @@ import { contextIdSchema, contextTagsSchema, setItemContexts } from '../../item-
 import { itemReferenceIdSchema, itemReferencesSchema, setItemReferences } from '../../item-references.js';
 import { itemWaitingSchema, setItemWait, waitIdSchema } from '../../item-waits.js';
 import { agendaIdSchema, setItemAgenda } from '../../item-agendas.js';
+import { itemPromiseSchema, promiseIdSchema, setItemPromise } from '../../item-promises.js';
+import { delegationIdSchema, itemDelegationSchema, setItemDelegation } from '../../item-delegations.js';
 import { personIdSchema } from '../../people.js';
 import { itemSomedaySchema, setItemSomeday, somedayIdSchema } from '../../item-somedays.js';
 import { itemStepsValueSchema, setItemSteps, stepsIdSchema } from '../../item-steps.js';
@@ -144,4 +146,21 @@ export const itemMilestone = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-milestone'), project_id: projectIdSchema, item_key: itemKeySchema, milestone: milestoneIdSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: projectIdSchema, itemKey: digest, itemMilestoneId: itemMilestoneIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemMilestone(config, { projectId: packet.project_id, itemKey: packet.item_key, milestone: packet.milestone, source: packet.source, sourceEventId: id }),
+});
+
+// 「頼まれたこと」の印。promiseは変更後の全体（頼まれた日と、登録した人のIDか登録していない相手の名前のどちらか一方）で、nullは印を外す依頼。
+// 登録していない人のIDは断る（person-missing）。
+export const itemPromise = defineOperation({
+  operation: 'item-promise',
+  request: z.object({ ...requestBase, operation: z.literal('item-promise'), project_id: itemScopeSchema, item_key: itemKeySchema, promise: itemPromiseSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, promiseId: promiseIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemPromise(config, { projectId: packet.project_id, itemKey: packet.item_key, promise: packet.promise, source: packet.source, sourceEventId: id }),
+});
+
+// 「AIに任せる」の印。delegationは変更後の全体（任せた日・相手のAI・頼むときのひとこと）で、nullは印を外す依頼。
+export const itemDelegation = defineOperation({
+  operation: 'item-delegation',
+  request: z.object({ ...requestBase, operation: z.literal('item-delegation'), project_id: itemScopeSchema, item_key: itemKeySchema, delegation: itemDelegationSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, delegationId: delegationIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemDelegation(config, { projectId: packet.project_id, itemKey: packet.item_key, delegation: packet.delegation, source: packet.source, sourceEventId: id }),
 });

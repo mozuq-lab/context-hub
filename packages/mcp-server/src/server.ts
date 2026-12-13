@@ -9,7 +9,7 @@ import {
   lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects,
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
   UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
-  INTAKE_FEATURES_PATH, WORKED_ITEMS_MAX, WORKED_QUOTE_CHARS, workedStates, workedStateLabels, type WorkedItem,
+  INTAKE_FEATURES_PATH, listDelegated, DELEGATION_STALE_DAYS, WORKED_ITEMS_MAX, WORKED_QUOTE_CHARS, workedStates, workedStateLabels, type WorkedItem,
 } from '@context-hub/core';
 
 /** 作業要約に付けるツール名の形。Codex・Claude Codeは `codex`・`claude-code` を使う。 */
@@ -62,6 +62,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       'ContextHub（個人の記録とプロジェクトの現在地）を読むためのツールです。',
       '作業を始めるときは contexthub_policies で有効方針を、contexthub_resume で現在地・次の一手・未解決を確かめてください。詳しい経緯が要るときは contexthub_context、記録を探すときは contexthub_find を使います。',
       '今日やるべきこと（期日・取りかかり中・連絡待ちの確認）は contexthub_today、1つの次の一手の手順・資料・先に済ませること・経緯は contexthub_item、ある日に何をしたかは contexthub_day で確かめられます。',
+      '本人がAIエージェントに任せた項目は contexthub_delegated で受け取れます。任された項目でも、作業を始めるのは本人に頼まれたときだけにし、任された項目以外を勝手に始めないでください。作業したら、作業要約の items でその項目を名指ししてください（完了・解決の確定は本人だけ）。',
       dataNotice,
       'contexthub_save_work_summary は、本人が「ContextHubへ保存して」と頼んだときだけ使ってください。頼まれていない保存・同じ内容の再保存はしないでください。',
     ].join('\n'),
@@ -200,7 +201,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_today', {
     title: '今日の見通し',
-    description: `取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。1日の締めの明日へのひとことは、projectを省いたときだけ載せる。${personal ? '' : personalNotice}${dataNotice}`,
+    description: `本人がAIに任せた項目（相手と頼むときのひとことを含む。秘密情報らしい文字列は伏せる）、取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。1日の締めの明日へのひとことは、projectを省いたときだけ載せる。${personal ? '' : personalNotice}${dataNotice}`,
     inputSchema: { project: itemScopeSchema.optional().describe(`このプロジェクトの項目だけにする（統合したプロジェクトは統合先）。プロジェクト未定の行動だけなら ${UNASSIGNED_SCOPE}`) },
     annotations: { title: '今日の見通し', ...readOnly },
   }, async ({ project }) => guard(async () => {
@@ -259,6 +260,27 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       history: detail.history,
       problems: detail.problems,
       ...(personal ? {} : { notice: personalNotice }),
+    });
+  }));
+
+  server.registerTool('contexthub_delegated', {
+    title: 'AIに任された項目',
+    description: [
+      `本人が「AIに任せる」の印を付けた、片付いていない次の一手・未解決の一覧を返す（ctx item delegatedと同じ。任せた日の古い順）。各項目に、任せる相手・頼むときのひとこと・最後に動いた日・期日・手順の今の1歩・添えた資料を付ける。`,
+      `任された項目でも、作業を始めるのは本人に頼まれたときだけにする（一覧は自動で作業を始める合図ではない）。作業したら contexthub_save_work_summary の items で項目を名指しすると、最後に動いた日が残る（${DELEGATION_STALE_DAYS}日動きがないと本人の週次レビューに出る）。詳しくは contexthub_item で確かめる。`,
+      dataNotice,
+    ].join('\n'),
+    inputSchema: {
+      project: itemScopeSchema.optional().describe(`このプロジェクトの項目だけにする（統合したプロジェクトは統合先）。プロジェクト未定の行動だけなら ${UNASSIGNED_SCOPE}。省くと作業フォルダーでは絞らず、すべての置き場から返す`),
+      to: z.string().trim().min(1).max(40).optional().describe('任せる相手がこの名前（codex・claude-codeなど。大文字・小文字と空白の違いは無視）の項目と、相手を決めていない項目だけにする'),
+    },
+    annotations: { title: 'AIに任された項目', ...readOnly },
+  }, async ({ project, to }) => guard(async () => {
+    if (project !== undefined && project !== UNASSIGNED_SCOPE && !(await readProjects(config)).some(p => p.id === project)) return text(`プロジェクト ${project} は登録されていません。\n\n${await projectLines()}`, true);
+    const list = await listDelegated(config, { ...(project !== undefined ? { projectId: project } : {}), ...(to !== undefined ? { to } : {}), ...(options.now ? { now: options.now() } : {}) });
+    return json({
+      ...list,
+      ...(list.items.length ? {} : { notice: '任された項目はありません。本人がアプリかctx item delegateで「AIに任せる」の印を付けると載ります。' }),
     });
   }));
 

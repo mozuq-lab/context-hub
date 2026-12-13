@@ -4,7 +4,9 @@ import { waitingDays } from '../item-waits.js';
 import { scheduleBucketLabels } from '../item-schedules.js';
 import { crowdedSection } from '../item-load.js';
 import type { HubConfig } from '../types.js';
-import { BLOCKED_ROWS,NEXT_PER_PROJECT,WAITING_ROWS,plain } from './shared.js';
+import { BLOCKED_ROWS,DELEGATED_ROWS,NEXT_PER_PROJECT,PROMISE_ROWS,WAITING_ROWS,plain } from './shared.js';
+import { DELEGATION_STALE_DAYS,delegationMoved } from '../item-delegations.js';
+import { PROMISE_UNDATED_DAYS } from '../item-promises.js';
 import type { NextItems } from './next-items.js';
 
 /** 連絡待ちの相手・頼んだ日からの日数・日付。personalがfalseなら相手の名前を出さない（HOMEとアプリの外へ渡すとき）。 */
@@ -15,8 +17,8 @@ export function datedBuckets(datedRows:Dated[]):string{
  return (['overdue','today','week'] as const).map(b=>{const r=datedRows.filter(x=>x.bucket===b);return r.length?`\n### ${scheduleBucketLabels[b]}（${r.length}件）\n${r.map(x=>x.row).join('\n')}\n`:'';}).join('');
 }
 /**
- * 「次の一手」の先頭に置く確認の欄（取りかかり中・動けるようになった項目・連絡待ちの確認）と、期日の並び。
- * personalがfalseなら、取りかかり中のひとことと連絡待ちの相手の名前を出さない。
+ * 「次の一手」の先頭に置く確認の欄（取りかかり中・AIに任せた・動けるようになった項目・連絡待ちの確認）と、期日の並び。
+ * personalがfalseなら、取りかかり中のひとことと連絡待ちの相手の名前を出さない（AIに任せるときのひとことは、本人がAIへ書いたものなので出す）。
  */
 function parts(s:NextItems,personal:boolean){
  const {today,dated,waiting,ready,progressing,resting,routines,orphaned}=s;
@@ -32,8 +34,27 @@ function parts(s:NextItems,personal:boolean){
  // 取りかかり中は、最近更新した順（同じ日は置き場の順）。印を付けた本人が戻ってくる場所なので、確認の欄より前に置く。
  const progressRows=progressing.sort((a,b)=>b.updated.localeCompare(a.updated)||a.id.localeCompare(b.id)).map(p=>`- ${p.place} ${p.text}（${progressDetail({...p.progress,note:!personal||p.progress.note===undefined?undefined:plain(p.progress.note)},today)}${p.dates?`・${p.dates}`:''}）`);
  const progressPart=progressRows.length?`### 取りかかり中（${progressRows.length}件）\n本人が取りかかり中の印を付けた次の一手です。どこまで進んだかはアプリで書き直せます。済んだら完了にしてください。${progressRows.length>PROGRESS_LIMIT?`\n取りかかり中が${PROGRESS_LIMIT}件を超えています。手を止めている項目は印を外すと、今進めている項目が見つけやすくなります。`:''}\n${progressRows.join('\n')}\n`:'';
- const checkPart=[progressPart,readyPart,waitCheckPart].filter(Boolean).join('\n');
+ // AIに任せた項目は、任せた日の古い順（同じ日は置き場の順）。最後に動いた日は、任せた日と作業したAIが作業要約で名指しした日の新しいほう。
+ const delegatedRows=delegated(s).map(d=>{const moved=delegationMoved(d.delegation,d.worked),quiet=waitingDays(moved,today);return`- ${d.place} ${d.text}（${[d.delegation.to?`相手: ${plain(d.delegation.to)}`:'',`${d.delegation.since}から`,d.worked&&d.worked>=d.delegation.since?`最後に動いた日 ${d.worked}`:'',quiet>=DELEGATION_STALE_DAYS?`${quiet}日動きなし`:'',d.dates,d.delegation.note?`ひとこと: ${plain(d.delegation.note)}`:''].filter(Boolean).join('・')}）`;});
+ const delegatedPart=delegatedRows.length?`### AIに任せた（${delegatedRows.length}件）\n本人がAIエージェントに任せた項目です。エージェントはMCPの\`contexthub_delegated\`（\`ctx item delegated\`）で一覧を受け取り、作業要約で項目を名指しすると最後に動いた日が残ります。自分でやるときは印を外してください。\n${delegatedRows.slice(0,DELEGATED_ROWS).join('\n')}${delegatedRows.length>DELEGATED_ROWS?`\n- ほか${delegatedRows.length-DELEGATED_ROWS}件はアプリか\`ctx item delegated\`で確認`:''}\n`:'';
+ const checkPart=[progressPart,delegatedPart,readyPart,waitCheckPart].filter(Boolean).join('\n');
  return{datedRows,usesDates,waitingRows,checkPart};
+}
+/** AIに任せた項目を、任せた日の古い順（同じ日は置き場の順）に並べる。 */
+const delegated=(s:NextItems)=>[...s.delegated].sort((a,b)=>a.since.localeCompare(b.since)||a.id.localeCompare(b.id));
+/** 頼まれたことの相手（登録した人は名前、登録していない相手はその名前）。 */
+const promiseFrom=(p:{person?:string;who?:string},names:ReadonlyMap<string,string>)=>p.person!==undefined?names.get(p.person)??p.person:p.who??'';
+/**
+ * HOMEの「頼まれたこと」の欄。印を付けた項目がなければ空文字。期日（返すと言った日）を過ぎたものを先頭に、次に期日の近い順、期日のないものは頼まれた日の古い順。
+ * 期日のないまま頼まれてから日がたったものは、日数を添える（週次レビューで期日を付けるか外すかを決める）。
+ */
+export function promisedSection(s:NextItems):string{
+ const {today,promised,personNames}=s;
+ if(!promised.length)return'';
+ const rows=[...promised].sort((a,b)=>Number(b.due!==null&&b.due<today)-Number(a.due!==null&&a.due<today)||(a.due??'9999').localeCompare(b.due??'9999')||a.since.localeCompare(b.since)||a.id.localeCompare(b.id));
+ const overdue=rows.filter(p=>p.due!==null&&p.due<today).length;
+ const line=(p:typeof rows[number])=>{const from=promiseFrom(p.promise,personNames),days=waitingDays(p.since,today);return`- ${p.due!==null&&p.due<today?'期日切れ: ':''}${p.place} ${p.text}（${[from?`相手: ${plain(from)}`:'',`${p.since}から${days}日`,p.dates,p.due===null&&days>=PROMISE_UNDATED_DAYS?'期日なし':''].filter(Boolean).join('・')}）`;};
+ return`## 頼まれたこと（${rows.length}件）\n人から頼まれて、自分が返すものとして本人が印を付けた項目です（連絡待ちの逆向き）。${overdue?`期日を過ぎたもの${overdue}件を先頭に、`:''}期日の近い順に${rows.length>PROMISE_ROWS?`${PROMISE_ROWS}件を`:''}並べます。返したら完了にしてください。返すと言った日は期日で付けます（アプリか\`ctx item schedule\`）。CLIでは\`ctx item promise\`を使います。\n${rows.slice(0,PROMISE_ROWS).map(line).join('\n')}${rows.length>PROMISE_ROWS?`\n- ほか${rows.length-PROMISE_ROWS}件はアプリで確認`:''}`;
 }
 /** 取りかかり中・動けるようになった項目・連絡待ちの確認の欄と、期日の欄（期限切れ・今日・7日以内）。HOMEと同じ行で示す。 */
 export function todayParts(s:NextItems,{personal=true,scope}:{personal?:boolean;scope?:string}={}):{check:string;dated:string}{
