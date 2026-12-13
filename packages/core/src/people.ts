@@ -303,13 +303,14 @@ export async function collectPeople(config: HubConfig, vault: Vault, people: Per
   ];
   for (const scope of scopes) {
     let list: NowItems | undefined; try { list = await readNowItems(vault, scope.id); } catch { continue; /* 壊れた項目一覧はNOWとdoctorで示す。 */ }
+    const listedKeys = new Set((list?.items ?? []).map(i => i.key));
     for (const item of list?.items ?? []) {
       const text = redactText(item.text, settings).text;
       const row: PersonItem = { projectId: scope.id, projectTitle: scope.title, paused: scope.paused, section: item.section, text, due: item.schedule?.due ?? null, inputId: item.input_id, ...(item.waiting ? { waiting: item.waiting.since } : {}), ...(item.someday ? { someday: true as const } : {}) };
       if (item.resolution) {
         // 完了・解決にした頼まれたことは、片付けてからPROMISE_RETURNED_DAYS日の間「返した」として残す（誤りとして外したものは残さない）。
         if (item.resolution.action === 'exclude' || Date.parse(item.resolution.at) < returnedSince || !promiseRecords.length) continue;
-        const was = promiseBeforeResolution(promiseRecords, { projectId: scope.id, itemKey: item.key, section: item.section, text: item.text, ...(item.action ? { inputId: item.input_id } : {}) }, item.resolution.at, resolutionRecords);
+        const was = promiseBeforeResolution(promiseRecords, { projectId: scope.id, itemKey: item.key, section: item.section, text: item.text, ...(item.action ? { inputId: item.input_id } : {}) }, item.resolution.at, resolutionRecords, listedKeys);
         if (was) for (const id of promisedBy(was)) returned.get(id)?.push({ ...row, on: dateLabel(item.resolution.at, config.timezone).slice(0, 10) });
         continue;
       }

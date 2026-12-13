@@ -193,3 +193,50 @@ test('AIの行を行動にしたとき・行動を移したとき、頼まれた
   list = (await readNowItems(vault, 'hub'))!.items;
   expect(list.some(i => i.promise)).toBe(false);
 });
+
+test('頼まれたこと・AIに任せた項目は「いつかやる」へ移せず、プロジェクト未定の欄と週次レビューの連絡待ちには重ねない', async () => {
+  const { config, vault, items } = await fixture();
+  const send = items.find(i => i.text === '見積もりを送る')!, review = items.find(i => i.text === '資料をレビューする')!;
+  const { setItemSomeday } = await import('../src/item-somedays.js');
+  const { setItemDelegation } = await import('../src/item-delegations.js');
+  await setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: { since: '2026-11-01', person: 'tanaka' }, source: 'cli' });
+  await setItemDelegation(config, { projectId: 'hub', itemKey: review.key, delegation: { since: '2026-11-01' }, source: 'cli' });
+  await expect(setItemSomeday(config, { projectId: 'hub', itemKey: send.key, someday: { since: '2026-11-03' }, source: 'cli' })).rejects.toMatchObject({ reason: { code: 'someday-refused', cause: 'promise' } });
+  await expect(setItemSomeday(config, { projectId: 'hub', itemKey: review.key, someday: { since: '2026-11-03' }, source: 'cli' })).rejects.toMatchObject({ reason: { code: 'someday-refused', cause: 'delegation' } });
+
+  // 連絡待ちの印もある頼まれたことは、週次レビューの「連絡待ち」の行に数えない（HOMEと同じく「頼まれたこと」側）。
+  await setItemWait(config, { projectId: 'hub', itemKey: send.key, waiting: { since: '2026-11-02', who: '経理' }, source: 'cli', now: new Date('2026-11-02T00:00:00Z') });
+  const list = await buildWeeklyReview(config, vault, new Date('2026-11-20T00:00:00Z'));
+  expect(list.waiting.map(w => w.item_key)).not.toContain(send.key);
+  expect(list.projects.find(p => p.project_id === 'hub')!.waiting).toBe(0);
+  expect(list.lingering.map(l => l.item_key)).not.toContain(review.key);
+
+  // プロジェクト未定の行動に付けた印は、プロジェクト未定の欄では件数だけを示す。
+  const a = await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-01T00:00:00Z', text: '写真を送る' });
+  const b = await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-01T00:00:00Z', text: '議事録を整える' });
+  await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-11-01T00:00:00Z', text: '名刺を作る' });
+  await rebuildDashboard(config);
+  await setItemPromise(config, { projectId: UNASSIGNED_SCOPE, itemKey: unassignedItemKey(a.inputId, '写真を送る'), promise: { since: '2026-11-01', person: 'tanaka' }, source: 'cli' });
+  await setItemWait(config, { projectId: UNASSIGNED_SCOPE, itemKey: unassignedItemKey(a.inputId, '写真を送る'), waiting: { since: '2026-11-02' }, source: 'cli', now: new Date('2026-11-02T00:00:00Z') });
+  await setItemDelegation(config, { projectId: UNASSIGNED_SCOPE, itemKey: unassignedItemKey(b.inputId, '議事録を整える'), delegation: { since: '2026-11-01' }, source: 'cli' });
+  await rebuildDashboard(config, { now: new Date('2026-11-05T00:00:00Z') });
+  const text = await home(vault), part = text.slice(text.indexOf('## プロジェクト未定の次の一手'));
+  const own = part.slice(0, part.indexOf('\n## ', 3));
+  expect(own).toContain('名刺を作る');
+  expect(own).not.toContain('写真を送る');
+  expect(own).not.toContain('議事録を整える');
+  expect(own).toContain('- AIに任せた行動1件は、「次の一手」の「AIに任せた」の欄で示します');
+  expect(own).toContain('- 頼まれたことの行動1件は、「頼まれたこと」の欄で示します');
+  expect(own).not.toContain('連絡待ちの行動');
+});
+
+test('「返したこと」は、今も一覧にある同じ本文の別の項目の印と、行動へ引き取った印を数えない', () => {
+  const rec = (n: number, key: string, at: string, event?: string) => ({ schema_version: 1 as const, id: `PROM-0000000000000000000000000${n}`, project_id: 'p', item_key: key, section: 'next' as const, text: '見積もりを送る', input_id: 'IN-00000000000000000000000000', promise: { since: '2026-11-01', person: 'tanaka' }, source: 'cli', created_at: at, ...(event ? { source_event_id: event } : {}) });
+  const target = { projectId: 'p', itemKey: 'K2', section: 'next' as const, text: '見積もりを送る' };
+  // K1が一覧に残っている（まだ返していない）なら、K2を片付けてもK1の印を「返した」にしない。
+  expect(promiseBeforeResolution([rec(1, 'K1', '2026-11-01T00:00:00Z')], target, '2026-11-03T00:00:00Z', [], new Set(['K1', 'K2']))).toBeUndefined();
+  expect(promiseBeforeResolution([rec(1, 'K1', '2026-11-01T00:00:00Z')], target, '2026-11-03T00:00:00Z', [], new Set(['K2']))?.person).toBe('tanaka');
+  // 行動へ写した記録の元は、外したものとして扱う。
+  const copied = rec(2, 'K3', '2026-11-02T00:00:00Z', 'take-over:IN-00000000000000000000000001:PROM-00000000000000000000000001');
+  expect(promiseBeforeResolution([rec(1, 'K2', '2026-11-01T00:00:00Z'), copied], { ...target, itemKey: 'K2' }, '2026-11-03T00:00:00Z', [], new Set(['K2', 'K3']))).toBeUndefined();
+});

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, takenOverRecordIds, todayIn } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import { waitWhoSchema, waitingDays } from './item-waits.js';
 // people.tsはviews.tsを通してこのファイルを読み込むため、人のIDの形はここで書く（読み込みの順で未定義にならないように）。
@@ -82,11 +82,15 @@ export const promiseUndated = (promise: Pick<NowItemPromise, 'since'>, due: stri
  * 印は作業要約が届いてキーが変わっても同じ欄・同じ本文で引き継ぐため、キーか本文（本人が追加した行動は同じ入力）で探す。
  * 片付けた記録より後に書いた記録（未解決へ戻した後に付け直したもの）は数えない。
  */
-export function promiseBeforeResolution(records: ItemPromiseRecord[], item: { projectId: string; itemKey: string; section: ItemSection; text: string; inputId?: string }, resolvedAt: string, resolutions: readonly Pick<ItemResolution, 'project_id' | 'item_key' | 'action' | 'created_at'>[] = []): NowItemPromise | undefined {
+export function promiseBeforeResolution(records: ItemPromiseRecord[], item: { projectId: string; itemKey: string; section: ItemSection; text: string; inputId?: string }, resolvedAt: string, resolutions: readonly Pick<ItemResolution, 'project_id' | 'item_key' | 'action' | 'created_at'>[] = [], listedKeys: ReadonlySet<string> = new Set()): NowItemPromise | undefined {
   const at = Date.parse(resolvedAt);
+  // 今も一覧にある別のキーの記録は、その項目自身の印（同じ本文の別の項目）なので数えない。キーが変わって一覧から消えた項目の印だけを引き継ぐ。
+  const listedElsewhere = (r: ItemPromiseRecord) => r.item_key !== item.itemKey && listedKeys.has(r.item_key);
   // 本文で見つけた別のキーの記録のうち、その項目自身がその後に片付いたもの（同じ本文の別の項目の印）は数えない。
   const closedItself = (r: ItemPromiseRecord) => resolutions.some(x => x.project_id === item.projectId && x.item_key === r.item_key && x.action !== 'reopen' && Date.parse(x.created_at) >= Date.parse(r.created_at) && Date.parse(x.created_at) <= at);
-  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.item_key !== item.itemKey && r.section === item.section && (r.text === item.text || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r)))).at(-1);
+  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.item_key !== item.itemKey && r.section === item.section && (r.text === item.text || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r) && !listedElsewhere(r)))).at(-1);
+  // 行動へ引き取った記録は、行動の側へ引き継いだので、元の項目では外したものとして扱う（effectiveItemRecordsと同じ）。
+  if (latest && takenOverRecordIds(records).has(latest.id)) return undefined;
   return latest?.promise ? { id: latest.id, ...listed(latest.promise) } : undefined;
 }
 

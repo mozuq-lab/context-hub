@@ -262,12 +262,16 @@ export function unassignedItemLabel(item: Pick<NowItem, 'schedule' | 'effort' | 
  * 連絡待ちの行動は、HOMEの「連絡待ち」の欄に載せ、ここでは件数だけを示す（waitingを渡したときだけ。旧来の呼び出しでは数えない）。
  */
 export function unassignedActionsSection(config: HubConfig, built: { actions: UnassignedActions; items: NowItems }, paths: ReadonlyMap<string, string> = new Map(), front: ReadonlySet<string> = new Set(), waiting = false): string {
-  const { actions } = built, all = built.items.items.filter(i => i.action && i.resolution === null), waits = waiting ? all.filter(i => i.waiting && !i.someday).length : 0;
+  const { actions } = built, all = built.items.items.filter(i => i.action && i.resolution === null);
+  // AIに任せた行動は「AIに任せた」、頼まれたこと（連絡待ちの印があっても）は「頼まれたこと」の欄に載せ、ここでは件数だけを示す（waitingを渡したときだけ。HOMEの次の一手と同じ扱い）。
+  const handed = waiting ? all.filter(i => i.delegation && !i.someday).length : 0, promised = waiting ? all.filter(i => i.promise && !i.delegation && !i.someday).length : 0;
+  const aside = (i: typeof all[number]) => !!(i.delegation || i.promise);
+  const waits = waiting ? all.filter(i => i.waiting && !i.someday && !aside(i)).length : 0;
   // 「いつかやる」へ移した行動は、HOMEの「いつかやる」の欄に載せ、ここでは件数だけを示す（waitingを渡したときだけ）。
   const somedays = waiting ? all.filter(i => i.someday).length : 0;
   // 取りかかり中の行動は、HOMEの「次の一手」の先頭の「取りかかり中」に載せ、ここでは件数だけを示す（waitingを渡したときだけ）。
-  const started = waiting ? all.filter(i => i.progress && !i.waiting && !i.someday).length : 0;
-  const open = waiting ? all.filter(i => !i.waiting && !i.someday && !i.progress) : all, own = open.filter(i => !front.has(i.key));
+  const started = waiting ? all.filter(i => i.progress && !i.waiting && !i.someday && !aside(i)).length : 0;
+  const open = waiting ? all.filter(i => !i.waiting && !i.someday && !i.progress && !aside(i)) : all, own = open.filter(i => !front.has(i.key));
   // 連絡待ちの行動しかないときは、「連絡待ち」の欄にだけ載せる。
   if (!actions.memos.length && !open.length) return '';
   const link = (inputId: string) => { const path = paths.get(inputId); return path ? `[${inputId}](${destination(path)})` : inputId; };
@@ -276,7 +280,9 @@ export function unassignedActionsSection(config: HubConfig, built: { actions: Un
     ...own.slice(0, UNASSIGNED_HOME_ACTIONS).map(i => `- ${ACTION_LABEL}${clip(i.text)}${unassignedItemLabel(i)} — ${link(i.input_id)}`),
     ...(own.length > UNASSIGNED_HOME_ACTIONS ? [`- ほか本人が追加した行動${own.length - UNASSIGNED_HOME_ACTIONS}件（アプリの「次の一手」で確認）`] : []),
     ...(moved ? [`- 期日が近い行動${moved}件は、「次の一手」の期日の欄で示します`] : []),
+    ...(handed ? [`- AIに任せた行動${handed}件は、「次の一手」の「AIに任せた」の欄で示します`] : []),
     ...(started ? [`- 取りかかり中の行動${started}件は、「次の一手」の「取りかかり中」の欄で示します`] : []),
+    ...(promised ? [`- 頼まれたことの行動${promised}件は、「頼まれたこと」の欄で示します`] : []),
     ...(waits ? [`- 連絡待ちの行動${waits}件は、「連絡待ち」の欄で示します`] : []),
     ...(somedays ? [`- 「いつかやる」へ移した行動${somedays}件は、「いつかやる」の欄で示します`] : []),
   ];

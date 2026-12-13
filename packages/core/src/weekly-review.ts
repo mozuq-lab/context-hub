@@ -201,15 +201,19 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
         const schedule = scheduled.get(i.key);
         if (i.hints?.length) hints++;
         addHanded(project.id, i, schedule?.due);
-        if (i.waiting) { waits++; addWaiting(project.id, i, schedule); continue; }
+        // 頼まれたこと・AIに任せた項目は、連絡待ちの印があってもHOMEと同じくそれぞれの欄で扱う（「連絡待ち」の段には数えない）。
+        const aside = !!(i.promise || i.delegation);
+        if (i.waiting && !aside) { waits++; addWaiting(project.id, i, schedule); continue; }
         if (i.section === 'next') next++; else open++;
-        addDated(project.id, i, schedule);
-        addStalled(project.id, i);
+        if (!i.waiting) addDated(project.id, i, schedule);
+        // AIに任せた項目は「動きのないAIに任せた項目」で見るので、止まった取りかかり中には重ねない。
+        if (!i.delegation) addStalled(project.id, i);
         addLagging(project.id, i);
         // 期日・見直す日を付けた項目は本人が時期を決めているため、「長く残っている」には数えない。
         // 取りかかり中の項目も、本人が進めているところなので数えない（止まっていれば「止まった取りかかり中」に出る）。
         const since = sinceOf.get(i.input_id);
-        if (!schedule && !i.progress && since !== undefined && waitingDays(since, today) >= (i.section === 'next' ? WEEKLY_NEXT_STALE_DAYS : WEEKLY_OPEN_STALE_DAYS)) lingering.push({ ...ref(project.id, i), since });
+        // 頼まれたこと・AIに任せた項目も、期日のない頼まれたこと・動きのないAIに任せた項目で見るので数えない。
+        if (!schedule && !i.progress && !aside && since !== undefined && waitingDays(since, today) >= (i.section === 'next' ? WEEKLY_NEXT_STALE_DAYS : WEEKLY_OPEN_STALE_DAYS)) lingering.push({ ...ref(project.id, i), since });
       }
     }
     const summary = list ? milestoneSummary(latestMilestones(milestoneRecords, project.id)?.milestones ?? [], list, today) : null;
@@ -225,10 +229,10 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
       if (!i.action) { suggestions++; continue; }
       const schedule = i.schedule ? { due: i.schedule.due, review_after: i.schedule.review_after, repeat: repeatOfListed(i.schedule) } : undefined;
       addHanded(UNASSIGNED_SCOPE, i, schedule?.due);
-      if (i.waiting) { addWaiting(UNASSIGNED_SCOPE, i, schedule); continue; }
+      if (i.waiting && !i.promise && !i.delegation) { addWaiting(UNASSIGNED_SCOPE, i, schedule); continue; }
       actions++;
-      addDated(UNASSIGNED_SCOPE, i, schedule);
-      addStalled(UNASSIGNED_SCOPE, i);
+      if (!i.waiting) addDated(UNASSIGNED_SCOPE, i, schedule);
+      if (!i.delegation) addStalled(UNASSIGNED_SCOPE, i);
       addLagging(UNASSIGNED_SCOPE, i);
     }
   } catch { /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
