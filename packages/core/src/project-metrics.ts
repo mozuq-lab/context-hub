@@ -25,6 +25,8 @@ export const METRIC_CHANGE_DAYS = 7;
 export const METRIC_TREND_DAYS = 28;
 /** この日数、値を記録していない数字を週次レビューに出す。 */
 export const METRIC_STALE_DAYS = 28;
+/** 到達の見込みとして示す最後の日（日付の範囲。これより先の見込みは届かない見込みとして扱う）。 */
+export const METRIC_LAST_DAY = '2099-12-31';
 /** 推移として端末に渡す・示す値の数（新しいほうから）。 */
 export const METRIC_SERIES_MAX = 12;
 export const metricIdSchema = z.string().regex(/^MT-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -116,7 +118,7 @@ const nameKey = (name: string) => name.normalize('NFKC').trim().toLowerCase();
 
 /**
  * 数字の並びの全体を、本人が確かめた並び（base）に結び付けて置き換える（空の並びはすべて外す）。追加・名前や目標の変更・並べ替え・外すを1つの依頼で扱う。
- * 今の記録がbaseと違えば断る（project-change-refused: changed）。今と同じ並びは断る（unchanged）。外した数字の値の記録は残す（戻せば読める）。
+ * 今の記録がbaseと違えば断る（project-change-refused: changed）。今と同じ並びは断る（unchanged）。外した数字の値の記録は消さずに残す（同じ数字は戻せず、足し直すと新しい数字になる）。
  */
 export async function setProjectMetrics(config: HubConfig, request: ProjectMetricsRequest): Promise<ProjectMetricsResult> {
   const r = metricsRequestSchema.parse(request), vault = new Vault(config);
@@ -214,7 +216,7 @@ export function metricSeries(records: readonly MetricValue[], metricId: string):
 export interface MetricSummary {
   metric: Metric;
   /** 最後に記録した値。まだなければnull。 */ current: MetricPoint | null;
-  /** 7日前（その日以前の最後の値）からの変化。比べる値がなければnull。 */ change: number | null;
+  /** 7日前（その日以前の最後の値。14日前まで）からの変化。比べる値がなければnull。 */ change: number | null;
   /** 目標値までの残り（目標の向きに進む量。届いていれば0）。目標値がなければnull。 */ remaining: number | null;
   /** 目標値に届いた。 */ reached: boolean;
   /** 直近28日の進み方のまま進んだときに目標値に届く日。届かない向き・値が2つ未満・目標値がなければnull。 */ projectedOn: string | null;
@@ -226,7 +228,8 @@ const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000
 /** 数字のまとめ。todayはYYYY-MM-DD、definedOnは数字を置いた日（まだ記録のない数字の古さに使う）。 */
 export function metricSummary(metric: Metric, series: readonly MetricPoint[], today: string, definedOn?: string): MetricSummary {
   const current = series.at(-1) ?? null, sign = metric.direction === 'up' ? 1 : -1;
-  const before = current ? series.filter(p => p.on <= addDays(today, -METRIC_CHANGE_DAYS)).at(-1) : undefined;
+  // 比べる値は7日前（その日以前の最後の値）。14日より前の値しかなければ、7日の変化として示さない。
+  const before = current ? series.filter(p => p.on <= addDays(today, -METRIC_CHANGE_DAYS) && p.on >= addDays(today, -2 * METRIC_CHANGE_DAYS)).at(-1) : undefined;
   const change = current && before && before.on !== current.on ? current.value - before.value : null;
   const reached = current !== null && metric.target !== undefined && sign * (current.value - metric.target) >= 0;
   const remaining = metric.target === undefined || !current ? null : reached ? 0 : Math.abs(metric.target - current.value);
@@ -237,7 +240,9 @@ export function metricSummary(metric: Metric, series: readonly MetricPoint[], to
     // 直近の値が1つだけなら進み方が分からないので、見込みを示さない。
     trend = days > 0;
     const rate = first && days > 0 ? (current.value - first.value) / days : 0;
-    if (sign * rate > 0) projectedOn = addDays(current.on, Math.ceil(Math.abs(metric.target - current.value) / Math.abs(rate)));
+    // 2099年より先になる見込みは示さない（届かない見込みとして扱う。日付として書けないため）。
+    const ahead = sign * rate > 0 ? Math.ceil(Math.abs(metric.target - current.value) / Math.abs(rate)) : Infinity;
+    if (Number.isFinite(ahead) && dayNumber(current.on) + ahead <= dayNumber(METRIC_LAST_DAY)) projectedOn = addDays(current.on, ahead);
   }
   // 進み方が目標と逆向き・止まっているなら届かない見込み。進み方が分からなければnull。
   const onTrack = metric.target_on === undefined ? null : reached ? true : projectedOn !== null ? projectedOn <= metric.target_on : trend ? false : null;

@@ -1,9 +1,7 @@
 import type { Command } from 'commander';
-import { readInputs } from '../capture.js';
 import { readProjects, resolveProject } from '../projects.js';
-import { rebuildReferences } from '../references.js';
-import { EXCERPT_NOTE_CHARS, EXCERPT_QUOTE_CHARS, collapseSpaces, excerptEntries, readRecordExcerpts, setRecordExcerpt } from '../record-excerpts.js';
-import { redactText, secretSettings } from '../secrets.js';
+import { projectExcerpts, rebuildReferences } from '../references.js';
+import { EXCERPT_NOTE_CHARS, EXCERPT_QUOTE_CHARS, activeExcerpts, collapseSpaces, readRecordExcerpts, setRecordExcerpt } from '../record-excerpts.js';
 import { Vault } from '../storage.js';
 import { output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
@@ -45,16 +43,15 @@ function listCommand(excerpt: Command, config: LoadConfig): void {
     .option('--project <id>', 'このプロジェクトに載る抜き書きだけにする')
     .option('--query <text>', '抜き書き・ひとことにこの語（空白区切りですべて）を含むものだけにする')
     .action(async opts => {
-      const c = await config(), projects = await readProjects(c), settings = secretSettings(c);
-      const { entries, missing } = excerptEntries((await readRecordExcerpts(new Vault(c))).records, await readInputs(c), projects);
+      const c = await config(), projects = await readProjects(c), vault = new Vault(c);
+      const entries = await projectExcerpts(c, vault, projects), missing = activeExcerpts((await readRecordExcerpts(vault)).records).size - entries.length;
       let project: string | undefined;
       if (opts.project !== undefined) {
         if (!projects.some(p => p.id === opts.project)) throw new Error('プロジェクトが見つかりません');
         project = resolveProject(projects, String(opts.project));
       }
       const terms = opts.query === undefined ? [] : String(opts.query).normalize('NFKC').toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      const shown = entries.map(e => ({ ...e, quote: redactText(e.quote, settings).text, note: e.note === null ? null : redactText(e.note, settings).text }))
-        .filter(e => (project === undefined || e.projectId === project) && terms.every(t => collapseSpaces(`${e.quote} ${e.note ?? ''}`).normalize('NFKC').toLocaleLowerCase().includes(t)));
+      const shown = entries.filter(e => (project === undefined || e.projectId === project) && terms.every(t => collapseSpaces(`${e.quote} ${e.note ?? ''}`).normalize('NFKC').toLocaleLowerCase().includes(t)));
       output({ excerpts: shown, missing });
     });
 }

@@ -158,11 +158,10 @@ export function buildReferencesText(config: HubConfig, project: Project, all: Re
   if (mergedInto) lines.push(`このプロジェクトは${plain(mergedInto.title)}（${mergedInto.id}）に統合済みです。資料は統合先の[REFERENCES.md](../${mergedInto.id}/REFERENCES.md)にまとめています（統合先に資料がなければ、まだ作られていません）。`, '');
   else if (!mine.length && !quotes.length) lines.push('まだ資料はありません。メモを「資料として保存」するか、URLや「参考」と分かるメモを追加すると、ここに載ります。', '');
   if (quotes.length) {
-    // 本人が記録から抜き出した文。伏せ字を通して1行にし、元の記録へのリンクを添える。
-    const settings = secretSettings(config);
+    // 本人が記録から抜き出した文（伏せ字を通したもの。projectExcerpts）。1行にし、元の記録へのリンクを添える。
     lines.push(`## 抜き書き（${quotes.length}件）`, '本人が記録から抜き出した文です。前後の文脈はリンク先の原文で確かめてください。');
     for (const q of quotes.slice(0, EXCERPTS_PER_PROJECT)) {
-      const text = clip(excerptLine(redactText(q.quote, settings).text, 300), 300), note = q.note ? ` — ${plain(redactText(q.note, settings).text)}` : '';
+      const text = clip(excerptLine(q.quote, 300), 300), note = q.note ? ` — ${plain(q.note)}` : '';
       lines.push(`- ${day(q.createdAt)} 「${text}」${note} — [${q.inputId}](../../${q.path})${q.changed ? ' / 元の記録が訂正され、この文は最新の本文にありません' : ''}`);
     }
     if (quotes.length > EXCERPTS_PER_PROJECT) lines.push(`- ほか${quotes.length - EXCERPTS_PER_PROJECT}件は載せていません（\`ctx excerpt list\`で一覧にできます）。`);
@@ -201,7 +200,7 @@ export async function rebuildReferencesLocked(config: HubConfig, vault: Vault, o
   if (options.projectId && !targets.length) throw new Error('プロジェクトが見つかりません');
   const units = await readEffectiveInputs(config), records = (await readReferenceMarks(vault)).records, marks = effectiveReferenceMarks(records);
   const entries = referenceEntries(config, units, marks, await failedInputIds(config)), result: ReferencesWrite[] = [], merged = mergeTargets(projects);
-  const excerpts = excerptEntries((await readRecordExcerpts(vault)).records, await readInputs(config), projects).entries;
+  const excerpts = await projectExcerpts(config, vault, projects, units);
   await writeReferenceIndexLocked(vault, buildReferenceIndex(config, units, entries, records, marks));
   for (const project of targets) {
     const path = referencesPath(project.id), existing = await vault.read(path);
@@ -215,6 +214,14 @@ export async function rebuildReferencesLocked(config: HubConfig, vault: Vault, o
     result.push({ projectId: project.id, path, written: true });
   }
   return result;
+}
+/** 抜き書きと、元の記録の関連先（資料棚と同じく、AIが読み取った記録は本人の指定とAIの関連候補、読み取り前は本人の指定）。抜き書きとひとことは伏せ字を通す。 */
+export async function projectExcerpts(config: HubConfig, vault: Vault, projects: Project[], units?: EffectiveInput[]): Promise<ExcerptEntry[]> {
+  const associated = new Map<string, readonly string[]>();
+  for (const { chain, receipt } of units ?? await readEffectiveInputs(config)) {
+    associated.set(chain.root.id, receipt?.result ? associatedProjects(chain.root, receipt, config) : chain.root.project ? [chain.root.project] : []);
+  }
+  return excerptEntries((await readRecordExcerpts(vault)).records, await readInputs(config), projects, { associated, settings: secretSettings(config) }).entries;
 }
 /** 整理に失敗した入力のID（処理記録の状態がfailed）。 */
 export async function failedInputIds(config: HubConfig): Promise<Set<string>> {
@@ -234,8 +241,8 @@ export async function buildReferences(config: HubConfig, projectId: string): Pro
   const projects = await readProjects(config), project = projects.find(p => p.id === projectId);
   if (!project) throw new Error('プロジェクトが見つかりません');
   const vault = new Vault(config), marks = effectiveReferenceMarks((await readReferenceMarks(vault)).records);
-  const excerpts = excerptEntries((await readRecordExcerpts(vault)).records, await readInputs(config), projects).entries;
-  return buildReferencesText(config, project, referenceEntries(config, await readEffectiveInputs(config), marks, await failedInputIds(config)), projects.find(p => p.id === mergeTargets(projects).get(projectId)), excerpts);
+  const units = await readEffectiveInputs(config), excerpts = await projectExcerpts(config, vault, projects, units);
+  return buildReferencesText(config, project, referenceEntries(config, units, marks, await failedInputIds(config)), projects.find(p => p.id === mergeTargets(projects).get(projectId)), excerpts);
 }
 
 const indexFileSchema = z.object({ path: z.string(), name: z.string(), bytes: z.number().int().min(0) }).strict();

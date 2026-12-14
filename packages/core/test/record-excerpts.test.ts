@@ -9,8 +9,11 @@ import { ingest, intakeErrorSchema, intakeFeatures, readIntakeReceipts } from '.
 import { rebuildDashboard } from '../src/dashboard.js';
 import { rebuildReferences, buildReferences } from '../src/references.js';
 import { hash } from '../src/storage.js';
-import { activeExcerpts, excerptEntries, quoteIn, readRecordExcerpts, setRecordExcerpt } from '../src/record-excerpts.js';
+import { EXCERPT_HIDDEN, activeExcerpts, excerptEntries, quoteIn, redactExcerpt, readRecordExcerpts, setRecordExcerpt } from '../src/record-excerpts.js';
 import { readProjects } from '../src/projects.js';
+import { secretSettings } from '../src/secrets.js';
+import { organize } from '../src/organize.js';
+import { MockLlm } from '../src/llm.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 
@@ -65,13 +68,22 @@ test('REFERENCES.mdの抜き書きとひとことは伏せ字を通し、メモ�
   const { config, vault, memo } = await fixture();
   await setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: '鍵は sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 を使う。', project: 'hub', source: 'cli' });
   await rebuildReferences(config);
-  const refs = (await vault.read('10_projects/hub/REFERENCES.md'))!;
-  expect(refs).toContain('伏せ字');
+  let refs = (await vault.read('10_projects/hub/REFERENCES.md'))!;
+  expect(refs).toContain(EXCERPT_HIDDEN);
   expect(refs).not.toContain('sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789');
+  // 鍵の接頭辞を除いた部分だけを抜き書きにしても、元の本文の全体で確かめて伏せる。秘密情報にかからない抜き書きはそのまま。
+  const tail = await setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: 'abcdefghijklmnopqrstuvwxyz0123456789 を使う。', project: 'hub', source: 'cli' });
+  await setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: '午後に試す。', project: 'hub', source: 'cli' });
+  await rebuildReferences(config);
+  refs = (await vault.read('10_projects/hub/REFERENCES.md'))!;
+  expect(refs).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789');
+  expect(refs).toContain('「午後に試す。」');
+  expect(redactExcerpt('abcdefghijklmnopqrstuvwxyz0123456789', ['鍵は sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 を使う。'], secretSettings(config))).toBe(EXCERPT_HIDDEN);
+  await setRecordExcerpt(config, { action: 'remove', excerptId: tail.excerptId, source: 'cli' });
   const action = await capture(config, { source: 'cli', kind: 'action', project: 'hub', ...at('2026-12-05T01:00:00Z'), text: '見積もりを送る' });
   await expect(setRecordExcerpt(config, { action: 'add', inputId: action.inputId, quote: '見積もり', source: 'cli' })).rejects.toMatchObject({ reason: { code: 'excerpt-refused', cause: 'kind' } });
   await expect(setRecordExcerpt(config, { action: 'add', inputId: 'IN-01JZ0000000000000000000000', quote: '見積もり', source: 'cli' })).rejects.toMatchObject({ reason: { code: 'excerpt-refused', cause: 'missing' } });
-  await expect(setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: '午後に試す。', project: 'nothing-here', source: 'cli' })).rejects.toMatchObject({ reason: { code: 'excerpt-refused', cause: 'project' } });
+  await expect(setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: '午後に試す', project: 'nothing-here', source: 'cli' })).rejects.toMatchObject({ reason: { code: 'excerpt-refused', cause: 'project' } });
   await expect(setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: '。', source: 'cli' })).rejects.toThrow('文字を含めて');
   await expect(setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: '午後に試す。', note: '二行\n目', source: 'cli' })).rejects.toThrow();
 });
@@ -103,4 +115,16 @@ test('受付ファイルの依頼を反映し、同じ受付IDは重複させず
   expect((await doctor(config)).issues).toContain('抜き書きの記録が不正です: 90_system/record-excerpts/EXC-01JZ0000000000000000000000.json');
   await rebuildDashboard(config);
   expect((await vault.read('HOME.md'))!).toContain('- [抜き書きの記録が不正です](90_system/record-excerpts/EXC-01JZ0000000000000000000000.json)');
+});
+
+test('プロジェクトを指定していないメモの抜き書きは、AIが結び付けたプロジェクトのREFERENCES.mdに載る', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  await addProject(config, { id: 'hub', title: '集約ツール', keywords: ['集約'] });
+  const memo = await capture(config, { source: 'cli', ...at('2026-12-03T01:00:00Z'), text: '集約の設計メモ。書き込みは一か所にまとめる。' });
+  await organize(config, new MockLlm());
+  await setRecordExcerpt(config, { action: 'add', inputId: memo.inputId, quote: '書き込みは一か所にまとめる。', source: 'cli' });
+  await rebuildReferences(config);
+  expect((await vault.read('10_projects/hub/REFERENCES.md'))!).toContain('「書き込みは一か所にまとめる。」');
+  // 結び付けの手がかりを渡さなければ（AIの読み取りを使わなければ）、どのプロジェクトにも載らない。
+  expect(excerptEntries((await readRecordExcerpts(vault)).records, await readInputs(config), await readProjects(config)).entries[0]!.projectId).toBeNull();
 });

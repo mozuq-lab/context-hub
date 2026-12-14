@@ -4,6 +4,7 @@ import { Vault } from './storage.js';
 import { inputIdSchema, readInputs } from './capture.js';
 import { projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { latestText, revisitRoot } from './record-revisits.js';
+import { redactText, type SecretSettings } from './secrets.js';
 import type { HubConfig, Input } from './types.js';
 
 /**
@@ -143,22 +144,41 @@ export async function setRecordExcerpt(config: HubConfig, request: RecordExcerpt
 /** REFERENCES.md・検索・`ctx excerpt list`・アプリに出す抜き書き。 */
 export interface ExcerptEntry {
   id: string; inputId: string; quote: string; note: string | null;
-  /** 載せるプロジェクト（本人が選んだもの、なければ元の記録のプロジェクト。統合済みなら統合先）。どれもなければnull。 */ projectId: string | null;
+  /** 載せるプロジェクト（本人が選んだもの、なければ元の記録で本人が指定したプロジェクト、なければAIが結び付けたプロジェクト。統合済みなら統合先）。どれもなければnull。 */ projectId: string | null;
   /** 元の記録の場所・種類・日時。 */ path: string; kind: Input['kind']; occurredAt: string;
   createdAt: string;
   /** 元の記録が後から訂正され、最新の本文に抜き書きの文が見つからない。 */ changed: boolean;
 }
+/** 秘密情報らしい文字列にかかる抜き書きの代わりに示す文。 */
+export const EXCERPT_HIDDEN = '（秘密情報らしい文字列を含むため伏せました。元の記録で確かめてください）';
+/**
+ * 抜き書きを伏せ字にして示す形。抜き書きだけでは鍵の名前や接頭辞が前後になく検出できないことがあるため、
+ * 抜き書きを含む元の本文の全体を伏せ字にしても抜き書きがそのまま残るかで確かめ、残らなければ（伏せた文字列にかかっていれば）抜き書き全体を伏せる。
+ */
+export function redactExcerpt(quote: string, sources: readonly string[], settings: SecretSettings): string {
+  const containing = sources.filter(t => quoteIn(t, quote));
+  return containing.every(t => quoteIn(redactText(t, settings).text, quote)) ? redactText(quote, settings).text : EXCERPT_HIDDEN;
+}
+export interface ExcerptEntryOptions {
+  /** 元の記録ごとの、AIが結び付けたプロジェクトを含む関連先（本人の指定が先頭）。本人がプロジェクトを選んでいない抜き書きの載せ先に使う。 */
+  associated?: ReadonlyMap<string, readonly string[]>;
+  /** 渡すと、抜き書きとひとことを伏せ字にして返す（REFERENCES.md・CLI向け）。 */
+  settings?: SecretSettings;
+}
 /** 今の抜き書きを新しい順に返す。元の記録が見つからない抜き書きは返さない（missingに数える）。 */
-export function excerptEntries(records: readonly RecordExcerpt[], inputs: readonly Input[], projects: Parameters<typeof resolveProject>[0]): { entries: ExcerptEntry[]; missing: number } {
-  const byId = new Map(inputs.map(i => [i.id, i])), entries: ExcerptEntry[] = [];
+export function excerptEntries(records: readonly RecordExcerpt[], inputs: readonly Input[], projects: Parameters<typeof resolveProject>[0], options: ExcerptEntryOptions = {}): { entries: ExcerptEntry[]; missing: number } {
+  const byId = new Map(inputs.map(i => [i.id, i])), entries: ExcerptEntry[] = [], { associated, settings } = options;
   let missing = 0;
   for (const e of activeExcerpts(records).values()) {
     const input = byId.get(e.input_id);
     if (!input) { missing++; continue; }
-    const owner = e.project ?? input.project, known = owner !== undefined && projects.some(p => p.id === owner);
+    // 載せ先: 本人が選んだプロジェクト → 元の記録で本人が指定したプロジェクト → AIが結び付けたプロジェクト（関連先の先頭）。
+    const owner = e.project ?? input.project ?? associated?.get(input.id)?.[0], known = owner !== undefined && projects.some(p => p.id === owner);
+    const latest = latestText(inputs, input);
     entries.push({
-      id: e.id, inputId: input.id, quote: e.quote, note: e.note ?? null, projectId: known ? resolveProject(projects, owner) : null,
-      path: input.path, kind: input.kind, occurredAt: input.occurred_at, createdAt: e.created_at, changed: !quoteIn(latestText(inputs, input), e.quote),
+      id: e.id, inputId: input.id, quote: settings ? redactExcerpt(e.quote, [latest, input.text], settings) : e.quote,
+      note: e.note === undefined ? null : settings ? redactText(e.note, settings).text : e.note, projectId: known ? resolveProject(projects, owner) : null,
+      path: input.path, kind: input.kind, occurredAt: input.occurred_at, createdAt: e.created_at, changed: !quoteIn(latest, e.quote),
     });
   }
   entries.sort((a, b) => b.id.localeCompare(a.id));

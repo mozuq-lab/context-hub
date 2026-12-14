@@ -179,6 +179,8 @@ function metricCommand(project: Command, config: LoadConfig): void {
       const c = await config(), vault = new Vault(c), today = todayIn(c.timezone);
       const actions = ['add', 'edit', 'remove', 'record', 'unrecord'].filter(k => opts[k] !== undefined);
       if (actions.length > 1) throw new Error('数字の変更は1つずつ指定してください');
+      if (!(await readProjects(c)).some(p => p.id === id)) throw new Error('プロジェクトが見つかりません');
+      if (actions[0] === 'add' && opts.name !== undefined) throw new Error('足す数字の名前は--addに指定してください（--nameは--editと一緒に使います）');
       const definitions = (await readProjectMetrics(vault)).records, latest = latestMetrics(definitions, id), current = latest?.metrics ?? [];
       if (!actions.length) {
         const values = (await readMetricValues(vault)).records, summaries = projectMetricSummaries(definitions, values, id, today, c.timezone);

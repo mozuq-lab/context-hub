@@ -41,6 +41,12 @@ test('今の値・7日の変化・目標日に届く見込みを、モデルを�
   expect(single).toMatchObject({ projectedOn: null, onTrack: null });
   expect(metricSummaryLabel(single)).toBe('原稿 100/300枚');
   expect(metricSummary(metric({ target_on: '2027-03-01' }), points(['2026-12-01', 100], ['2026-12-14', 90]), '2026-12-14')).toMatchObject({ projectedOn: null, onTrack: false });
+  // 2099年より先になる見込みは示さず、届かない見込みとして扱う（日付として書けないため。HOMEを止めない）。
+  const slow = metricSummary(metric({ target: 1e9, target_on: '2027-03-01' }), points(['2026-11-20', 100], ['2026-12-14', 101]), '2026-12-14');
+  expect(slow).toMatchObject({ projectedOn: null, onTrack: false });
+  // 7日の変化は14日前までの値と比べる。それより前の値しかなければ示さない。
+  expect(metricSummary(metric(), points(['2026-10-01', 60], ['2026-12-14', 120]), '2026-12-14').change).toBeNull();
+  expect(metricSummary(metric(), points(['2026-11-30', 60], ['2026-12-14', 120]), '2026-12-14').change).toBe(60);
   expect(metricSummaryLabel(metricSummary(metric(), [], '2026-12-14'))).toBe('原稿: まだ記録なし');
   expect(metricNumber(84.5)).toBe('84.5');
   expect(metricNumber(1 / 3)).toBe('0.33');
