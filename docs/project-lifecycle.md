@@ -152,6 +152,25 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item milestone <p
 - AIへは渡さない: 節目と振り分けは項目一覧（`90_system/now-items/`の`milestone`）・HOME・アプリにだけ示し、NOW.md（別のAIへ渡す資料の元）と整理用のモデルへは渡しません。ただし越えた報告（節目の名前・越えたときのひとこと）はプロジェクトの記録として経緯（HISTORY.md）に載り、`ctx item show`とMCPの`contexthub_item`は項目が入っている節目のIDと、入れた・外した経緯を返します。
 - 統合: 統合済みのプロジェクトには置けません。統合先で置き直してください。不正な記録はHOMEの「失敗と競合」と`doctor`で示します。
 
+## 数字
+
+プロジェクトに、本人が追っている**数字**を3つまで置けます（原稿の枚数・テストの通過率・残りの問い合わせなど）。現在地を数字で言えるプロジェクトで、先週からどれだけ進んだか、この調子で目標日に届くかを見るためのものです。値は本人が記録します。AIは数字を作らず、メモから値を拾いません。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" project metric <project-id>
+node packages/core/dist/cli.js --config "<設定ファイル>" project metric <project-id> --add "原稿" --unit 枚 --target 300 --target-on 2027-01-31 --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" project metric <project-id> --record 1 --value 120 --note "2章を書いた" --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" project metric <project-id> --unrecord 1 --on 2026-12-14 --confirm
+```
+
+- 置く: `project metric`で今の数字と直近12回の値を見ます。`--add`で足し（`--unit`で単位、`--target`で目標値、`--target-on`で目標日、`--down`で減らしたい数字）、`--edit`（`--name`・`--unit`・`--target`・`--target-on`、`none`で外す、`--down`・`--up`）と`--remove`で変えます。数字は番号（1から）かIDで指します。名前は1行20文字以内、単位は10文字以内で、同じ名前の数字は置けません。目標日には目標値が要ります。
+- 値: `--record`（`--value`、`--on`で日付。既定は今日、`--note`でひとこと）で記録し、同じ日の値は書き直します。`--unrecord`（`--on`）でその日の値を取り消します。先の日付の値は記録できません。
+- 表示: 進行中のプロジェクトの「プロジェクト一覧」の行に「数字: 原稿 120/300枚（7日で+18）・目標日に届く見込み」を添えます。変化は7日前（その日以前の最後の値。14日前までの値に限る）との差です。見込みは、直近28日の最初と最後の値を結んだ進み方のまま進んだときに目標値へ届く日で、目標日より後なら「今の進み方では目標日に届かない見込み（2027-02-24ごろ）」と出します（モデルは使わず計算だけ）。直近28日の値が1つだけなら進み方が分からないので見込みは出さず、目標と逆向きに進んでいるか止まっているとき・届く日が2099年より先になるときは届かない見込みとします。[週次レビュー](#週次レビュー)の一覧（`weekly-review.json`の`projects[].metrics`）には、28日以上記録していない数字を`stale`として載せます。
+- 記録: 数字の並びは、変えるたびに並びの全体を`90_system/project-metrics/PMT-*.json`に1件書き、プロジェクトごとに最後の記録が効きます（節目と同じ）。数字のID（`MT-*`）は名前・目標を変えても変わりません。値は`90_system/metric-values/MVAL-*.json`に追記だけで残し、同じ数字・同じ日の値は後の記録が効きます（`value: null`はその日の取り消し）。外した数字の値の記録は残します。
+- 依頼: アプリの対応版は`operation: project-metrics`（`base`に確かめた並びの記録ID（記録がなければ`null`）、`metrics`に変更後の並びの全体。各数字は`id`（今ある数字。省くと新しい数字）・`name`・`unit`・`direction`（`up`か`down`）・`target`・`target_on`）と`operation: metric-value`（`metric`に数字のID、`on`、`value`（`null`で取り消し）、`note`）の受付ファイルで依頼します。今の記録が`base`と違うときは`project-change-refused`の`changed`で断ります。並びにない数字・同じ名前・先の日付・取り消す値がないときは`metric-refused`（`missing`・`duplicate`・`future`・`unchanged`）で断ります。本体が受け付けるかは`intake-features.json`の`project_metrics`（数・文字数・値の上限と、変化・見込み・週次レビューの日数）で分かります。
+- AIへは渡さない: 数字の名前と値はHOME・週次レビューの一覧・アプリにだけ示し、NOW.md（別のAIへ渡す資料の元）と整理用のモデルへは渡しません。
+- 統合: 統合済みのプロジェクトには置けず、値も記録できません。統合先で置き直してください（統合元の数字は統合先には出ません）。不正な記録はHOMEの「失敗と競合」と`doctor`で示します。
+
 ## プロジェクトの統合
 
 同じものを指すプロジェクトが2つできてしまったとき（AIのプロジェクト案を採用した後で既存のものと同じだと気付いた、呼び名が変わって作り直した、など）は、一方を他方へ統合できます。統合元は残したまま「統合済み」になり、統合元の入力・完了報告・日付は統合先のものとして読みます。
@@ -379,3 +398,20 @@ node packages/core/dist/cli.js --config "<設定ファイル>" revisit list [--a
 - 記録: `90_system/record-revisits/RRV-*.json`に残し、同じ記録の予約は判断した日時の順で最後の記録が効きます（古い端末からの「読んだ」で、後から付け直した予約を消さないため）。判断した日時は、Mac miniが記録した時刻より後にしません。
 - 依頼: アプリの対応版は`operation: record-revisit`の受付ファイル（`input_id`、`on`に読み返す日（`null`で外す）、`note`、外すときは`reason`に`read`か`cancelled`）で依頼します。判断した日時は依頼の`occurred_at`です。別の端末で先に読んだ記録への「読んだ」は、記録を増やさずに受け付けます。見つからない記録・メモと作業要約以外・外す予約がない「読んだ」「取りやめ」（別の端末からの重なった依頼を除く）は`revisit-refused`（`missing`・`kind`・`unchanged`）で断ります。本体が受け付けるかは`intake-features.json`の`record_revisits`（ひとことの上限・HOMEに並べる件数・過ぎた日数の目安）で分かります。
 - AIへは渡さない: 予約とひとことは整理用のモデルにも、別のAIへ渡す資料（NOW・bundle・MCPの今日の見通し）にも載せません。原文と整理の記録は変えません。不正な記録はHOMEの「失敗と競合」と`doctor`で示します。
+
+## 抜き書き
+
+作業要約や長いメモのうち、後で効く数文（決めた理由・効いたコマンド・相手の言葉など）を、本人が**抜き書き**として残せます。記録まるごとを資料にするのではなく、選んだ文だけを元の記録の場所付きで、短いまま見返すためのものです。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" excerpt add <input-id> --quote "同期は書き込みの順番を変えることで直した。" --note "同期の不具合の直し方" --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" excerpt list [--project <project-id>] [--query <語>]
+node packages/core/dist/cli.js --config "<設定ファイル>" excerpt remove <excerpt-id> --confirm
+```
+
+- 足す: メモと作業要約の本文（訂正があれば最新の訂正か元の入力）に**そのまま含まれる文だけ**を抜き書きにできます。空白と改行の違いは同じとみなします（[記録に聞く](ask.md)の引用と同じ）。抜き書きは600文字以内で字・数字を2文字以上含み、ひとことは1行80文字以内で任意です。同じ記録から同じ文を2回は足せません。訂正のIDを指定しても元の記録に付きます。載せるプロジェクトは`--project`（アプリでは選んだプロジェクト）、なければ元の記録で本人が指定したプロジェクト、なければAIが結び付けたプロジェクト（資料棚と同じ関連先の先頭）です。
+- 載せるプロジェクト: 省くと元の記録のプロジェクト、`--project`で別のプロジェクトを選べます（統合済みなら統合先に載ります）。
+- 表示: プロジェクトの[資料（REFERENCES.md）](#資料referencesmd)の先頭に「抜き書き（N件）」として新しい順に100件まで並べ、各行から元の記録へ戻れます。資料のないプロジェクトにも、抜き書きがあればREFERENCES.mdを作ります。元の記録が後から訂正され、最新の本文にその文がなくなった抜き書きは消さずに「元の記録が訂正され、この文は最新の本文にありません」と示します。`excerpt list`は今の抜き書きをプロジェクトと語で絞り込めます。
+- 記録: `90_system/record-excerpts/EXC-*.json`に追記だけで残し、外すときは外す記録を足します。原文と整理の記録は変えません。
+- 依頼: アプリの対応版は`operation: record-excerpt`の受付ファイル（`action: add`は`input_id`・`note`・`project`と、本文が抜き書き。`action: remove`は`excerpt_id`だけで本文は空）で依頼します。見つからない記録・メモと作業要約以外・本文にない文・同じ文・ないプロジェクト・既に外した抜き書きは`excerpt-refused`（`missing`・`kind`・`not-found`・`duplicate`・`project`・`unchanged`）で断ります。本体が受け付けるかは`intake-features.json`の`record_excerpts`（抜き書き・ひとことの上限と字の数）で分かります。
+- AIへは渡さない: 抜き書きとひとことは整理用のモデルにも、別のAIへ渡す資料（NOW・bundle・MCPの検索）にも載せません。REFERENCES.mdと`excerpt list`では[伏せ字](operations.md#秘密情報らしい文字列を伏せる)を通して示します。抜き書きだけでは鍵の名前や接頭辞が前後になく見分けられないことがあるため、元の本文の全体を伏せ字にしたときに伏せた文字列にかかる抜き書きは、全体を「秘密情報らしい文字列を含むため伏せました」に置き換えます。REFERENCES.mdはVaultの生成物なので、Vaultを直接読むAI（Codex・Claude Codeなど）からは見えます。不正な記録はHOMEの「失敗と競合」と`doctor`で示します。

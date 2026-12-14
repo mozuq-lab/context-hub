@@ -6,6 +6,8 @@ import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact, re
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { redactText, secretSettings } from './secrets.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks, type ReferenceMark } from './reference-marks.js';
+import { EXCERPTS_PER_PROJECT, excerptEntries, excerptLine, readRecordExcerpts, type ExcerptEntry } from './record-excerpts.js';
+import { readInputs } from './capture.js';
 import type { HubConfig, Input, Project } from './types.js';
 
 /**
@@ -141,19 +143,30 @@ function entryLines(entry: ReferenceEntry, day: string, base: string, seen: Set<
 }
 
 /** 資料棚の本文。日時は設定のタイムゾーンで表示し、生成時点に依存する表現は使わない。 */
-export function buildReferencesText(config: HubConfig, project: Project, all: ReferenceEntry[], mergedInto?: Project): string {
+export function buildReferencesText(config: HubConfig, project: Project, all: ReferenceEntry[], mergedInto?: Project, excerpts: readonly ExcerptEntry[] = []): string {
   const tz = config.timezone, id = project.id;
   const mine = all.filter(e => e.projects.includes(id)).map(e => ({ ...e, owned: e.input.project === id }));
+  const quotes = mergedInto ? [] : excerpts.filter(e => e.projectId === id);
   const shown = mine.slice(0, REFERENCES_PER_PROJECT), seen = new Set<string>();
   const month = (iso: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz, year: 'numeric', month: '2-digit' }).format(new Date(iso)).slice(0, 7);
   const day = (iso: string) => dateLabel(iso, tz).slice(0, 10);
   const lines = [
     `# ${plain(project.title)}の資料`, '',
-    `資料 ${mine.length}件 / URL ${new Set(mine.flatMap(e => e.urls)).size}件${mine.some(e => e.file) ? ` / ファイル ${mine.filter(e => e.file).length}件` : ''}`, '',
+    `資料 ${mine.length}件 / URL ${new Set(mine.flatMap(e => e.urls)).size}件${mine.some(e => e.file) ? ` / ファイル ${mine.filter(e => e.file).length}件` : ''}${quotes.length ? ` / 抜き書き ${quotes.length}件` : ''}`, '',
     '本人が資料にしたメモと、整理でAIが「参考資料」に分類したメモを、新しい順に並べた一覧です。名前は本人が付けたもの、それ以外の要約と分類はAI生成・未検証です。URLは本文に書かれた文字列をそのまま載せており、取得・確認はしていません。開く前にリンク先を確かめてください。資料を加える・外す・名前を変えるのはアプリか`ctx reference`で行います。今の状態は[NOW](NOW.md)を参照してください。', '',
   ];
   if (mergedInto) lines.push(`このプロジェクトは${plain(mergedInto.title)}（${mergedInto.id}）に統合済みです。資料は統合先の[REFERENCES.md](../${mergedInto.id}/REFERENCES.md)にまとめています（統合先に資料がなければ、まだ作られていません）。`, '');
-  else if (!mine.length) lines.push('まだ資料はありません。メモを「資料として保存」するか、URLや「参考」と分かるメモを追加すると、ここに載ります。', '');
+  else if (!mine.length && !quotes.length) lines.push('まだ資料はありません。メモを「資料として保存」するか、URLや「参考」と分かるメモを追加すると、ここに載ります。', '');
+  if (quotes.length) {
+    // 本人が記録から抜き出した文（伏せ字を通したもの。projectExcerpts）。1行にし、元の記録へのリンクを添える。
+    lines.push(`## 抜き書き（${quotes.length}件）`, '本人が記録から抜き出した文です。前後の文脈はリンク先の原文で確かめてください。');
+    for (const q of quotes.slice(0, EXCERPTS_PER_PROJECT)) {
+      const text = clip(excerptLine(q.quote, 300), 300), note = q.note ? ` — ${plain(q.note)}` : '';
+      lines.push(`- ${day(q.createdAt)} 「${text}」${note} — [${q.inputId}](../../${q.path})${q.changed ? ' / 元の記録が訂正され、この文は最新の本文にありません' : ''}`);
+    }
+    if (quotes.length > EXCERPTS_PER_PROJECT) lines.push(`- ほか${quotes.length - EXCERPTS_PER_PROJECT}件は載せていません（\`ctx excerpt list\`で一覧にできます）。`);
+    lines.push('');
+  }
   let current: string | undefined;
   for (const entry of shown) {
     const key = month(entry.input.occurred_at);
@@ -187,12 +200,13 @@ export async function rebuildReferencesLocked(config: HubConfig, vault: Vault, o
   if (options.projectId && !targets.length) throw new Error('プロジェクトが見つかりません');
   const units = await readEffectiveInputs(config), records = (await readReferenceMarks(vault)).records, marks = effectiveReferenceMarks(records);
   const entries = referenceEntries(config, units, marks, await failedInputIds(config)), result: ReferencesWrite[] = [], merged = mergeTargets(projects);
+  const excerpts = await projectExcerpts(config, vault, projects, units);
   await writeReferenceIndexLocked(vault, buildReferenceIndex(config, units, entries, records, marks));
   for (const project of targets) {
     const path = referencesPath(project.id), existing = await vault.read(path);
     if (existing !== undefined && !isGeneratedIntact(existing)) { result.push({ projectId: project.id, path, written: false, stopped: true }); continue; }
-    if (existing === undefined && !entries.some(e => e.projects.includes(project.id))) { result.push({ projectId: project.id, path, written: false }); continue; }
-    const text = buildReferencesText(config, project, entries, projects.find(p => p.id === merged.get(project.id))), sourceHash = `sha256:${hash(text)}`;
+    if (existing === undefined && !entries.some(e => e.projects.includes(project.id)) && !excerpts.some(e => e.projectId === project.id)) { result.push({ projectId: project.id, path, written: false }); continue; }
+    const text = buildReferencesText(config, project, entries, projects.find(p => p.id === merged.get(project.id)), excerpts), sourceHash = `sha256:${hash(text)}`;
     let same = false;
     if (existing !== undefined) try { same = parseMarkdown(existing).meta.source_hash === sourceHash; } catch { same = false; }
     if (same) { result.push({ projectId: project.id, path, written: false }); continue; }
@@ -200,6 +214,14 @@ export async function rebuildReferencesLocked(config: HubConfig, vault: Vault, o
     result.push({ projectId: project.id, path, written: true });
   }
   return result;
+}
+/** 抜き書きと、元の記録の関連先（資料棚と同じく、AIが読み取った記録は本人の指定とAIの関連候補、読み取り前は本人の指定）。抜き書きとひとことは伏せ字を通す。 */
+export async function projectExcerpts(config: HubConfig, vault: Vault, projects: Project[], units?: EffectiveInput[]): Promise<ExcerptEntry[]> {
+  const associated = new Map<string, readonly string[]>();
+  for (const { chain, receipt } of units ?? await readEffectiveInputs(config)) {
+    associated.set(chain.root.id, receipt?.result ? associatedProjects(chain.root, receipt, config) : chain.root.project ? [chain.root.project] : []);
+  }
+  return excerptEntries((await readRecordExcerpts(vault)).records, await readInputs(config), projects, { associated, settings: secretSettings(config) }).entries;
 }
 /** 整理に失敗した入力のID（処理記録の状態がfailed）。 */
 export async function failedInputIds(config: HubConfig): Promise<Set<string>> {
@@ -218,8 +240,9 @@ export async function rebuildReferences(config: HubConfig, options: { projectId?
 export async function buildReferences(config: HubConfig, projectId: string): Promise<string> {
   const projects = await readProjects(config), project = projects.find(p => p.id === projectId);
   if (!project) throw new Error('プロジェクトが見つかりません');
-  const marks = effectiveReferenceMarks((await readReferenceMarks(new Vault(config))).records);
-  return buildReferencesText(config, project, referenceEntries(config, await readEffectiveInputs(config), marks, await failedInputIds(config)), projects.find(p => p.id === mergeTargets(projects).get(projectId)));
+  const vault = new Vault(config), marks = effectiveReferenceMarks((await readReferenceMarks(vault)).records);
+  const units = await readEffectiveInputs(config), excerpts = await projectExcerpts(config, vault, projects, units);
+  return buildReferencesText(config, project, referenceEntries(config, units, marks, await failedInputIds(config)), projects.find(p => p.id === mergeTargets(projects).get(projectId)), excerpts);
 }
 
 const indexFileSchema = z.object({ path: z.string(), name: z.string(), bytes: z.number().int().min(0) }).strict();

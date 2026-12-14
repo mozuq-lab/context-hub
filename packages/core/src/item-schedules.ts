@@ -100,8 +100,8 @@ export function repeatOfListed(schedule: { repeat?: Omit<ScheduleRepeat, 'weekda
   return schedule?.repeat ? { ...schedule.repeat, ...(schedule.weekdays ? { weekdays: schedule.weekdays } : {}) } : null;
 }
 
-const scheduleDir = '90_system/item-schedules';
-const schedulePath = (id: string) => `${scheduleDir}/${id}.json`;
+export const scheduleDir = '90_system/item-schedules';
+export const schedulePath = (id: string) => `${scheduleDir}/${id}.json`;
 
 /**
  * 記録と、読めなかった記録のパス。不正な記録があってもNOWやHOMEの生成は止めず、HOMEとdoctorで示す。
@@ -134,7 +134,7 @@ export function takenOverRecordIds(records: Pick<ItemRecordLike, 'source_event_i
 /** 同じ種類の記録の作った順。接頭辞を除いたULIDで比べる。 */
 const recordOrder = (r: Pick<ItemRecordLike, 'id'>) => r.id.slice(r.id.indexOf('-') + 1);
 /** 日付の記録が、日付を外した記録か。 */
-const scheduleCleared = (r: Pick<ItemSchedule, 'due' | 'review_after'>) => r.due === null && r.review_after === null;
+export const scheduleCleared = (r: Pick<ItemSchedule, 'due' | 'review_after'>) => r.due === null && r.review_after === null;
 /** 項目ごとに最後の記録だけを有効にする。最後の記録が外した記録（clearedが真）なら含めない。 */
 export function activeItemRecords<T extends ItemRecordLike>(records: T[], cleared: (r: T) => boolean, projectId?: string): Map<string, T> {
   const latest = new Map<string, T>();

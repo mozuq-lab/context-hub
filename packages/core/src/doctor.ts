@@ -11,27 +11,17 @@ import { listProjectCandidates,readProjectCoverage,recoverProjectApprovalsLocked
 import { readIntakeArchive,readIntakeReceipts,parseIntakePending,intakeErrorSchema,intakeErrorMessage,intakePaths,isIntakeRefusal,withdrawnIntake,refusalNoticeVisible,attachmentTransportNotices } from './intake.js';
 import { associationSchema,associationViewsComplete,projectRegistryHash } from './associations.js';
 import { receiptSchema, autoRegion, isGeneratedIntact } from './views.js';
-import { readItemOccurrences, readItemSchedules } from './item-schedules.js';
+import { readItemOccurrences } from './item-schedules.js';
+import { itemMarkKinds, itemMarkProblems } from './item-mark-kinds.js';
+import { readRecordExcerpts } from './record-excerpts.js';
+import { readMetricValues, readProjectMetrics } from './project-metrics.js';
 import { readItemRoundKeeps } from './item-rounds.js';
-import { readItemEfforts } from './item-efforts.js';
 import { readOrganizeRetries } from './organize-retries.js';
-import { readItemSteps } from './item-steps.js';
-import { readItemProgress } from './item-progress.js';
 import { AREA_CHARS, invalidArea } from './areas.js';
 import { readProjectAreaChanges } from './project-areas.js';
-import { readItemContexts } from './item-contexts.js';
-import { readItemReferences } from './item-references.js';
-import { readItemWaits } from './item-waits.js';
-import { readItemAgendas } from './item-agendas.js';
-import { readItemPromises } from './item-promises.js';
-import { readItemDelegations } from './item-delegations.js';
-import { readItemMilestones } from './item-milestones.js';
 import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
-import { readItemBlocks } from './item-blocks.js';
 import { readDayCloses } from './day-closes.js';
-import { readItemSomedays } from './item-somedays.js';
-import { readSomedayReviews } from './someday.js';
 import { readWeeklyReviews } from './weekly-review.js';
 import { readAskRecords } from './ask.js';
 import { readPolicyReviews } from './policy-reviews.js';
@@ -89,23 +79,14 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const project of await readProjects(config)) if (await referencesStopped(vault, project.id)) issues.push(`資料の更新が止まっています（手で変更されています）: 10_projects/${project.id}/REFERENCES.md`); } catch { /* 定義の不正は上で報告する。 */ }
   try { const people = await inspectPeople(vault); for (const issue of people.issues) issues.push(`人の定義が不正です: ${issue.path}（${issue.message}）`); for (const path of await stoppedPeoplePages(vault)) issues.push(`人ごとの見返しの更新が止まっています（手で変更されています）: ${path}`); } catch { issues.push('人の定義を走査できません'); }
   try { await readPersonChanges(vault); } catch (error) { issues.push(error instanceof Error && error.message.startsWith('人の定義の変更記録') ? error.message : '人の定義の変更記録を走査できません'); }
-  try { for (const path of (await readItemSchedules(vault)).problems) issues.push(`期日・見直す日の記録が不正です: ${path}`); } catch { issues.push('期日・見直す日の記録を走査できません'); }
-  try { for (const path of (await readItemEfforts(vault)).problems) issues.push(`手間の目安の記録が不正です: ${path}`); } catch { issues.push('手間の目安の記録を走査できません'); }
-  try { for (const path of (await readItemSteps(vault)).problems) issues.push(`手順の記録が不正です: ${path}`); } catch { issues.push('手順の記録を走査できません'); }
-  try { for (const path of (await readItemProgress(vault)).problems) issues.push(`取りかかり中の記録が不正です: ${path}`); } catch { issues.push('取りかかり中の記録を走査できません'); }
+  // 項目の印の記録（種類は item-mark-kinds.ts の表の順）。
+  for (const kind of itemMarkKinds) { try { for (const path of await itemMarkProblems(kind, vault)) issues.push(`${kind.label}の記録が不正です: ${path}`); } catch { issues.push(`${kind.label}の記録を走査できません`); } }
   try { for (const path of (await readOrganizeRetries(vault)).problems) issues.push(`整理のやり直しの依頼の記録が不正です: ${path}`); } catch { issues.push('整理のやり直しの依頼の記録を走査できません'); }
-  try { for (const path of (await readItemContexts(vault)).problems) issues.push(`場所・道具の札の記録が不正です: ${path}`); } catch { issues.push('場所・道具の札の記録を走査できません'); }
-  try { for (const path of (await readItemReferences(vault)).problems) issues.push(`次の一手に添えた資料の記録が不正です: ${path}`); } catch { issues.push('次の一手に添えた資料の記録を走査できません'); }
-  try { for (const path of (await readItemWaits(vault)).problems) issues.push(`連絡待ちの記録が不正です: ${path}`); } catch { issues.push('連絡待ちの記録を走査できません'); }
-  try { for (const path of (await readItemAgendas(vault)).problems) issues.push(`次に話すことの記録が不正です: ${path}`); } catch { issues.push('次に話すことの記録を走査できません'); }
-  try { for (const path of (await readItemPromises(vault)).problems) issues.push(`頼まれたことの記録が不正です: ${path}`); } catch { issues.push('頼まれたことの記録を走査できません'); }
-  try { for (const path of (await readItemDelegations(vault)).problems) issues.push(`AIに任せるの記録が不正です: ${path}`); } catch { issues.push('AIに任せるの記録を走査できません'); }
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
-  try { for (const path of (await readItemMilestones(vault)).problems) issues.push(`節目の振り分けの記録が不正です: ${path}`); } catch { issues.push('節目の振り分けの記録を走査できません'); }
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
-  try { for (const path of (await readItemBlocks(vault)).problems) issues.push(`先に済ませることの記録が不正です: ${path}`); } catch { issues.push('先に済ませることの記録を走査できません'); }
+  try { for (const path of (await readRecordExcerpts(vault)).problems) issues.push(`抜き書きの記録が不正です: ${path}`); } catch { issues.push('抜き書きの記録を走査できません'); }
+  try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readDayCloses(vault)).problems) issues.push(`1日の締めの記録が不正です: ${path}`); } catch { issues.push('1日の締めの記録を走査できません'); }
-  try { for (const path of [...(await readItemSomedays(vault)).problems, ...(await readSomedayReviews(vault)).problems]) issues.push(`「いつかやる」の記録が不正です: ${path}`); } catch { issues.push('「いつかやる」の記録を走査できません'); }
   try { for (const path of (await readReferenceMarks(vault)).problems) issues.push(`資料の記録が不正です: ${path}`); } catch { issues.push('資料の記録を走査できません'); }
   try { for (const path of (await readWeeklyReviews(vault)).problems) issues.push(`週次レビューの記録が不正です: ${path}`); } catch { issues.push('週次レビューの記録を走査できません'); }
   try { for (const path of (await readItemOccurrences(vault)).problems) issues.push(`定例の回の記録が不正です: ${path}`); } catch { issues.push('定例の回の記録を走査できません'); }

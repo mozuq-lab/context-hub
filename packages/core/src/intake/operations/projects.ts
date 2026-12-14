@@ -11,10 +11,11 @@ import { setProjectArea } from '../../project-areas.js';
 import { areaSchema } from '../../areas.js';
 import { MILESTONES_MAX, milestoneIdSchema, milestoneNoteSchema, milestoneTitleSchema, milestonesRecordIdSchema, setProjectMilestones } from '../../project-milestones.js';
 import { scheduleDateSchema } from '../../item-schedules.js';
+import { METRICS_MAX, metricDirections, metricIdSchema, metricNameSchema, metricNoteSchema, metricNumberSchema, metricUnitSchema, metricValueIdSchema, metricsRecordIdSchema, setMetricValue, setProjectMetrics } from '../../project-metrics.js';
 import { defineOperation } from '../operation.js';
 import { digest, outcomeField, requestBase } from '../fields.js';
 
-// プロジェクトの状態・定義・作成・統合・領域・節目。ハッシュは本人が確認した時点のproject.mdのもの。
+// プロジェクトの状態・定義・作成・統合・領域・節目・数字。ハッシュは本人が確認した時点のproject.mdのもの。
 
 // 本文は締めのひとこと（任意。休止・完了にするときだけ。空なら付けない）。対応前の本体は本文のある依頼を断るため、端末はintake-features.jsonのproject_status_noteを見て送る。
 export const projectStatus = defineOperation({
@@ -95,4 +96,33 @@ export const projectMilestones = defineOperation({
     projectId: packet.project_id, base: packet.base, source: packet.source, sourceEventId: id,
     milestones: packet.milestones.map(m => ({ ...(m.id !== undefined ? { id: m.id } : {}), title: m.title, target: m.target ?? null, passedOn: m.passed_on ?? null, note: m.note ?? null })),
   }),
+});
+
+// プロジェクトで追っている数字。metricsは変更後の並びの全体（空はすべて外す）。idは今ある数字で、省くと新しい数字。
+// baseは本人が確かめた時点の数字の記録のID（記録がなければnull）で、今の記録と違えば受け付けない（別の端末の変更を上書きしないため）。
+export const projectMetrics = defineOperation({
+  operation: 'project-metrics',
+  request: z.object({
+    ...requestBase, operation: z.literal('project-metrics'), project_id: projectIdSchema, base: metricsRecordIdSchema.nullable(),
+    metrics: z.array(z.object({ id: metricIdSchema.optional(), name: metricNameSchema, unit: metricUnitSchema.nullable().optional(), direction: z.enum(metricDirections), target: metricNumberSchema.nullable().optional(), target_on: scheduleDateSchema.nullable().optional() }).strict()).max(METRICS_MAX),
+    confirmed: z.literal(true), text: z.string(),
+  }).strict()
+    .refine(v => v.metrics.every(m => (m.target_on ?? null) === null || (m.target ?? null) !== null), '目標日には目標値が必要です')
+    .refine(v => { const ids = v.metrics.flatMap(m => m.id === undefined ? [] : [m.id]); return new Set(ids).size === ids.length; }, '同じ数字を2回指定しています'),
+  result: z.object({ projectId: projectIdSchema, metricsId: metricsRecordIdSchema, metricIds: z.array(metricIdSchema), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setProjectMetrics(config, {
+    projectId: packet.project_id, base: packet.base, source: packet.source, sourceEventId: id,
+    metrics: packet.metrics.map(m => ({ ...(m.id !== undefined ? { id: m.id } : {}), name: m.name, unit: m.unit ?? null, direction: m.direction, target: m.target ?? null, targetOn: m.target_on ?? null })),
+  }),
+});
+
+// 数字の値の記録。onは値の日付（今日まで）、valueがnullならその日の値を取り消す。noteは値に添えるひとこと（任意）。
+export const metricValue = defineOperation({
+  operation: 'metric-value',
+  request: z.object({
+    ...requestBase, operation: z.literal('metric-value'), project_id: projectIdSchema, metric: metricIdSchema, on: scheduleDateSchema,
+    value: metricNumberSchema.nullable(), note: metricNoteSchema.optional(), confirmed: z.literal(true), text: z.string(),
+  }).strict().refine(v => v.value !== null || v.note === undefined, 'ひとことは値にだけ付けられます'),
+  result: z.object({ projectId: projectIdSchema, metric: metricIdSchema, valueId: metricValueIdSchema, on: scheduleDateSchema, value: z.number().nullable(), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setMetricValue(config, { projectId: packet.project_id, metric: packet.metric, on: packet.on, value: packet.value, ...(packet.note !== undefined ? { note: packet.note } : {}), source: packet.source, sourceEventId: id }),
 });

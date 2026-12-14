@@ -9,6 +9,7 @@ import { listProjectCandidates, decideProject } from '../project-proposals.js';
 import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STATUS_NOTE_LINES } from '../project-status.js';
 import { addProject, readProjects } from '../projects.js';
 import { MILESTONES_MAX, MILESTONE_NOTE_CHARS, MILESTONE_TITLE_CHARS, latestMilestones, milestoneSummary, milestoneSummaryLabel, readProjectMilestones, setProjectMilestones, type Milestone, type MilestoneDraft } from '../project-milestones.js';
+import { METRICS_MAX, METRIC_NAME_CHARS, METRIC_NOTE_CHARS, METRIC_UNIT_CHARS, latestMetrics, metricSeries, metricSummaryLabel, projectMetricSummaries, readMetricValues, readProjectMetrics, setMetricValue, setProjectMetrics, type MetricDraft } from '../project-metrics.js';
 import { readNowItems } from '../item-resolutions.js';
 import { todayIn } from '../item-schedules.js';
 import { Vault, hash } from '../storage.js';
@@ -23,6 +24,7 @@ export const registerProject: RegisterCommand = (program, config) => {
   statusCommand(project, config);
   areaCommand(project, config);
   milestoneCommand(project, config);
+  metricCommand(project, config);
   editCommand(project, config);
   mergeCommand(project, config);
   unmergeCommand(project, config);
@@ -151,6 +153,71 @@ function milestoneCommand(project: Command, config: LoadConfig): void {
       const result = resend
         ? await setProjectMilestones(c, { projectId: id, base: latest.base, milestones: latest.milestones.map(m => ({ id: m.id, title: m.title })), source: 'cli', sourceEventId: event })
         : await setProjectMilestones(c, { projectId: id, base: latest?.id ?? null, milestones: drafts, source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      output(result);
+    });
+}
+
+function metricCommand(project: Command, config: LoadConfig): void {
+  project.command('metric <id>').description(`プロジェクトで追っている数字（${METRICS_MAX}つまで。原稿の枚数・通過率など）を見る・本人が置く・値を記録する。HOMEに今の値・目標・7日の変化・目標日に届く見込みが出る。AIは数字を作らず、メモから値を拾わない`)
+    .option('--add <name>', `数字を足す（${METRIC_NAME_CHARS}文字以内）`)
+    .option('--edit <metric>', '数字の名前・単位・目標・向きを変える（数字のIDか、1からの番号。--name・--unit・--target・--target-on・--downか--upと一緒に）')
+    .option('--remove <metric>', '数字を外す（値の記録は残る）')
+    .option('--record <metric>', '数字に値を記録する（--valueと一緒に。同じ日の値は書き直す）')
+    .option('--unrecord <metric>', 'その日の値を取り消す（--onと一緒に）')
+    .option('--name <text>', '新しい名前')
+    .option('--unit <text>', `単位（${METRIC_UNIT_CHARS}文字以内。noneで外す）`)
+    .option('--target <number>', '目標値（noneで外す）')
+    .option('--target-on <date>', '目標日（YYYY-MM-DD。目標値が要る。noneで外す）')
+    .option('--down', '減らしたい数字にする（既定は増やしたい数字）')
+    .option('--up', '増やしたい数字にする')
+    .option('--value <number>', '記録する値')
+    .option('--on <date>', '値の日付（YYYY-MM-DD。既定は今日）')
+    .option('--note <text>', `値に添えるひとこと（1行${METRIC_NOTE_CHARS}文字以内）`)
+    .option('--confirm', '数字を確認した本人による変更（変えるときに必要）')
+    .action(async (id, opts) => {
+      const c = await config(), vault = new Vault(c), today = todayIn(c.timezone);
+      const actions = ['add', 'edit', 'remove', 'record', 'unrecord'].filter(k => opts[k] !== undefined);
+      if (actions.length > 1) throw new Error('数字の変更は1つずつ指定してください');
+      if (!(await readProjects(c)).some(p => p.id === id)) throw new Error('プロジェクトが見つかりません');
+      if (actions[0] === 'add' && opts.name !== undefined) throw new Error('足す数字の名前は--addに指定してください（--nameは--editと一緒に使います）');
+      const definitions = (await readProjectMetrics(vault)).records, latest = latestMetrics(definitions, id), current = latest?.metrics ?? [];
+      if (!actions.length) {
+        const values = (await readMetricValues(vault)).records, summaries = projectMetricSummaries(definitions, values, id, today, c.timezone);
+        output({ projectId: id, metricsId: latest?.id ?? null, metrics: summaries.map((s, n) => ({ number: n + 1, ...s.metric, summary: metricSummaryLabel(s), projected_on: s.projectedOn, on_track: s.onTrack, stale: s.stale, values: metricSeries(values, s.metric.id).slice(-12) })) });
+        return;
+      }
+      if (!opts.confirm) throw new Error('数字を変えるときは--confirmを指定してください');
+      if (opts.down && opts.up) throw new Error('--downと--upは同時に指定できません');
+      const action = actions[0]!;
+      const pick = (ref: string) => {
+        const found = /^\d+$/.test(ref) ? current[Number(ref) - 1] : current.find(m => m.id === ref);
+        if (!found) throw new Error(`数字が見つかりません: ${ref}（ctx project metric ${id} で番号とIDを確かめてください）`);
+        return found;
+      };
+      const number = (value: string, label: string) => { const n = Number(value); if (value.trim() === '' || !Number.isFinite(n)) throw new Error(`${label}は数で指定してください`); return n; };
+      if (action === 'record' || action === 'unrecord') {
+        const metric = pick(String(opts[action]));
+        if (action === 'record' && opts.value === undefined) throw new Error('--valueで記録する値を指定してください');
+        if (action === 'unrecord' && opts.on === undefined) throw new Error('--onで取り消す日を指定してください');
+        const result = await setMetricValue(c, { projectId: id, metric: metric.id, on: opts.on ?? today, value: action === 'record' ? number(String(opts.value), '値') : null, ...(action === 'record' && opts.note !== undefined ? { note: String(opts.note) } : {}), source: 'cli' });
+        await rebuildDashboard(c);
+        output(result);
+        return;
+      }
+      const drafts: MetricDraft[] = current.map(m => ({ id: m.id, name: m.name, unit: m.unit ?? null, direction: m.direction, target: m.target ?? null, targetOn: m.target_on ?? null }));
+      const apply = (d: MetricDraft) => {
+        if (opts.name !== undefined) d.name = String(opts.name).normalize('NFC');
+        if (opts.unit !== undefined) d.unit = opts.unit === 'none' ? null : String(opts.unit);
+        if (opts.target !== undefined) d.target = opts.target === 'none' ? null : number(String(opts.target), '目標値');
+        if (opts.targetOn !== undefined) d.targetOn = opts.targetOn === 'none' ? null : String(opts.targetOn);
+        if (opts.down) d.direction = 'down';
+        if (opts.up) d.direction = 'up';
+      };
+      if (action === 'add') { const d: MetricDraft = { name: String(opts.add).normalize('NFC'), direction: 'up' }; apply(d); drafts.push(d); }
+      else if (action === 'edit') apply(drafts[current.indexOf(pick(String(opts.edit)))]!);
+      else drafts.splice(current.indexOf(pick(String(opts.remove))), 1);
+      const result = await setProjectMetrics(c, { projectId: id, base: latest?.id ?? null, metrics: drafts, source: 'cli' });
       await rebuildDashboard(c);
       output(result);
     });
