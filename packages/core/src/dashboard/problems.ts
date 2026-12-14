@@ -1,16 +1,10 @@
 import { modifiedKnowledgeWarning } from '../policy-manifest.js';
 import { readGitDraftRecords } from '../git-drafts.js';
-import { readItemWaits } from '../item-waits.js';
-import { readItemAgendas } from '../item-agendas.js';
-import { readItemPromises } from '../item-promises.js';
-import { readItemDelegations } from '../item-delegations.js';
-import { readItemMilestones } from '../item-milestones.js';
 import { readProjectMilestones } from '../project-milestones.js';
-import { readItemProgress } from '../item-progress.js';
-import { readItemBlocks } from '../item-blocks.js';
 import { readDayCloses } from '../day-closes.js';
-import { readItemSomedays } from '../item-somedays.js';
-import { readSomedayReviews } from '../someday.js';
+import { itemMarkKinds,itemMarkProblems } from '../item-mark-kinds.js';
+import { readRecordExcerpts } from '../record-excerpts.js';
+import { readMetricValues,readProjectMetrics } from '../project-metrics.js';
 import { readWeeklyReviews } from '../weekly-review.js';
 import { readItemRoundKeeps } from '../item-rounds.js';
 import { readItemOccurrences,type readItemSchedules } from '../item-schedules.js';
@@ -54,17 +48,12 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  errors.push(...insightsLines);
  for(const project of projects)if(await historyStopped(vault,project.id))errors.push(`- [経緯の更新が止まっています](${historyPath(project.id)}): ${plain(project.title)} — HISTORY.mdが手で変更されています。経緯は根拠から作り直す派生物なので、ファイルを消すと次のcycleで作り直します`);
  for(const project of projects)if(await referencesStopped(vault,project.id))errors.push(`- [資料の更新が止まっています](${referencesPath(project.id)}): ${plain(project.title)} — REFERENCES.mdが手で変更されています。資料は整理結果から作り直す派生物なので、ファイルを消すと次のcycleで作り直します`);
- for(const path of schedules.problems)errors.push(`- [期日・見直す日の記録が不正です](${path})`);
- for(const path of (await readItemWaits(vault)).problems)errors.push(`- [連絡待ちの記録が不正です](${path})`);
- for(const path of (await readItemAgendas(vault)).problems)errors.push(`- [次に話すことの記録が不正です](${path})`);
- for(const path of (await readItemPromises(vault)).problems)errors.push(`- [頼まれたことの記録が不正です](${path})`);
- for(const path of (await readItemDelegations(vault)).problems)errors.push(`- [AIに任せるの記録が不正です](${path})`);
+ // 項目の印の記録（種類は item-mark-kinds.ts の表の順。期日はHOMEを作るときに読んだものを使う）。
+ for(const kind of itemMarkKinds)for(const path of kind.kind==='schedule'?schedules.problems:await itemMarkProblems(kind,vault))errors.push(`- [${kind.label}の記録が不正です](${path})`);
  for(const path of (await readProjectMilestones(vault)).problems)errors.push(`- [節目の記録が不正です](${path})`);
- for(const path of (await readItemMilestones(vault)).problems)errors.push(`- [節目の振り分けの記録が不正です](${path})`);
- for(const path of (await readItemBlocks(vault)).problems)errors.push(`- [先に済ませることの記録が不正です](${path})`);
- for(const path of (await readItemProgress(vault)).problems)errors.push(`- [取りかかり中の記録が不正です](${path})`);
  for(const path of (await readDayCloses(vault)).problems)errors.push(`- [1日の締めの記録が不正です](${path})`);
- for(const path of [...(await readItemSomedays(vault)).problems,...(await readSomedayReviews(vault)).problems])errors.push(`- [「いつかやる」の記録が不正です](${path})`);
+ for(const path of (await readRecordExcerpts(vault)).problems)errors.push(`- [抜き書きの記録が不正です](${path})`);
+ for(const path of [...(await readProjectMetrics(vault)).problems,...(await readMetricValues(vault)).problems])errors.push(`- [数字の記録が不正です](${path})`);
  // 資料を加える・外す記録の不正。不正な記録は無いものとして資料棚を作る。
  const referenceMarks=await readReferenceMarks(vault);
  for(const path of referenceMarks.problems)errors.push(`- [資料の記録が不正です](${path}) — この記録は無いものとして資料棚を作っています`);

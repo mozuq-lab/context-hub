@@ -48,7 +48,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-milestone",
     "record-revisit",
     "item-promise",
-    "item-delegation"
+    "item-delegation",
+    "record-excerpt",
+    "project-metrics",
+    "metric-value"
   ],
   "capture_fields": [
     "happened_on",
@@ -190,6 +193,21 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "to_max_chars": 40,
     "note_max_chars": 200,
     "stale_days": 14
+  },
+  "record_excerpts": {
+    "quote_max_chars": 600,
+    "note_max_chars": 80,
+    "min_letters": 2
+  },
+  "project_metrics": {
+    "max": 3,
+    "name_max_chars": 20,
+    "unit_max_chars": 10,
+    "note_max_chars": 80,
+    "value_max": 1000000000000,
+    "change_days": 7,
+    "trend_days": 28,
+    "stale_days": 28
   }
 }"
 `;

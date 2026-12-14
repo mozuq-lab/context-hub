@@ -12,6 +12,7 @@ import { referenceMarkActions, referenceMarkActionSchema, referenceMarkIdSchema,
 import { attachmentRequestSchema, attachmentTransportPath } from '../../attachments.js';
 import { organizeRetryIdSchema, requestOrganizeRetry } from '../../organize-retries.js';
 import { revisitClearReasonSchema, revisitIdSchema, revisitNoteSchema, setRecordRevisit } from '../../record-revisits.js';
+import { excerptIdSchema, excerptNoteSchema, excerptQuoteSchema, setRecordExcerpt } from '../../record-excerpts.js';
 import { defineOperation } from '../operation.js';
 import { requestBase, requireMemoText } from '../fields.js';
 
@@ -80,4 +81,21 @@ export const recordRevisit = defineOperation({
     .refine(v => v.on === null ? v.reason !== undefined && v.note === undefined : v.reason === undefined, '外すときは理由を指定し、ひとことは予約にだけ付けます'),
   result: z.object({ inputId: inputIdSchema, revisitId: revisitIdSchema, on: scheduleDateSchema.nullable(), deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setRecordRevisit(config, { inputId: packet.input_id, on: packet.on, ...(packet.note !== undefined ? { note: packet.note } : {}), ...(packet.reason !== undefined ? { reason: packet.reason } : {}), source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at }),
+});
+
+// 保存済みのメモ・作業要約の本文から選んだ文を抜き書きにする（add。本文が抜き書き）か、抜き書きを外す（remove。excerpt_idを指定し、本文は空）。
+// noteはなぜ残すかのひとこと（任意）、projectは載せるプロジェクト（省くと元の記録のプロジェクト）。抜き書きは元の記録の本文にそのまま含まれる文だけを受け付ける。
+export const recordExcerpt = defineOperation({
+  operation: 'record-excerpt',
+  request: z.object({ ...requestBase, operation: z.literal('record-excerpt'), action: z.enum(['add', 'remove']), input_id: inputIdSchema.optional(), excerpt_id: excerptIdSchema.optional(), note: excerptNoteSchema.optional(), project: projectIdSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .refine(v => v.action === 'add' ? v.input_id !== undefined && v.excerpt_id === undefined : v.excerpt_id !== undefined && v.input_id === undefined && v.note === undefined && v.project === undefined, '足すときは記録を、外すときは抜き書きのIDだけを指定します'),
+  result: z.object({ action: z.enum(['add', 'remove']), excerptId: excerptIdSchema, inputId: inputIdSchema, deduped: z.boolean() }).strict(),
+  checkText: (text, packet) => {
+    if (packet.action === 'remove') { if (text.trim()) throw new Error('抜き書きを外す依頼の本文は空にします'); return; }
+    const parsed = excerptQuoteSchema.safeParse(text.trim());
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '抜き書きが不正です');
+  },
+  run: ({ config, id, packet }) => setRecordExcerpt(config, packet.action === 'add'
+    ? { action: 'add', inputId: packet.input_id!, quote: packet.text.trim(), ...(packet.note !== undefined ? { note: packet.note } : {}), ...(packet.project !== undefined ? { project: packet.project } : {}), source: packet.source, sourceEventId: id }
+    : { action: 'remove', excerptId: packet.excerpt_id!, source: packet.source, sourceEventId: id }),
 });

@@ -1,18 +1,11 @@
 import { readInputs } from './capture.js';
-import { locatePrerequisite, prerequisiteLists, prerequisiteState, readItemBlocks, type PrerequisiteState } from './item-blocks.js';
-import { readItemContexts } from './item-contexts.js';
-import { itemEffortLabels, readItemEfforts, type ItemEffort } from './item-efforts.js';
-import { readItemProgress } from './item-progress.js';
+import { locatePrerequisite, prerequisiteLists, prerequisiteState, type PrerequisiteState } from './item-blocks.js';
+import { itemEffortLabels, type ItemEffort } from './item-efforts.js';
 import { activeResolutions, exclusionReasonLabels, itemKey, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, readItemOccurrences, readItemSchedules, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
-import { readItemSomedays } from './item-somedays.js';
+import { effectiveItemRecords, readItemOccurrences, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemRoundKeeps } from './item-rounds.js';
-import { readItemSteps, stepsLabel } from './item-steps.js';
-import { readItemWaits } from './item-waits.js';
-import { readItemAgendas } from './item-agendas.js';
-import { readItemPromises } from './item-promises.js';
-import { readItemDelegations } from './item-delegations.js';
-import { readItemMilestones } from './item-milestones.js';
+import { stepsLabel } from './item-steps.js';
+import { itemMarkKinds } from './item-mark-kinds.js';
 import { mergedSources, readProjects } from './projects.js';
 import { Vault } from './storage.js';
 import { workedStateLabels, type WorkedState } from './worked-items.js';
@@ -63,29 +56,28 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const problems: string[] = [];
   const read = <T>(kind: string, p: Promise<{ records: T[]; problems: string[] }>) =>
     p.then(r => { problems.push(...r.problems); return r.records as unknown as AnyRecord[]; }, (e: unknown) => { problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`); return [] as AnyRecord[]; });
-  const kinds: ItemHistoryKind[] = ['schedule', 'effort', 'contexts', 'steps', 'blocks', 'wait', 'agenda', 'progress', 'someday', 'round-keep', 'resolution', 'milestone', 'promise', 'delegation'];
-  const [lists, occurrences] = await Promise.all([
-    Promise.all([
-      read('schedule', readItemSchedules(vault)), read('effort', readItemEfforts(vault)), read('contexts', readItemContexts(vault)),
-      read('steps', readItemSteps(vault)), read('blocks', readItemBlocks(vault)), read('wait', readItemWaits(vault)),
-      read('agenda', readItemAgendas(vault)),
-      read('progress', readItemProgress(vault)), read('someday', readItemSomedays(vault)), read('round-keep', readItemRoundKeeps(vault)),
-      read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
-      read('milestone', readItemMilestones(vault)),
-      read('promise', readItemPromises(vault)), read('delegation', readItemDelegations(vault)),
-    ]),
+  // 項目の印の記録（item-mark-kinds.tsの表のうち経緯に並べる種類）と、定例の「そのまま」・完了と解決の記録。
+  const marks = itemMarkKinds.filter(k => k.detailHistory !== false);
+  const [markLists, roundKeeps, resolutions, occurrences] = await Promise.all([
+    Promise.all(marks.map(k => read(k.kind, k.read(vault)))),
+    read('round-keep', readItemRoundKeeps(vault)),
+    read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
     read('occurrence', readItemOccurrences(vault)) as unknown as Promise<ItemOccurrence[]>,
   ]);
-  const records = kinds.flatMap((kind, i) => lists[i]!.map(r => ({ kind, r })));
+  const records = [
+    ...marks.flatMap((k, i) => markLists[i]!.map(r => ({ kind: k.kind as ItemHistoryKind, r }))),
+    ...roundKeeps.map(r => ({ kind: 'round-keep' as const, r })), ...resolutions.map(r => ({ kind: 'resolution' as const, r })),
+  ];
   records.sort((a, b) => ulidOf(a.r.id).localeCompare(ulidOf(b.r.id)));
   // 定例の回を片付けたときに書かれる次の期日の記録（IDは回の記録のschedule_id）。
   const occurrenceOf = new Map(occurrences.map(o => [o.schedule_id, o]));
 
   const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   // 手間の目安と札は一覧に記録IDを載せないので、一覧と同じ規則で今効いている記録を探す（キーが変わった項目も前のキーの記録をたどる）。
-  const resolvedKeys = activeResolutions(lists[10] as unknown as ItemResolution[], projectId), items = list.items as unknown as Parameters<typeof effectiveItemRecords>[2];
-  for (const [i, field] of [[1, 'effort'], [2, 'contexts']] as const) {
-    const effective = effectiveItemRecords(lists[i]! as (AnyRecord & { text: string })[], projectId, items, resolvedKeys, r => r[field] === null).byKey.get(item.key);
+  const resolvedKeys = activeResolutions(resolutions as unknown as ItemResolution[], projectId), items = list.items as unknown as Parameters<typeof effectiveItemRecords>[2];
+  for (const kind of ['effort', 'contexts'] as const) {
+    const i = marks.findIndex(k => k.kind === kind);
+    const effective = effectiveItemRecords(markLists[i]! as (AnyRecord & { text: string })[], projectId, items, resolvedKeys, marks[i]!.cleared as (r: AnyRecord) => boolean).byKey.get(item.key);
     if (effective) ids.add(effective.id);
   }
   const keys = new Set([item.key, ...(item.action?.from?.key ? [item.action.from.key] : [])]);

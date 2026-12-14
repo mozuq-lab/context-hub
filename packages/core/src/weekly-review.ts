@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { latestMilestones, milestoneSummary, readProjectMilestones, type ProjectMilestonesRecord } from './project-milestones.js';
+import { METRIC_STALE_DAYS, projectMetricSummaries, readMetricValues, readProjectMetrics, type MetricValue, type ProjectMetricsRecord } from './project-metrics.js';
 import { ulid } from 'ulid';
 import { clipText, listText } from './markdown-text.js';
 import { Vault } from './storage.js';
@@ -94,7 +95,9 @@ const promiseUndatedSchema = itemRef.extend({ since: scheduleDateSchema, person:
  */
 const projectSchema = z.object({ project_id: projectIdSchema, title: z.string(), area: z.string().optional(), next: z.number().int().nonnegative().nullable(), open: z.number().int().nonnegative().nullable(), waiting: z.number().int().nonnegative(), hints: z.number().int().nonnegative(), last_evidence: z.string().nullable(), last_occurrence: z.string().optional(), stale: z.boolean(),
   /** 本人が置いた節目の今の状態（節目がなければない）。positionは今の節目の番号（すべて越えたらtotal+1）、remainingは今の節目に入れた片付いていない項目の数、days_leftは目標日までの日数（過ぎていれば負）。 */
-  milestone: z.object({ title: z.string().nullable(), position: z.number().int().positive(), total: z.number().int().positive(), target: scheduleDateSchema.nullable(), days_left: z.number().int().nullable(), remaining: z.number().int().nonnegative(), ready: z.boolean() }).strict().optional() }).strict();
+  milestone: z.object({ title: z.string().nullable(), position: z.number().int().positive(), total: z.number().int().positive(), target: scheduleDateSchema.nullable(), days_left: z.number().int().nullable(), remaining: z.number().int().nonnegative(), ready: z.boolean() }).strict().optional(),
+  /** 本人が追っている数字（数字がなければない）。valueは最後の値（まだなければnull）、last_onはその日付、staleは{@link METRIC_STALE_DAYS}日以上記録していないこと。 */
+  metrics: z.array(z.object({ id: z.string(), name: z.string(), unit: z.string().optional(), value: z.number().nullable(), target: z.number().optional(), last_on: scheduleDateSchema.nullable(), stale: z.boolean() }).strict()).optional() }).strict();
 /**
  * 領域ごとのまとめ。areaがnullは領域なし。active・paused・doneはその状態のプロジェクトの数（統合済みは数えない）、
  * last_evidenceは進行中・休止のプロジェクトの最終根拠の最も新しいもの。no_activeは進行中のプロジェクトが1つもないこと、
@@ -182,6 +185,8 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   // 本人が置いた節目。読めなければ節目なしとして扱う（不正な記録はHOMEとdoctorで示す）。
   let milestoneRecords: ProjectMilestonesRecord[] = [];
   try { milestoneRecords = (await readProjectMilestones(vault)).records; } catch { /* 上のとおり。 */ }
+  let metricRecords: ProjectMetricsRecord[] = [], metricValues: MetricValue[] = [];
+  try { metricRecords = (await readProjectMetrics(vault)).records; metricValues = (await readMetricValues(vault)).records; } catch { /* 上のとおり。 */ }
   const ordered: { row: WeeklyReviewList['projects'][number]; at: number }[] = [];
   for (const project of projects) {
     if (merged.has(project.id) || lifecycleOf(project) !== 'active') continue;
@@ -218,7 +223,8 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
     }
     const summary = list ? milestoneSummary(latestMilestones(milestoneRecords, project.id)?.milestones ?? [], list, today) : null;
     const milestone = summary ? { title: summary.current?.title ?? null, position: summary.position, total: summary.total, target: summary.current?.target ?? null, days_left: summary.daysLeft, remaining: summary.remaining, ready: summary.ready } : undefined;
-    ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale, ...(milestone ? { milestone } : {}) }, at });
+    const metricRows = projectMetricSummaries(metricRecords, metricValues, project.id, today, config.timezone).map(m => ({ id: m.metric.id, name: m.metric.name, ...(m.metric.unit ? { unit: m.metric.unit } : {}), value: m.current?.value ?? null, ...(m.metric.target !== undefined ? { target: m.metric.target } : {}), last_on: m.current?.on ?? null, stale: m.stale }));
+    ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale, ...(milestone ? { milestone } : {}), ...(metricRows.length ? { metrics: metricRows } : {}) }, at });
   }
   rows.push(...ordered.sort((a, b) => b.at - a.at || a.row.project_id.localeCompare(b.row.project_id)).map(x => x.row));
   // プロジェクト未定: 本人が追加した行動（期日・連絡待ちを付けられる）と、メモから出たAIの行。

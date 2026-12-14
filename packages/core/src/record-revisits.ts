@@ -147,7 +147,7 @@ export function dueRevisits(records: readonly RecordRevisit[], inputs: readonly 
   return { due, upcoming, missing };
 }
 /** 訂正があれば最新の訂正の本文。 */
-function latestText(inputs: readonly Input[], root: Input): string {
+export function latestText(inputs: readonly Input[], root: Input): string {
   let latest = root;
   for (const i of inputs) if (i.kind === 'correction' && i.corrects_input_id !== undefined && revisitRoot(inputs, i.id)?.id === root.id && (Date.parse(i.occurred_at) > Date.parse(latest.occurred_at) || (i.occurred_at === latest.occurred_at && i.id > latest.id))) latest = i;
   return latest.text;
