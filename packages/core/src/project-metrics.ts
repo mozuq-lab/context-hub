@@ -218,7 +218,7 @@ export interface MetricSummary {
   /** 目標値までの残り（目標の向きに進む量。届いていれば0）。目標値がなければnull。 */ remaining: number | null;
   /** 目標値に届いた。 */ reached: boolean;
   /** 直近28日の進み方のまま進んだときに目標値に届く日。届かない向き・値が2つ未満・目標値がなければnull。 */ projectedOn: string | null;
-  /** 目標日に届く見込みか（目標日と見込みの日があるときだけ。届いていればtrue）。 */ onTrack: boolean | null;
+  /** 目標日に届く見込みか（目標日があり、届いたか直近28日に2つ以上の値があるときだけ。届いていればtrue、進み方が逆向きか止まっていればfalse）。 */ onTrack: boolean | null;
   /** 最後の値から今日までの日数。まだ記録していなければnull。 */ daysSince: number | null;
   /** 長く記録していない（28日以上、またはまだ記録がなく数字を置いてから28日以上）。 */ stale: boolean;
 }
@@ -230,14 +230,17 @@ export function metricSummary(metric: Metric, series: readonly MetricPoint[], to
   const change = current && before && before.on !== current.on ? current.value - before.value : null;
   const reached = current !== null && metric.target !== undefined && sign * (current.value - metric.target) >= 0;
   const remaining = metric.target === undefined || !current ? null : reached ? 0 : Math.abs(metric.target - current.value);
-  let projectedOn: string | null = null;
+  let projectedOn: string | null = null, trend = false;
   if (current && metric.target !== undefined && !reached) {
     const recent = series.filter(p => p.on >= addDays(current.on, -METRIC_TREND_DAYS)), first = recent[0];
     const days = first ? dayNumber(current.on) - dayNumber(first.on) : 0;
+    // 直近の値が1つだけなら進み方が分からないので、見込みを示さない。
+    trend = days > 0;
     const rate = first && days > 0 ? (current.value - first.value) / days : 0;
     if (sign * rate > 0) projectedOn = addDays(current.on, Math.ceil(Math.abs(metric.target - current.value) / Math.abs(rate)));
   }
-  const onTrack = metric.target_on === undefined ? null : reached ? true : projectedOn === null ? (current ? false : null) : projectedOn <= metric.target_on;
+  // 進み方が目標と逆向き・止まっているなら届かない見込み。進み方が分からなければnull。
+  const onTrack = metric.target_on === undefined ? null : reached ? true : projectedOn !== null ? projectedOn <= metric.target_on : trend ? false : null;
   const daysSince = current ? Math.round(dayNumber(today) - dayNumber(current.on)) : null;
   const stale = daysSince === null ? definedOn !== undefined && dayNumber(today) - dayNumber(definedOn) >= METRIC_STALE_DAYS : daysSince >= METRIC_STALE_DAYS;
   return { metric, current, change, remaining, reached, projectedOn, onTrack, daysSince, stale };

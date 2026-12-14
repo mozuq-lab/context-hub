@@ -36,6 +36,11 @@ test('今の値・7日の変化・目標日に届く見込みを、モデルを�
   // 目標と逆に進んでいれば見込みは出さない。長く記録していない数字・置いてから記録のない数字は古いとみなす。
   expect(metricSummary(metric(), points(['2026-11-01', 100], ['2026-11-10', 90]), '2026-12-14')).toMatchObject({ projectedOn: null, stale: true, daysSince: 34 });
   expect(metricSummary(metric(), [], '2026-12-14', '2026-11-01')).toMatchObject({ current: null, stale: true });
+  // 目標日があっても、直近の値が1つだけなら進み方が分からないので見込みを示さない。逆向きに進んでいれば届かない見込み。
+  const single = metricSummary(metric({ target_on: '2027-03-01' }), points(['2026-12-14', 100]), '2026-12-14');
+  expect(single).toMatchObject({ projectedOn: null, onTrack: null });
+  expect(metricSummaryLabel(single)).toBe('原稿 100/300枚');
+  expect(metricSummary(metric({ target_on: '2027-03-01' }), points(['2026-12-01', 100], ['2026-12-14', 90]), '2026-12-14')).toMatchObject({ projectedOn: null, onTrack: false });
   expect(metricSummaryLabel(metricSummary(metric(), [], '2026-12-14'))).toBe('原稿: まだ記録なし');
   expect(metricNumber(84.5)).toBe('84.5');
   expect(metricNumber(1 / 3)).toBe('0.33');
