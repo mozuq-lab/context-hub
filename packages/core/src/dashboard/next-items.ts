@@ -19,6 +19,7 @@ import type { Vault } from '../storage.js';
 import type { HubConfig, Project } from '../types.js';
 import { dueLoad,dueLoadSettings,type DueLoadEntry } from '../item-load.js';
 import { metricSummaryLabel,projectMetricSummaries,readMetricValues,readProjectMetrics,type MetricValue,type ProjectMetricsRecord } from '../project-metrics.js';
+import { concernCountLabel,latestConcerns,readProjectConcerns,type ProjectConcernsRecord } from '../project-concerns.js';
 import { latestMilestones,milestoneSummary,milestoneSummaryLabel,readProjectMilestones,type ProjectMilestonesRecord } from '../project-milestones.js';
 import { DAY,NEXT_PER_PROJECT,clip as clipText,daysSince,plain } from './shared.js';
 import { inspectPeople } from '../people.js';
@@ -82,6 +83,8 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  try{milestoneRecords=(await readProjectMilestones(vault)).records;}catch{/* 上のとおり。 */}
  let metricRecords:ProjectMetricsRecord[]=[],metricValues:MetricValue[]=[];
  try{metricRecords=(await readProjectMetrics(vault)).records;metricValues=(await readMetricValues(vault)).records;}catch{/* 上のとおり。 */}
+ let concernRecords:ProjectConcernsRecord[]=[];
+ try{concernRecords=(await readProjectConcerns(vault)).records;}catch{/* 上のとおり。 */}
  /** プロジェクトごとの節目のまとめの1行（節目がなければ空）。 */
  const milestoneLabels=new Map<string,string>();
  const prerequisites=await prerequisiteLists(vault,[...projects.map(p=>p.id),UNASSIGNED_SCOPE]);
@@ -111,7 +114,9 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   const evidence=(last?` / 最終根拠: ${dateLabel(last,config.timezone)}（${daysSince(last,clock)}日前）`:'')+routine;
   listed.push({row:`- [${plain(project.title)}](${target}) — ${project.id} / ${label}${areaMode&&project.area?` / 領域: ${plain(project.area)}`:''}${evidence}${target===now?'':' / NOW未生成・根拠未登録'}`,at,group:lifecycle!=='active'?'inactive':stale?'stale':'active',...(project.area?{area:project.area}:{})});
   // 本人が追っている数字（今の値・目標・7日の変化・見込み）。進行中のプロジェクトにだけ添える。
-  if(lifecycle==='active'){const metrics=projectMetricSummaries(metricRecords,metricValues,project.id,today,config.timezone);if(metrics.length)listed.at(-1)!.row+=` / 数字: ${metrics.map(m=>plain(metricSummaryLabel(m))).join('・')}`;}
+  if(lifecycle==='active'){const metrics=projectMetricSummaries(metricRecords,metricValues,project.id,today,config.timezone);if(metrics.length)listed.at(-1)!.row+=` / 数字: ${metrics.map(m=>plain(metricSummaryLabel(m))).join('・')}`;
+   // 本人が見張っている懸念の件数（重さ「大」の数）。中身はプロジェクトの画面と`ctx project concern`で見る。
+   const concerns=concernCountLabel(latestConcerns(concernRecords,project.id)?.concerns??[]);if(concerns)listed.at(-1)!.row+=` / ${concerns}`;}
   // 進行中のプロジェクトの、本人が完了と報告していない次の一手。NOWと同時に書かれる項目一覧から読む。
   if(lifecycle==='active'&&target===now)try{
    const list=await readNowItems(vault,project.id);

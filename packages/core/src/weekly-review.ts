@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { latestMilestones, milestoneSummary, readProjectMilestones, type ProjectMilestonesRecord } from './project-milestones.js';
+import { CONCERN_QUIET_DAYS, concernDue, concernLastLooked, concernQuiet, concernWeights, latestConcerns, readProjectConcerns, type ProjectConcernsRecord } from './project-concerns.js';
 import { METRIC_STALE_DAYS, projectMetricSummaries, readMetricValues, readProjectMetrics, type MetricValue, type ProjectMetricsRecord } from './project-metrics.js';
 import { ulid } from 'ulid';
 import { clipText, listText } from './markdown-text.js';
@@ -88,6 +89,8 @@ const progressStaleSchema = itemRef.extend({ since: scheduleDateSchema, updated:
 const delegatedStaleSchema = itemRef.extend({ since: scheduleDateSchema, moved: scheduleDateSchema, to: z.string().optional() }).strict();
 /** 期日のない頼まれたこと。sinceは頼まれた日、personは登録した相手のID、whoは登録していない相手の名前。 */
 const promiseUndatedSchema = itemRef.extend({ since: scheduleDateSchema, person: z.string().optional(), who: z.string().optional() }).strict();
+/** 見直す懸念。dueは見直す日が来たもの、quietは重さ「大」で concern_quiet_days 日以上見直していないもの。last_lookedは最後に見直した日（見直していなければ置いた日）。 */
+const concernRowSchema = z.object({ project_id: projectIdSchema, title: z.string(), concern_id: z.string(), text: z.string(), weight: z.enum(concernWeights), review_on: scheduleDateSchema.nullable(), last_looked: scheduleDateSchema, due: z.boolean(), quiet: z.boolean() }).strict();
 /**
  * 進行中のプロジェクト。nextは連絡待ち・「いつかやる」を除いた未完了の次の一手の数（項目一覧を読めないときはnull）、
  * waitingは連絡待ちの次の一手・未解決の数、hintsは「片付いたかも」の付いた項目の数。staleは最終根拠からretrieve.staleDaysを超え、その間に定例の回の完了もないもの。
@@ -137,9 +140,14 @@ export const weeklyReviewListSchema = z.object({
   delegated_stale: z.array(delegatedStaleSchema).max(ROWS_MAX).optional(), delegated_stale_total: z.number().int().nonnegative().optional(), delegated_stale_days: z.number().int().min(1).optional(),
   /** 5. 期日のない頼まれたこと（頼まれてから promise_undated_days 日以上たち、期日のないもの。頼まれた日の古い順）。1件でもあるときだけある。 */
   promise_undated: z.array(promiseUndatedSchema).max(ROWS_MAX).optional(), promise_undated_total: z.number().int().nonnegative().optional(), promise_undated_days: z.number().int().min(1).optional(),
+  /** 3. 見直す懸念（見直す日が来たものは見直す日、重さ「大」で長く見直していないものは最後に見直した日の古い順）。concerns_totalは全件の数。進行中のプロジェクトの懸念だけ。1件でもあるときだけある。 */
+  concerns: z.array(concernRowSchema).max(ROWS_MAX).optional(), concerns_total: z.number().int().nonnegative().optional(), concern_quiet_days: z.number().int().min(1).optional(),
 }).strict();
 export type WeeklyReviewList = z.infer<typeof weeklyReviewListSchema>;
 type ItemRow = z.infer<typeof itemRef>;
+
+/** 見直す懸念の並べ方（見直す日が来たものは見直す日、長く見ていないものは最後に見直した日）。 */
+const concernKey = (c: { due: boolean; review_on: string | null; last_looked: string }) => c.due ? c.review_on! : c.last_looked;
 
 export interface WeeklyReviewInputs { projects?: Project[]; effective?: EffectiveInput[] }
 /**
@@ -187,6 +195,9 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   try { milestoneRecords = (await readProjectMilestones(vault)).records; } catch { /* 上のとおり。 */ }
   let metricRecords: ProjectMetricsRecord[] = [], metricValues: MetricValue[] = [];
   try { metricRecords = (await readProjectMetrics(vault)).records; metricValues = (await readMetricValues(vault)).records; } catch { /* 上のとおり。 */ }
+  let concernRecords: ProjectConcernsRecord[] = [];
+  try { concernRecords = (await readProjectConcerns(vault)).records; } catch { /* 上のとおり。 */ }
+  const concernRows: z.infer<typeof concernRowSchema>[] = [];
   const ordered: { row: WeeklyReviewList['projects'][number]; at: number }[] = [];
   for (const project of projects) {
     if (merged.has(project.id) || lifecycleOf(project) !== 'active') continue;
@@ -223,6 +234,10 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
     }
     const summary = list ? milestoneSummary(latestMilestones(milestoneRecords, project.id)?.milestones ?? [], list, today) : null;
     const milestone = summary ? { title: summary.current?.title ?? null, position: summary.position, total: summary.total, target: summary.current?.target ?? null, days_left: summary.daysLeft, remaining: summary.remaining, ready: summary.ready } : undefined;
+    for (const c of latestConcerns(concernRecords, project.id)?.concerns ?? []) {
+      const due = concernDue(c, today), quiet = concernQuiet(c, today);
+      if (due || quiet) concernRows.push({ project_id: project.id, title: project.title, concern_id: c.id, text: c.text, weight: c.weight, review_on: c.review_on ?? null, last_looked: concernLastLooked(c), due, quiet });
+    }
     const metricRows = projectMetricSummaries(metricRecords, metricValues, project.id, today, config.timezone).map(m => ({ id: m.metric.id, name: m.metric.name, ...(m.metric.unit ? { unit: m.metric.unit } : {}), value: m.current?.value ?? null, ...(m.metric.target !== undefined ? { target: m.metric.target } : {}), last_on: m.current?.on ?? null, stale: m.stale }));
     ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next, open, waiting: waits, hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale, ...(milestone ? { milestone } : {}), ...(metricRows.length ? { metrics: metricRows } : {}) }, at });
   }
@@ -288,6 +303,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
     ...(laggingRepeats.length ? { lagging_repeats: laggingRepeats.slice(0, ROWS_MAX), lagging_repeats_total: laggingRepeats.length } : {}),
     ...(handed.length ? { delegated_stale: handed.slice(0, ROWS_MAX), delegated_stale_total: handed.length, delegated_stale_days: DELEGATION_STALE_DAYS } : {}),
     ...(undated.length ? { promise_undated: undated.slice(0, ROWS_MAX), promise_undated_total: undated.length, promise_undated_days: PROMISE_UNDATED_DAYS } : {}),
+    ...(concernRows.length ? { concerns: concernRows.sort((a, b) => concernKey(a).localeCompare(concernKey(b)) || a.project_id.localeCompare(b.project_id) || a.concern_id.localeCompare(b.concern_id)).slice(0, ROWS_MAX), concerns_total: concernRows.length, concern_quiet_days: CONCERN_QUIET_DAYS } : {}),
   };
 }
 
@@ -362,6 +378,11 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
       readyMilestones.length ? `項目がすべて片付いた ${readyMilestones.map(name).join('、')}` : '',
       emptyMilestones.length ? `項目を入れていない ${emptyMilestones.map(name).join('、')}` : '',
     ].filter(Boolean).join(' / ')}`);
+  }
+  if (list.concerns?.length) {
+    lines.push(`   - 見直す懸念（${list.concerns_total ?? list.concerns.length}件。まだある（次の見直す日）・起きた（備えを次の一手に）・もう心配ないを選ぶ）:`);
+    for (const c of list.concerns.slice(0, DIGEST_ROWS)) lines.push(`     - [${listText(c.title)}](10_projects/${c.project_id}/project.md) ${listText(c.text)}（${c.due ? `見直す日 ${c.review_on}` : `重さ大・${waitingDays(c.last_looked, today)}日見直していない`}）`);
+    lines.push(...more(Math.min(DIGEST_ROWS, list.concerns.length), list.concerns_total ?? list.concerns.length).map(l => `  ${l}`));
   }
   if (list.growing?.length) lines.push(`   - 残りが${list.growing_weeks ?? FLOW_GROWING_WEEKS}週続けて増えているもの（足すより減らす判断が要るか。「いつかやる」へ移す・やめる）: ${list.growing.map(g => `${place(g.scope, titles)}（残り${g.open}件）`).join('、')}`);
   const stale = list.projects.filter(p => p.stale);

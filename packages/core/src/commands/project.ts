@@ -10,13 +10,14 @@ import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STAT
 import { addProject, readProjects } from '../projects.js';
 import { MILESTONES_MAX, MILESTONE_NOTE_CHARS, MILESTONE_TITLE_CHARS, latestMilestones, milestoneSummary, milestoneSummaryLabel, readProjectMilestones, setProjectMilestones, type Milestone, type MilestoneDraft } from '../project-milestones.js';
 import { METRICS_MAX, METRIC_NAME_CHARS, METRIC_NOTE_CHARS, METRIC_UNIT_CHARS, latestMetrics, metricSeries, metricSummaryLabel, projectMetricSummaries, readMetricValues, readProjectMetrics, setMetricValue, setProjectMetrics, type MetricDraft } from '../project-metrics.js';
+import { CONCERNS_MAX, CONCERN_PREP_CHARS, CONCERN_SIGN_CHARS, CONCERN_TEXT_CHARS, concernDue, concernQuiet, concernWeights, latestConcerns, readProjectConcerns, setProjectConcerns, type ConcernClose, type ConcernDraft, type ConcernWeight } from '../project-concerns.js';
 import { readNowItems } from '../item-resolutions.js';
 import { todayIn } from '../item-schedules.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
 import { cliEventId, collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
-/** project: 人によるプロジェクト管理（作成・状態・領域・節目・定義の編集・統合・候補の採否）。 */
+/** project: 人によるプロジェクト管理（作成・状態・領域・節目・数字・懸念・定義の編集・統合・候補の採否）。 */
 export const registerProject: RegisterCommand = (program, config) => {
   const project = program.command('project').description('人によるプロジェクト管理');
   addCommand(project, config);
@@ -25,6 +26,7 @@ export const registerProject: RegisterCommand = (program, config) => {
   areaCommand(project, config);
   milestoneCommand(project, config);
   metricCommand(project, config);
+  concernCommand(project, config);
   editCommand(project, config);
   mergeCommand(project, config);
   unmergeCommand(project, config);
@@ -218,6 +220,63 @@ function metricCommand(project: Command, config: LoadConfig): void {
       else if (action === 'edit') apply(drafts[current.indexOf(pick(String(opts.edit)))]!);
       else drafts.splice(current.indexOf(pick(String(opts.remove))), 1);
       const result = await setProjectMetrics(c, { projectId: id, base: latest?.id ?? null, metrics: drafts, source: 'cli' });
+      await rebuildDashboard(c);
+      output(result);
+    });
+}
+
+function concernCommand(project: Command, config: LoadConfig): void {
+  project.command('concern <id>').description(`プロジェクトの懸念（起きたら困ること。${CONCERNS_MAX}件まで）を見る・本人が置く・見直す。見直す日が来るとHOMEと週次レビューに出る。AIは懸念を作らず、閉じない`)
+    .option('--add <text>', `懸念を足す（起きたら困ること。${CONCERN_TEXT_CHARS}文字以内）`)
+    .option('--edit <concern>', '懸念を書き直す（懸念のIDか、1からの番号。--text・--sign・--prep・--weight・--review-onと一緒に）')
+    .option('--remove <concern>', '懸念を外す（置いたのが誤りだったとき。経緯には載らない）')
+    .option('--review <concern>', '見直して「まだある」とする（--review-onで次の見直す日を付け直せる）')
+    .option('--occurred <concern>', '見直して「起きた」として閉じる（備えはHOMEに残らないので、次の一手は別に足す）')
+    .option('--cleared <concern>', '見直して「もう心配ない」として閉じる')
+    .option('--text <text>', '新しい文（起きたら困ること）')
+    .option('--sign <text>', `兆し（何が見えたら危ないか。${CONCERN_SIGN_CHARS}文字以内。noneで外す）`)
+    .option('--prep <text>', `備え（起きたらどうするか。${CONCERN_PREP_CHARS}文字以内。noneで外す）`)
+    .addOption(new Option('--weight <weight>', '重さ（high: 大・medium: 中・low: 小。足すときの既定はmedium）').choices([...concernWeights]))
+    .option('--review-on <date>', '見直す日（YYYY-MM-DD。noneで外す）')
+    .option('--confirm', '懸念を確認した本人による変更（変えるときに必要）')
+    .action(async (id, opts) => {
+      const c = await config(), vault = new Vault(c), today = todayIn(c.timezone);
+      const actions = ['add', 'edit', 'remove', 'review', 'occurred', 'cleared'].filter(k => opts[k] !== undefined);
+      if (actions.length > 1) throw new Error('懸念の変更は1つずつ指定してください');
+      if (!(await readProjects(c)).some(p => p.id === id)) throw new Error('プロジェクトが見つかりません');
+      if (actions[0] === 'add' && opts.text !== undefined) throw new Error('足す懸念の文は--addに指定してください（--textは--editと一緒に使います）');
+      const latest = latestConcerns((await readProjectConcerns(vault)).records, id), current = latest?.concerns ?? [];
+      if (!actions.length) {
+        output({ projectId: id, concernsId: latest?.id ?? null, concerns: current.map((x, n) => ({ number: n + 1, ...x, due: concernDue(x, today), quiet: concernQuiet(x, today) })) });
+        return;
+      }
+      if (!opts.confirm) throw new Error('懸念を変えるときは--confirmを指定してください');
+      const action = actions[0]!;
+      if (['remove', 'occurred', 'cleared'].includes(action) && ['text', 'sign', 'prep', 'weight', 'reviewOn'].some(k => opts[k] !== undefined)) throw new Error('外す・閉じる懸念には--text・--sign・--prep・--weight・--review-onを指定できません');
+      if (action === 'review' && ['text', 'sign', 'prep', 'weight'].some(k => opts[k] !== undefined)) throw new Error('見直しで変えられるのは--review-onだけです（書き直すときは--editを使います）');
+      const pick = (ref: string) => {
+        const found = /^\d+$/.test(ref) ? current[Number(ref) - 1] : current.find(x => x.id === ref);
+        if (!found) throw new Error(`懸念が見つかりません: ${ref}（ctx project concern ${id} で番号とIDを確かめてください）`);
+        return found;
+      };
+      const drafts: ConcernDraft[] = current.map(x => ({ id: x.id, text: x.text, sign: x.sign ?? null, prep: x.prep ?? null, weight: x.weight, reviewOn: x.review_on ?? null }));
+      const apply = (d: ConcernDraft) => {
+        if (opts.text !== undefined) d.text = String(opts.text).normalize('NFC');
+        if (opts.sign !== undefined) d.sign = opts.sign === 'none' ? null : String(opts.sign);
+        if (opts.prep !== undefined) d.prep = opts.prep === 'none' ? null : String(opts.prep);
+        if (opts.weight !== undefined) d.weight = opts.weight as ConcernWeight;
+        if (opts.reviewOn !== undefined) d.reviewOn = opts.reviewOn === 'none' ? null : String(opts.reviewOn);
+      };
+      const closed: ConcernClose[] = [];
+      if (action === 'add') { const d: ConcernDraft = { text: String(opts.add).normalize('NFC'), weight: 'medium' }; apply(d); drafts.push(d); }
+      else if (action === 'edit') apply(drafts[current.indexOf(pick(String(opts.edit)))]!);
+      else if (action === 'review') { const d = drafts[current.indexOf(pick(String(opts.review)))]!; apply(d); d.reviewed = true; }
+      else {
+        const target = pick(String(opts[action]));
+        drafts.splice(current.indexOf(target), 1);
+        if (action !== 'remove') closed.push({ id: target.id, outcome: action === 'occurred' ? 'occurred' : 'cleared' });
+      }
+      const result = await setProjectConcerns(c, { projectId: id, base: latest?.id ?? null, concerns: drafts, ...(closed.length ? { closed } : {}), decidedAt: new Date().toISOString(), source: 'cli' });
       await rebuildDashboard(c);
       output(result);
     });

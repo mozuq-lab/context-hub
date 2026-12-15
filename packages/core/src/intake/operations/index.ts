@@ -3,7 +3,7 @@ import type { IntakeOperation } from '../operation.js';
 import { capture, correct, organizeRetry, recordExcerpt, recordRevisit, referenceMark } from './memos.js';
 import { knowledgeApprove, knowledgeReject, knowledgeRetire, policyKeep, projectApprove, projectReject } from './decisions.js';
 import { itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemMilestone, itemOccurrence, itemProgress, itemReferences, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait, itemPromise, itemDelegation } from './items.js';
-import { metricValue, projectArea, projectCreate, projectDefinition, projectMerge, projectMetrics, projectMilestones, projectStatus, projectUnmerge } from './projects.js';
+import { metricValue, projectArea, projectCreate, projectDefinition, projectMerge, projectConcerns, projectMetrics, projectMilestones, projectStatus, projectUnmerge } from './projects.js';
 import { dayClose, ideaLink, insightReaction, somedayReview, weeklyReview } from './reviews.js';
 import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition, research } from './others.js';
 
@@ -18,7 +18,7 @@ export const intakeOperations = [
   gitDraftDismiss, projectCreate, conflictResolve, ideaLink, projectMerge, projectUnmerge, insightReaction, ask, clientPreferences, policyKeep,
   personDefinition, organizeRetry, projectArea, itemSteps, referenceMark, itemBlocks, dayClose, itemProgress, itemAgenda,
   itemRoundKeep, itemReferences, projectMilestones, itemMilestone, recordRevisit, itemPromise, itemDelegation,
-  recordExcerpt, projectMetrics, metricValue, research,
+  recordExcerpt, projectMetrics, metricValue, projectConcerns, research,
 ] as const;
 export type RegisteredIntakeOperation = (typeof intakeOperations)[number];
 export type IntakeOperationName = RegisteredIntakeOperation['operation'];
