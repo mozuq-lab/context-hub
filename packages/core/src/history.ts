@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Vault, hash, parseMarkdown } from './storage.js';
 import { readProjects, outcomeOneLine } from './projects.js';
 import { readProjectMilestones, type ProjectMilestonesRecord } from './project-milestones.js';
+import { concernOutcomeLabels, concernWeightLabels, readProjectConcerns, type ProjectConcernsRecord } from './project-concerns.js';
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact, readReceipts } from './views.js';
 import { groundedResult, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { lifecycleOf, projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf, type ProjectStatusChange } from './project-status.js';
@@ -40,7 +41,7 @@ interface Event { at: string; order: number; line: string }
 interface HistorySources {
   config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
-  milestones: ProjectMilestonesRecord[];
+  milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
 }
 
@@ -69,6 +70,7 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
     resolutions: await tolerant('完了・解決の報告', () => readItemResolutions(vault)),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
     milestones: await tolerant('節目', async () => { const read = await readProjectMilestones(vault); if (read.problems.length) throw new Error(); return read.records; }),
+    concerns: await tolerant('懸念', async () => { const read = await readProjectConcerns(vault); if (read.problems.length) throw new Error(); return read.records; }),
     creations: await tolerant('プロジェクトの作成', () => readProjectCreations(vault)), definitions: await tolerant('定義の変更', () => readProjectDefinitionChanges(vault)), merges: await tolerant('プロジェクトの統合', () => readProjectMerges(vault)), knowledge, problems,
   };
 }
@@ -127,6 +129,15 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     const before = new Map((record.base ? milestoneById.get(record.base)?.milestones ?? [] : []).map(m => [m.id, m]));
     for (const m of record.milestones) if (m.passed_on !== undefined && before.get(m.id)?.passed_on === undefined)
       events.push({ at: record.changed_at, order: 3, line: `- ${day(record.changed_at)} 節目を越えた: ${clip(m.title, 60)}（越えた日 ${m.passed_on}${m.target ? `・目標日 ${m.target}` : ''}・${record.id}）${m.note ? `\n  - ひとこと: ${plain(m.note)}` : ''}` });
+  }
+  // 懸念を置いた日と、見直しで閉じた日（起きた・もう心配ない）。前の並び（base）になかった懸念を置いたものとし、閉じた懸念はその記録のclosedから載せる。
+  const concernRecords = sources.concerns.filter(c => c.project_id === id), concernById = new Map(concernRecords.map(c => [c.id, c]));
+  for (const record of concernRecords) {
+    const before = new Set((record.base ? concernById.get(record.base)?.concerns ?? [] : []).map(c => c.id));
+    for (const c of record.concerns) if (!before.has(c.id))
+      events.push({ at: record.changed_at, order: 3, line: `- ${day(record.changed_at)} 懸念を置いた（重さ${concernWeightLabels[c.weight]}）: ${clip(c.text, 60)}（${record.id}）` });
+    for (const c of record.closed)
+      events.push({ at: record.changed_at, order: 3, line: `- ${day(record.changed_at)} 懸念を閉じた（${concernOutcomeLabels[c.outcome]}）: ${clip(c.text, 60)}（${c.on}・${record.id}）${c.outcome === 'occurred' && c.prep ? `\n  - 備え: ${plain(c.prep)}` : ''}` });
   }
   for (const c of sources.creations.filter(c => c.project_id === id))
     events.push({ at: c.created_at, order: 0, line: `- ${day(c.created_at)} プロジェクトを作成: ${clip(c.title)}${outcomeOneLine(c.outcome) ? `（望む結果: ${clip(outcomeOneLine(c.outcome))}）` : ''}（${c.id}）` });

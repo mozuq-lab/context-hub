@@ -114,6 +114,7 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts['project-metrics'] = await accept(config, { operation: 'project-metrics', project_id: 'hub', base: null, metrics: [{ name: '原稿', unit: '枚', direction: 'up', target: 300, target_on: '2027-01-31' }], confirmed: true });
   const metricId = (await lastReceipt(config)).result.metricIds![0]!;
   receipts['metric-value'] = await accept(config, { operation: 'metric-value', project_id: 'hub', metric: metricId, on: today(config), value: 120, note: '2章を書いた', confirmed: true });
+  receipts['project-concerns'] = await accept(config, { operation: 'project-concerns', project_id: 'hub', base: null, concerns: [{ text: '締切に間に合わない', sign: '週半ばで半分に届かない', prep: '範囲を削る', weight: 'high', review_on: '2026-12-20' }], confirmed: true });
   receipts['client-preferences'] = await accept(config, { operation: 'client-preferences', confirmed: true }, JSON.stringify({ schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T01:00:00Z', value: { ids: ['hub'] } } } }));
   receipts.ask = await accept(config, { operation: 'ask', project: 'hub' }, '配布方法はどうなった？');
   receipts['weekly-review'] = await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
