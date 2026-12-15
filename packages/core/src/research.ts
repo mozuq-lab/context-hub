@@ -130,11 +130,16 @@ export class InvalidResearchOutput extends Error {
 const outputSchema = z.object({ title: z.unknown().optional(), report: z.string().max(RESEARCH_RAW_REPORT_CHARS), web_sources: z.array(z.unknown()).max(100).optional() }).passthrough();
 const outputSourceSchema = z.object({ ref: z.string().optional(), url: z.string(), title: z.unknown().optional() }).passthrough();
 const recordsOutputSchema = z.object({ section: z.string().max(RESEARCH_RAW_REPORT_CHARS), record_refs: z.unknown().optional() }).passthrough();
-const clip = (text: string, limit: number) => [...text].slice(0, limit).join('');
-/** 本文を上限で切る。切ったときは切ったと書き添える（書き添えた分も上限に収める）。 */
+/** UTF-16の長さ（記録の形の上限と同じ数え方）で上限までに切る。絵文字などの途中では切らない。 */
+function clip(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let out = '';
+  for (const ch of text) { if (out.length + ch.length > limit) break; out += ch; }
+  return out;
+}
+/** 本文を上限（UTF-16の長さ）で切る。切ったときは切ったと書き添える（書き添えた分も上限に収める）。 */
 export function clipReport(text: string, limit: number): string {
-  const chars = [...text];
-  return chars.length <= limit ? text : chars.slice(0, limit - [...CLIPPED_NOTE].length).join('').trimEnd() + CLIPPED_NOTE;
+  return text.length <= limit ? text : clip(text, limit - CLIPPED_NOTE.length).trimEnd() + CLIPPED_NOTE;
 }
 /** ループバック・私的なネットワーク・リンクローカルの宛先。出典にしない（本人の端末・家のネットワークを指すURLを開かせない）。 */
 function privateHost(host: string): boolean {

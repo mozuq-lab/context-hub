@@ -126,8 +126,12 @@ describe('応答の検証', () => {
   test('長い本文は切ったと書き添えて上限に収める', () => {
     expect(clipReport('短い', 10)).toBe('短い');
     const clipped = clipReport('あ'.repeat(100), 50);
-    expect([...clipped]).toHaveLength(50);
+    expect(clipped).toHaveLength(50);
     expect(clipped).toContain('ここで切りました');
+    // 絵文字（UTF-16で2単位）の途中では切らず、記録の形の上限（UTF-16の長さ）に収める。
+    const emoji = clipReport('😀'.repeat(100), 51);
+    expect(emoji.length).toBeLessThanOrEqual(51);
+    expect(emoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
   test('記録との突き合わせの応答: 渡した記録と残した出典を指す参照だけを残し、見出しは付けない', () => {
     const out = validateResearchRecordsOutput(JSON.stringify({ section: '## 見出し\n- 外付けへ [S1]。一般には [W1]、ほかに [W7][S9]。![x](https://evil.example/?d=1)', record_refs: ['S2', 'S9'] }), [{ ref: 'S1' }, { ref: 'S2' }], new Set(['W1']));
@@ -268,7 +272,7 @@ test('エージェントには依頼だけを渡し、記録は道具を持た�
   expect(leaked.report).not.toContain('sk-ant-api03');
   const long = await researchQuestion(config, new Recorder([{ final: JSON.stringify({ report: '[W1] '.repeat(5000), web_sources: [{ ref: 'W1', url: 'https://example.com/' }] }) }]), llm0, '調べて', { useRecords: false });
   expect(long.status).toBe('done');
-  expect([...long.report].length).toBeLessThanOrEqual(RESEARCH_WEB_REPORT_CHARS);
+  expect(long.report.length).toBeLessThanOrEqual(RESEARCH_WEB_REPORT_CHARS);
   expect(formatResearch('調べて', result)).toContain('[W1] 一般論 https://example.com/backup');
   expect(formatResearch('調べて', mergeFailed)).toContain('突き合わせはできませんでした');
 });
