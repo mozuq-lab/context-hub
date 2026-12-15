@@ -3,6 +3,8 @@ import { rebuildDashboard } from '../dashboard.js';
 import { setDayClose, readDayCloses, currentDayNote, dayClosesByDate, DAY_NOTE_CHARS, DAY_NOTE_LINES, DAY_CLOSE_BACK_DAYS } from '../day-closes.js';
 import { rebuildDigest } from '../digest.js';
 import { dayCounts, dayView } from '../day-view.js';
+import { lookingBack, LOOKING_BACK_PER_DAY } from '../looking-back.js';
+import { calendarDateSchema } from '../happened.js';
 import { todayIn } from '../item-schedules.js';
 import { buildSomedayList, setSomedayReview, somedayStale, readSomedayReviews, SOMEDAY_REVIEW_DAYS, type SomedayReviewAction } from '../someday.js';
 import { Vault, hash } from '../storage.js';
@@ -91,6 +93,7 @@ export const registerDay: RegisterCommand = (program, config) => {
   dayListCommand(day, config);
   dayShowCommand(day, config);
   dayMonthCommand(day, config);
+  dayLookingBackCommand(day, config);
 };
 
 function dayCloseCommand(day: Command, config: LoadConfig): void {
@@ -143,5 +146,13 @@ function dayMonthCommand(day: Command, config: LoadConfig): void {
     .action(async month => {
       const c = await config();
       output(await dayCounts(c, month ?? todayIn(c.timezone).slice(0, 7)));
+    });
+}
+
+function dayLookingBackCommand(day: Command, config: LoadConfig): void {
+  day.command('looking-back [date]').description(`前の今ごろ: その日（YYYY-MM-DD。省くと今日）の1か月前・3か月前・半年前・1年前に書いたメモ・作業要約を、各日${LOOKING_BACK_PER_DAY}件まで表示する（HOMEの「前の今ごろ」と同じ）。その月にない日にちの日は出さず、月の最終日に前の月の残りの日をまとめて出す。本文は伏せ字を通す。モデルを使わず、記録は書かない`)
+    .action(async date => {
+      const c = await config();
+      output(await lookingBack(c, date === undefined ? {} : { today: calendarDateSchema.parse(date) }));
     });
 }

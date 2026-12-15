@@ -10,7 +10,7 @@ import { Vault } from './storage.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import { associatedProjects } from './views.js';
 import { readWeeklyReviews } from './weekly-review.js';
-import type { HubConfig, Input } from './types.js';
+import type { HubConfig, Input, Project } from './types.js';
 
 /**
  * 日付から振り返る。1日（設定のタイムゾーンでの暦日）に書いたメモ・作業要約・行動、完了・解決と報告した項目、
@@ -54,6 +54,41 @@ export interface DayCount { date: string; inputs: number; resolved: number; occu
 type DayRecords = Pick<DayView, 'inputs' | 'resolved' | 'occurrences' | 'day_close' | 'weekly_review'>;
 const emptyDay = (): DayRecords => ({ inputs: [], resolved: [], occurrences: [], day_close: null, weekly_review: null });
 
+/** プロジェクトのIDと名前（統合したものは除き、プロジェクト未定を含む）と、統合先への読み替え。 */
+function projectNames(projects: Project[]): { names: Record<string, string>; target: (id: string) => string } {
+  const merged = mergeTargets(projects), names: Record<string, string> = { [UNASSIGNED_SCOPE]: UNASSIGNED_TITLE };
+  for (const p of projects) if (!merged.has(p.id)) names[p.id] = p.title;
+  return { names, target: id => merged.get(id) ?? id };
+}
+
+/**
+ * メモ・作業要約・行動を、書いた日（出来事の日付があればその日）ごとに集める（日付→その日の記録。書いた時刻の順）。
+ * 「日付から振り返る」と「前の今ごろ」（looking-back.ts）が同じ数え方を使う。hideは抜粋の前に本文へかける処理（秘密情報の伏せ字）。
+ */
+export function dayInputs(config: HubConfig, effective: readonly EffectiveInput[], projects: Project[], hide: (text: string) => string = t => t): Map<string, DayViewInput[]> {
+  const tz = config.timezone, day = (iso: string) => localDate(iso, tz), { names, target } = projectNames(projects);
+  const days = new Map<string, DayViewInput[]>();
+  for (const unit of effective) {
+    const root = unit.chain.root, latest = unit.chain.latest;
+    const related = unit.receipt ? associatedProjects(root, unit.receipt, config) : root.project ? [root.project] : [];
+    const text = hide(latest.text).replace(/\s+/g, ' ').trim();
+    const date = day(root.occurred_at);
+    let list = days.get(date);
+    if (!list) days.set(date, list = []);
+    list.push({
+      id: root.id, kind: root.kind, path: root.path, occurred_at: root.occurred_at,
+      recorded_on: root.happened_on !== undefined && root.recorded_at !== undefined ? day(root.recorded_at) : null,
+      // 絵文字などのサロゲートペアを途中で切らないよう、文字（コードポイント）で数えて切る。
+      text: Array.from(text).length > DAY_VIEW_TEXT_CHARS ? `${Array.from(text).slice(0, DAY_VIEW_TEXT_CHARS).join('')}…` : text,
+      corrected: unit.chain.revisions.length > 0,
+      // 定義にないプロジェクト（消したプロジェクトの関連など）は示さない（アプリと同じ）。
+      projects: [...new Set(related.map(target))].filter(id => Object.hasOwn(names, id)),
+    });
+  }
+  for (const list of days.values()) list.sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at) || a.id.localeCompare(b.id));
+  return days;
+}
+
 /** すべての日の記録を集める（日付→その日の記録）。1回の読み込みで、前後の日と月の件数も求める。 */
 /** hideは抜粋の前に本文へかける処理（秘密情報の伏せ字）。切ってから伏せると、途中で切れた値が検出されずに残る。 */
 async function collect(config: HubConfig, hide: (text: string) => string = t => t): Promise<{ days: Map<string, DayRecords>; projects: Record<string, string>; problems: string[] }> {
@@ -65,10 +100,7 @@ async function collect(config: HubConfig, hide: (text: string) => string = t => 
     if (!v) days.set(date, v = emptyDay());
     return v;
   };
-  const projects = await readProjects(config), merged = mergeTargets(projects);
-  const target = (id: string) => merged.get(id) ?? id;
-  const names: Record<string, string> = { [UNASSIGNED_SCOPE]: UNASSIGNED_TITLE };
-  for (const p of projects) if (!merged.has(p.id)) names[p.id] = p.title;
+  const projects = await readProjects(config), { names, target } = projectNames(projects);
 
   // 原文。関連付けは処理記録の照合が要るので、読めないときは本人の指定だけで示す（一覧は出す）。
   let effective: EffectiveInput[];
@@ -76,21 +108,7 @@ async function collect(config: HubConfig, hide: (text: string) => string = t => 
     problems.push(`関連付け: ${e instanceof Error ? e.message : String(e)}`);
     effective = effectiveFromChains(await readCorrectionChains(config), []);
   }
-  for (const unit of effective) {
-    const root = unit.chain.root, latest = unit.chain.latest;
-    const related = unit.receipt ? associatedProjects(root, unit.receipt, config) : root.project ? [root.project] : [];
-    const text = hide(latest.text).replace(/\s+/g, ' ').trim();
-    at(day(root.occurred_at)).inputs.push({
-      id: root.id, kind: root.kind, path: root.path, occurred_at: root.occurred_at,
-      recorded_on: root.happened_on !== undefined && root.recorded_at !== undefined ? day(root.recorded_at) : null,
-      // 絵文字などのサロゲートペアを途中で切らないよう、文字（コードポイント）で数えて切る。
-      text: Array.from(text).length > DAY_VIEW_TEXT_CHARS ? `${Array.from(text).slice(0, DAY_VIEW_TEXT_CHARS).join('')}…` : text,
-      corrected: unit.chain.revisions.length > 0,
-      // 定義にないプロジェクト（消したプロジェクトの関連など）は示さない（アプリと同じ）。
-      projects: [...new Set(related.map(target))].filter(id => Object.hasOwn(names, id)),
-    });
-  }
-  for (const v of days.values()) v.inputs.sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at) || a.id.localeCompare(b.id));
+  for (const [date, inputs] of dayInputs(config, effective, projects, hide)) at(date).inputs.push(...inputs);
 
   // 完了・解決。最後の記録が完了・解決のままのもの（統合元の項目は統合先のものとして読む）。
   try {

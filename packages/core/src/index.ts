@@ -40,6 +40,8 @@ export * from './project-milestones.js';
 export * from './record-revisits.js';
 export * from './record-excerpts.js';
 export * from './project-metrics.js';
+export * from './project-concerns.js';
+export * from './looking-back.js';
 export * from './item-progress.js';
 export * from './item-somedays.js';
 export * from './item-rounds.js';

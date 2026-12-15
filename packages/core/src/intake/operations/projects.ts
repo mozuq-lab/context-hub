@@ -12,10 +12,11 @@ import { areaSchema } from '../../areas.js';
 import { MILESTONES_MAX, milestoneIdSchema, milestoneNoteSchema, milestoneTitleSchema, milestonesRecordIdSchema, setProjectMilestones } from '../../project-milestones.js';
 import { scheduleDateSchema } from '../../item-schedules.js';
 import { METRICS_MAX, metricDirections, metricIdSchema, metricNameSchema, metricNoteSchema, metricNumberSchema, metricUnitSchema, metricValueIdSchema, metricsRecordIdSchema, setMetricValue, setProjectMetrics } from '../../project-metrics.js';
+import { CONCERNS_MAX, concernIdSchema, concernOutcomes, concernPrepSchema, concernSignSchema, concernTextSchema, concernWeights, concernsRecordIdSchema, setProjectConcerns } from '../../project-concerns.js';
 import { defineOperation } from '../operation.js';
 import { digest, outcomeField, requestBase } from '../fields.js';
 
-// プロジェクトの状態・定義・作成・統合・領域・節目・数字。ハッシュは本人が確認した時点のproject.mdのもの。
+// プロジェクトの状態・定義・作成・統合・領域・節目・数字・懸念。ハッシュは本人が確認した時点のproject.mdのもの。
 
 // 本文は締めのひとこと（任意。休止・完了にするときだけ。空なら付けない）。対応前の本体は本文のある依頼を断るため、端末はintake-features.jsonのproject_status_noteを見て送る。
 export const projectStatus = defineOperation({
@@ -125,4 +126,25 @@ export const metricValue = defineOperation({
   }).strict().refine(v => v.value !== null || v.note === undefined, 'ひとことは値にだけ付けられます'),
   result: z.object({ projectId: projectIdSchema, metric: metricIdSchema, valueId: metricValueIdSchema, on: scheduleDateSchema, value: z.number().nullable(), deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setMetricValue(config, { projectId: packet.project_id, metric: packet.metric, on: packet.on, value: packet.value, ...(packet.note !== undefined ? { note: packet.note } : {}), source: packet.source, sourceEventId: id }),
+});
+
+// プロジェクトの懸念。concernsは変更後の見張っている並びの全体（空はすべて外す）。idは今ある懸念で、省くと新しい懸念。reviewedは「まだある」と見直したこと。
+// closedは見直しで閉じる懸念（起きた・もう心配ない）で、concernsには含めない。置いた日・見直した日・閉じた日はoccurred_atの暦日。
+// baseは本人が確かめた時点の懸念の記録のID（記録がなければnull）で、今の記録と違えば受け付けない（別の端末の変更を上書きしないため）。
+export const projectConcerns = defineOperation({
+  operation: 'project-concerns',
+  request: z.object({
+    ...requestBase, operation: z.literal('project-concerns'), project_id: projectIdSchema, base: concernsRecordIdSchema.nullable(),
+    concerns: z.array(z.object({ id: concernIdSchema.optional(), text: concernTextSchema, sign: concernSignSchema.nullable().optional(), prep: concernPrepSchema.nullable().optional(), weight: z.enum(concernWeights), review_on: scheduleDateSchema.nullable().optional(), reviewed: z.boolean().optional() }).strict()).max(CONCERNS_MAX),
+    closed: z.array(z.object({ id: concernIdSchema, outcome: z.enum(concernOutcomes) }).strict()).max(CONCERNS_MAX).optional(),
+    confirmed: z.literal(true), text: z.string(),
+  }).strict()
+    .refine(v => v.concerns.every(c => !c.reviewed || c.id !== undefined), '見直せるのは今ある懸念だけです')
+    .refine(v => { const ids = [...v.concerns.flatMap(c => c.id === undefined ? [] : [c.id]), ...(v.closed ?? []).map(c => c.id)]; return new Set(ids).size === ids.length; }, '同じ懸念を2回指定しています'),
+  result: z.object({ projectId: projectIdSchema, concernsId: concernsRecordIdSchema, concernIds: z.array(concernIdSchema), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setProjectConcerns(config, {
+    projectId: packet.project_id, base: packet.base, source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at,
+    concerns: packet.concerns.map(c => ({ ...(c.id !== undefined ? { id: c.id } : {}), text: c.text, sign: c.sign ?? null, prep: c.prep ?? null, weight: c.weight, reviewOn: c.review_on ?? null, ...(c.reviewed ? { reviewed: true } : {}) })),
+    ...(packet.closed?.length ? { closed: packet.closed } : {}),
+  }),
 });
