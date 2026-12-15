@@ -51,7 +51,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-delegation",
     "record-excerpt",
     "project-metrics",
-    "metric-value"
+    "metric-value",
+    "research"
   ],
   "capture_fields": [
     "happened_on",
@@ -208,6 +209,14 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "change_days": 7,
     "trend_days": 28,
     "stale_days": 28
+  },
+  "research": {
+    "enabled": false,
+    "max_question_chars": 500,
+    "tools": [
+      "web_search",
+      "web_fetch"
+    ]
   }
 }"
 `;

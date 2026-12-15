@@ -5,6 +5,7 @@ import { MockLlm } from './llm.js';
 import { OpenClawInferLlm } from './infer.js';
 import { synthesisLlmConfig } from './synthesis.js';
 import { askLlmConfig } from './ask.js';
+import { MockResearchAgent, OpenClawResearchAgent } from './research-agent.js';
 import { hash } from './storage.js';
 import type { HubConfig } from './types.js';
 
@@ -75,4 +76,6 @@ export const organizeClient = (c: HubConfig) => c.organize.llm.provider === 'moc
 /** 週次の統合に使うモデル。接続先は整理と同じで、思考の深さと出力の上限は統合用の設定を使う。 */
 export const synthesisClient = (c: HubConfig) => c.organize.llm.provider === 'mock' ? new MockLlm() : new OpenClawInferLlm(synthesisLlmConfig(c));
 /** 記録に聞くに使うクライアント。出力の上限だけを答えに合わせる（整理の上限では長い答えが失敗する）。 */
+/** 調べてまとめるに使うエージェント。接続先（OpenClawの実行ファイル）は整理と同じ。モックの設定ではWebを調べない試験用のエージェント。 */
+export const researchAgent = (c: HubConfig) => c.organize.llm.provider === 'mock' ? new MockResearchAgent() : new OpenClawResearchAgent(c.organize.llm.executable);
 export const askClient = (c: HubConfig) => c.organize.llm.provider === 'mock' ? new MockLlm() : new OpenClawInferLlm(askLlmConfig(c));

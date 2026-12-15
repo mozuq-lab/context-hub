@@ -4,6 +4,7 @@ import { projectIdSchema } from '../../projects.js';
 import { dismissGitDraft } from '../../git-drafts.js';
 import { conflictResolutionIdSchema, resolvableTargetSchema, resolveConflict } from '../../conflicts.js';
 import { ASK_QUESTION_CHARS, askIdSchema, requestAnswer } from '../../ask.js';
+import { RESEARCH_QUESTION_CHARS, requestResearch, researchIdSchema } from '../../research.js';
 import { parsePreferencesPayload, preferenceGroups, setClientPreferences } from '../../client-preferences.js';
 import { PERSON_ALIASES_MAX, PERSON_NAME_CHARS, personActions, personChangeIdSchema, personIdSchema, setPerson } from '../../people.js';
 import { defineOperation } from '../operation.js';
@@ -50,4 +51,13 @@ export const personDefinition = defineOperation({
     .refine(v => v.action === 'add' ? v.person_hash === undefined && v.name !== undefined : v.person_hash !== undefined && (v.action === 'edit' ? v.name !== undefined && v.aliases !== undefined : v.name === undefined && v.aliases === undefined), '人の定義の依頼の項目が操作と合いません'),
   result: z.object({ personId: personIdSchema, action: z.enum(personActions), changeId: personChangeIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setPerson(config, { personId: packet.person_id, action: packet.action, ...(packet.name !== undefined ? { name: packet.name } : {}), ...(packet.aliases !== undefined ? { aliases: packet.aliases } : {}), ...(packet.person_hash ? { expectedHash: packet.person_hash } : {}), source: packet.source, sourceEventId: id }),
+});
+
+// 調べてまとめる。本文が調べること。projectを付けると、そのプロジェクトに帰属・関連する記録を渡す。recordsがfalseなら記録を渡さない。調べるのはcycle。
+export const research = defineOperation({
+  operation: 'research',
+  request: z.object({ ...requestBase, operation: z.literal('research'), project: projectIdSchema.optional(), records: z.boolean().optional(), text: z.string() }).strict(),
+  result: z.object({ researchId: researchIdSchema, deduped: z.boolean() }).strict(),
+  checkText: text => { if (!text.trim() || text.length > RESEARCH_QUESTION_CHARS) throw new Error(`調べることは1〜${RESEARCH_QUESTION_CHARS}文字にしてください`); },
+  run: ({ config, id, packet }) => requestResearch(config, { question: packet.text, ...(packet.project ? { project: packet.project } : {}), ...(packet.records === false ? { useRecords: false } : {}), source: packet.source, sourceEventId: id, askedAt: new Date(packet.occurred_at).toISOString() }),
 });

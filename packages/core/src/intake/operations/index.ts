@@ -5,7 +5,7 @@ import { knowledgeApprove, knowledgeReject, knowledgeRetire, policyKeep, project
 import { itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemMilestone, itemOccurrence, itemProgress, itemReferences, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait, itemPromise, itemDelegation } from './items.js';
 import { metricValue, projectArea, projectCreate, projectDefinition, projectMerge, projectMetrics, projectMilestones, projectStatus, projectUnmerge } from './projects.js';
 import { dayClose, ideaLink, insightReaction, somedayReview, weeklyReview } from './reviews.js';
-import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition } from './others.js';
+import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition, research } from './others.js';
 
 /**
  * 受付の登録表。受付が扱う依頼の種類は、ここに並べた定義だけ。
@@ -18,7 +18,7 @@ export const intakeOperations = [
   gitDraftDismiss, projectCreate, conflictResolve, ideaLink, projectMerge, projectUnmerge, insightReaction, ask, clientPreferences, policyKeep,
   personDefinition, organizeRetry, projectArea, itemSteps, referenceMark, itemBlocks, dayClose, itemProgress, itemAgenda,
   itemRoundKeep, itemReferences, projectMilestones, itemMilestone, recordRevisit, itemPromise, itemDelegation,
-  recordExcerpt, projectMetrics, metricValue,
+  recordExcerpt, projectMetrics, metricValue, research,
 ] as const;
 export type RegisteredIntakeOperation = (typeof intakeOperations)[number];
 export type IntakeOperationName = RegisteredIntakeOperation['operation'];

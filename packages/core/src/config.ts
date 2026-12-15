@@ -9,6 +9,7 @@ import type { HubConfig } from './types.js';
 import { MAX_FILE_BYTES_LIMIT } from './attachments.js';
 import { INTAKE_ARCHIVE_MIN_DAYS } from './intake/archive-days.js';
 import { DEFAULT_DUE_LOAD, DUE_LOAD_DAYS_MAX } from './item-load.js';
+import { defaultResearch, researchToolsSchema } from './research-agent.js';
 
 export function expandPath(value: string): string {
   return resolve(value === '~' ? homedir() : value.startsWith('~/') ? join(homedir(), value.slice(2)) : value);
@@ -29,6 +30,7 @@ export function defaultConfig(vaultPath: string, statePath = join(homedir(), 'Li
     git: { enabled: false, repos: [], maxCommits: 30, lookbackDays: 14 },
     synthesis: defaultSynthesis(),
     ask: defaultAsk(),
+    research: defaultResearch(),
     privacy: { redactSecrets: true, patterns: [] },
     backup: { dir: null, verifyMaxAgeDays: 7, ageIdentity: null, ageCommand: 'age' },
     intake: { archiveAfterDays: null },
@@ -53,6 +55,9 @@ const configSchema = z.object({
     maxFocusMemos: positive.max(100), maxContextMemos: z.number().int().min(0).max(500), maxCalls: positive.max(4) }).strict().default(defaultSynthesis()),
   // 既定で有効。本人が問いを送ったときだけモデルを呼ぶ。
   ask: z.object({ enabled: z.boolean(), maxSources: positive.max(50), timeoutSec: positive.max(600), maxPerCycle: positive.max(20), dailyLimit: positive.max(1000) }).strict().default(defaultAsk()),
+  // 既定では無効。有効にしたときだけ、アプリや ctx research の依頼でエージェントにWebを調べさせる。許す道具は検索と取得が既定で、ブラウザは書いたときだけ。
+  research: z.object({ enabled: z.boolean(), tools: researchToolsSchema, maxRecords: z.number().int().min(0).max(20), timeoutSec: positive.min(60).max(3600), maxPerCycle: positive.max(5), dailyLimit: positive.max(100),
+    model: z.string().min(1).max(200).regex(/^[^\s]+$/).optional(), thinking: z.enum(['off', 'minimal', 'low', 'medium', 'high']).optional() }).strict().default(defaultResearch()),
   // 既定で有効。追加の規則は読み込み時に正規表現として組み立てられることを確かめる。
   privacy: z.object({ redactSecrets: z.boolean(), patterns: z.array(z.object({ label: z.string().min(1).max(40).regex(/^[^\]\r\n]+$/), pattern: z.string().min(1).max(500).refine(v => { try { new RegExp(v, 'gu'); return true; } catch { return false; } }, '正規表現が不正です').superRefine((v, ctx) => { const problem = dartPatternProblem(v); if (problem) ctx.addIssue({ code: 'custom', message: problem }); }) }).strict()).max(50) }).strict().default({ redactSecrets: true, patterns: [] }),
   // 既定では無効。有効にすると、HOMEの生成のたびに期日をカレンダー用のファイルへ書き出す（内容が変わったときだけ）。
@@ -92,12 +97,12 @@ function patternReasons(error: ZodError): string {
   return reasons.length ? `（${[...new Set(reasons)].slice(0, 5).join('／')}）` : '';
 }
 /** 設定ファイルへ上書きする値。入れ子は部分指定でよい。 */
-export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'privacy' | 'backup' | 'calendar' | 'intake' | 'mcp' | 'dueLoad'>> & {
+export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'research' | 'privacy' | 'backup' | 'calendar' | 'intake' | 'mcp' | 'dueLoad'>> & {
   dueLoad?: Partial<NonNullable<HubConfig['dueLoad']>>;
   mcp?: Partial<NonNullable<HubConfig['mcp']>>;
   intake?: Partial<NonNullable<HubConfig['intake']>>;
   calendar?: Partial<NonNullable<HubConfig['calendar']>>;
-  synthesis?: Partial<HubConfig['synthesis']>; ask?: Partial<HubConfig['ask']>;
+  synthesis?: Partial<HubConfig['synthesis']>; ask?: Partial<HubConfig['ask']>; research?: Partial<NonNullable<HubConfig['research']>>;
   backup?: Partial<NonNullable<HubConfig['backup']>>; capture?: Partial<HubConfig['capture']>; git?: Partial<HubConfig['git']>; privacy?: Partial<HubConfig['privacy']>; retrieve?: Partial<HubConfig['retrieve']>; logging?: Partial<HubConfig['logging']>;
   organize?: Partial<Omit<HubConfig['organize'], 'llm'>> & { llm?: Partial<HubConfig['organize']['llm']> };
 };
@@ -123,6 +128,7 @@ export async function loadConfig(path?: string, overrides: ConfigOverrides = {})
     git: { ...defaults.git, ...raw.git, ...overrides.git },
     synthesis: { ...defaults.synthesis, ...raw.synthesis, ...overrides.synthesis },
     ask: { ...defaults.ask, ...raw.ask, ...overrides.ask },
+    research: { ...defaults.research, ...raw.research, ...overrides.research },
     privacy: { ...defaults.privacy, ...raw.privacy, ...overrides.privacy },
     backup: { ...defaults.backup, ...raw.backup, ...overrides.backup },
     // reviewDaysだけを書いた設定でも、projectRootsは既定（空）を使う。

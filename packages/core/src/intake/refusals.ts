@@ -12,6 +12,7 @@ import { IdeaLinkError } from '../idea-links.js';
 import { InsightReactionError } from '../insights.js';
 import { PersonDefinitionError, personIdSchema, personReasonMessage } from '../people.js';
 import { AskError, askReasonMessage } from '../ask.js';
+import { ResearchError, researchMessage, researchRefusalCauses } from '../research.js';
 import { PreferencesError, preferencesMessage } from '../client-preferences.js';
 import { HappenedOnError, happenedOnMessage } from '../happened.js';
 import { PolicyReviewError, policyReviewMessage } from '../policy-reviews.js';
@@ -54,6 +55,7 @@ export const intakeReasonSchema=z.discriminatedUnion('code',[
  z.object({code:z.literal('occurrence-out-of-range')}).strict(),
  z.object({code:z.literal('ask-disabled')}).strict(),
  z.object({code:z.literal('ask-project-missing')}).strict(),
+ z.object({code:z.literal('research-refused'),cause:z.enum(researchRefusalCauses)}).strict(),
  z.object({code:z.literal('preferences-secret'),labels:z.array(z.string().max(40)).max(20)}).strict(),
  z.object({code:z.literal('policy-review-refused'),cause:z.enum(['missing','changed','inactive'])}).strict(),
  z.object({code:z.literal('happened-on-invalid'),cause:z.enum(['future','too-old']),max_days:z.number().int().min(1)}).strict(),
@@ -118,6 +120,7 @@ export function intakeErrorMessage(record:z.infer<typeof intakeErrorSchema>):str
  if(record.reason?.code==='revisit-refused')return revisitMessage(record.reason);
  if(record.reason?.code==='excerpt-refused')return excerptMessage(record.reason);
  if(record.reason?.code==='metric-refused')return metricMessage(record.reason);
+ if(record.reason?.code==='research-refused')return researchMessage(record.reason);
  return record.code;
 }
 
@@ -126,7 +129,7 @@ export type IntakeReason=z.infer<typeof intakeReasonSchema>;
  * 理由付きで断る例外（同じ内容で送り直しても結果が同じ、本人の答えで済むもの）。受付は理由を記録に残し、停止回復を片付ける。
  * 処理が新しい理由で断るときは、ここに例外を足し、{@link intakeReasonSchema}と{@link intakeErrorMessage}にも理由を足す。
  */
-const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError] as const;
+const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ResearchError] as const;
 /** 例外が理由付きの拒否なら、その理由。 */
 export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason:undefined;}
 /**
@@ -134,5 +137,5 @@ export function refusalReason(error:unknown):IntakeReason|undefined{return refus
  * 文を持たない失敗は、doctorでの確かめを促す共通の文にする。
  */
 export function failureCode(error:unknown,conflict:boolean):string{
- return conflict?'同じ受付IDの内容またはイベントが一致しません':error instanceof ItemTargetError?itemTargetMessage(error.reason):error instanceof PersonDefinitionError?personReasonMessage(error.reason):error instanceof OccurrenceError?occurrenceMessage(error.reason):error instanceof PreferencesError?preferencesMessage(error.reason):error instanceof AskError?askReasonMessage(error.reason):error instanceof HappenedOnError||error instanceof PolicyReviewError||error instanceof SomedayError||error instanceof OrganizeRetryError||error instanceof ItemStepsError||error instanceof ReferenceMarkError||error instanceof AttachmentError||error instanceof ItemReferencesError||error instanceof ItemBlocksError||error instanceof DayCloseError||error instanceof ItemProgressError||error instanceof ItemUnchangedError||error instanceof ProjectChangeError||error instanceof ProposalDecisionError||error instanceof GitDraftError||error instanceof CorrectionRefusedError||error instanceof MilestoneError||error instanceof RevisitError||error instanceof ExcerptError||error instanceof MetricError?error.message:'受付操作が未完了です。対象・確認情報・停止回復をdoctorで確認してください';
+ return conflict?'同じ受付IDの内容またはイベントが一致しません':error instanceof ItemTargetError?itemTargetMessage(error.reason):error instanceof PersonDefinitionError?personReasonMessage(error.reason):error instanceof OccurrenceError?occurrenceMessage(error.reason):error instanceof PreferencesError?preferencesMessage(error.reason):error instanceof AskError?askReasonMessage(error.reason):error instanceof HappenedOnError||error instanceof PolicyReviewError||error instanceof SomedayError||error instanceof OrganizeRetryError||error instanceof ItemStepsError||error instanceof ReferenceMarkError||error instanceof AttachmentError||error instanceof ItemReferencesError||error instanceof ItemBlocksError||error instanceof DayCloseError||error instanceof ItemProgressError||error instanceof ItemUnchangedError||error instanceof ProjectChangeError||error instanceof ProposalDecisionError||error instanceof GitDraftError||error instanceof CorrectionRefusedError||error instanceof MilestoneError||error instanceof RevisitError||error instanceof ExcerptError||error instanceof MetricError||error instanceof ResearchError?error.message:'受付操作が未完了です。対象・確認情報・停止回復をdoctorで確認してください';
 }

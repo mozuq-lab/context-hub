@@ -55,6 +55,8 @@ export * from './worked-items.js';
 export * from './someday.js';
 export * from './weekly-review.js';
 export * from './ask.js';
+export * from './research.js';
+export * from './research-agent.js';
 export * from './client-preferences.js';
 export * from './item-rereads.js';
 export * from './backup-check.js';
