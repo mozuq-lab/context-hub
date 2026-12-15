@@ -22,7 +22,7 @@ export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResul
 export interface CycleExtras {
  /** 週次の統合に使うモデル。思考の深さを整理と分けるには、synthesisLlmConfigの設定で作ったクライアントを渡す。省略時は整理と同じllmを使う。 */ synthesisLlm?:LlmClient;
  /** 記録に聞くに使うモデル。出力の上限を答えに合わせるには、askLlmConfigの設定で作ったクライアントを渡す。省略時は整理と同じllmを使う。 */ askLlm?:LlmClient;
- /** 調べてまとめるに使うエージェント。省略時は調べず、調べ待ちのまま残す。 */ researchAgent?:ResearchAgent;
+ /** 調べてまとめるに使うエージェント。省略時は調べず、調べ待ちのまま残す。記録との突き合わせにはaskLlm（省略時はllm）を使う。 */ researchAgent?:ResearchAgent;
  /** 週次の統合と受け付けた依頼のまとめに使う現在時刻（検証用）。 */ now?:Date;
 }
 /**
@@ -65,9 +65,6 @@ export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOp
  // アプリから届いた問い（記録に聞く）に答える。整理の後に行い、今回整理したメモも根拠にする。失敗してもcycleは止めない。
  let ask:CycleResult['ask'];
  if(config.ask.enabled)try{const answered=await answerPending(config,extras.askLlm??llm,extras.now?{now:extras.now}:{});if(answered.answered||answered.failed||answered.waiting||answered.removed)ask=answered;}catch(error){ask={error:userFacingError(error)};}
- // アプリから届いた調べてまとめるの依頼を調べる。設定で有効にしたときだけ。失敗してもcycleは止めない。
- let research:CycleResult['research'];
- if(researchSettings(config).enabled&&extras.researchAgent)try{const done=await researchPending(config,extras.researchAgent,extras.now?{now:extras.now}:{});if(done.done||done.failed||done.waiting||done.removed)research=done;}catch(error){research={error:userFacingError(error)};}
  // 設定で有効にしたときだけ、コミット履歴から下書きを作ってHOMEに載せる。失敗してもcycleは止めない。
  let git:CollectOutcome|undefined;
  if(config.git.enabled)try{git=await collectGitDrafts(config);}catch(error){git={created:[],skipped:[],errors:[{projectId:'*',repo:'*',error:error instanceof Error?error.message:String(error)}]};}
@@ -86,6 +83,9 @@ export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOp
  let tags:CycleResult['tags'];
  try{const written=await rebuildTags(config,extras.now);if(written.written||written.removed)tags=written;}catch(error){tags={error:error instanceof Error?error.message:String(error)};}
  const dashboard=await rebuildDashboard(config);
+ // アプリから届いた調べてまとめるの依頼を調べる。設定で有効にしたときだけ。1件で数分かかるので、HOMEなどを作り終えてから行う。失敗してもcycleは止めない。
+ let research:CycleResult['research'];
+ if(researchSettings(config).enabled&&extras.researchAgent)try{const done=await researchPending(config,extras.researchAgent,extras.askLlm??llm,extras.now?{now:extras.now}:{});if(done.done||done.failed||done.waiting||done.removed)research=done;}catch(error){research={error:userFacingError(error)};}
  return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(tags?{tags}:{}),...(archive?{archive}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),...(research?{research}:{}),dryRun:false};
 }
 

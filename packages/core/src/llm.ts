@@ -225,6 +225,14 @@ function mockAsk(payload: MockAskPayload): string {
   return JSON.stringify({ not_found: false, sentences: [{ text: `記録では「${quote}」とされています（mock）`, evidence: [{ ref: first.ref, quote }] }] });
 }
 
+interface MockResearchRecordsPayload { records?: { ref: string; text: string }[] }
+/** デモ・検証用: 調べてまとめるの記録との突き合わせへ、最も近い記録（先頭）の書き出しを引いて1行の節を返す。 */
+function mockResearchRecords(payload: MockResearchRecordsPayload): string {
+  const first = payload.records?.[0];
+  if (!first) return JSON.stringify({ section: '', record_refs: [] });
+  return JSON.stringify({ section: `- 記録では「${[...first.text.trim().replace(/\s+/g, ' ')].slice(0, 40).join('')}」とされています [${first.ref}]（mock）`, record_refs: [first.ref] });
+}
+
 export class MockLlm implements LlmClient {
   private readonly fixtures: (string | OrganizeResult | Error)[];
   constructor(fixtures: (string | OrganizeResult | Error)[] = []) { this.fixtures = [...fixtures]; }
@@ -235,6 +243,7 @@ export class MockLlm implements LlmClient {
     const payload = JSON.parse(prompt.slice(prompt.indexOf(dataMarker) + dataMarker.length)) as { operation?:string; metadata: { kind: string }; existing_projects: Pick<Project, 'id' | 'title' | 'aliases' | 'keywords'>[]; source_text: string; open_items?: { ref: string; text: string }[]; excluded_items?: { text: string; reason: string; own: boolean }[] };
     if (payload.operation === 'synthesis') return { text: mockSynthesis(payload as unknown as MockSynthesisPayload), model: 'mock' };
     if (payload.operation === 'ask') return { text: mockAsk(payload as unknown as MockAskPayload), model: 'mock' };
+    if (payload.operation === 'research-records') return { text: mockResearchRecords(payload as unknown as MockResearchRecordsPayload), model: 'mock' };
     const text = payload.source_text;
     const result: OrganizeResult = { category: 'unclassified', summary: text.trim().replace(/\s+/g, ' ').slice(0, 200), project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null };
     if (payload.metadata.kind === 'work-summary') {

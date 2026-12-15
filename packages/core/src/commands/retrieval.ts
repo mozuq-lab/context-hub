@@ -77,12 +77,12 @@ export const registerAsk: RegisterCommand = (program, config) => {
     });
 };
 
-/** research: エージェントにWebを調べさせ、記録も踏まえて資料の下書きを書かせる。 */
+/** research: エージェントにWebを調べさせ、記録との関係も加えて資料の下書きを書かせる。 */
 export const registerResearch: RegisterCommand = (program, config) => {
-  program.command('research <question...>').description('エージェントにWebを調べさせ、依頼に近い記録も踏まえて資料の下書きを書かせる（AI生成・未検証。メモにはしない）。OpenClawのagent execを1回動かす。設定のresearch.enabledが必要')
-    .option('--project <id>', 'このプロジェクトに帰属・関連する記録を渡す')
-    .option('--no-records', '記録を渡さず、Webだけで調べる')
-    .option('--dry-run', '渡す記録だけを表示。エージェントは動かさない')
+  program.command('research <question...>').description('エージェントにWebを調べさせて資料の下書きを書かせ、依頼に近い記録との関係を加える（AI生成・未検証。メモにはしない）。OpenClawのagent execを1回動かし、記録はエージェントへ渡さず道具のないモデルで突き合わせる。設定のresearch.enabledが必要')
+    .option('--project <id>', 'このプロジェクトに帰属・関連する記録と突き合わせる')
+    .option('--no-records', '記録と突き合わせず、Webだけで調べる')
+    .option('--dry-run', '突き合わせる記録だけを表示。エージェントもモデルも動かさない')
     .option('--json', 'JSONで出力')
     .action(async (words: string[], opts) => {
       const c = await config(), question = words.join(' ');
@@ -94,11 +94,11 @@ export const registerResearch: RegisterCommand = (program, config) => {
           project = resolveProject(projects, project);
         }
         const chosen = opts.records === false ? [] : await researchRecords(c, question, { ...(project !== undefined ? { project } : {}), limit: researchSettings(c).maxRecords });
-        output(chosen.length ? chosen.map(s => `- ${s.ref} ${s.inputId} | ${s.occurredAt} | ${s.excerpt.slice(0, 80).replace(/\r?\n/g, ' ')}`).join('\n') : '渡す記録はありません');
+        output(chosen.length ? chosen.map(s => `- ${s.ref} ${s.inputId} | ${s.occurredAt} | ${s.excerpt.slice(0, 80).replace(/\r?\n/g, ' ')}`).join('\n') : '突き合わせる記録はありません');
         return;
       }
       if (!researchSettings(c).enabled) throw new Error('調べてまとめるは無効です。設定のresearch.enabledをtrueにしてください');
-      const result = await researchQuestion(c, researchAgent(c), question, { ...(project !== undefined ? { project } : {}), useRecords: opts.records !== false });
+      const result = await researchQuestion(c, researchAgent(c), askClient(c), question, { ...(project !== undefined ? { project } : {}), useRecords: opts.records !== false });
       output(opts.json ? { question, ...result } : formatResearch(question, result));
       if (result.status === 'failed') process.exitCode = 1;
     });
