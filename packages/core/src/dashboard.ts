@@ -91,7 +91,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   const concernText=await concernSection(config,vault,sectionProblems,{clock,projects});
   // 前の今ごろ（1か月前・3か月前・半年前・1年前の同じ日に書いた記録）。読めなくてもHOMEは作る。
   let lookingBackText='';
-  try{lookingBackText=await lookingBackSection(config,{clock,effective,projects});}catch{/* 記録の不正は「失敗と競合」とdoctorで示す。 */}
+  try{lookingBackText=await lookingBackSection(config,{clock,effective,projects});}catch(error){sectionProblems.push(`- 前の今ごろを作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
   const lead=[dayNote,insightsText,nextText,revisitText,concernText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));

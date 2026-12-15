@@ -96,7 +96,7 @@ export interface ConcernDraft { id?: string; text: string; sign?: string | null;
 export interface ConcernClose { id: string; outcome: ConcernOutcome }
 export interface ProjectConcernsRequest {
   projectId: string; base: string | null; concerns: ConcernDraft[]; closed?: ConcernClose[];
-  /** 本人が操作した日時（置いた日・見直した日・閉じた日を決める）。 */ decidedAt: string;
+  /** 本人が操作した日時（置いた日・見直した日・閉じた日を決める。今より先なら今）。 */ decidedAt: string;
   source: string; sourceEventId?: string;
 }
 export interface ProjectConcernsResult { projectId: string; concernsId: string; concernIds: string[]; deduped: boolean }
@@ -107,7 +107,7 @@ export const concernDraftSchema = z.object({
 export const concernCloseSchema = z.object({ id: concernIdSchema, outcome: z.enum(concernOutcomes) }).strict();
 const requestSchema = z.object({
   projectId: projectIdSchema, base: concernsRecordIdSchema.nullable(), concerns: z.array(concernDraftSchema).max(CONCERNS_MAX),
-  closed: z.array(concernCloseSchema).max(CONCERNS_MAX).optional(), decidedAt: z.string().datetime({ offset: true }),
+  closed: z.array(concernCloseSchema).max(CONCERNS_MAX).optional(), decidedAt: z.string().refine(v => /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v)), 'タイムゾーン付き日時が必要です'),
   source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(),
 }).strict();
 /** 文の重なりの比べ方（NFKC・小文字・前後の空白）。 */
@@ -121,7 +121,8 @@ const textKey = (text: string) => text.normalize('NFKC').trim().toLowerCase();
  */
 export async function setProjectConcerns(config: HubConfig, request: ProjectConcernsRequest): Promise<ProjectConcernsResult> {
   const r = requestSchema.parse(request), vault = new Vault(config), closes = r.closed ?? [];
-  const on = localDate(r.decidedAt, config.timezone);
+  // 端末の時計が進んでいても、先の日付を置いた日・見直した日にしない。
+  const on = localDate(new Date(Math.min(Date.parse(r.decidedAt), Date.now())), config.timezone);
   return vault.withLock(async () => {
     const projects = await readProjects(config);
     if (!projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');
@@ -169,15 +170,21 @@ export async function setProjectConcerns(config: HubConfig, request: ProjectConc
   });
 }
 
-/** 見直す日が来た懸念か（今日以前の見直す日がある）。 */
-export function concernDue(c: Pick<Concern, 'review_on'>, today: string): boolean {
-  return c.review_on !== undefined && c.review_on <= today;
+/**
+ * 見直す日が来た懸念か（今日以前の見直す日があり、その日以後にまだ「まだある」と見直していない）。
+ * 次の見直す日を付け直さずに「まだある」と見直した懸念は、見直す日が過ぎたままでも出さない（次の見直す日はない扱い）。
+ */
+export function concernDue(c: Pick<Concern, 'review_on' | 'reviewed_on'>, today: string): boolean {
+  return c.review_on !== undefined && c.review_on <= today && !(c.reviewed_on !== undefined && c.reviewed_on >= c.review_on);
 }
 /** 最後に見直した日（見直していなければ置いた日）。 */
 export function concernLastLooked(c: Pick<Concern, 'since' | 'reviewed_on'>): string {
   return c.reviewed_on ?? c.since;
 }
-/** 重さ「大」で{@link CONCERN_QUIET_DAYS}日以上見直していない懸念か（見直す日が来たものは見直す日の側で示す）。 */
+/**
+ * 重さ「大」で{@link CONCERN_QUIET_DAYS}日以上見直していない懸念か（見直す日が来たものは見直す日の側で示す）。
+ * 先の見直す日を付けていても、重さ「大」を長く見ていなければ出す（週次レビューで思い出すため）。
+ */
 export function concernQuiet(c: Concern, today: string): boolean {
   if (c.weight !== 'high' || concernDue(c, today)) return false;
   return Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${concernLastLooked(c)}T00:00:00Z`)) / 86_400_000) >= CONCERN_QUIET_DAYS;
@@ -189,7 +196,7 @@ export function concernCountLabel(concerns: readonly Pick<Concern, 'weight'>[]):
   return `懸念${concerns.length}件${high ? `（大${high}）` : ''}`;
 }
 /** 見直す日の古い順（同じ日は重い順、並びの順）に並べた、見直す日が来た懸念。 */
-export function dueConcerns<T extends Pick<Concern, 'review_on' | 'weight'>>(concerns: readonly T[], today: string): T[] {
+export function dueConcerns<T extends Pick<Concern, 'review_on' | 'reviewed_on' | 'weight'>>(concerns: readonly T[], today: string): T[] {
   const rank = (w: ConcernWeight) => concernWeights.indexOf(w);
   return concerns.map((c, n) => ({ c, n })).filter(({ c }) => concernDue(c, today))
     .sort((a, b) => a.c.review_on!.localeCompare(b.c.review_on!) || rank(a.c.weight) - rank(b.c.weight) || a.n - b.n).map(({ c }) => c);

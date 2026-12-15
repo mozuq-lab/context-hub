@@ -25,5 +25,5 @@ export async function concernSection(config: HubConfig, vault: Vault, errors: st
   }
   if (!rows.length) return '';
   rows.sort((a, b) => a.on.localeCompare(b.on));
-  return `## 見直す懸念（${rows.length}件）\n本人が置いた「起きたら困ること」のうち、見直す日が来たものです。アプリのプロジェクトの画面か\`ctx project concern <project> --review <番号>\`で「まだある（次の見直す日）・起きた・もう心配ない」を選んでください。\n${rows.map(r => r.line).join('\n')}`;
+  return `## 見直す懸念（${rows.length}件）\n本人が置いた「起きたら困ること」のうち、見直す日が来たものです。アプリのプロジェクトの画面で「まだある（次の見直す日）・起きた・もう心配ない」を選んでください。CLIでは\`ctx project concern <project> --review <番号かID> --review-on <YYYY-MM-DD> --confirm\`（起きたは\`--occurred\`、もう心配ないは\`--cleared\`）です。\n${rows.map(r => r.line).join('\n')}`;
 }

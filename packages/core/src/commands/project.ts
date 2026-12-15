@@ -247,11 +247,13 @@ function concernCommand(project: Command, config: LoadConfig): void {
       if (actions[0] === 'add' && opts.text !== undefined) throw new Error('足す懸念の文は--addに指定してください（--textは--editと一緒に使います）');
       const latest = latestConcerns((await readProjectConcerns(vault)).records, id), current = latest?.concerns ?? [];
       if (!actions.length) {
-        output({ projectId: id, concernsId: latest?.id ?? null, concerns: current.map((x, n) => ({ number: n + 1, ...x, due: concernDue(x, today), quiet: concernQuiet(x, today) })), closed: latest?.closed ?? [] });
+        output({ projectId: id, concernsId: latest?.id ?? null, concerns: current.map((x, n) => ({ number: n + 1, ...x, due: concernDue(x, today), quiet: concernQuiet(x, today) })) });
         return;
       }
       if (!opts.confirm) throw new Error('懸念を変えるときは--confirmを指定してください');
       const action = actions[0]!;
+      if (['remove', 'occurred', 'cleared'].includes(action) && ['text', 'sign', 'prep', 'weight', 'reviewOn'].some(k => opts[k] !== undefined)) throw new Error('外す・閉じる懸念には--text・--sign・--prep・--weight・--review-onを指定できません');
+      if (action === 'review' && ['text', 'sign', 'prep', 'weight'].some(k => opts[k] !== undefined)) throw new Error('見直しで変えられるのは--review-onだけです（書き直すときは--editを使います）');
       const pick = (ref: string) => {
         const found = /^\d+$/.test(ref) ? current[Number(ref) - 1] : current.find(x => x.id === ref);
         if (!found) throw new Error(`懸念が見つかりません: ${ref}（ctx project concern ${id} で番号とIDを確かめてください）`);

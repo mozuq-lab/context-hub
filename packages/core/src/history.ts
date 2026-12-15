@@ -131,13 +131,14 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
       events.push({ at: record.changed_at, order: 3, line: `- ${day(record.changed_at)} 節目を越えた: ${clip(m.title, 60)}（越えた日 ${m.passed_on}${m.target ? `・目標日 ${m.target}` : ''}・${record.id}）${m.note ? `\n  - ひとこと: ${plain(m.note)}` : ''}` });
   }
   // 懸念を置いた日と、見直しで閉じた日（起きた・もう心配ない）。前の並び（base）になかった懸念を置いたものとし、閉じた懸念はその記録のclosedから載せる。
+  // 日付は本人が操作した日（記録のsince・on）。並びは記録を書いた順。
   const concernRecords = sources.concerns.filter(c => c.project_id === id), concernById = new Map(concernRecords.map(c => [c.id, c]));
   for (const record of concernRecords) {
     const before = new Set((record.base ? concernById.get(record.base)?.concerns ?? [] : []).map(c => c.id));
     for (const c of record.concerns) if (!before.has(c.id))
-      events.push({ at: record.changed_at, order: 3, line: `- ${day(record.changed_at)} 懸念を置いた（重さ${concernWeightLabels[c.weight]}）: ${clip(c.text, 60)}（${record.id}）` });
+      events.push({ at: record.changed_at, order: 3, line: `- ${c.since} 懸念を置いた（重さ${concernWeightLabels[c.weight]}）: ${clip(c.text, 60)}（${record.id}）` });
     for (const c of record.closed)
-      events.push({ at: record.changed_at, order: 3, line: `- ${day(record.changed_at)} 懸念を閉じた（${concernOutcomeLabels[c.outcome]}）: ${clip(c.text, 60)}（${c.on}・${record.id}）${c.outcome === 'occurred' && c.prep ? `\n  - 備え: ${plain(c.prep)}` : ''}` });
+      events.push({ at: record.changed_at, order: 3, line: `- ${c.on} 懸念を閉じた（${concernOutcomeLabels[c.outcome]}）: ${clip(c.text, 60)}（${record.id}）${c.outcome === 'occurred' && c.prep ? `\n  - 備え: ${plain(c.prep)}` : ''}` });
   }
   for (const c of sources.creations.filter(c => c.project_id === id))
     events.push({ at: c.created_at, order: 0, line: `- ${day(c.created_at)} プロジェクトを作成: ${clip(c.title)}${outcomeOneLine(c.outcome) ? `（望む結果: ${clip(outcomeOneLine(c.outcome))}）` : ''}（${c.id}）` });

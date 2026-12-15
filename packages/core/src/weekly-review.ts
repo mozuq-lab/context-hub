@@ -140,11 +140,14 @@ export const weeklyReviewListSchema = z.object({
   delegated_stale: z.array(delegatedStaleSchema).max(ROWS_MAX).optional(), delegated_stale_total: z.number().int().nonnegative().optional(), delegated_stale_days: z.number().int().min(1).optional(),
   /** 5. 期日のない頼まれたこと（頼まれてから promise_undated_days 日以上たち、期日のないもの。頼まれた日の古い順）。1件でもあるときだけある。 */
   promise_undated: z.array(promiseUndatedSchema).max(ROWS_MAX).optional(), promise_undated_total: z.number().int().nonnegative().optional(), promise_undated_days: z.number().int().min(1).optional(),
-  /** 3. 見直す懸念（見直す日が来たものと、重さ「大」で長く見直していないもの。見直す日・最後に見直した日の古い順）。進行中のプロジェクトの懸念だけ。1件でもあるときだけある。 */
-  concerns: z.array(concernRowSchema).max(ROWS_MAX).optional(), concern_quiet_days: z.number().int().min(1).optional(),
+  /** 3. 見直す懸念（見直す日が来たものは見直す日、重さ「大」で長く見直していないものは最後に見直した日の古い順）。concerns_totalは全件の数。進行中のプロジェクトの懸念だけ。1件でもあるときだけある。 */
+  concerns: z.array(concernRowSchema).max(ROWS_MAX).optional(), concerns_total: z.number().int().nonnegative().optional(), concern_quiet_days: z.number().int().min(1).optional(),
 }).strict();
 export type WeeklyReviewList = z.infer<typeof weeklyReviewListSchema>;
 type ItemRow = z.infer<typeof itemRef>;
+
+/** 見直す懸念の並べ方（見直す日が来たものは見直す日、長く見ていないものは最後に見直した日）。 */
+const concernKey = (c: { due: boolean; review_on: string | null; last_looked: string }) => c.due ? c.review_on! : c.last_looked;
 
 export interface WeeklyReviewInputs { projects?: Project[]; effective?: EffectiveInput[] }
 /**
@@ -300,7 +303,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
     ...(laggingRepeats.length ? { lagging_repeats: laggingRepeats.slice(0, ROWS_MAX), lagging_repeats_total: laggingRepeats.length } : {}),
     ...(handed.length ? { delegated_stale: handed.slice(0, ROWS_MAX), delegated_stale_total: handed.length, delegated_stale_days: DELEGATION_STALE_DAYS } : {}),
     ...(undated.length ? { promise_undated: undated.slice(0, ROWS_MAX), promise_undated_total: undated.length, promise_undated_days: PROMISE_UNDATED_DAYS } : {}),
-    ...(concernRows.length ? { concerns: concernRows.sort((a, b) => (a.review_on ?? a.last_looked).localeCompare(b.review_on ?? b.last_looked) || a.project_id.localeCompare(b.project_id) || a.concern_id.localeCompare(b.concern_id)).slice(0, ROWS_MAX), concern_quiet_days: CONCERN_QUIET_DAYS } : {}),
+    ...(concernRows.length ? { concerns: concernRows.sort((a, b) => concernKey(a).localeCompare(concernKey(b)) || a.project_id.localeCompare(b.project_id) || a.concern_id.localeCompare(b.concern_id)).slice(0, ROWS_MAX), concerns_total: concernRows.length, concern_quiet_days: CONCERN_QUIET_DAYS } : {}),
   };
 }
 
@@ -377,9 +380,9 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
     ].filter(Boolean).join(' / ')}`);
   }
   if (list.concerns?.length) {
-    lines.push(`   - 見直す懸念（${list.concerns.length}件。まだある（次の見直す日）・起きた（備えを次の一手に）・もう心配ないを選ぶ）:`);
+    lines.push(`   - 見直す懸念（${list.concerns_total ?? list.concerns.length}件。まだある（次の見直す日）・起きた（備えを次の一手に）・もう心配ないを選ぶ）:`);
     for (const c of list.concerns.slice(0, DIGEST_ROWS)) lines.push(`     - [${listText(c.title)}](10_projects/${c.project_id}/project.md) ${listText(c.text)}（${c.due ? `見直す日 ${c.review_on}` : `重さ大・${waitingDays(c.last_looked, today)}日見直していない`}）`);
-    lines.push(...more(Math.min(DIGEST_ROWS, list.concerns.length), list.concerns.length).map(l => `  ${l}`));
+    lines.push(...more(Math.min(DIGEST_ROWS, list.concerns.length), list.concerns_total ?? list.concerns.length).map(l => `  ${l}`));
   }
   if (list.growing?.length) lines.push(`   - 残りが${list.growing_weeks ?? FLOW_GROWING_WEEKS}週続けて増えているもの（足すより減らす判断が要るか。「いつかやる」へ移す・やめる）: ${list.growing.map(g => `${place(g.scope, titles)}（残り${g.open}件）`).join('、')}`);
   const stale = list.projects.filter(p => p.stale);

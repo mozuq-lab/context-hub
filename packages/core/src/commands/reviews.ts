@@ -150,7 +150,7 @@ function dayMonthCommand(day: Command, config: LoadConfig): void {
 }
 
 function dayLookingBackCommand(day: Command, config: LoadConfig): void {
-  day.command('looking-back [date]').description(`前の今ごろ: その日（YYYY-MM-DD。省くと今日）の1か月前・3か月前・半年前・1年前に書いたメモ・作業要約を、各日${LOOKING_BACK_PER_DAY}件まで表示する（HOMEの「前の今ごろ」と同じ）。月末はその月の最終日に寄せる。本文は伏せ字を通す。モデルを使わず、記録は書かない`)
+  day.command('looking-back [date]').description(`前の今ごろ: その日（YYYY-MM-DD。省くと今日）の1か月前・3か月前・半年前・1年前に書いたメモ・作業要約を、各日${LOOKING_BACK_PER_DAY}件まで表示する（HOMEの「前の今ごろ」と同じ）。その月にない日にちの日は出さず、月の最終日に前の月の残りの日をまとめて出す。本文は伏せ字を通す。モデルを使わず、記録は書かない`)
     .action(async date => {
       const c = await config();
       output(await lookingBack(c, date === undefined ? {} : { today: calendarDateSchema.parse(date) }));

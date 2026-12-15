@@ -6,20 +6,27 @@ import { capture } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { intakeFeatures } from '../src/intake.js';
-import { LOOKING_BACK_PER_DAY, lookingBack, lookingBackFrom, monthsBefore } from '../src/looking-back.js';
+import { LOOKING_BACK_PER_DAY, lookingBack, lookingBackDates, lookingBackFrom } from '../src/looking-back.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 
 const at = (iso: string) => ({ occurredAt: iso, receivedAt: iso });
 
-test('何か月前の日は、その月にない日をその月の最終日に寄せる', () => {
-  expect(monthsBefore('2026-12-15', 1)).toBe('2026-11-15');
-  expect(monthsBefore('2026-12-15', 12)).toBe('2025-12-15');
-  expect(monthsBefore('2027-03-31', 1)).toBe('2027-02-28');
-  expect(monthsBefore('2028-03-31', 1)).toBe('2028-02-29');
-  expect(monthsBefore('2026-08-31', 6)).toBe('2026-02-28');
-  expect(monthsBefore('2027-01-31', 3)).toBe('2026-10-31');
-  expect(monthsBefore('2026-02-15', 3)).toBe('2025-11-15');
+test('何か月前の日は、その月にない日にちの日は出さず、月の最終日に前の月の残りの日をまとめて出す', () => {
+  expect(lookingBackDates('2026-12-15', 1)).toEqual(['2026-11-15']);
+  expect(lookingBackDates('2026-12-15', 12)).toEqual(['2025-12-15']);
+  expect(lookingBackDates('2026-02-15', 3)).toEqual(['2025-11-15']);
+  expect(lookingBackDates('2027-03-28', 1)).toEqual(['2027-02-28']);
+  expect(lookingBackDates('2027-03-29', 1)).toEqual([]);
+  expect(lookingBackDates('2027-03-31', 1)).toEqual([]);
+  expect(lookingBackDates('2028-03-29', 1)).toEqual(['2028-02-29']);
+  expect(lookingBackDates('2027-02-28', 1)).toEqual(['2027-01-28', '2027-01-29', '2027-01-30', '2027-01-31']);
+  expect(lookingBackDates('2026-11-30', 1)).toEqual(['2026-10-30', '2026-10-31']);
+  expect(lookingBackDates('2026-12-31', 1)).toEqual([]);
+  expect(lookingBackDates('2027-09-30', 6)).toEqual(['2027-03-30', '2027-03-31']);
+  expect(lookingBackDates('2027-01-31', 3)).toEqual(['2026-10-31']);
+  expect(lookingBackDates('2026-08-31', 6)).toEqual([]);
+  expect(lookingBackDates('2026-08-28', 6)).toEqual(['2026-02-28']);
 });
 
 test('1か月前・3か月前・半年前・1年前の日に書いたメモと作業要約を各日2件まで、書いた時刻の順に選ぶ。行動と記録のない日は出さない', () => {
