@@ -49,6 +49,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/item-agendas/        次の一手・未解決に本人が付けた「次に話すこと」の印（登録した人）
 90_system/item-promises/       次の一手・未解決に本人が付けた「頼まれたこと」の印（相手・頼まれた日）
 90_system/item-delegations/    次の一手・未解決に本人が付けた「AIに任せる」の印（任せた日・相手のAI・ひとこと）
+90_system/item-options/        未解決に本人が並べた選択肢（名前・良い点・気になる点）と、そこから選んで決めた記録（選んだ名前・理由・解決の記録ID）
 90_system/project-milestones/  本人が置いたプロジェクトの節目の並び（変更ごとに並びの全体を1件）
 90_system/item-milestones/     次の一手・未解決を本人が節目に振り分けた記録
 90_system/record-revisits/     メモ・作業要約に本人が付けた「また読む日」と、読んだ・取りやめた記録

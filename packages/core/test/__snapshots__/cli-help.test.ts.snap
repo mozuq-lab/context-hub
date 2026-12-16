@@ -519,7 +519,7 @@ Commands:
   list <project>                                     直近に生成したNOWの項目とキーを表示
   show <project> <key>                               1つの項目の詳細を表示（元のメモ・付いている印・この項目を先に済ませることに選んでいる項目・印と報告の経緯。記録は書かない）
   load [options]                                     期日が重なる日: 今日から日ごとに、期日の来る項目の件数と手間の目安の合計を表示（定例の次の回も推定して数える。記録は書かない）
-  resolve [options] <project> <key>                  項目を完了・解決にする
+  resolve [options] <project> <key>                  項目を完了・解決にする。未解決に並べた選択肢（item options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）
   reopen [options] <project> <key>                   解決済み、または誤りとして外した項目を未解決へ戻す
   exclude [options] <project> <key>                  AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す
   add [options] <project> [text]                     本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
@@ -535,6 +535,7 @@ Commands:
   promise [options] <project> <key>                  項目に「頼まれたこと」の印を付ける（人から頼まれて、自分が返すもの）。HOMEの「頼まれたこと」にまとまり、期日を過ぎたものが先頭に出る。登録した人を相手にすると、その人の画面（40_people/<id>/SUMMARY.md）の先頭にも載る。返すと言った日は期日（schedule）で付ける。頼まれて14日たっても期日のないものは週次レビューに出る。相手はNOWとモデルへ渡す資料には載せない。AIは付けない
   delegate [options] <project> <key>                 項目に「AIに任せる」の印を付ける（調査・下書き・コード修正など、AIエージェントに頼める作業）。HOMEの「次の一手」の「AIに任せた」にまとまり、エージェントはMCPのcontexthub_delegated（ctx item delegated）で一覧を受け取る。エージェントが作業要約で項目を名指しすると最後に動いた日が残り、14日動きがないと週次レビューに出る。自動で作業を始める仕組みではない。AIは付けない
   delegated [options]                                本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（MCPのcontexthub_delegatedと同じ。任せた日の古い順）
+  options [options] <project> <key>                  未解決に選択肢を並べる（「AとBのどちらにするか」を比べて決めるため。2〜4個）。決めるときは item resolve --choose で選んだ選択肢の名前を添えると、経緯に「◯◯にした」と見送った案が残る。並べて14日たっても決めていないものは週次レビューに出る。選択肢はNOWとモデルへ渡す資料には載せない（NOWには件数だけ）。AIは並べない
   milestone [options] <project> <key>                次の一手・未解決をプロジェクトの節目（ctx project milestone）に振り分ける。HOMEに今の節目までの残りが出る。プロジェクト未定の行には付けられない。AIは振り分けない
   progress [options] <project> <key>                 次の一手に「取りかかり中」の印を付ける（数日かけて進めている項目）。印を付けた項目はHOMEの「次の一手」の先頭の「取りかかり中」にまとまり、14日更新がないと週次レビューとふりかえりに出る。--noteでどこまで進んだかを書き直せる。AIは付けない
   after [options] <project> <key>                    項目に「先に済ませること」を付ける（別の項目が済むまで手を付けられない）。先の項目が残っている間はHOMEの「次の一手」から外れて「先待ち」にまとまり、すべて片付くと「動けるようになった項目」に出る。付けられるのはプロジェクトの項目だけ。AIは付けない
@@ -688,6 +689,17 @@ Options:
   --confirm        行動と移す先を確認した本人による移動
   -h, --help       display help for command
 ",
+  "ctx item options": "Usage: ctx item options [options] <project> <key>
+
+未解決に選択肢を並べる（「AとBのどちらにするか」を比べて決めるため。2〜4個）。決めるときは item resolve --choose
+で選んだ選択肢の名前を添えると、経緯に「◯◯にした」と見送った案が残る。並べて14日たっても決めていないものは週次レビューに出る。選択肢はNOWとモデルへ渡す資料には載せない（NOWには件数だけ）。AIは並べない
+
+Options:
+  --option <spec>  選択肢（「名前|良い点|気になる点」。名前40文字・良い点と気になる点は各80文字以内で省ける。並べる順に繰り返す。変更後の全体を指定する）
+  --clear          選択肢を外す（比べるのをやめるとき。決めたら item resolve --choose で解決にする）
+  --confirm        項目を確認した本人による操作
+  -h, --help       display help for command
+",
   "ctx item progress": "Usage: ctx item progress [options] <project> <key>
 
 次の一手に「取りかかり中」の印を付ける（数日かけて進めている項目）。印を付けた項目はHOMEの「次の一手」の先頭の「取りかかり中」にまとまり、14日更新がないと週次レビューとふりかえりに出る。--noteでどこまで進んだかを書き直せる。AIは付けない
@@ -733,11 +745,14 @@ Options:
 ",
   "ctx item resolve": "Usage: ctx item resolve [options] <project> <key>
 
-項目を完了・解決にする
+項目を完了・解決にする。未解決に並べた選択肢（item
+options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）
 
 Options:
-  --confirm   項目を確認した本人による報告
-  -h, --help  display help for command
+  --choose <label>  並べた選択肢から選んだ選択肢の名前（選択肢を並べた未解決だけ）
+  --reason <text>   選んだ理由（任意・1行200文字以内。--chooseと一緒に使う）
+  --confirm         項目を確認した本人による報告
+  -h, --help        display help for command
 ",
   "ctx item round-keep": "Usage: ctx item round-keep [options] <project> <key>
 

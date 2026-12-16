@@ -387,6 +387,24 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item delegate <pr
 
 アプリの対応版では`operation: item-delegation`の受付ファイル（`delegation`に変更後の全体`{since, to?, note?}`、`null`で外す）として依頼します。指定ごとに`90_system/item-delegations/DELEG-*.json`を残し、項目ごとに最後の記録を有効とします。項目一覧の各項目にも、そのときの印を`delegation`（`id`・`since`・`to`・`note`）として書きます。読めない記録はNOW・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。上限は`intake-features.json`の`item_delegations`（`to_max_chars`・`note_max_chars`・`stale_days`）です。
 
+### 選択肢を並べて決める
+
+「ストアで配るか、直接渡すか」のような未解決は、頭の中で比べたまま長く残りがちです。解決にしても、何を候補にし、なぜそれを選んだかは残りません。プロジェクトの**未解決**に、本人が**選択肢**を2〜4個並べられます。選択肢は名前（1行40文字まで）と、任意の良い点・気になる点のひとこと（各1行80文字まで）です。同じ名前の選択肢は置けません。AIは選択肢を作らず、選びません。
+
+- 決めるときは、[完了・解決](#now項目の完了解決)の報告に、選んだ選択肢の名前と理由（任意、1行200文字まで）を添えます。項目は解決になり、経緯（HISTORY.md）の解決の行の下と、[項目の詳細](#now項目の完了解決)の経緯に「「直接渡す」にした（理由: 今月中に試してほしい）。見送った案: ストアで配る・まだ配らない」のように残ります。選択肢を添えずにふつうに解決にしてもかまいません（その場合は「解決にした」とだけ残ります）。
+- 未解決へ戻すと、決めたときの並びのまま選択肢が戻り、選び直せます。前に決めた記録も経緯に残ります。
+- 並べ直しても、最初に並べた日は変わりません。外してから並べ直すと、その日から数え直します。並べて14日たっても決めていない未解決は、[週次レビュー](project-lifecycle.md#週次レビュー)の「3. 進行中のプロジェクト」に「決めかねている問い」として出します（選んで解決にする・選択肢を直す・外す）。点検の一覧（`weekly-review`）では`undecided`です。この未解決は「長く残っている項目」には重ねません。
+- 並べられるのはプロジェクトの未解決だけです。次の一手・プロジェクト未定の行動・片付いた項目への依頼は、理由付きで断ります（`options-refused`の`not-open`・`unassigned`、`item-closed`）。選んだ名前が今の並びにない（別の端末で直した後に選んだ）依頼も断ります（`choice-missing`）。「やることに確定」で行動にしても、選択肢は写しません（行動は次の一手のため）。
+- **選択肢の中身はNOWに載せません。** NOWの行末には「選択肢3個」とだけ示し、整理用のモデルへ渡す資料にも足しません。中身は項目一覧（`now-items`の`options`）・項目の詳細・アプリにだけ示します。MCPの`contexthub_item`は、`includePersonalNotes`を設定しない限り件数と並べた日だけを返します。経緯（HISTORY.md）には、決めた結果として選んだ案・理由・見送った案の名前を載せます。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" item options <project-id> <key> --option "ストアで配る|更新が楽|審査に時間がかかる" --option "直接渡す|すぐ渡せる" --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" item resolve <project-id> <key> --choose "直接渡す" --reason "今月中に試してほしい" --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" item options <project-id> <key> --clear --confirm   # 比べるのをやめる
+```
+
+`--option`は「名前|良い点|気になる点」の形で、並べる順に繰り返します（良い点・気になる点は省けます）。指定するのは変更後の並びの全体です。アプリの対応版では、並べるのは`operation: item-options`の受付ファイル（`options`に変更後の並びの全体`[{label, pros?, cons?}]`、`null`で外す）、決めるのは`operation: item-resolution`の受付ファイルに`chosen`（選んだ名前）と`decision_reason`（理由、任意）を添えて依頼します。並べるたびに`90_system/item-options/OPT-*.json`を残し、項目ごとに最後の記録を有効とします。決めたときは、そのときの並びに`decision`（選んだ名前・理由・解決の記録ID）を足した記録を先に書いてから解決の記録を書きます（間で停止しても、同じ受付IDの再送で同じIDの解決の記録を書きます）。読めない記録はNOW・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。上限は`intake-features.json`の`item_options`（`min`・`max`・`label_max_chars`・`note_max_chars`・`reason_max_chars`・`undecided_days`）です。
+
 ### 節目に振り分ける
 
 プロジェクトの次の一手・未解決は、本人が置いた[節目](project-lifecycle.md#節目)の1つに振り分けられます（`ctx item milestone <project> <key> --milestone <番号かID> --confirm`、アプリの対応版は`operation: item-milestone`）。HOMEの「次の一手」では今の節目に入れた項目を先に並べ、見出しに今の節目までの残りを示します。振り分けは項目一覧（`now-items`の`milestone`）・HOME・アプリにだけ示し、NOWと整理用のモデルへ渡す資料には載せません。プロジェクト未定の行動には付けられません。

@@ -19,6 +19,7 @@ import { itemProgressSchema, progressIdSchema, setItemProgress } from '../../ite
 import { keepItemRounds, roundKeepIdSchema } from '../../item-rounds.js';
 import { itemMilestoneIdSchema, setItemMilestone } from '../../item-milestones.js';
 import { milestoneIdSchema } from '../../project-milestones.js';
+import { decisionReasonSchema, itemOptionListSchema, optionsIdSchema, setItemOptions } from '../../item-options.js';
 import { defineOperation } from '../operation.js';
 import { digest, requestBase } from '../fields.js';
 
@@ -27,11 +28,13 @@ import { digest, requestBase } from '../fields.js';
 // 誤りとして外す（exclude）ときだけ理由が必須で、一言を添えられる。承認操作の本文は空のままにするため、一言はfrontmatterで送る。
 export const itemResolution = defineOperation({
   operation: 'item-resolution',
-  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+  // chosenは、並べた選択肢から決めて解決にするときの選んだ選択肢の名前、decision_reasonはその理由（どちらも解決にするときだけ。item-options）。
+  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), chosen: z.string().min(1).max(40).optional(), decision_reason: decisionReasonSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
     .refine(v => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined, '理由は誤りとして外すときだけ指定します')
+    .refine(v => v.chosen !== undefined ? v.action === 'resolve' : v.decision_reason === undefined, '選んだ選択肢と理由は、解決にするときだけ指定します')
     .refine(v => v.project_id !== UNASSIGNED_SCOPE || v.action !== 'exclude' || v.reason === UNASSIGNED_EXCLUSION_REASON, 'プロジェクト未定の行は、「もう古い」としてだけ外せます'),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: itemActionSchema, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, ...(packet.chosen !== undefined ? { decision: { chosen: packet.chosen, ...(packet.decision_reason !== undefined ? { reason: packet.decision_reason } : {}) } } : {}), source: packet.source, sourceEventId: id }),
 });
 
 export const itemHintDismiss = defineOperation({
@@ -163,4 +166,12 @@ export const itemDelegation = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-delegation'), project_id: itemScopeSchema, item_key: itemKeySchema, delegation: itemDelegationSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, delegationId: delegationIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemDelegation(config, { projectId: packet.project_id, itemKey: packet.item_key, delegation: packet.delegation, source: packet.source, sourceEventId: id }),
+});
+
+// 未解決に並べる選択肢。optionsは変更後の並びの全体（2〜4個。名前・良い点・気になる点）で、nullは選択肢を外す依頼。決めるときはitem-resolutionのchosenで送る。
+export const itemOptions = defineOperation({
+  operation: 'item-options',
+  request: z.object({ ...requestBase, operation: z.literal('item-options'), project_id: projectIdSchema, item_key: itemKeySchema, options: itemOptionListSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, itemKey: digest, optionsId: optionsIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setItemOptions(config, { projectId: packet.project_id, itemKey: packet.item_key, options: packet.options, source: packet.source, sourceEventId: id }),
 });
