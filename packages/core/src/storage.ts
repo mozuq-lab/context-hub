@@ -167,8 +167,15 @@ export function releaseHeldLocksSync(): void {
  * 書き込みは一時ファイルからの置き換えで、途中で止まった操作は記録から回復する設計のため、解放してから終了しても整合性は保たれる。
  */
 export function releaseLocksOnSignal(): void {
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => { releaseHeldLocksSync(); process.exit(128 + osConstants.signals[signal]); });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => {
+    for (const hook of exitHooks) { try { hook(); } catch { /* 片付けの失敗で終了を止めない */ } }
+    releaseHeldLocksSync();
+    process.exit(128 + osConstants.signals[signal]);
+  });
 }
+const exitHooks = new Set<() => void>();
+/** 合図で終了する直前に呼ぶ片付け（同期処理だけ）。子プロセスを止めるのに使う。 */
+export function onExitSignal(hook: () => void): void { exitHooks.add(hook); }
 
 /** ファイルの複製（Vault.copyFileIn）を止めた理由。not-fileは通常のファイルでない、existsは同じ場所に別の内容がある。 */
 export class FileCopyError extends Error {

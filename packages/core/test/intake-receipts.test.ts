@@ -68,6 +68,7 @@ const summary = '## 現在地\n- [確認済み] 試作が動いた\n## 次の一
 async function projectFixture() {
   const { config, vault } = await workflowSetup(roots);
   config.ask = { ...config.ask, enabled: true };
+  config.research = { ...config.research!, enabled: true };
   await addProject(config, { id: 'hub', title: '集約ツール' });
   await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-01T00:00:00Z', receivedAt: '2026-10-01T00:00:00Z', text: summary });
   await organize(config, new MockLlm());
@@ -117,6 +118,7 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts['project-concerns'] = await accept(config, { operation: 'project-concerns', project_id: 'hub', base: null, concerns: [{ text: '締切に間に合わない', sign: '週半ばで半分に届かない', prep: '範囲を削る', weight: 'high', review_on: '2026-12-20' }], confirmed: true });
   receipts['client-preferences'] = await accept(config, { operation: 'client-preferences', confirmed: true }, JSON.stringify({ schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T01:00:00Z', value: { ids: ['hub'] } } } }));
   receipts.ask = await accept(config, { operation: 'ask', project: 'hub' }, '配布方法はどうなった？');
+  receipts.research = await accept(config, { operation: 'research', project: 'hub', records: false }, '配布方法の選択肢を調べて');
   receipts['weekly-review'] = await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
   receipts['day-close'] = await accept(config, { operation: 'day-close', action: 'close', on: today(config), confirmed: true }, '請求書を出す');
   receipts['project-status'] = await accept(config, { operation: 'project-status', project_id: 'hub', project_hash: await projectHash('hub'), status: 'paused', confirmed: true });

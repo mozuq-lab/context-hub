@@ -37,6 +37,13 @@ export interface HubConfig {
    */
   ask: { enabled: boolean; maxSources: number; timeoutSec: number; maxPerCycle: number; dailyLimit: number };
   /**
+   * 調べてまとめる（ctx research・アプリの「調べてまとめる」）。OpenClawの`agent exec`でエージェントを1回動かし、Webを調べて資料の下書きを書かせる。
+   * 既定では無効。toolsは許す道具（web_search・web_fetch・browser。既定は前の2つ）で、それ以外の道具は禁じる。エージェントには本人の記録を渡さず、
+   * 調べた後に道具を持たないモデル（記録に聞くと同じ呼び出し）で、依頼に近い記録を最大maxRecords件、伏せ字にして突き合わせる。
+   * アプリからの依頼はcycleで1回にmaxPerCycle件まで調べ、直近24時間の呼び出しがdailyLimitに達したら次の日まで待たせる。modelとthinkingは省略時OpenClawの設定に従う。
+   */
+  research?: { enabled: boolean; tools: ('web_search' | 'web_fetch' | 'browser')[]; maxRecords: number; timeoutSec: number; maxPerCycle: number; dailyLimit: number; model?: string; thinking?: ThinkingLevel };
+  /**
    * 本人が付けた期日（と、選んだときは次に見直す日）を、カレンダーに読み込めるファイル（90_system/calendar/contexthub.ics）へ書き出す。既定では無効。
    * titlesがprojectなら、件名と説明に項目の本文を入れず、プロジェクト名と「次の一手」「未解決」だけにする。
    */

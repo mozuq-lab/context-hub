@@ -9,6 +9,7 @@ import { readWeeklyReviews } from '../weekly-review.js';
 import { readItemRoundKeeps } from '../item-rounds.js';
 import { readItemOccurrences,type readItemSchedules } from '../item-schedules.js';
 import { readAskRecords } from '../ask.js';
+import { readResearchRecords } from '../research.js';
 import { mergeIssues } from '../projects.js';
 import { dateLabel } from '../views.js';
 import { intakePaths,intakeErrorSchema,intakeErrorMessage,isIntakeRefusal,withdrawnIntake,refusalNoticeVisible,REFUSAL_NOTICE_DAYS,type readIntakeReceipts } from '../intake.js';
@@ -63,6 +64,7 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  for(const path of (await readItemOccurrences(vault)).problems)errors.push(`- [定例の回の記録が不正です](${path})`);
  for(const path of (await readItemRoundKeeps(vault)).problems)errors.push(`- [定例の「そのまま」の記録が不正です](${path})`);
  for(const path of (await readAskRecords(vault)).problems)errors.push(`- [記録に聞くの問いと答えの記録が不正です](${path})`);
+ for(const path of (await readResearchRecords(vault)).problems)errors.push(`- [調べてまとめるの依頼と結果の記録が不正です](${path})`);
  return referenceMarks;
 }
 /** HOMEの「見直す方針」の欄。記録の不正はerrorsへ足す。 */

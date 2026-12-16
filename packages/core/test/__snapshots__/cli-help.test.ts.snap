@@ -42,6 +42,8 @@ Commands:
                                        の一覧（件数・最後に使った日時。モデルは使わない）。タグで引くには find
                                        --tag
   ask [options] <question...>          記録だけを根拠に、問いへ引用付きで答える（AI生成・未検証。引用は記録と一致するものだけを残す）。整理と同じモデルを1回呼ぶ
+  research [options] <question...>     エージェントにWebを調べさせて資料の下書きを書かせ、依頼に近い記録との関係を加える（AI生成・未検証。メモにはしない）。OpenClawのagent
+                                       execを1回動かし、記録はエージェントへ渡さず道具のないモデルで突き合わせる。設定のresearch.enabledが必要
   retry-organize [options] <input-id>  整理（AIの読み取り）に失敗したメモ1件のやり直しを頼み、次の整理（cycle）で1回だけ試す。organize
                                        --retry-failedと違い、選んだ1件だけを対象にし、organize.maxAttemptsには縛られない
   ingest [options]                     同期受付ファイルを正式保存
@@ -1173,6 +1175,18 @@ Options:
 Options:
   --hash <sha256>  候補一覧で確認した内容ハッシュ
   -h, --help       display help for command
+",
+  "ctx research": "Usage: ctx research [options] <question...>
+
+エージェントにWebを調べさせて資料の下書きを書かせ、依頼に近い記録との関係を加える（AI生成・未検証。メモにはしない）。OpenClawのagent
+execを1回動かし、記録はエージェントへ渡さず道具のないモデルで突き合わせる。設定のresearch.enabledが必要
+
+Options:
+  --project <id>  このプロジェクトに帰属・関連する記録と突き合わせる
+  --no-records    記録と突き合わせず、Webだけで調べる
+  --dry-run       突き合わせる記録だけを表示。エージェントもモデルも動かさない
+  --json          JSONで出力
+  -h, --help      display help for command
 ",
   "ctx resume": "Usage: ctx resume [options] <project>
 

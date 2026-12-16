@@ -25,6 +25,7 @@ import { readRecordRevisits } from './record-revisits.js';
 import { readDayCloses } from './day-closes.js';
 import { readWeeklyReviews } from './weekly-review.js';
 import { readAskRecords } from './ask.js';
+import { readResearchRecords } from './research.js';
 import { readPolicyReviews } from './policy-reviews.js';
 import { readItemResolutions } from './item-resolutions.js';
 import { readRereads } from './item-rereads.js';
@@ -94,6 +95,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readItemOccurrences(vault)).problems) issues.push(`定例の回の記録が不正です: ${path}`); } catch { issues.push('定例の回の記録を走査できません'); }
   try { for (const path of (await readItemRoundKeeps(vault)).problems) issues.push(`定例の「そのまま」の記録が不正です: ${path}`); } catch { issues.push('定例の「そのまま」の記録を走査できません'); }
   try { for (const path of (await readAskRecords(vault)).problems) issues.push(`記録に聞くの問いと答えの記録が不正です: ${path}`); } catch { issues.push('記録に聞くの問いと答えの記録を走査できません'); }
+  try { for (const path of (await readResearchRecords(vault)).problems) issues.push(`調べてまとめるの依頼と結果の記録が不正です: ${path}`); } catch { issues.push('調べてまとめるの依頼と結果の記録を走査できません'); }
   try { for (const path of (await readPolicyReviews(vault)).problems) issues.push(`方針の見直しの記録が不正です: ${path}`); } catch { issues.push('方針の見直しの記録を走査できません'); }
   try { await readItemResolutions(vault); } catch (error) { issues.push(error instanceof Error && error.message.startsWith('解決記録') ? error.message : '完了・解決・誤りとして外した記録を走査できません'); }
   try { for (const path of (await readSynthesisRuns(vault)).problems) issues.push(`週次の統合の記録が不正です: ${path}`); } catch { issues.push('週次の統合の記録を走査できません'); }

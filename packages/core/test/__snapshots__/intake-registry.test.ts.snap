@@ -52,7 +52,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "record-excerpt",
     "project-metrics",
     "metric-value",
-    "project-concerns"
+    "project-concerns",
+    "research"
   ],
   "capture_fields": [
     "happened_on",
@@ -225,6 +226,14 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       12
     ],
     "per_day": 2
+  },
+  "research": {
+    "enabled": false,
+    "max_question_chars": 500,
+    "tools": [
+      "web_search",
+      "web_fetch"
+    ]
   }
 }"
 `;
