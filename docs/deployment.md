@@ -6,7 +6,7 @@
 
 ## 対応範囲
 
-- Node 24以上、npm、Git、tarを使用します。初版のサービス制御はmacOSの利用者LaunchAgentとOpenClaw **2026.9.9**が対象です。pluginのSDK互換範囲とは別の対応条件です。
+- Node 24以上、npm、Git、tarを使用します。サービス制御はmacOSの利用者LaunchAgentとOpenClaw **2026.9.9**・**2026.12.13**が対象です。pluginのSDK互換範囲とは別の対応条件です。
 - 既存のOpenClaw plugin、1つの`cycle` command automation、指定した同期・日次backup・週次backup-verifyのLaunchAgentを扱います。ジョブや認証は新規登録しません。
 - OpenClawを使わない構成では`openclaw: null`を明示できます。各LaunchAgentも未使用なら`null`にします。外部のWriterや同期を使っているのに未使用と指定しないでください。宣言したサービスだけを停止します。
 - Vault形式の変換、Windows/Linuxのサービス管理、Flutterアプリ更新、Codex/Claude Codeのグローバル設定・hook、独自の起動スクリプトは対象外です。
@@ -56,7 +56,7 @@ npm run deploy -- plan --config "<deployment.jsonの絶対パス>"
 npm run deploy -- apply --plan "<表示されたplan.json>" --confirm "<表示されたplanHash>"
 ```
 
-確認後に設定・配布物・候補・取得元が変わっていれば、サービス操作前に止まります。変更があればplanを作り直してください。AIに依頼する場合も、具体的なplanを確認して適用を指示します。
+計画作成後にOpenClawを更新した場合は、対応版同士でも新しく計画を作り直してください。確認後にOpenClawの版・設定・配布物・候補・取得元が変わっていれば、サービス操作前に止まります。変更があればplanを作り直してください。AIに依頼する場合も、具体的なplanを確認して適用を指示します。
 
 適用では元のサービス状態を記録し、ジョブ・同期等を一時停止して共通Vaultロックを取得します。Vaultと変更対象をバックアップし、アーカイブを最後まで読めることを確かめてからコードと配布物を切り替えます。`doctor`・設定・Gateway/pluginを検査して、元が稼働中だったものだけを再開します。追加の手動整理やDiscord送信はしません。
 

@@ -45,9 +45,9 @@ export async function intakeFailure(f,id=`REQ-${'a'.repeat(32)}`){
  await writeFile(pending,JSON.stringify({schema_version:1,request_id:id,request_hash:hash(raw),path,raw})+'\n');
  return{requestId:id,paths:{input:join(f.vault,path),pending,error}};
 }
-export async function fakeServices(f){
+export async function fakeServices(f,version='2026.9.9'){
  const serviceState=new Map(),plistValues=new Map(),calls=[];
- const host=join(f.root,'openclaw');await mkdir(host);await writeFile(join(host,'openclaw.mjs'),'// 架空の実行ファイル\n',{mode:0o700});await writeFile(join(host,'package.json'),'{"name":"openclaw","version":"2026.9.9"}');
+ const host=join(f.root,'openclaw');await mkdir(host);await writeFile(join(host,'openclaw.mjs'),'// 架空の実行ファイル\n',{mode:0o700});await writeFile(join(host,'package.json'),JSON.stringify({name:'openclaw',version}));
  const gateway=join(f.root,'gateway.plist'),sync=join(f.root,'sync.plist');
  const gw={Label:'ai.openclaw.gateway',ProgramArguments:['/fake/node','/fake/openclaw/dist/index.js','gateway'],RunAtLoad:true};
  const sy={Label:'com.context-hub.sync',ProgramArguments:['/fake/syncthing','serve'],RunAtLoad:true};
@@ -68,7 +68,7 @@ export async function fakeServices(f){
    serviceState.set(label,args[0]==='bootstrap');return{code:0,stdout:'',stderr:''};
   }
   if(exe===f.config.openclaw.executable){
-   if(args[0]==='--version')return{code:0,stdout:'2026.9.9\n',stderr:''};
+   if(args[0]==='--version')return{code:0,stdout:`OpenClaw ${version} (abcdef1)\n`,stderr:''};
    if(args[0]==='automations'){
     if(!serviceState.get('ai.openclaw.gateway'))return{code:1,stdout:'',stderr:'Gateway is stopped'};
     if(!['show','disable','enable','edit'].includes(args[1]))return{code:1,stdout:'',stderr:'unsupported fixture command'};

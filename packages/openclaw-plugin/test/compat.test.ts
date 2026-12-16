@@ -20,6 +20,7 @@ describe('プラグインAPIの互換範囲', () => {
     const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
     const range: string = pkg.openclaw.compat.pluginApi;
     expect(range).toMatch(/^>=/);
+    expect(VERIFIED_HOST_VERSIONS).toContain('2026.12.13');
     for (const version of VERIFIED_HOST_VERSIONS) expect(satisfiesPluginApiRange(version, range)).toBe(true);
     expect(satisfiesPluginApiRange('2027.0.0', range)).toBe(false);
     expect(pkg.peerDependencies.openclaw).toBe(range);
