@@ -107,3 +107,8 @@ test('元から未登録の同期を再開しない',async()=>{
  const c=await loadConfig(f.file,f.repository),deps={run:fake.execute,platform:'darwin',ready:fake.ready},snapshot=await inspectServices(c,f.repository,deps);
  await stopServices(c,snapshot,deps);await resumeServices(c,snapshot,deps);expect(fake.serviceState.get('com.context-hub.sync')).toBe(false);
 });
+test.each(['2026.9.9-beta.1','2026.12.13-rc.1','2026.12.14','2026.12.13.1'])('未対応の版 %s を許可しない',async version=>{
+ const f=await fixture();fs.push(f);
+ const fake=await fakeServices(f,version),c=await loadConfig(f.file,f.repository);
+ await expect(inspectServices(c,f.repository,{run:fake.execute,platform:'darwin'})).rejects.toThrow(/未対応/);
+});

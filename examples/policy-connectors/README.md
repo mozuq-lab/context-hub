@@ -29,7 +29,7 @@ node scripts/prepare-policy-setup.mjs --config /absolute/path/config.json --out 
 | Codexのローカルorchestration/execution | SessionStart/UserPromptSubmit/SubagentStart | 合成stdin/stdoutを検証。additionalContextLimit:0と68KiB出力上限を併用。実セッションは導入後のゲート |
 | Codexのcloud orchestration | 共通指示からCLIで全文読取 | ローカルcommand hookは非対応。自動注入と同等としない |
 | Claude Code | 同じ3イベントのadditionalContext | 合成契約を検証。UserPromptSubmitは読取失敗をblock。子タスクは既存contextを保持する間は起動時の版を使い、compaction後の再注入はホスト仕様に従う。実セッションは別ゲート |
-| OpenClaw 2026.9.9 | opt-in agentのbefore_prompt_build | 導入版SDKと合成APIで検証。Gateway/モデルでは未検証。context追加だけではツールや子タスクの停止を強制できない |
+| OpenClaw 2026.9.9・2026.12.13 | opt-in agentのbefore_prompt_build | 導入版SDKと合成APIで検証。Gateway/モデルでは未検証。context追加だけではツールや子タスクの停止を強制できない |
 
 SessionStart/SubagentStartはホストによって停止を保証しません。失敗contextと共通指示で未読のまま変更・外部操作を始めないよう案内し、UserPromptSubmitが対応する経路では依頼をblockします。任意のAI実行環境全体に対する強制的なアクセス制御ではありません。復旧相談は続けられます。失敗を空の方針や古い成功キャッシュへ変えません。
 
@@ -47,4 +47,4 @@ SessionStart/SubagentStartはホストによって停止を保証しません。
 
 ## 根拠
 
-[Codex hooks](https://learn.chatgpt.com/docs/hooks)、[共通指示](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Claude Code hooks](https://code.claude.com/docs/en/hooks)、[Claude Code memory](https://code.claude.com/docs/en/memory)。OpenClawはインストール版2026.9.9のローカルdocsと公開型を正とします。
+[Codex hooks](https://learn.chatgpt.com/docs/hooks)、[共通指示](https://learn.chatgpt.com/docs/agent-configuration/agents-md)、[Claude Code hooks](https://code.claude.com/docs/en/hooks)、[Claude Code memory](https://code.claude.com/docs/en/memory)。OpenClawはインストール版2026.12.13のローカルdocsと公開型を正とします。

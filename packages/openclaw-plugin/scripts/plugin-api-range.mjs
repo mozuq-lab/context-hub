@@ -1,6 +1,6 @@
 // OpenClawホストの版が package.json の openclaw.compat.pluginApi に収まるかを判定する。
 // ホストは semver の比較子で評価する。ここでは数値3要素と >= > <= < = の空白区切りAND だけを扱い、他の書式は拒否する。
-export const VERIFIED_HOST_VERSIONS = Object.freeze(['2026.9.4', '2026.9.6', '2026.9.8', '2026.9.9']);
+export const VERIFIED_HOST_VERSIONS = Object.freeze(['2026.9.4', '2026.9.6', '2026.9.8', '2026.9.9', '2026.12.13']);
 
 function parseVersion(text) {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(text).trim());

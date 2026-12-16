@@ -4,7 +4,7 @@ import {unlink,chmod} from 'node:fs/promises';
 import {loadConfig} from './config.mjs';
 import {sha,exists,readJson,readBytes,fileHash,treeHash,writeJson,atomicWrite,privateDir,durableRename,withUpdateLock,checked,run,archiveHash,safePath} from './common.mjs';
 import {releaseAt,releaseName,coreDoctor} from './prepare.mjs';
-import {inspectServices,stopServices,haltServices,resumeServices,verifyServices,jobHash} from './services.mjs';
+import {serviceVersion,inspectServices,stopServices,haltServices,resumeServices,verifyServices,jobHash} from './services.mjs';
 
 async function matches(path,expected){if(await fileHash(path)!==expected)throw new Error('確認後に管理対象が変更されています。planを作り直してください');}
 function failureOf(error,phase){
@@ -47,13 +47,15 @@ export async function applyPlan(planPath,confirmation,deps={}){
    const current=await releaseAt(runtime);if(JSON.stringify(current??null)!==JSON.stringify(p.previous)||current&&await treeHash(runtime)!==current.treeHash)throw new Error('確認後に運用コードが変更されています');
    await validateTargets(false);
    const s=await inspectServices(c,current?runtime:c.previousRuntimePath??p.repository,deps);
-   if(s.agents.some((a,i)=>a.loaded!==p.snapshot.agents[i]?.loaded||a.hash!==p.snapshot.agents[i]?.hash)||Boolean(s.job)!==Boolean(p.snapshot.job)||s.job&&(jobHash(s.job)!==jobHash(p.snapshot.job)||s.job.configRevision!==p.snapshot.job.configRevision))throw new Error('確認後にサービス設定・状態が変更されています');
+   if(s.version!==p.snapshot.version||s.agents.some((a,i)=>a.loaded!==p.snapshot.agents[i]?.loaded||a.hash!==p.snapshot.agents[i]?.hash)||Boolean(s.job)!==Boolean(p.snapshot.job)||s.job&&(jobHash(s.job)!==jobHash(p.snapshot.job)||s.job.configRevision!==p.snapshot.job.configRevision))throw new Error('確認後にサービス設定・状態が変更されています');
    await coreDoctor(candidate,c,{...deps,logFile:join(folder,'doctor-apply-before.log')},p.doctor??{issues:0});
    state={schema_version:1,planId:p.planId,planHash,phase:'ready',writersResumed:false,hadRuntime:Boolean(current),backedUp:false};
    if(current?.commit===p.commit&&!p.changes.length&&!p.controlChanges.length){
     await writeJson(join(runtime,releaseName),{...current,assets:p.assets,preserved:p.preserved});state.runtimeTreeHash=current.treeHash;state.phase='completed';await writeJson(statePath,state);return{commit:p.commit,unchanged:true};
    }
-  }else{await validateTargets(true);await coreDoctor(await exists(candidate)?candidate:runtime,c,{...deps,logFile:join(folder,'doctor-apply-before.log')},p.doctor??{issues:0});}
+  }else{
+   if(await serviceVersion(c,deps)!==p.snapshot.version)throw new Error('中断中にOpenClawの版が変更されています');
+   await validateTargets(true);await coreDoctor(await exists(candidate)?candidate:runtime,c,{...deps,logFile:join(folder,'doctor-apply-before.log')},p.doctor??{issues:0});}
   const phase=async name=>{state.phase=name;await writeJson(statePath,state);await deps.onProgress?.({phase:name});};
   async function validateTargets(partial){
    for(const a of [...p.changes,...p.controlChanges]){const h=await fileHash(a.path);if(h!==a.beforeHash&&!(partial&&h===a.afterHash))throw new Error('確認後に配布物・設定が変更されています');}

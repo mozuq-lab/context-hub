@@ -2,7 +2,7 @@ import {join,dirname} from 'node:path';
 import {realpath,readFile} from 'node:fs/promises';
 import {run,checked,readJson,fileHash,sha,atomicWrite} from './common.mjs';
 
-// OpenClaw 2026.9.9のread viewに追加される実行状態と派生revisionを、設定本体から分ける。
+// OpenClawのread viewに追加される実行状態と派生revisionを、設定本体から分ける。
 const jobViewFields=['state','status','updatedAtMs','effectiveAgentId','configRevision','nextRunAtMs','lastRunAtMs','lastRunStatus','lastRunError','lastDelivered','lastDeliveryStatus','lastDeliveryError','deliverySuppressionReason','lastFailureNotificationDelivered','lastFailureNotificationDeliveryStatus','lastFailureNotificationDeliveryError'];
 export const jobHash=job=>{const v=structuredClone(job);for(const key of jobViewFields)delete v[key];return sha(JSON.stringify(v));};
 const environment=c=>({...process.env,OPENCLAW_CONFIG_PATH:c.openclaw.configPath,OPENCLAW_CONFIG_READONLY:'1'});
@@ -14,12 +14,18 @@ async function loaded(label,deps){
  if(r.code!==0){if(/Could not find.*service|No such process/i.test(r.stderr+r.stdout))return{loaded:false,running:false};throw new Error('LaunchAgentの状態を取得できません');}
  const state=/^\s*state = (.+)$/m.exec(r.stdout)?.[1],pid=Number(/^\s*pid = (\d+)$/m.exec(r.stdout)?.[1]);return{loaded:true,running:state==='running',pid:pid||null};
 }
+// SDKの型互換性とは別に、CLIとサービス制御を検証した版だけを許可する。
+const serviceVersions=new Set(['2026.9.9','2026.12.13']);
+export async function serviceVersion(c,deps={}){
+ if(!c.openclaw)return null;
+ const output=await command(c,['--version'],deps);
+ const version=/^(?:OpenClaw )?(\d+\.\d+\.\d+)(?: \([a-f0-9]+\))?$/.exec(output.trim())?.[1];
+ if(!serviceVersions.has(version))throw new Error('サービス操作が未対応のOpenClaw版です');
+ return version;
+}
 export async function inspectServices(c,fromRoot,deps={}){
  if((c.openclaw||Object.values(c.launchd).some(Boolean))&&(deps.platform??process.platform)!=='darwin')throw new Error('サービス制御はmacOSだけに対応しています');
- const snapshot={agents:[],job:null,version:null};
- if(c.openclaw){
-  const version=await command(c,['--version'],deps);if(!/\b2026\.9\.9\b/.test(version))throw new Error('サービス操作が未対応のOpenClaw版です');snapshot.version='2026.9.9';
- }
+ const snapshot={agents:[],job:null,version:await serviceVersion(c,deps)};
  const files=[...(c.openclaw?[['gateway',c.openclaw.gatewayPlist]]:[]),...Object.entries(c.launchd).filter(([,p])=>p)];
  const labels=new Set();
  for(const[role,path]of files){

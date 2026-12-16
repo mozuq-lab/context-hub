@@ -34,6 +34,8 @@ npm run check:sdk --workspace=@context-hub/openclaw-plugin -- "<OpenClawパッ�
 
 検証済み版は`packages/openclaw-plugin/scripts/plugin-api-range.mjs`で管理します。未登録版では、導入版のdocsと型を確認し、実際に検査してから追加します。package.jsonの互換範囲を単一の版へ固定しません。
 
+OpenClaw 2026.12.13では導入版の公開型とpluginの互換性を確認しています。更新ツールの対応版は別に `scripts/deploy/services.mjs` の `serviceVersions` で管理します。版を追加するときはCLIの版表示、automationの読み取りと操作、Gatewayの状態確認、pluginの登録確認を導入版と照合してください。サービスの停止・再開は一時Vaultとfakeで検証し、実機での切り替えは含みません。
+
 ## CIと公開物
 
 GitHub ActionsはNode 24でcheck/test/build/demoと監査を行います。キーや個人設定は不要です。

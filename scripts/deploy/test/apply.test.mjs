@@ -153,3 +153,21 @@ test.each(['swapping','old-moved','installed'])('実プロセスが%sで強制�
  await unlockVault(f.hub,'writer');await unlockVault(f.hub,'organize');
  await applyPlan(p.planPath,p.planHash,{run:f.execute});expect((await deploymentStatus(f.file)).commit).toBe(p.summary.commit);
 },30000);
+test('OpenClaw 2026.12.13で計画を作り、ジョブとサービスを復帰する',async()=>{
+ const f=await setup(),fake=await fakeServices(f,'2026.12.13');
+ const deps={run:fake.execute,platform:'darwin',ready:fake.ready};
+ const p=await preparePlan(f.file,{repository:f.repository,...deps});
+ expect(JSON.parse(await readFile(p.planPath,'utf8')).snapshot.version).toBe('2026.12.13');
+ await applyPlan(p.planPath,p.planHash,deps);
+ expect(fake.getJob().enabled).toBe(true);
+ expect([...fake.serviceState.values()]).toEqual([true,true]);
+},30000);
+test('計画後に別の対応版へ変わったら、ジョブとサービスの停止前に拒否する',async()=>{
+ const f=await setup(),fake=await fakeServices(f,'2026.12.13');
+ const deps={run:fake.execute,platform:'darwin',ready:fake.ready};
+ const p=await preparePlan(f.file,{repository:f.repository,...deps});
+ fake.calls.length=0;
+ const run=async(exe,args,o)=>args[0]==='--version'?{code:0,stdout:'2026.9.9\n',stderr:''}:fake.execute(exe,args,o);
+ await expect(applyPlan(p.planPath,p.planHash,{...deps,run})).rejects.toThrow(/変更/);
+ expect(fake.calls.some(([,op,verb])=>op==='bootout'||op==='automations'&&verb==='disable')).toBe(false);
+},30000);
