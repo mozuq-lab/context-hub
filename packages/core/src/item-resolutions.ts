@@ -80,6 +80,8 @@ const nowItemSchema = z.object({
   progress: z.object({ id: z.string().regex(/^PROG-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), updated: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().min(1).max(80).optional() }).strict().optional(),
   // 本人が付けた「先に済ませること」（item-blocks）。itemsは先の項目（置き場・キー・欄・本文・根拠の入力。根拠は統合先への読み替えに使う）。先の項目の今の状態は、読む側が先の項目の一覧から決める。印のない項目と旧版の一覧にはない。
   after: z.object({ id: z.string().regex(/^BLK-[0-9A-HJKMNP-TV-Z]{26}$/), items: z.array(z.object({ project_id: itemScopeSchema, item_key: digest, section: z.enum(itemSections), text: z.string().max(4000), input_id: inputIdSchema }).strict()).min(1).max(3) }).strict().optional(),
+  // 本人が未解決に並べた選択肢（item-options）。sinceは最初に並べた日、listは選択肢（名前・良い点・気になる点）。選択肢のない項目と旧版の一覧にはない。
+  options: z.object({ id: z.string().regex(/^OPT-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), list: z.array(z.object({ label: z.string().min(1).max(40), pros: z.string().min(1).max(80).optional(), cons: z.string().min(1).max(80).optional() }).strict()).min(2).max(4) }).strict().optional(),
   // 本人が「いつかやる」へ移した項目（item-somedays）。sinceは移した日、reviewedは最後に見直した日（見直していなければ移した日）。移していない項目と旧版の一覧にはない。
   someday: z.object({ id: z.string().regex(/^SMD-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reviewed: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict().optional(),
   // 本人がプロジェクトを指定したメモから、AIが「片付いたかも」と示したもの。未確認で、完了・解決ではない。片付いていない項目にだけ付く。
@@ -243,9 +245,12 @@ export async function readNowItems(vault: Vault, projectId: string): Promise<Now
   return parsed;
 }
 
-export interface ItemResolutionRequest { projectId: string; itemKey: string; action: ItemAction; source: string; sourceEventId?: string; /** 誤りとして外す理由（action: exclude のときだけ、必須）。 */ reason?: ExclusionReason; /** 本人の一言（任意）。 */ note?: string }
+export interface ItemResolutionRequest {
+  projectId: string; itemKey: string; action: ItemAction; source: string; sourceEventId?: string; /** 誤りとして外す理由（action: exclude のときだけ、必須）。 */ reason?: ExclusionReason; /** 本人の一言（任意）。 */ note?: string;
+  /** 並べた選択肢から決めて解決にするときの、選んだ選択肢の名前と理由（action: resolve の未解決だけ。item-options.ts）。 */ decision?: { chosen: string; reason?: string };
+}
 export interface ItemResolutionResult { projectId: string; itemKey: string; action: ItemAction; resolutionId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional() }).strict();
+const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), decision: z.object({ chosen: z.string(), reason: z.string().optional() }).strict().optional() }).strict();
 
 /**
  * 直近に生成したNOW項目の一覧にある項目だけを、完了・解決にする、誤りとして外す、または未解決へ戻す。
@@ -261,6 +266,10 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
   // プロジェクト未定の行は、メモの読み直しや関連の変更をしない。外す理由は「もう古い」（行動ではない・もうやらない）だけ。
   if (unassigned && r.action === 'exclude' && r.reason !== UNASSIGNED_EXCLUSION_REASON) throw new Error('プロジェクト未定の行は、「もう古い」としてだけ外せます（メモの読み直しはしません）');
   const { rebuildUnassignedLocked } = unassigned ? await import('./unassigned-actions.js') : { rebuildUnassignedLocked: undefined };
+  // 選択肢から決める報告は、決めた記録（item-options）も書く。item-options.tsはこのファイルを読み込むため、循環を避けて遅延読込する。
+  const decide = r.decision ? await import('./item-options.js') : undefined;
+  if (decide && r.action !== 'resolve') throw new decide.ItemOptionsError({ code: 'options-refused', cause: 'not-resolve' });
+  const decision = decide && r.decision ? decide.decisionRequestSchema.parse(r.decision) : undefined;
   return vault.withLock(async () => {
     const projects = await readProjects(config);
     if (!unassigned && !projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');
@@ -280,6 +289,12 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
       const previous = (await readItemResolutions(vault, { raw: true })).find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
         if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey || previous.action !== r.action || previous.reason !== r.reason || previous.note !== r.note) throw new Error('同じ受付IDで別の解決報告が記録されています');
+        // 決めた記録は解決の記録より先に書くので、解決の記録があれば決めた記録もある。同じ決め方かを確かめる。
+        if (decision || previous.action === 'resolve') {
+          const { readItemOptions } = decide ?? await import('./item-options.js');
+          const written = (await readItemOptions(vault, { raw: true })).records.find(x => x.decision?.resolution === previous.id);
+          if ((written?.decision?.chosen ?? null) !== (decision?.chosen ?? null) || written?.decision?.reason !== decision?.reason) throw new Error('同じ受付IDで別の解決報告が記録されています');
+        }
         await rebuild(wide(previous, before(previous)));
         return { projectId: r.projectId, itemKey: r.itemKey, action: r.action, resolutionId: previous.id, deduped: true };
       }
@@ -294,8 +309,15 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     if (r.action === 'reopen' && !active) throw new ItemTargetError({ code: 'item-open' }, 'この項目は解決済みではありません');
     // 本人が追加した行動はAIの読み取りではないため、読み違い・別のプロジェクトの話としては外さない（その例をモデルへ渡さないため）。
     if (r.action === 'exclude' && item.action && r.reason !== 'outdated') throw new Error('本人が追加した行動は、「もう古い」としてだけ外せます（読み違い・別のプロジェクトの話はAIの読み取りに使います）');
+    let id = `RES-${ulid()}`;
+    if (decide && decision) {
+      // 決めた記録を先に書き、そこに解決の記録IDを残す（解決の記録を書く前に停止しても、同じ受付IDの再送で同じIDの解決の記録を書く）。
+      const prepared = await decide.prepareDecisionLocked(vault, { projectId: r.projectId, item, items: items!.items, resolvedKeys: activeResolutions(records, r.projectId), decision, resolutionId: id, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}), superseded: resolution => records.some(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.id > resolution) });
+      if ('written' in prepared) id = prepared.written.decision!.resolution;
+      else await decide.writeDecisionLocked(vault, prepared.record);
+    }
     const record: ItemResolution = {
-      schema_version: 1, id: `RES-${ulid()}`, project_id: r.projectId, item_key: r.itemKey, section: item.section, text: item.text, input_id: item.input_id,
+      schema_version: 1, id, project_id: r.projectId, item_key: r.itemKey, section: item.section, text: item.text, input_id: item.input_id,
       action: r.action, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
       ...(r.reason ? { reason: r.reason } : {}), ...(r.note ? { note: r.note } : {}),
     };

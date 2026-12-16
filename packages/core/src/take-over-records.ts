@@ -32,6 +32,7 @@ export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vaul
     // 先に済ませることは、プロジェクトの項目にだけ付けられる（プロジェクト未定へ引き取った行動には写さない）。
     if (kind.takeOver === 'project' && scope === UNASSIGNED_SCOPE) continue;
     // 節目はプロジェクトのものなので、同じプロジェクトの行動へ引き取ったときだけ写す（別のプロジェクト・プロジェクト未定では節目なし）。
+    // 選択肢（custom）は未解決にだけ並べるので、次の一手の行動へは写さない。
     if (kind.takeOver === 'custom' && (kind.kind !== 'milestone' || scope === UNASSIGNED_SCOPE || scope !== source.scope)) continue;
     const { records } = await kind.read(vault), found = effectiveItemRecords(records, source.scope, source.items, resolved, kind.cleared).byKey.get(action.fromKey);
     if (!found || records.some(r => r.source_event_id === takeOverEvent(action.inputId, found.id))) continue;

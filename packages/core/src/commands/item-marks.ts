@@ -15,6 +15,7 @@ import { setItemAgenda, readItemAgendas } from '../item-agendas.js';
 import { setItemPromise, readItemPromises, effectivePromises, PROMISE_UNDATED_DAYS, type ItemPromise } from '../item-promises.js';
 import { setItemDelegation, readItemDelegations, effectiveDelegations, DELEGATION_NOTE_CHARS, DELEGATION_STALE_DAYS, DELEGATION_TO_CHARS, type ItemDelegation } from '../item-delegations.js';
 import { listDelegated } from '../delegated-items.js';
+import { setItemOptions, readItemOptions, currentItemOptions, ITEM_OPTIONS_MAX, ITEM_OPTIONS_MIN, OPTION_LABEL_CHARS, OPTION_NOTE_CHARS, OPTIONS_UNDECIDED_DAYS, type ItemOption } from '../item-options.js';
 import { setItemMilestone, readItemMilestones } from '../item-milestones.js';
 import { latestMilestones, readProjectMilestones } from '../project-milestones.js';
 import { keepItemRounds } from '../item-rounds.js';
@@ -24,7 +25,7 @@ import { Vault, hash } from '../storage.js';
 import { output, type LoadConfig } from '../cli-shared.js';
 
 /**
- * itemの下の、本人が項目に付ける印（期日・手間の目安・札・手順・連絡待ち・次に話すこと・頼まれたこと・AIに任せる・節目・取りかかり中・先に済ませること・いつかやる・定例の回）。
+ * itemの下の、本人が項目に付ける印（期日・手間の目安・札・手順・連絡待ち・次に話すこと・頼まれたこと・AIに任せる・選択肢・節目・取りかかり中・先に済ませること・いつかやる・定例の回）。
  * どの印も、直前の記録を受付IDに含め、直前がCLIの同じ内容なら同じ受付IDで再送して記録後の停止から回復する。
  */
 export function registerItemMarkCommands(item: Command, config: LoadConfig): void {
@@ -37,6 +38,7 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
   agendaCommand(item, config);
   promiseCommand(item, config);
   delegateCommand(item, config);
+  optionsCommand(item, config);
   milestoneCommand(item, config);
   progressCommand(item, config);
   afterCommand(item, config);
@@ -261,6 +263,32 @@ function delegateCommand(item: Command, config: LoadConfig): void {
     .option('--to <name>', '任せる相手がこの名前の項目と、相手を決めていない項目だけにする')
     .action(async (opts) => {
       output(await listDelegated(await config(), { ...(opts.project !== undefined ? { projectId: String(opts.project) } : {}), ...(opts.to !== undefined ? { to: String(opts.to) } : {}) }));
+    });
+}
+
+/** 選択肢の指定（「名前|良い点|気になる点」。良い点・気になる点は省ける。空の欄は付けない）。 */
+export function parseOption(value: string): ItemOption {
+  const [label = '', pros = '', cons = '', ...rest] = value.split('|').map(v => v.trim());
+  if (rest.length) throw new Error('選択肢は「名前|良い点|気になる点」の形で指定してください');
+  return { label, ...(pros ? { pros } : {}), ...(cons ? { cons } : {}) };
+}
+
+function optionsCommand(item: Command, config: LoadConfig): void {
+  item.command('options <project> <key>').description(`未解決に選択肢を並べる（「AとBのどちらにするか」を比べて決めるため。${ITEM_OPTIONS_MIN}〜${ITEM_OPTIONS_MAX}個）。決めるときは item resolve --choose で選んだ選択肢の名前を添えると、経緯に「◯◯にした」と見送った案が残る。並べて${OPTIONS_UNDECIDED_DAYS}日たっても決めていないものは週次レビューに出る。選択肢はNOWとモデルへ渡す資料には載せない（NOWには件数だけ）。AIは並べない`)
+    .option('--option <spec>', `選択肢（「名前|良い点|気になる点」。名前${OPTION_LABEL_CHARS}文字・良い点と気になる点は各${OPTION_NOTE_CHARS}文字以内で省ける。並べる順に繰り返す。変更後の全体を指定する）`, (v: string, all: ItemOption[] = []) => [...all, parseOption(v)])
+    .option('--clear', '選択肢を外す（比べるのをやめるとき。決めたら item resolve --choose で解決にする）')
+    .requiredOption('--confirm', '項目を確認した本人による操作')
+    .action(async (id, key, opts: { option?: ItemOption[]; clear?: boolean }) => {
+      if (Boolean(opts.clear) === (opts.option !== undefined)) throw new Error('--optionか--clearのどちらか一方を指定してください');
+      const c = await config(), vault = new Vault(c), records = (await readItemOptions(vault)).records;
+      const options = opts.clear ? null : opts.option!;
+      // 受付IDには選択肢の中身ではなく、内容の短いハッシュを入れる。
+      const tag = options ? hash(JSON.stringify(options)).slice(0, 16) : 'none';
+      const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
+      const event = last && last.source === 'cli' && last.source_event_id?.startsWith(`cli:${key}:options:${tag}:`) ? last.source_event_id : `cli:${key}:options:${tag}:${last?.id ?? 'none'}`;
+      const result = await setItemOptions(c, { projectId: id, itemKey: key, options, source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      output({ ...result, options: (await currentItemOptions(vault, id, key)) ?? null });
     });
 }
 

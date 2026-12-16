@@ -9,7 +9,8 @@ import { itemDetail, itemSummary } from '../item-detail.js';
 import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons, exclusionReasonLabels, itemKey, UNASSIGNED_SCOPE } from '../item-resolutions.js';
 import { repeatLabel, repeatOfListed } from '../item-schedules.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
-import { Vault } from '../storage.js';
+import { Vault, hash } from '../storage.js';
+import { DECISION_REASON_CHARS } from '../item-options.js';
 import { readDueLoad } from '../today.js';
 import { DUE_LOAD_DAYS_MAX } from '../item-load.js';
 import { output, positive, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
@@ -69,14 +70,22 @@ function loadCommand(item: Command, config: LoadConfig): void {
 
 function resolveCommands(item: Command, config: LoadConfig): void {
   for (const action of ['resolve', 'reopen'] as const) {
-    item.command(`${action} <project> <key>`).description(action === 'resolve' ? '項目を完了・解決にする' : '解決済み、または誤りとして外した項目を未解決へ戻す')
+    const command = item.command(`${action} <project> <key>`).description(action === 'resolve' ? `項目を完了・解決にする。未解決に並べた選択肢（item options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）` : '解決済み、または誤りとして外した項目を未解決へ戻す');
+    if (action === 'resolve') command
+      .option('--choose <label>', '並べた選択肢から選んだ選択肢の名前（選択肢を並べた未解決だけ）')
+      .option('--reason <text>', `選んだ理由（任意・1行${DECISION_REASON_CHARS}文字以内。--chooseと一緒に使う）`);
+    command
       .requiredOption('--confirm', '項目を確認した本人による報告')
-      .action(async (id, key, _opts) => {
+      .action(async (id, key, opts: { choose?: string; reason?: string }) => {
+        if (opts.reason !== undefined && opts.choose === undefined) throw new Error('--reasonは--chooseと一緒に指定してください');
         const c = await config(), vault = new Vault(c);
         // 直前の記録を含めて受付IDにする。直前がCLIの同じ操作なら同じ受付IDで再送し、記録後の停止から回復する。
+        // 選択肢から決めるときは、内容の短いハッシュも受付IDに入れる（決めた記録を書いた後の停止から、同じ内容の再送で回復する）。
+        const decision = opts.choose !== undefined ? { chosen: opts.choose, ...(opts.reason !== undefined ? { reason: opts.reason } : {}) } : undefined;
+        const tag = decision ? `:${hash(JSON.stringify(decision)).slice(0, 16)}` : '';
         const last = (await readItemResolutions(vault)).filter(r => r.project_id === id && r.item_key === key).at(-1);
-        const event = last && last.source === 'cli' && last.action === action && last.source_event_id ? last.source_event_id : `cli:${key}:${action}:${last?.id ?? 'none'}`;
-        const result = await setItemResolution(c, { projectId: id, itemKey: key, action, source: 'cli', sourceEventId: event });
+        const event = last && last.source === 'cli' && last.action === action && last.source_event_id && (/:[0-9a-f]{16}$/.exec(last.source_event_id)?.[0] ?? '') === tag ? last.source_event_id : `cli:${key}:${action}:${last?.id ?? 'none'}${tag}`;
+        const result = await setItemResolution(c, { projectId: id, itemKey: key, action, ...(decision ? { decision } : {}), source: 'cli', sourceEventId: event });
         await rebuildDashboard(c);
         output(result);
       });

@@ -9,6 +9,7 @@ import { groundedResult, readEffectiveInputs, type EffectiveInput } from './effe
 import { lifecycleOf, projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf, type ProjectStatusChange } from './project-status.js';
 import { exclusionReasonLabels, readItemResolutions, readNowItems, type ItemResolution } from './item-resolutions.js';
 import { readItemOccurrences, repeatLabel, type ItemOccurrence } from './item-schedules.js';
+import { decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
 import { readProjectCreations } from './project-creations.js';
 import { readProjectDefinitionChanges } from './project-definition.js';
 import { readProjectMerges, type ProjectMerge } from './project-merges.js';
@@ -39,7 +40,7 @@ export const historyPath = (projectId: string) => `10_projects/${projectId}/HIST
 
 interface Event { at: string; order: number; line: string }
 interface HistorySources {
-  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[];
+  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
   milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
@@ -68,6 +69,8 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
   return {
     config, projects: await readProjects(config), units: await readEffectiveInputs(config), receipts: await readReceipts(config),
     resolutions: await tolerant('完了・解決の報告', () => readItemResolutions(vault)),
+    // 選択肢から決めた記録（解決の行に「◯◯にした」を添える）。読めない記録があっても、読めた記録の決め方は載せる（不正な記録はHOMEとdoctorで示す）。
+    decisions: decisionsByResolution((await tolerant('選択肢', async () => (await readItemOptions(vault)).records))),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
     milestones: await tolerant('節目', async () => { const read = await readProjectMilestones(vault); if (read.problems.length) throw new Error(); return read.records; }),
     concerns: await tolerant('懸念', async () => { const read = await readProjectConcerns(vault); if (read.problems.length) throw new Error(); return read.records; }),
@@ -112,8 +115,11 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     }
     previous = current;
   }
-  for (const r of sources.resolutions.filter(r => r.project_id === id))
-    events.push({ at: r.created_at, order: 2, line: `- ${day(r.created_at)} ${r.action === 'resolve' ? (r.section === 'next' ? '完了' : '解決') : r.action === 'exclude' ? `誤りとして外した（${r.reason ? exclusionReasonLabels[r.reason] : '理由なし'}）` : '未解決に戻した'}: ${clip(r.text)}（本人報告 ${r.id}）` });
+  for (const r of sources.resolutions.filter(r => r.project_id === id)) {
+    // 並べた選択肢から決めた解決には、選んだ選択肢・理由・見送った案を添える。
+    const decided = r.action === 'resolve' ? sources.decisions.get(r.id) : undefined;
+    events.push({ at: r.created_at, order: 2, line: `- ${day(r.created_at)} ${r.action === 'resolve' ? (r.section === 'next' ? '完了' : '解決') : r.action === 'exclude' ? `誤りとして外した（${r.reason ? exclusionReasonLabels[r.reason] : '理由なし'}）` : '未解決に戻した'}: ${clip(r.text)}（本人報告 ${r.id}）${decided ? `\n  - ${plain(decisionLabel(decided))}` : ''}` });
+  }
   // 定例の回。項目は欄に残るので、完了・解決とは分けて「今回を完了」「今回を見送り」として載せる。
   for (const o of sources.occurrences.filter(o => o.project_id === id))
     events.push({ at: o.created_at, order: 2, line: `- ${day(o.created_at)} 定例（${repeatLabel(o.repeat)}）の${o.due}の回を${o.action === 'done' ? '完了' : '見送り'}: ${clip(o.text)}（次は ${o.next_due}・本人報告 ${o.id}）` });

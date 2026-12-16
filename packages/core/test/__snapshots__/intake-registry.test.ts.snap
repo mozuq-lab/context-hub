@@ -53,7 +53,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "project-metrics",
     "metric-value",
     "project-concerns",
-    "research"
+    "research",
+    "item-options"
   ],
   "capture_fields": [
     "happened_on",
@@ -195,6 +196,14 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "to_max_chars": 40,
     "note_max_chars": 200,
     "stale_days": 14
+  },
+  "item_options": {
+    "min": 2,
+    "max": 4,
+    "label_max_chars": 40,
+    "note_max_chars": 80,
+    "reason_max_chars": 200,
+    "undecided_days": 14
   },
   "record_excerpts": {
     "quote_max_chars": 600,

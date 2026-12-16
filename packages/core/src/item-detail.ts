@@ -6,13 +6,14 @@ import { effectiveItemRecords, readItemOccurrences, repeatLabel, repeatOfListed,
 import { readItemRoundKeeps } from './item-rounds.js';
 import { stepsLabel } from './item-steps.js';
 import { itemMarkKinds } from './item-mark-kinds.js';
+import { decisionLabel, decisionsByResolution, type ItemOptionsRecord } from './item-options.js';
 import { mergedSources, readProjects } from './projects.js';
 import { Vault } from './storage.js';
 import { workedStateLabels, type WorkedState } from './worked-items.js';
 import type { HubConfig } from './types.js';
 
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'round-keep' | 'resolution';
+export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'options' | 'round-keep' | 'resolution';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -71,8 +72,11 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   records.sort((a, b) => ulidOf(a.r.id).localeCompare(ulidOf(b.r.id)));
   // 定例の回を片付けたときに書かれる次の期日の記録（IDは回の記録のschedule_id）。
   const occurrenceOf = new Map(occurrences.map(o => [o.schedule_id, o]));
+  // 選択肢から決めた解決の記録（解決の記録IDで引く）。決めた記録そのものは解決の行で示すので、選択肢の経緯には出さない。
+  const optionsIndex = marks.findIndex(k => k.kind === 'options');
+  const decisions = decisionsByResolution(optionsIndex < 0 ? [] : markLists[optionsIndex]! as unknown as ItemOptionsRecord[]);
 
-  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
+  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.options?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   // 手間の目安と札は一覧に記録IDを載せないので、一覧と同じ規則で今効いている記録を探す（キーが変わった項目も前のキーの記録をたどる）。
   const resolvedKeys = activeResolutions(resolutions as unknown as ItemResolution[], projectId), items = list.items as unknown as Parameters<typeof effectiveItemRecords>[2];
   for (const kind of ['effort', 'contexts'] as const) {
@@ -102,7 +106,8 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     const source = takeOverSource(r);
     if (source && chosenIds.has(source)) continue;
     const occurrence = kind === 'schedule' ? occurrenceOf.get(r.id) : undefined;
-    const label = historyLabel(kind, occurrence ? { ...r, occurrence: occurrence.action } : r, previous.get(kind), personal);
+    const decided = kind === 'resolution' ? decisions.get(r.id) : undefined;
+    const label = historyLabel(kind, occurrence ? { ...r, occurrence: occurrence.action } : decided ? { ...r, decision: decided } : r, previous.get(kind), personal);
     previous.set(kind, r);
     if (label) history.push({ at: r.created_at, kind, label, id: r.id, former: r.item_key !== item.key });
   }
@@ -233,10 +238,21 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
     case 'someday':
       if (!r.someday) return '「いつかやる」から戻した';
       return previous?.someday ? '「いつかやる」で見直した（そのまま）' : '「いつかやる」へ移した';
+    case 'options': {
+      // 決めた記録は、同時に書いた解決の記録の行（「解決にした：◯◯にした」）で示す。
+      if (r.decision) return null;
+      const list = (r.options as { list?: unknown[] } | null)?.list;
+      if (!Array.isArray(list)) return '選択肢を外した';
+      return previous?.options ? `選択肢を直した（${list.length}個）` : `選択肢を並べた（${list.length}個）`;
+    }
     case 'round-keep':
       return '続いていない定例を、そのままにした';
     case 'resolution':
-      if (r.action === 'resolve') return r.section === 'open' ? '解決にした' : '完了にした';
+      if (r.action === 'resolve') {
+        const decided = r.decision as Parameters<typeof decisionLabel>[0] | undefined;
+        if (decided) return `解決にした：${personal ? decisionLabel(decided) : '並べた選択肢から決めた'}`;
+        return r.section === 'open' ? '解決にした' : '完了にした';
+      }
       if (r.action === 'reopen') return '未解決に戻した';
       if (r.action === 'exclude') {
         if (r.project_id === UNASSIGNED_SCOPE) return '却下した';
@@ -275,6 +291,8 @@ export function itemSummary(i: NowItem, personal = true) {
     // 頼まれたこと・AIに任せるは、印のある項目にだけ載せる（印のない項目の形は今までと同じ）。任せるときのひとことは、本人がAIへ書いたものなので返す。
     ...(i.promise ? { promise: { since: i.promise.since, person: personal ? i.promise.person ?? null : null, who: personal ? i.promise.who ?? null : null } } : {}),
     ...(i.delegation ? { delegation: { since: i.delegation.since, to: i.delegation.to ?? null, note: i.delegation.note ?? null } } : {}),
+    // 選択肢は、並べた項目にだけ載せる（中身は本人のもの。personalがfalseなら件数と並べた日だけ）。
+    ...(i.options ? { options: personal ? { since: i.options.since, list: i.options.list } : { since: i.options.since, count: i.options.list.length } } : {}),
     progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: personal ? i.progress.note ?? null : null } : null,
     someday: i.someday ? { since: i.someday.since, reviewed: i.someday.reviewed } : null,
     ...(i.worked ? { worked: { on: i.worked.on, state: i.worked.state, tool: i.worked.tool ?? null, input_id: i.worked.input_id } } : {}),

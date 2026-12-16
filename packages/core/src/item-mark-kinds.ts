@@ -13,6 +13,7 @@ import { delegationCleared, delegationPath, readItemDelegations } from './item-d
 import { itemMilestoneCleared, itemMilestonePath, readItemMilestones } from './item-milestones.js';
 import { blocksCleared, blocksPath, readItemBlocks } from './item-blocks.js';
 import { readItemSomedays, somedayCleared, somedayPath } from './item-somedays.js';
+import { optionsCleared, optionsPath, readItemOptions } from './item-options.js';
 
 /** 項目の印の記録（どの種類も項目に結び付く共通の欄と、種類ごとの値の欄を持つ）。 */
 export type ItemMarkRecord = ItemRecordLike & { schema_version: 1; source: string; created_at: string } & Record<string, unknown>;
@@ -21,7 +22,7 @@ export type ItemMarkRecord = ItemRecordLike & { schema_version: 1; source: strin
  * 引き取り（AIの行を「やることに確定」で行動にする）で、元の行の印を行動へ写すかどうか。
  * - always: いつも写す
  * - project: 行動をプロジェクトに置くときだけ写す（プロジェクト未定へは写さない）
- * - custom: 種類ごとの決め方がある（take-over-records.tsが個別に扱う）
+ * - custom: 種類ごとの決め方がある（take-over-records.tsが個別に扱う。節目は同じプロジェクトの行動へだけ写し、選択肢は写さない）
  */
 export type ItemMarkTakeOver = 'always' | 'project' | 'custom';
 
@@ -32,7 +33,7 @@ export type ItemMarkTakeOver = 'always' | 'project' | 'custom';
  */
 export interface ItemMarkKind {
   /** 項目の詳細の記録の種類（item showの'kind'）。 */
-  kind: 'schedule' | 'effort' | 'steps' | 'progress' | 'contexts' | 'references' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'blocks' | 'someday';
+  kind: 'schedule' | 'effort' | 'steps' | 'progress' | 'contexts' | 'references' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'blocks' | 'someday' | 'options';
   /** 記録IDの接頭辞（EFF-など）。 */
   prefix: string;
   /** 記録の名前。doctor・HOMEで「{label}の記録が不正です」と示す。 */
@@ -84,6 +85,8 @@ export const itemMarkKinds: readonly ItemMarkKind[] = [
     kind: 'someday', prefix: 'SMD', label: '「いつかやる」', conflictLabel: '「いつかやる」', fields: ['someday'], read: readItemSomedays, cleared: somedayCleared, path: somedayPath, takeOver: 'always',
     problems: async vault => [...(await readItemSomedays(vault)).problems, ...(await readSomedayReviews(vault)).problems],
   }),
+  // 選択肢は「未解決」にだけ並べる。行動は「次の一手」なので、行動へ引き取っても写さない（take-over-records.ts）。
+  define({ kind: 'options', prefix: 'OPT', label: '選択肢', conflictLabel: '選択肢', fields: ['options', 'decision'], omitEmpty: ['decision'], read: readItemOptions, cleared: optionsCleared, path: optionsPath, takeOver: 'custom' }),
 ];
 
 /** 種類から定義を引く。 */
