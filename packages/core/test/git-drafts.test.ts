@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,8 +17,8 @@ import { collectGitDrafts, dismissGitDraft, gitLog, readGitDrafts, useGitDraft }
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 
-async function repo(commits: [string, string][]) {
-  const dir = await mkdtemp(join(tmpdir(), 'ctx-git-')); roots.push(dir);
+async function repo(commits: [string, string][], prefix = 'ctx-git-') {
+  const dir = await mkdtemp(join(tmpdir(), prefix)); roots.push(dir);
   const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
   execFileSync('git', ['init', '-q', dir]);
   for (const [i, [message, at]] of commits.entries()) {
@@ -183,9 +183,7 @@ test('前回の下書きのコミットからの範囲で読むときも、遡�
 
 test('リポジトリのフォルダー名が長くても、名前を100文字までにして下書きを作る', async () => {
   const { config: base } = await workflowSetup(roots);
-  const r = await repo([['画面を追加', '2026-11-01T01:00:00Z']]);
-  const long = join(r.dir, '..', 'repo-name-'.repeat(12));
-  await rename(r.dir, long);
+  const { dir: long } = await repo([['画面を追加', '2026-11-01T01:00:00Z']], 'repo-name-'.repeat(12));
   const config = { ...base, git: { enabled: true, repos: [{ projectId: 'hub', path: long }], maxCommits: 30, lookbackDays: 14 } };
   await addProject(config, { id: 'hub', title: '集約ツール' });
   const result = await collectGitDrafts(config, { now });
