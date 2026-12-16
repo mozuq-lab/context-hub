@@ -312,7 +312,7 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     let id = `RES-${ulid()}`;
     if (decide && decision) {
       // 決めた記録を先に書き、そこに解決の記録IDを残す（解決の記録を書く前に停止しても、同じ受付IDの再送で同じIDの解決の記録を書く）。
-      const prepared = await decide.prepareDecisionLocked(vault, { projectId: r.projectId, item, items: items!.items, resolvedKeys: activeResolutions(records, r.projectId), decision, resolutionId: id, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}) });
+      const prepared = await decide.prepareDecisionLocked(vault, { projectId: r.projectId, item, items: items!.items, resolvedKeys: activeResolutions(records, r.projectId), decision, resolutionId: id, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}), superseded: resolution => records.some(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.id > resolution) });
       if ('written' in prepared) id = prepared.written.decision!.resolution;
       else await decide.writeDecisionLocked(vault, prepared.record);
     }

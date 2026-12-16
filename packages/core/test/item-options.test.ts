@@ -13,6 +13,10 @@ import { decisionsByResolution, optionsPath, readItemOptions, setItemOptions, wr
 import { buildWeeklyReview, weeklyReviewDigestLines } from '../src/weekly-review.js';
 import { itemDetail, itemSummary } from '../src/item-detail.js';
 import { buildHistory } from '../src/history.js';
+import { rebuildNow } from '../src/views.js';
+import { mergeProjects } from '../src/project-merges.js';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { hash } from '../src/storage.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -120,6 +124,49 @@ test('決めた記録を書いた後に止まっても、同じ受付IDの再送
   expect((await readItemResolutions(vault)).filter(r => r.item_key === open.key)).toHaveLength(1);
 });
 
+test('止まった後に別の報告で解決・再開されていたら、再送は新しい解決の記録IDで決めた記録を書き直す', async () => {
+  const { config, vault, open } = await fixture();
+  await setItemOptions(config, { projectId: 'hub', itemKey: open.key, options: choices, source: 'cli' });
+  const current = (await readItemOptions(vault)).records.at(-1)!;
+  const orphan: ItemOptionsRecord = { ...current, id: 'OPT-01JABCDEFGHJKMNPQRSTVWXYZ0', source: 'flutter', source_event_id: 'REQ-2', decision: { chosen: '直接渡す', resolution: 'RES-01JABCDEFGHJKMNPQRSTVWXYZ0' }, created_at: new Date().toISOString() };
+  await vault.withLock(() => writeDecisionLocked(vault, orphan));
+  await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', source: 'cli' });
+  await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'reopen', source: 'cli' });
+  const resent = await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', decision: { chosen: '直接渡す' }, source: 'flutter', sourceEventId: 'REQ-2' });
+  expect(resent.resolutionId).not.toBe('RES-01JABCDEFGHJKMNPQRSTVWXYZ0');
+  // 書き直した解決の記録は再開より新しく、項目は解決済みになる。
+  expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === open.key)!.resolution?.id).toBe(resent.resolutionId);
+  expect(decisionsByResolution((await readItemOptions(vault)).records).get(resent.resolutionId)).toMatchObject({ chosen: { label: '直接渡す' } });
+  // 書き直した後の再送は、同じ結果を返す。
+  expect(await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', decision: { chosen: '直接渡す' }, source: 'flutter', sourceEventId: 'REQ-2' })).toMatchObject({ resolutionId: resent.resolutionId, deduped: true });
+});
+
+test('文面が変わる前のキーで並べた選択肢も、項目の詳細の経緯に出る', async () => {
+  const { config, vault, open } = await fixture();
+  // 同じメモの同じ行で、前のキーに書かれた記録（文面を直す前など）。
+  const old: ItemOptionsRecord = { schema_version: 1, id: 'OPT-01JABCDEFGHJKMNPQRSTVWXYZ1', project_id: 'hub', item_key: 'f'.repeat(64), section: open.section, text: open.text, input_id: open.input_id, options: { since: '2026-10-30', list: choices }, source: 'cli', created_at: new Date().toISOString() };
+  await vault.withLock(() => writeDecisionLocked(vault, old));
+  await rebuildNow(config, 'hub');
+  const detail = await itemDetail(config, 'hub', open.key);
+  expect(detail.item.options?.id).toBe(old.id);
+  expect(detail.history.filter(h => h.kind === 'options').map(h => h.label)).toEqual(['選択肢を並べた（3個）']);
+});
+
+test('統合すると、統合元で並べた選択肢は統合先の項目に移り、統合先で選んで解決にできる', async () => {
+  const { config, vault, open } = await fixture();
+  await setItemOptions(config, { projectId: 'hub', itemKey: open.key, options: choices, source: 'cli' });
+  await addProject(config, { id: 'ops', title: '運用' });
+  const projectHash = async (id: string) => hash(await readFile(join(config.vaultPath, `10_projects/${id}/project.md`), 'utf8'));
+  await mergeProjects(config, { fromId: 'hub', intoId: 'ops', fromHash: await projectHash('hub'), intoHash: await projectHash('ops'), source: 'cli' });
+  const moved = (await readNowItems(vault, 'ops'))!.items.find(i => i.text === open.text)!;
+  expect(moved.options?.list).toEqual(choices);
+  // 統合元のIDでは並べ直せない。
+  await expect(setItemOptions(config, { projectId: 'hub', itemKey: open.key, options: null, source: 'cli' })).rejects.toThrow();
+  const done = await setItemResolution(config, { projectId: 'ops', itemKey: moved.key, action: 'resolve', decision: { chosen: 'ストアで配る' }, source: 'cli' });
+  expect(decisionsByResolution((await readItemOptions(vault)).records).get(done.resolutionId)).toMatchObject({ chosen: { label: 'ストアで配る' }, others: [{ label: '直接渡す' }, { label: 'まだ配らない' }] });
+  expect(await buildHistory(config, 'ops')).toContain('「ストアで配る」にした');
+});
+
 test('受付から選択肢を並べ、選んで解決にでき、断った理由を残す', async () => {
   const { config, vault, open, next } = await fixture();
   let serial = 0, last = '';
@@ -132,6 +179,8 @@ test('受付から選択肢を並べ、選んで解決にでき、断った理�
   expect(refused).toContain('not-open');
   // 選んだ理由だけ・解決以外の報告に添えた依頼は受け付けない。
   expect(await request({ operation: 'item-resolution', project_id: 'hub', item_key: open.key, action: 'resolve', decision_reason: '理由だけ', confirmed: true })).toMatchObject({ accepted: 0 });
+  // 選んだ名前は選択肢の名前と同じ形（前後の空白・改行なし）でなければ受け付けない。
+  expect(await request({ operation: 'item-resolution', project_id: 'hub', item_key: open.key, action: 'resolve', chosen: ' 直接渡す', confirmed: true })).toMatchObject({ accepted: 0 });
   expect(await request({ operation: 'item-resolution', project_id: 'hub', item_key: open.key, action: 'resolve', chosen: '直接渡す', decision_reason: '早く試せる', confirmed: true })).toMatchObject({ accepted: 1 });
   const receipt = (await readIntakeReceipts(config)).find(r => r.operation === 'item-resolution')!;
   const decided = decisionsByResolution((await readItemOptions(vault)).records).get((receipt.result as { resolutionId: string }).resolutionId);

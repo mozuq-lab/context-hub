@@ -76,7 +76,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const optionsIndex = marks.findIndex(k => k.kind === 'options');
   const decisions = decisionsByResolution(optionsIndex < 0 ? [] : markLists[optionsIndex]! as unknown as ItemOptionsRecord[]);
 
-  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
+  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.options?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   // 手間の目安と札は一覧に記録IDを載せないので、一覧と同じ規則で今効いている記録を探す（キーが変わった項目も前のキーの記録をたどる）。
   const resolvedKeys = activeResolutions(resolutions as unknown as ItemResolution[], projectId), items = list.items as unknown as Parameters<typeof effectiveItemRecords>[2];
   for (const kind of ['effort', 'contexts'] as const) {

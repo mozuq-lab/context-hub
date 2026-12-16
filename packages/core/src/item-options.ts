@@ -12,7 +12,7 @@ import type { HubConfig } from './types.js';
  * 決めるときは、完了・解決の報告（item-resolution）に選んだ選択肢の名前と理由を添える。決めた記録は、そのときの選択肢の並びに
  * decision（選んだ名前・理由・解決の記録ID）を足した記録としてここに残し、経緯（HISTORY.md）と項目の詳細に「◯◯にした」として示す。
  * AIは選択肢を作らず、選ばない。選択肢は本人のためのもので、NOW.md（別AI向けのcontext・bundleの元）と整理用のモデルへ渡す資料には
- * 載せない。NOWには「選択肢N個」の件数だけを示し、中身は項目一覧（now-items）・HOME・アプリにだけ示す。
+ * 載せない。NOWには「選択肢N個」の件数だけを示し、中身は項目一覧（now-items）・項目の詳細・アプリにだけ示す（決めた選択肢と理由・見送った案はHISTORY.mdにも残す）。
  * 並べられるのはプロジェクトの「未解決」の項目だけ（次の一手・プロジェクト未定の行動は、決めることではなくやることのため）。
  */
 export const ITEM_OPTIONS_MIN = 2;
@@ -198,12 +198,18 @@ export type DecisionRequest = z.infer<typeof decisionRequestSchema>;
  * 同じ受付IDで先に書いた決めた記録があれば、それを返す（決めた記録を書いた後、解決の記録を書く前に停止した場合の再送）。
  * なければ、今効いている選択肢の並びに選んだ名前があることを確かめ、書くべき記録（まだ書いていない）を返す。
  */
-export async function prepareDecisionLocked(vault: Vault, request: { projectId: string; item: NowItem; items: NowItem[]; resolvedKeys: { has(key: string): boolean }; decision: DecisionRequest; resolutionId: string; source: string; sourceEventId?: string }): Promise<{ written: ItemOptionsRecord } | { record: ItemOptionsRecord }> {
+export async function prepareDecisionLocked(vault: Vault, request: { projectId: string; item: NowItem; items: NowItem[]; resolvedKeys: { has(key: string): boolean }; decision: DecisionRequest; resolutionId: string; source: string; sourceEventId?: string; superseded?: (resolutionId: string) => boolean }): Promise<{ written: ItemOptionsRecord } | { record: ItemOptionsRecord }> {
   const { projectId, item, decision } = request;
   if (request.sourceEventId) {
-    const previous = (await readItemOptions(vault, { raw: true })).records.find(x => x.source === request.source && x.source_event_id === request.sourceEventId);
+    // 同じ受付IDの記録が複数あるとき（下の書き直し）は、新しいものを使う。
+    const previous = (await readItemOptions(vault, { raw: true })).records.filter(x => x.source === request.source && x.source_event_id === request.sourceEventId).sort((a, b) => a.id.localeCompare(b.id)).at(-1);
     if (previous) {
-      if (!previous.decision || previous.decision.chosen !== decision.chosen || previous.decision.reason !== decision.reason) throw new Error('同じ受付IDで別の決め方が記録されています');
+      if (!previous.decision || previous.project_id !== projectId || previous.item_key !== item.key || previous.decision.chosen !== decision.chosen || previous.decision.reason !== decision.reason) throw new Error('同じ受付IDで別の決め方が記録されています');
+      // 停止の後、この項目が別の報告で解決・再開されていたら、残した解決の記録IDはそれより古く並び、今の状態を表さない。
+      // 決めた記録を新しい解決の記録IDで書き直す（古い決めた記録は、書かれなかった解決の記録を指したまま使われない）。
+      if (request.superseded?.(previous.decision.resolution)) {
+        return { record: { ...previous, id: `OPT-${ulid()}`, decision: { ...previous.decision, resolution: request.resolutionId }, created_at: new Date().toISOString() } };
+      }
       return { written: previous };
     }
   }
