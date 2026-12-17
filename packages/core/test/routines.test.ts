@@ -89,7 +89,7 @@ test('曜日の指定は、期日より後の指定した曜日の最初の日�
 test('曜日を指定した定例は、今回を完了すると次の指定した曜日へ進み、項目一覧ではrepeatを毎週のまま曜日を別の欄に載せる', async () => {
   const { config, vault, items } = await fixture();
   const backup = items.find(i => i.text === 'バックアップを確かめる')!, bill = items.find(i => i.text === '請求書を出す')!;
-  expect(intakeFeatures(config).item_schedule_fields).toEqual(['repeat', 'weekdays']);
+  expect(intakeFeatures(config).item_schedule_fields).toEqual(['repeat', 'weekdays', 'firmness']);
   await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: '2026-11-16', reviewAfter: null, repeat: mwf, source: 'cli' });
   // 記録にはrepeatの中に曜日を残す。
   expect((await readItemSchedules(vault)).records.at(-1)!.repeat).toEqual(mwf);

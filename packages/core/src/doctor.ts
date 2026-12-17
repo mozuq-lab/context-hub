@@ -16,6 +16,7 @@ import { itemMarkKinds, itemMarkProblems } from './item-mark-kinds.js';
 import { readRecordExcerpts } from './record-excerpts.js';
 import { readMetricValues, readProjectMetrics } from './project-metrics.js';
 import { readProjectConcerns } from './project-concerns.js';
+import { readGoals } from './goals.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { readOrganizeRetries } from './organize-retries.js';
 import { AREA_CHARS, invalidArea } from './areas.js';
@@ -89,6 +90,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readRecordExcerpts(vault)).problems) issues.push(`抜き書きの記録が不正です: ${path}`); } catch { issues.push('抜き書きの記録を走査できません'); }
   try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readProjectConcerns(vault)).problems) issues.push(`懸念の記録が不正です: ${path}`); } catch { issues.push('懸念の記録を走査できません'); }
+  try { for (const path of (await readGoals(vault)).problems) issues.push(`目標の記録が不正です: ${path}`); } catch { issues.push('目標の記録を走査できません'); }
   try { for (const path of (await readDayCloses(vault)).problems) issues.push(`1日の締めの記録が不正です: ${path}`); } catch { issues.push('1日の締めの記録を走査できません'); }
   try { for (const path of (await readReferenceMarks(vault)).problems) issues.push(`資料の記録が不正です: ${path}`); } catch { issues.push('資料の記録を走査できません'); }
   try { for (const path of (await readWeeklyReviews(vault)).problems) issues.push(`週次レビューの記録が不正です: ${path}`); } catch { issues.push('週次レビューの記録を走査できません'); }

@@ -13,6 +13,7 @@ import { MILESTONES_MAX, milestoneIdSchema, milestoneNoteSchema, milestoneTitleS
 import { scheduleDateSchema } from '../../item-schedules.js';
 import { METRICS_MAX, metricDirections, metricIdSchema, metricNameSchema, metricNoteSchema, metricNumberSchema, metricUnitSchema, metricValueIdSchema, metricsRecordIdSchema, setMetricValue, setProjectMetrics } from '../../project-metrics.js';
 import { CONCERNS_MAX, concernIdSchema, concernOutcomes, concernPrepSchema, concernSignSchema, concernTextSchema, concernWeights, concernsRecordIdSchema, setProjectConcerns } from '../../project-concerns.js';
+import { GOALS_MAX, GOAL_SPAN_DAYS_MAX, goalDoneWhenSchema, goalIdSchema, goalNoteSchema, goalOutcomes, goalProjectIdsSchema, goalSpanDays, goalTitleSchema, goalsRecordIdSchema, setGoals } from '../../goals.js';
 import { defineOperation } from '../operation.js';
 import { digest, outcomeField, requestBase } from '../fields.js';
 
@@ -146,5 +147,26 @@ export const projectConcerns = defineOperation({
     projectId: packet.project_id, base: packet.base, source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at,
     concerns: packet.concerns.map(c => ({ ...(c.id !== undefined ? { id: c.id } : {}), text: c.text, sign: c.sign ?? null, prep: c.prep ?? null, weight: c.weight, reviewOn: c.review_on ?? null, ...(c.reviewed ? { reviewed: true } : {}) })),
     ...(packet.closed?.length ? { closed: packet.closed } : {}),
+  }),
+});
+
+// 期間のある目標。goalsは変更後の目標の並びの全体（空はすべて外す）。idは今ある目標で、省くと新しい目標。project_idsは結ぶプロジェクト（新しく結べるのは進行中のものだけ）。
+// closedは閉じる目標（達成・やめる。ひとことは任意）で、goalsには含めない。置いた日・閉じた日はoccurred_atの暦日。
+// baseは本人が確かめた時点の目標の記録のID（記録がなければnull）で、今の記録と違えば受け付けない（別の端末の変更を上書きしないため）。
+export const goals = defineOperation({
+  operation: 'goals',
+  request: z.object({
+    ...requestBase, operation: z.literal('goals'), base: goalsRecordIdSchema.nullable(),
+    goals: z.array(z.object({ id: goalIdSchema.optional(), title: goalTitleSchema, done_when: goalDoneWhenSchema.nullable().optional(), start: scheduleDateSchema, end: scheduleDateSchema, project_ids: goalProjectIdsSchema }).strict()
+      .refine(g => g.start <= g.end && goalSpanDays(g.start, g.end) <= GOAL_SPAN_DAYS_MAX, `期間は開始日から終了日までにし、${GOAL_SPAN_DAYS_MAX}日以内にしてください`)).max(GOALS_MAX),
+    closed: z.array(z.object({ id: goalIdSchema, outcome: z.enum(goalOutcomes), note: goalNoteSchema.nullable().optional() }).strict()).max(GOALS_MAX).optional(),
+    confirmed: z.literal(true), text: z.string(),
+  }).strict()
+    .refine(v => { const ids = [...v.goals.flatMap(g => g.id === undefined ? [] : [g.id]), ...(v.closed ?? []).map(g => g.id)]; return new Set(ids).size === ids.length; }, '同じ目標を2回指定しています'),
+  result: z.object({ goalsId: goalsRecordIdSchema, goalIds: z.array(goalIdSchema), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setGoals(config, {
+    base: packet.base, source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at,
+    goals: packet.goals.map(g => ({ ...(g.id !== undefined ? { id: g.id } : {}), title: g.title, doneWhen: g.done_when ?? null, start: g.start, end: g.end, projectIds: g.project_ids })),
+    ...(packet.closed?.length ? { closed: packet.closed.map(c => ({ id: c.id, outcome: c.outcome, note: c.note ?? null })) } : {}),
   }),
 });

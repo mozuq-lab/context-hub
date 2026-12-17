@@ -46,8 +46,9 @@ export interface HubConfig {
   /**
    * 本人が付けた期日（と、選んだときは次に見直す日）を、カレンダーに読み込めるファイル（90_system/calendar/contexthub.ics）へ書き出す。既定では無効。
    * titlesがprojectなら、件名と説明に項目の本文を入れず、プロジェクト名と「次の一手」「未解決」だけにする。
+   * dueDatesがfirmなら、期日は本人が「必ず」を付けたものだけを書き出す（目安・重みのない期日を予定表に並べない）。省くとall。
    */
-  calendar?: { enabled: boolean; reviewDates: boolean; titles: 'item' | 'project' };
+  calendar?: { enabled: boolean; reviewDates: boolean; titles: 'item' | 'project'; dueDates?: 'all' | 'firm' };
   /**
    * 期日が重なる日（HOME・今日の見通し・ctx item load・アプリ）。今日からdays日の日ごとに期日の件数と手間の目安の合計を数え、
    * 1日maxItems件を超えるか、手間の合計がmaxHours時間を超える日を示す。省いた値は既定（14日・5件・4時間）。
@@ -73,7 +74,7 @@ export interface CaptureRequest {
   /** 行動（kind: action）を追加するときに一緒に付ける手間の目安と場所・道具の札。行動の記録（item-efforts・item-contexts）として書く。 */
   effort?: 'quick' | 'hour' | 'half-day'; contexts?: string[];
   /** 行動（kind: action）を追加するときに一緒に付ける期日（YYYY-MM-DD）と定例の繰り返し（期日が要る）。行動の日付の記録（item-schedules）として書く。 */
-  due?: string; repeat?: { unit: 'day' | 'week' | 'month'; every: number; weekdays?: number[] | undefined } | null;
+  due?: string; repeat?: { unit: 'day' | 'week' | 'month'; every: number; weekdays?: number[] | undefined } | null; firmness?: 'firm' | 'soft' | null;
   /** メモ・作業要約を資料として保存する（AIの分類に関係なく資料棚に載せる）。referenceTitleは本人が付ける資料の名前。資料の記録（reference-marks）として書く。 */
   reference?: boolean; referenceTitle?: string;
   /**

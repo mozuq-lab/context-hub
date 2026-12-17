@@ -12,9 +12,16 @@ import type { NextItems } from './next-items.js';
 /** 連絡待ちの相手・頼んだ日からの日数・日付。personalがfalseなら相手の名前を出さない（HOMEとアプリの外へ渡すとき）。 */
 export const waitLabel=(w:{since:string;who?:string},dates:string,today:string,personal=true)=>`${personal&&w.who?`相手: ${plain(w.who)}・`:''}${w.since}から${waitingDays(w.since,today)}日${dates?`・${dates}`:''}`;
 type Dated = NextItems['dated'][number];
-/** 期日の欄の「期限切れ」「今日」「7日以内」の見出しと行。 */
+/**
+ * 期日の欄の見出しと行。「必ず」の期限切れ・今日を先頭に出し、「期限切れ」「今日」「7日以内」が続く。
+ * 「目安」の期限切れは行を並べず、件数と最も古い期日の1行にまとめる（付け直すか期日を外すかを決めてもらう）。
+ */
 export function datedBuckets(datedRows:Dated[]):string{
- return (['overdue','today','week'] as const).map(b=>{const r=datedRows.filter(x=>x.bucket===b);return r.length?`\n### ${scheduleBucketLabels[b]}（${r.length}件）\n${r.map(x=>x.row).join('\n')}\n`:'';}).join('');
+ const firm=datedRows.filter(x=>x.bucket==='firm'),soft=datedRows.filter(x=>x.bucket==='soft-late');
+ const firmPart=firm.length?`\n### 必ず（${firm.length}件）\n人や外部と約束した、期限切れか今日が期日の項目です。\n${firm.map(x=>x.row).join('\n')}\n`:'';
+ const oldest=soft.map(x=>x.due).sort()[0];
+ const softPart=soft.length?`\n### 目安を過ぎた項目（${soft.length}件）\n- 自分で決めた目安の日を過ぎた項目が${soft.length}件あります（最も古い目安 ${oldest}）。付け直す・期日を外す・いつかやるへ移すを、アプリの期日の欄か\`ctx item schedule\`で選んでください。項目はNOWの期日の表示で確かめられます。\n`:'';
+ return firmPart+(['overdue','today','week'] as const).map(b=>{const r=datedRows.filter(x=>x.bucket===b);return r.length?`\n### ${scheduleBucketLabels[b]}（${r.length}件）\n${r.map(x=>x.row).join('\n')}\n`:'';}).join('')+softPart;
 }
 /**
  * 「次の一手」の先頭に置く確認の欄（取りかかり中・AIに任せた・動けるようになった項目・連絡待ちの確認）と、期日の並び。
@@ -23,7 +30,7 @@ export function datedBuckets(datedRows:Dated[]):string{
 function parts(s:NextItems,personal:boolean){
  const {today,dated,waiting,ready,progressing,resting,routines,orphaned}=s;
  // 日付を使っていない間は、これまでと同じ見出し・本文にする。
- const order={overdue:0,today:1,week:2} as const,datedRows=dated.sort((a,b)=>order[a.bucket]-order[b.bucket]||a.due.localeCompare(b.due)||a.id.localeCompare(b.id));
+ const order={firm:0,overdue:1,today:2,week:3,'soft-late':4} as const,datedRows=dated.sort((a,b)=>order[a.bucket]-order[b.bucket]||a.due.localeCompare(b.due)||a.id.localeCompare(b.id));
  const usesDates=dated.length>0||resting>0||routines.length>0||orphaned.length>0||s.load.days.some(d=>d.crowded);
  // 頼んだ日の古い順（同じ日は置き場の順）。
  const waitingRows=waiting.sort((a,b)=>a.since.localeCompare(b.since)||a.id.localeCompare(b.id)),checks=waitingRows.filter(w=>w.check);

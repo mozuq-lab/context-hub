@@ -7,7 +7,7 @@ import { stepsLabel,type ItemStepsValue } from '../item-steps.js';
 import { type NowItemProgress } from '../item-progress.js';
 import { blockSettled,locatePrerequisite,prerequisiteLists,prerequisiteState,type NowItemAfter } from '../item-blocks.js';
 import { readItemSomedays,orphanedSomedays } from '../item-somedays.js';
-import { awaitingRound,effectiveSchedules,readItemSchedules,repeatLabel,repeatOfListed,scheduleBucket,scheduleLabel,todayIn } from '../item-schedules.js';
+import { awaitingRound,dueNotes,duePlacement,effectiveSchedules,firmnessOf,readItemSchedules,repeatOfListed,scheduleBucket,scheduleLabel,todayIn,type DuePlacement } from '../item-schedules.js';
 import { lifecycleOf,projectStatusLabels } from '../project-status.js';
 import { mergeTargets } from '../projects.js';
 import { dateLabel,projectActivity } from '../views.js';
@@ -52,7 +52,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // （期日の記録が1件もないVaultで、「いつかやる」にある間に片付けた項目を「外れた項目」に出さない）。
  const somedayRecords=(await readItemSomedays(vault)).records,somedayOrphans:string[]=[];
  const resolutionRecords=schedules.records.length||somedayRecords.length?await readItemResolutions(vault):[];
- const dated:{bucket:'overdue'|'today'|'week';due:string;id:string;row:string}[]=[],orphaned:string[]=[];let resting=0;
+ const dated:{bucket:DuePlacement;due:string;id:string;row:string}[]=[],orphaned:string[]=[];let resting=0;
  // 次の回を待っている定例の期日（繰り返しがあり、期日が今日より後）。期日の欄とプロジェクトごとの一覧には出さず、件数と最も近い回だけを示す。
  const routines:string[]=[];
  // 本人が連絡待ちの印を付けた項目。「次の一手」の一覧・期日の欄・休ませている件数から外し、「連絡待ち」の欄にまとめる。
@@ -142,14 +142,14 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
     // 頼まれたことにも連絡待ちにも印がある項目は、「頼まれたこと」にだけ寄せる（返すのは自分なので）。
     if(i.resolution===null&&!handed&&!i.promise&&i.waiting){front.add(i.key);waiting.push({since:i.waiting.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:schedule?scheduleLabel(schedule):'',check:schedule?.review_after!=null&&schedule.review_after<=today});}
     if(!schedule)continue;
-    if(schedule.due&&!i.waiting)loadEntries.push({scope:project.id,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat:schedule.repeat??null,effort:i.effort});
-    calendarItems.push({projectId:project.id,projectTitle:project.title,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,scheduledAt:schedule.created_at});
+    if(schedule.due&&!i.waiting)loadEntries.push({scope:project.id,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat:schedule.repeat??null,effort:i.effort,firm:schedule.firmness==='firm'});
+    calendarItems.push({projectId:project.id,projectTitle:project.title,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,firmness:firmnessOf(schedule),scheduledAt:schedule.created_at});
     // 連絡待ちは期日の欄にも、見直す日まで休ませている件数にも入れない（「連絡待ち」の欄で日付と一緒に示す）。先に済ませることが付いた項目も同じ。
     if(i.waiting||block||i.progress||handed)continue;
     const {bucket,hidden}=scheduleBucket(schedule,today);
     if(hidden){resting++;front.add(i.key);}
     else if(awaitingRound(schedule,today)){routines.push(schedule.due!);front.add(i.key);}
-    else if(bucket==='overdue'||bucket==='today'||bucket==='week'){front.add(i.key);dated.push({bucket,due:schedule.due!,id:project.id,row:`- 期日 ${schedule.due}${schedule.repeat?`（${repeatLabel(schedule.repeat)}）`:''} — [${plain(project.title)}](${now}) ${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
+    else if(bucket==='overdue'||bucket==='today'||bucket==='week'){front.add(i.key);dated.push({bucket:duePlacement(bucket,firmnessOf(schedule)),due:schedule.due!,id:project.id,row:`- 期日 ${schedule.due}${dueNotes(schedule)} — [${plain(project.title)}](${now}) ${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
    }
    // NOWから外れ、同じ本文の項目もない日付は黙って移さず、付け直しを促す（同じ本文の項目には引き継ぐ）。
    for(const s of loose)if(!takenKeys.has(s.item_key)&&!movedInputs.has(s.input_id))orphaned.push(`- [${plain(project.title)}](${now}): ${clip(s.text)}（${scheduleLabel(s)}） / key ${s.item_key}`);
@@ -169,21 +169,21 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // プロジェクト未定の行動に本人が付けた期日も、プロジェクトの項目と一緒に期日順で前に出し、見直す日が先の行動はたたむ。
  for(const i of unassignedBuilt.items.items){
   if(!i.action||i.resolution!==null||i.someday)continue;
-  const dates=i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'';
+  const dates=i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'';
   if(i.promise)promised.push({since:i.promise.since,due:i.schedule?.due??null,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,promise:i.promise,dates:[dates,i.effort?effortLabel(i.effort):''].filter(Boolean).join('・')});
   const handed=!!i.delegation;
   if(i.delegation)delegated.push({since:i.delegation.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),dates:[dates,i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
-  if(i.progress&&!i.waiting&&!handed)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
-  if(i.waiting&&!handed&&!i.promise)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule)}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
+  if(i.progress&&!i.waiting&&!handed)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
+  if(i.waiting&&!handed&&!i.promise)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
   if(!i.schedule)continue;
-  const schedule={due:i.schedule.due,review_after:i.schedule.review_after},repeat=repeatOfListed(i.schedule);
-  if(schedule.due&&!i.waiting)loadEntries.push({scope:UNASSIGNED_SCOPE,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat,effort:i.effort});
-  calendarItems.push({projectId:UNASSIGNED_SCOPE,projectTitle:UNASSIGNED_TITLE,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,scheduledAt:schedules.records.find(r=>r.id===i.schedule!.id)?.created_at??clock.toISOString()});
+  const schedule={due:i.schedule.due,review_after:i.schedule.review_after},repeat=repeatOfListed(i.schedule),firmness=i.schedule.firmness??null;
+  if(schedule.due&&!i.waiting)loadEntries.push({scope:UNASSIGNED_SCOPE,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat,effort:i.effort,firm:firmness==='firm'});
+  calendarItems.push({projectId:UNASSIGNED_SCOPE,projectTitle:UNASSIGNED_TITLE,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,firmness,scheduledAt:schedules.records.find(r=>r.id===i.schedule!.id)?.created_at??clock.toISOString()});
   if(i.waiting||i.progress||handed)continue;
   const {bucket,hidden}=scheduleBucket(schedule,today);
   if(hidden)resting++;
   else if(awaitingRound({due:schedule.due,repeat},today))routines.push(schedule.due!);
-  else if(bucket==='overdue'||bucket==='today'||bucket==='week'){unassignedFront.add(i.key);dated.push({bucket,due:schedule.due!,id:UNASSIGNED_SCOPE,row:`- 期日 ${schedule.due}${repeat?`（${repeatLabel(repeat)}）`:''} — ${UNASSIGNED_TITLE} 次の一手: ${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
+  else if(bucket==='overdue'||bucket==='today'||bucket==='week'){unassignedFront.add(i.key);dated.push({bucket:duePlacement(bucket,firmness),due:schedule.due!,id:UNASSIGNED_SCOPE,row:`- 期日 ${schedule.due}${dueNotes({repeat,firmness})} — ${UNASSIGNED_TITLE} 次の一手: ${clip(i.label+i.text)}${schedule.review_after?`（見直す日 ${schedule.review_after}）`:''}${i.effort?`（${effortLabel(i.effort)}）`:''}${i.steps?`（${clip(stepsLabel(i.steps),80)}）`:''}`});}
  }
  const load=dueLoad(loadEntries,today,dueLoadSettings(config));
  // 頼んだ相手の名前（登録した人は登録した名前、読めない・外した人はID）。頼まれたことがあるときだけ人の定義を読む。

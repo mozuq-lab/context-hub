@@ -250,7 +250,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   try { roundRecords = { occurrences: (await readItemOccurrences(vault)).records, keeps: (await readItemRoundKeeps(vault)).records }; } catch { /* 上のとおり。 */ }
   for (const item of items.values()) {
     const s = scheduled.get(item.key), e = efforts.get(item.key), w = waits.get(item.key), d = somedays.get(item.key);
-    if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...listedRepeat(s.repeat) };
+    if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...listedRepeat(s.repeat), ...(s.firmness ? { firmness: s.firmness } : {}) };
     if (e) item.effort = e;
     const t = contexts.get(item.key);
     if (t) item.contexts = t;
