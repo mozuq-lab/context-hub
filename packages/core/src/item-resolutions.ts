@@ -52,7 +52,7 @@ const nowItemSchema = z.object({
   // 本人が付けた期日・見直す日（item-schedules）。旧版の一覧にはない。
   // repeatは定例の繰り返し（unit・every、毎月はday）。繰り返しのない項目と旧版の一覧にはない。
   // weekdaysは曜日の指定（1=月 … 7=日）。曜日を知らない版のアプリがrepeatを読めるよう、repeatの外に置く（記録ではrepeatの中にある）。
-  schedule: z.object({ id: z.string().regex(/^SCH-[0-9A-HJKMNP-TV-Z]{26}$/), due: z.string().nullable(), review_after: z.string().nullable(), repeat: z.object({ unit: z.enum(['day', 'week', 'month']), every: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31).optional() }).strict().optional(), weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7).optional() }).strict().nullable().optional(),
+  schedule: z.object({ id: z.string().regex(/^SCH-[0-9A-HJKMNP-TV-Z]{26}$/), due: z.string().nullable(), review_after: z.string().nullable(), repeat: z.object({ unit: z.enum(['day', 'week', 'month']), every: z.number().int().min(1).max(12), day: z.number().int().min(1).max(31).optional() }).strict().optional(), weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7).optional(), firmness: z.enum(['firm', 'soft']).optional() }).strict().nullable().optional(),
   // 定例の続き具合（item-rounds）。直近の回の完了・見送り、見送りの続き、完了の遅れ、続いていないか。回の記録のない項目・繰り返しのない項目と旧版の一覧にはない。
   rounds: z.object({ recent: z.array(z.enum(['done', 'skip'])).max(8), skip_streak: z.number().int().min(0).max(8), delay_days: z.number().int().min(0).nullable(), lagging: z.boolean(), kept_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).strict().optional(),
   // 本人が付けた手間の目安（item-efforts）。quick: 15分ほど / hour: 1時間ほど / half-day: 半日以上。目安のない項目と旧版の一覧にはない。

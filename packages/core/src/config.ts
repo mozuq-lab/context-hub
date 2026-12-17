@@ -61,7 +61,7 @@ const configSchema = z.object({
   // 既定で有効。追加の規則は読み込み時に正規表現として組み立てられることを確かめる。
   privacy: z.object({ redactSecrets: z.boolean(), patterns: z.array(z.object({ label: z.string().min(1).max(40).regex(/^[^\]\r\n]+$/), pattern: z.string().min(1).max(500).refine(v => { try { new RegExp(v, 'gu'); return true; } catch { return false; } }, '正規表現が不正です').superRefine((v, ctx) => { const problem = dartPatternProblem(v); if (problem) ctx.addIssue({ code: 'custom', message: problem }); }) }).strict()).max(50) }).strict().default({ redactSecrets: true, patterns: [] }),
   // 既定では無効。有効にすると、HOMEの生成のたびに期日をカレンダー用のファイルへ書き出す（内容が変わったときだけ）。
-  calendar: z.object({ enabled: z.boolean(), reviewDates: z.boolean(), titles: z.enum(['item', 'project']) }).strict().default({ enabled: false, reviewDates: false, titles: 'item' }),
+  calendar: z.object({ enabled: z.boolean(), reviewDates: z.boolean(), titles: z.enum(['item', 'project']), dueDates: z.enum(['all', 'firm']).optional() }).strict().default({ enabled: false, reviewDates: false, titles: 'item' }),
   // 既定では未設定。バックアップ先を書くと、ctx backup verify が最新のアーカイブを確かめ、HOMEが復元点の古さを知らせる。
   // ageIdentityは暗号化したバックアップ（.tar.gz.age）を確かめるときだけ使うageの秘密鍵のファイル。Vaultと同期フォルダーの外に置く。
   backup: z.object({ dir: z.string().refine(v => isAbsolute(v) || v === '~' || v.startsWith('~/'), '絶対パスが必要です').nullable(), verifyMaxAgeDays: positive.max(3650),

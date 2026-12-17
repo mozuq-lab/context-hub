@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// 本体とFlutterクライアントで二重に持つ規則（定例の次の回・期日の回・期日の区分・期日が重なる日・文字数の数え方など）を、
+// 本体の関数が返した答えと一緒に書き出す（packages/core/test/fixtures/rule-cases.json）。
+// アプリはこのファイル（固定参照の本体のもの）を読み、Dartの同じ役目の関数に同じ入力を渡して一致を確かめる（test/rule_cases_test.dart）。
+// 本体の規則を変えたら、`npm run build && node scripts/export-rule-cases.mjs`で書き直す（packages/core/test/rule-cases.test.tsが古いままのファイルを見つける）。
+// 日付とタイムゾーンは入力に固定する（実行した日に左右されない）。
+import { writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+export const RULE_CASES_PATH = fileURLToPath(new URL('../packages/core/test/fixtures/rule-cases.json', import.meta.url));
+
+const addDays = (date, days) => { const [y, m, d] = date.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10); };
+const repeatJson = r => r === null ? null : { unit: r.unit, every: r.every, ...(r.day !== undefined ? { day: r.day } : {}), ...(r.weekdays ? { weekdays: r.weekdays } : {}) };
+
+/** 規則の名前と説明。アプリの対応表に名前がない規則は「アプリにない規則」として一覧に出す（失敗にはしない）。 */
+const RULES = {
+  'advance-due': '定例の期日を1回分進める（advanceDue）。毎月は覚えた日（day）を短い月で月末に丸める。曜日の指定は期日より後の最初の指定した曜日',
+  'next-occurrence-due': '今回を片付けたときの次の期日（nextOccurrenceDue）。今日より後になるまで進める',
+  'due-rounds': '[today, end]に来る期日の回（dueRounds）。roundは今の回より後の回',
+  'every-day-repeat': '毎日・平日のようにほぼ毎日来る定例か（everyDayRepeat）',
+  'short-repeat': '間隔が7日以内の繰り返しか（shortRepeat）',
+  'repeat-label': '繰り返しの表示（repeatLabel）',
+  'schedule-bucket': '期日の区分と、見直す日まで隠すか（scheduleBucket）',
+  'awaiting-round': '次の回を待っている定例か（awaitingRound）',
+  'due-placement': '期日の欄での置き場（duePlacement）。必ずの期限切れ・今日は先頭、目安の期限切れは1行にまとめる',
+  'hours-label': '時間の表示（hoursLabel）',
+  'day-load-label': '1日の件数と手間の表示（dayLoadLabel）',
+  'due-load': '期日が重なる日（dueLoad）。件数・手間・必ずの件数・重なるか（件数のある日だけ）と、毎日・平日の定例の数',
+  'concern-text': '懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
+  'goal-title': '目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
+  'goal-phase': '目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）',
+  'today-in': '設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
+};
+
+/** 本体のビルド（@context-hub/core）から、規則ごとの {rule, name, input, expected} を作る。 */
+export function buildRuleCases(core) {
+  const cases = [], add = (rule, name, input, expected) => { if (!RULES[rule]) throw new Error(`規則の説明がありません: ${rule}`); cases.push({ rule, name, input, expected }); };
+  const repeats = {
+    daily: { unit: 'day', every: 1 }, every3d: { unit: 'day', every: 3 }, every8d: { unit: 'day', every: 8 }, weekly: { unit: 'week', every: 1 }, biweekly: { unit: 'week', every: 2 },
+    workdays: { unit: 'week', every: 1, weekdays: [1, 2, 3, 4, 5] }, mwf: { unit: 'week', every: 1, weekdays: [1, 3, 5] }, weekend: { unit: 'week', every: 1, weekdays: [6, 7] },
+    sixDays: { unit: 'week', every: 1, weekdays: [1, 2, 3, 4, 5, 6] }, everyWeekday: { unit: 'week', every: 1, weekdays: [1, 2, 3, 4, 5, 6, 7] },
+    monthly31: { unit: 'month', every: 1, day: 31 }, monthly30: { unit: 'month', every: 1, day: 30 }, monthly29: { unit: 'month', every: 1, day: 29 }, quarterly31: { unit: 'month', every: 3, day: 31 }, yearly: { unit: 'month', every: 12, day: 29 },
+  };
+  // 定例の次の回: 月末・閏年の境目は、2027〜2028年の各月の28〜31日を自動で並べる。
+  for (const [label, repeat] of Object.entries(repeats)) {
+    const starts = repeat.unit === 'month' ? [] : ['2026-12-28', '2026-12-31', '2027-02-26', '2028-02-28'];
+    for (const due of starts) add('advance-due', `${label}-${due}`, { due, repeat: repeatJson(repeat) }, core.advanceDue(due, repeat));
+  }
+  for (const year of [2027, 2028]) for (let month = 1; month <= 12; month++) for (const d of [28, 29, 30, 31]) {
+    const due = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (new Date(`${due}T00:00:00Z`).getUTCMonth() !== month - 1) continue;
+    for (const label of ['monthly31', 'monthly29', 'quarterly31', 'yearly']) add('advance-due', `${label}-${due}`, { due, repeat: repeatJson(repeats[label]) }, core.advanceDue(due, repeats[label]));
+  }
+  // 曜日の指定は、14日続けて各曜日から進める。
+  for (let i = 0; i < 14; i++) {
+    const due = addDays('2026-12-14', i);
+    for (const label of ['workdays', 'mwf', 'weekend', 'sixDays']) add('advance-due', `${label}-${due}`, { due, repeat: repeatJson(repeats[label]) }, core.advanceDue(due, repeats[label]));
+  }
+  for (const [label, due, today] of [['weekly', '2026-12-01', '2026-12-17'], ['weekly', '2026-12-17', '2026-12-17'], ['daily', '2026-11-30', '2026-12-17'], ['monthly31', '2026-08-31', '2026-12-17'], ['workdays', '2026-12-11', '2026-12-19'], ['quarterly31', '2026-01-31', '2026-12-17']])
+    add('next-occurrence-due', `${label}-${due}-${today}`, { due, repeat: repeatJson(repeats[label]), today }, core.nextOccurrenceDue(due, repeats[label], today));
+  for (const [name, due, repeat, today, end] of [
+    ['none-in', '2026-12-20', null, '2026-12-17', '2026-12-30'], ['none-past', '2026-12-16', null, '2026-12-17', '2026-12-30'], ['none-after', '2026-12-31', null, '2026-12-17', '2026-12-30'],
+    ['weekly-future', '2026-12-18', repeats.weekly, '2026-12-17', '2026-12-30'], ['weekly-overdue', '2026-12-10', repeats.weekly, '2026-12-17', '2026-12-30'],
+    ['every3d-today', '2026-12-17', repeats.every3d, '2026-12-17', '2026-12-30'], ['mwf-overdue', '2026-12-14', repeats.mwf, '2026-12-17', '2026-12-30'],
+    ['monthly31-over-feb', '2027-01-31', repeats.monthly31, '2027-01-20', '2027-03-31'], ['biweekly', '2026-12-17', repeats.biweekly, '2026-12-17', '2027-01-31'],
+  ]) add('due-rounds', name, { due, repeat: repeatJson(repeat), today, end }, core.dueRounds(due, repeat, today, end));
+  for (const [label, repeat] of [['none', null], ...Object.entries(repeats)]) {
+    add('every-day-repeat', label, { repeat: repeatJson(repeat) }, core.everyDayRepeat(repeat));
+    if (repeat) {
+      add('short-repeat', label, { repeat: repeatJson(repeat) }, core.shortRepeat(repeat));
+      add('repeat-label', label, { repeat: repeatJson(repeat) }, core.repeatLabel(repeat));
+    }
+  }
+  for (const [label, repeat] of [['every2m', { unit: 'month', every: 2, day: 5 }], ['every10d', { unit: 'day', every: 10 }], ['tuethu', { unit: 'week', every: 1, weekdays: [2, 4] }]]) add('repeat-label', label, { repeat: repeatJson(repeat) }, core.repeatLabel(repeat));
+  const today = '2026-12-17';
+  for (const [name, due, review] of [['none', null, null], ['overdue', '2026-12-16', null], ['today', today, null], ['week-end', '2026-12-23', null], ['later', '2026-12-24', null], ['review-future', null, '2026-12-18'], ['review-today', null, today], ['near-due-review-future', '2026-12-19', '2026-12-30'], ['far-due-review-future', '2027-01-10', '2026-12-30'], ['far-due-review-past', '2027-01-10', '2026-12-01']])
+    add('schedule-bucket', name, { due, review_after: review, today }, core.scheduleBucket({ due, review_after: review }, today));
+  for (const [name, due, repeat] of [['no-repeat', '2026-12-18', null], ['weekly-future', '2026-12-18', repeats.weekly], ['weekly-today', today, repeats.weekly], ['every8d-future', '2026-12-18', repeats.every8d], ['monthly-future', '2026-12-18', repeats.monthly31], ['workdays-future', '2026-12-18', repeats.workdays], ['biweekly-future', '2026-12-18', repeats.biweekly]])
+    add('awaiting-round', name, { due, repeat: repeatJson(repeat), today }, core.awaitingRound({ due, repeat }, today));
+  for (const bucket of ['overdue', 'today', 'week']) for (const firmness of ['firm', 'soft', null]) add('due-placement', `${bucket}-${firmness ?? 'none'}`, { bucket, firmness }, core.duePlacement(bucket, firmness));
+  for (const hours of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 4, 4.25, 5.25, 12]) add('hours-label', String(hours), { hours }, core.hoursLabel(hours));
+  for (const [name, day] of [['empty-effort', { count: 3, hours: 0, unestimated: 3, firm: 0 }], ['mixed', { count: 6, hours: 5, unestimated: 2, firm: 0 }], ['all-estimated', { count: 2, hours: 1.25, unestimated: 0, firm: 0 }], ['firm', { count: 4, hours: 4.25, unestimated: 1, firm: 2 }], ['firm-only', { count: 2, hours: 0, unestimated: 2, firm: 2 }]])
+    add('day-load-label', name, day, core.dayLoadLabel(day));
+  const settings = { days: 14, max_items: 2, max_hours: 4, effort_hours: { quick: 0.25, hour: 1, 'half-day': 4 }, firm_crowded: core.FIRM_CROWDED };
+  const load = (name, entries) => {
+    const result = core.dueLoad(entries.map(e => ({ section: 'next', text: e.key, ...e, repeat: e.repeat ?? null })), today, { days: settings.days, maxItems: settings.max_items, maxHours: settings.max_hours });
+    add('due-load', name, { today, settings, entries: entries.map(e => ({ scope: e.scope, key: e.key, due: e.due, repeat: repeatJson(e.repeat ?? null), ...(e.effort ? { effort: e.effort } : {}), ...(e.firm ? { firm: true } : {}) })) },
+      { days: result.days.filter(d => d.count > 0).map(d => ({ date: d.date, count: d.count, hours: d.hours, unestimated: d.unestimated, firm: d.firm, crowded: d.crowded, items: d.items.map(x => `${x.scope}/${x.key}${x.round ? '+' : ''}`) })), every_day: result.everyDay.length });
+  };
+  load('count-over', [{ scope: 'hub', key: 'a', due: '2026-12-20' }, { scope: 'hub', key: 'b', due: '2026-12-20' }, { scope: '_unassigned', key: 'c', due: '2026-12-20' }, { scope: 'docs', key: 'd', due: '2026-12-21' }]);
+  load('hours-over', [{ scope: 'hub', key: 'a', due: '2026-12-20', effort: 'half-day' }, { scope: 'hub', key: 'b', due: '2026-12-20', effort: 'quick' }, { scope: 'hub', key: 'c', due: '2026-12-22', effort: 'half-day' }]);
+  load('firm-two', [{ scope: 'hub', key: 'a', due: '2026-12-20', firm: true }, { scope: 'docs', key: 'b', due: '2026-12-20', firm: true }, { scope: 'hub', key: 'c', due: '2026-12-21', firm: true }]);
+  load('repeats', [{ scope: 'hub', key: 'daily', due: '2026-12-10', repeat: repeats.daily }, { scope: 'hub', key: 'weekly', due: '2026-12-10', repeat: repeats.weekly }, { scope: 'hub', key: 'mwf', due: '2026-12-18', repeat: repeats.mwf }, { scope: 'hub', key: 'once', due: '2026-12-16' }, { scope: 'hub', key: 'workdays', due: '2026-12-18', repeat: repeats.workdays }]);
+  const texts = [['ascii', 'Deadline slips'], ['japanese', '締切に間に合わない'], ['empty', ''], ['leading-space', ' 締切'], ['trailing-space', '締切 '], ['full-width-space', '締切\u3000'], ['newline', '締切\n遅れる'], ['tab', '締切\t遅れる'], ['bidi', '締切\u202e遅れる'], ['line-separator', '締切\u2028遅れる'],
+    ['emoji-20', '🎯'.repeat(20)], ['emoji-21', `${'🎯'.repeat(20)}a`], ['emoji-40', '🎯'.repeat(40)], ['emoji-41', '🎯'.repeat(41)], ['kana-40', 'あ'.repeat(40)], ['kana-41', 'あ'.repeat(41)], ['kana-60', 'い'.repeat(60)], ['kana-61', 'い'.repeat(61)], ['emoji-30', '😀'.repeat(30)], ['emoji-31', `${'😀'.repeat(30)}x`], ['emoji-60', '😀'.repeat(60)], ['emoji-61', '😀'.repeat(61)], ['combining', 'が'.normalize('NFD').repeat(20)]];
+  for (const [name, text] of texts) {
+    add('concern-text', name, { text }, core.concernTextSchema.safeParse(text).success);
+    add('goal-title', name, { text }, core.goalTitleSchema.safeParse(text).success);
+  }
+  const goal = { start: '2026-12-01', end: '2027-02-28' };
+  for (const day of ['2026-11-30', '2026-12-01', '2027-01-15', '2027-02-28', '2027-03-01', '2027-04-10'])
+    add('goal-phase', day, { ...goal, today: day }, { phase: core.goalPhase(goal, day), days_left: core.goalDaysLeft(goal, day) });
+  for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
+    add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
+  return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };
+}
+
+export const ruleCasesText = core => JSON.stringify(buildRuleCases(core), null, 2) + '\n';
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const core = await import('../packages/core/dist/index.js');
+  await writeFile(RULE_CASES_PATH, ruleCasesText(core));
+  console.log(`規則の試験データを書きました: ${RULE_CASES_PATH}`);
+}

@@ -54,7 +54,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "metric-value",
     "project-concerns",
     "research",
-    "item-options"
+    "item-options",
+    "goals"
   ],
   "capture_fields": [
     "happened_on",
@@ -103,7 +104,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   ],
   "item_schedule_fields": [
     "repeat",
-    "weekdays"
+    "weekdays",
+    "firmness"
   ],
   "item_efforts": [
     "quick",
@@ -114,7 +116,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "effort",
     "contexts",
     "due",
-    "repeat"
+    "repeat",
+    "firmness"
   ],
   "item_contexts": {
     "max_tags": 8,
@@ -167,6 +170,7 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   },
   "max_backdate_days": 365,
   "calendar_titles": "item",
+  "calendar_due_dates": "all",
   "due_load": {
     "days": 14,
     "max_items": 5,
@@ -175,7 +179,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "quick": 0.25,
       "hour": 1,
       "half-day": 4
-    }
+    },
+    "firm_crowded": 2
   },
   "project_milestones": {
     "max": 6,
@@ -226,6 +231,15 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "sign_max_chars": 80,
     "prep_max_chars": 80,
     "quiet_days": 30
+  },
+  "goals": {
+    "max": 3,
+    "title_max_chars": 40,
+    "done_when_max_chars": 80,
+    "note_max_chars": 200,
+    "projects_max": 10,
+    "span_days_max": 183,
+    "quiet_days": 14
   },
   "looking_back": {
     "months": [

@@ -129,7 +129,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const progress = effectiveProgress(records.progress ?? [], UNASSIGNED_SCOPE, ownItems, closed, config.timezone);
   for (const item of ownOpen) {
     const s = scheduled.get(item.key), e = efforts.get(item.key), w = waits.get(item.key), d = somedays.get(item.key);
-    if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...listedRepeat(s.repeat) };
+    if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...listedRepeat(s.repeat), ...(s.firmness ? { firmness: s.firmness } : {}) };
     if (e) item.effort = e;
     const t = contexts.get(item.key);
     if (t) item.contexts = t;
@@ -252,7 +252,7 @@ const clip = (s: string, n = 120) => clipText(s, n);
 const destination = (path: string) => /[\s()]/.test(path) ? `<${path}>` : path;
 /** 行動の行末に付ける、本人が付けた連絡待ち・日付・手間の目安の表示（なければ空文字）。連絡待ちの相手は、呼び出し側が必要なときだけ示す。 */
 export function unassignedItemLabel(item: Pick<NowItem, 'schedule' | 'effort' | 'waiting' | 'someday' | 'steps' | 'progress' | 'promise' | 'delegation'>): string {
-  const label = [item.someday ? SOMEDAY_LABEL : '', item.promise ? promiseLabel(item.promise) : '', item.delegation ? delegationLabel(item.delegation) : '', item.waiting ? waitingLabel(item.waiting) : '', item.progress && !item.waiting && !item.someday ? progressLabel(item.progress) : '', item.schedule ? scheduleLabel({ due: item.schedule.due, review_after: item.schedule.review_after, repeat: repeatOfListed(item.schedule) }) : '', item.effort ? effortLabel(item.effort) : '', item.steps ? clipText(stepsLabel(item.steps), 80) : ''].filter(Boolean).join('・');
+  const label = [item.someday ? SOMEDAY_LABEL : '', item.promise ? promiseLabel(item.promise) : '', item.delegation ? delegationLabel(item.delegation) : '', item.waiting ? waitingLabel(item.waiting) : '', item.progress && !item.waiting && !item.someday ? progressLabel(item.progress) : '', item.schedule ? scheduleLabel({ due: item.schedule.due, review_after: item.schedule.review_after, repeat: repeatOfListed(item.schedule), firmness: item.schedule.firmness ?? null }) : '', item.effort ? effortLabel(item.effort) : '', item.steps ? clipText(stepsLabel(item.steps), 80) : ''].filter(Boolean).join('・');
   return label ? `（${label}）` : '';
 }
 /**

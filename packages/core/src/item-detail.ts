@@ -2,7 +2,7 @@ import { readInputs } from './capture.js';
 import { locatePrerequisite, prerequisiteLists, prerequisiteState, type PrerequisiteState } from './item-blocks.js';
 import { itemEffortLabels, type ItemEffort } from './item-efforts.js';
 import { activeResolutions, exclusionReasonLabels, itemKey, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, readItemOccurrences, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
+import { dueFirmnessLabels, effectiveItemRecords, readItemOccurrences, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { stepsLabel } from './item-steps.js';
 import { itemMarkKinds } from './item-mark-kinds.js';
@@ -168,7 +168,8 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       if (r.occurrence === 'done' && isDate(due)) return `定例の今回を完了し、次の回へ進んだ（期日 ${due}）`;
       if (r.occurrence === 'skip' && isDate(due)) return `定例の今回を見送り、次の回へ進んだ（期日 ${due}）`;
       const had = previous !== undefined && (previous.due != null || previous.review_after != null);
-      const parts = [isDate(due) ? `期日 ${due}` : '', repeat ? `定例 ${repeatLabel(repeat)}` : '', isDate(review) ? `見直す日 ${review}` : ''].filter(Boolean).join('・');
+      const firmness = r.firmness === 'firm' || r.firmness === 'soft' ? dueFirmnessLabels[r.firmness] : '';
+      const parts = [isDate(due) ? `期日 ${due}` : '', firmness, repeat ? `定例 ${repeatLabel(repeat)}` : '', isDate(review) ? `見直す日 ${review}` : ''].filter(Boolean).join('・');
       return `${had ? '期日・見直す日を変えた' : '期日・見直す日を付けた'}（${parts}）`;
     }
     case 'effort': {
@@ -281,6 +282,8 @@ export function itemSummary(i: NowItem, personal = true) {
     due: i.schedule?.due ?? null,
     review_after: i.schedule?.review_after ?? null,
     repeat: i.schedule?.repeat ? repeatLabel(repeatOfListed(i.schedule)!) : null,
+    // 期日の重み（必ず・目安）は、付けた項目にだけ載せる（付けていない項目の形は今までと同じ）。
+    ...(i.schedule?.firmness ? { firmness: i.schedule.firmness } : {}),
     effort: i.effort ?? null,
     contexts: i.contexts ?? [],
     references: i.references ?? [],

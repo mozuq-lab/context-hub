@@ -1,0 +1,8207 @@
+{
+  "schema_version": 1,
+  "note": "本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。",
+  "rules": {
+    "advance-due": "定例の期日を1回分進める（advanceDue）。毎月は覚えた日（day）を短い月で月末に丸める。曜日の指定は期日より後の最初の指定した曜日",
+    "next-occurrence-due": "今回を片付けたときの次の期日（nextOccurrenceDue）。今日より後になるまで進める",
+    "due-rounds": "[today, end]に来る期日の回（dueRounds）。roundは今の回より後の回",
+    "every-day-repeat": "毎日・平日のようにほぼ毎日来る定例か（everyDayRepeat）",
+    "short-repeat": "間隔が7日以内の繰り返しか（shortRepeat）",
+    "repeat-label": "繰り返しの表示（repeatLabel）",
+    "schedule-bucket": "期日の区分と、見直す日まで隠すか（scheduleBucket）",
+    "awaiting-round": "次の回を待っている定例か（awaitingRound）",
+    "due-placement": "期日の欄での置き場（duePlacement）。必ずの期限切れ・今日は先頭、目安の期限切れは1行にまとめる",
+    "hours-label": "時間の表示（hoursLabel）",
+    "day-load-label": "1日の件数と手間の表示（dayLoadLabel）",
+    "due-load": "期日が重なる日（dueLoad）。件数・手間・必ずの件数・重なるか（件数のある日だけ）と、毎日・平日の定例の数",
+    "concern-text": "懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
+    "goal-title": "目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
+    "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
+    "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）"
+  },
+  "cases": [
+    {
+      "rule": "advance-due",
+      "name": "daily-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        }
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "daily-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        }
+      },
+      "expected": "2027-01-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "daily-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        }
+      },
+      "expected": "2027-02-27"
+    },
+    {
+      "rule": "advance-due",
+      "name": "daily-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every3d-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        }
+      },
+      "expected": "2026-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every3d-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        }
+      },
+      "expected": "2027-01-03"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every3d-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        }
+      },
+      "expected": "2027-03-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every3d-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        }
+      },
+      "expected": "2028-03-02"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every8d-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        }
+      },
+      "expected": "2027-01-05"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every8d-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        }
+      },
+      "expected": "2027-01-08"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every8d-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        }
+      },
+      "expected": "2027-03-06"
+    },
+    {
+      "rule": "advance-due",
+      "name": "every8d-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        }
+      },
+      "expected": "2028-03-07"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekly-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        }
+      },
+      "expected": "2027-01-04"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekly-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        }
+      },
+      "expected": "2027-01-07"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekly-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        }
+      },
+      "expected": "2027-03-05"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekly-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        }
+      },
+      "expected": "2028-03-06"
+    },
+    {
+      "rule": "advance-due",
+      "name": "biweekly-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        }
+      },
+      "expected": "2027-01-11"
+    },
+    {
+      "rule": "advance-due",
+      "name": "biweekly-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        }
+      },
+      "expected": "2027-01-14"
+    },
+    {
+      "rule": "advance-due",
+      "name": "biweekly-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        }
+      },
+      "expected": "2027-03-12"
+    },
+    {
+      "rule": "advance-due",
+      "name": "biweekly-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        }
+      },
+      "expected": "2028-03-13"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2027-01-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2027-03-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2027-01-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2027-03-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2028-03-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2027-01-02"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2027-01-02"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2027-02-27"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2028-03-04"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2027-01-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2027-02-27"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "everyWeekday-2026-12-28",
+      "input": {
+        "due": "2026-12-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "everyWeekday-2026-12-31",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2027-01-01"
+    },
+    {
+      "rule": "advance-due",
+      "name": "everyWeekday-2027-02-26",
+      "input": {
+        "due": "2027-02-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2027-02-27"
+    },
+    {
+      "rule": "advance-due",
+      "name": "everyWeekday-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-01-28",
+      "input": {
+        "due": "2027-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-01-28",
+      "input": {
+        "due": "2027-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-01-28",
+      "input": {
+        "due": "2027-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-01-28",
+      "input": {
+        "due": "2027-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-01-29",
+      "input": {
+        "due": "2027-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-01-29",
+      "input": {
+        "due": "2027-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-01-29",
+      "input": {
+        "due": "2027-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-01-29",
+      "input": {
+        "due": "2027-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-01-30",
+      "input": {
+        "due": "2027-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-01-30",
+      "input": {
+        "due": "2027-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-01-30",
+      "input": {
+        "due": "2027-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-01-30",
+      "input": {
+        "due": "2027-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-01-31",
+      "input": {
+        "due": "2027-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-01-31",
+      "input": {
+        "due": "2027-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-01-31",
+      "input": {
+        "due": "2027-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-01-31",
+      "input": {
+        "due": "2027-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-02-28",
+      "input": {
+        "due": "2027-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-02-28",
+      "input": {
+        "due": "2027-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-02-28",
+      "input": {
+        "due": "2027-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-02-28",
+      "input": {
+        "due": "2027-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-03-28",
+      "input": {
+        "due": "2027-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-03-28",
+      "input": {
+        "due": "2027-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-03-28",
+      "input": {
+        "due": "2027-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-03-28",
+      "input": {
+        "due": "2027-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-03-29",
+      "input": {
+        "due": "2027-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-03-29",
+      "input": {
+        "due": "2027-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-03-29",
+      "input": {
+        "due": "2027-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-03-29",
+      "input": {
+        "due": "2027-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-03-30",
+      "input": {
+        "due": "2027-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-03-30",
+      "input": {
+        "due": "2027-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-03-30",
+      "input": {
+        "due": "2027-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-03-30",
+      "input": {
+        "due": "2027-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-03-31",
+      "input": {
+        "due": "2027-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-03-31",
+      "input": {
+        "due": "2027-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-03-31",
+      "input": {
+        "due": "2027-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-03-31",
+      "input": {
+        "due": "2027-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-04-28",
+      "input": {
+        "due": "2027-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-04-28",
+      "input": {
+        "due": "2027-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-04-28",
+      "input": {
+        "due": "2027-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-04-28",
+      "input": {
+        "due": "2027-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-04-29",
+      "input": {
+        "due": "2027-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-04-29",
+      "input": {
+        "due": "2027-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-04-29",
+      "input": {
+        "due": "2027-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-04-29",
+      "input": {
+        "due": "2027-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-04-30",
+      "input": {
+        "due": "2027-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-04-30",
+      "input": {
+        "due": "2027-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-04-30",
+      "input": {
+        "due": "2027-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-04-30",
+      "input": {
+        "due": "2027-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-05-28",
+      "input": {
+        "due": "2027-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-05-28",
+      "input": {
+        "due": "2027-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-05-28",
+      "input": {
+        "due": "2027-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-05-28",
+      "input": {
+        "due": "2027-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-05-29",
+      "input": {
+        "due": "2027-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-05-29",
+      "input": {
+        "due": "2027-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-05-29",
+      "input": {
+        "due": "2027-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-05-29",
+      "input": {
+        "due": "2027-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-05-30",
+      "input": {
+        "due": "2027-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-05-30",
+      "input": {
+        "due": "2027-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-05-30",
+      "input": {
+        "due": "2027-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-05-30",
+      "input": {
+        "due": "2027-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-05-31",
+      "input": {
+        "due": "2027-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-05-31",
+      "input": {
+        "due": "2027-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-05-31",
+      "input": {
+        "due": "2027-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-05-31",
+      "input": {
+        "due": "2027-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-06-28",
+      "input": {
+        "due": "2027-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-06-28",
+      "input": {
+        "due": "2027-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-06-28",
+      "input": {
+        "due": "2027-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-06-28",
+      "input": {
+        "due": "2027-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-06-29",
+      "input": {
+        "due": "2027-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-06-29",
+      "input": {
+        "due": "2027-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-06-29",
+      "input": {
+        "due": "2027-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-06-29",
+      "input": {
+        "due": "2027-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-06-30",
+      "input": {
+        "due": "2027-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-06-30",
+      "input": {
+        "due": "2027-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-06-30",
+      "input": {
+        "due": "2027-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-06-30",
+      "input": {
+        "due": "2027-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-07-28",
+      "input": {
+        "due": "2027-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-07-28",
+      "input": {
+        "due": "2027-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-07-28",
+      "input": {
+        "due": "2027-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-07-28",
+      "input": {
+        "due": "2027-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-07-29",
+      "input": {
+        "due": "2027-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-07-29",
+      "input": {
+        "due": "2027-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-07-29",
+      "input": {
+        "due": "2027-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-07-29",
+      "input": {
+        "due": "2027-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-07-30",
+      "input": {
+        "due": "2027-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-07-30",
+      "input": {
+        "due": "2027-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-07-30",
+      "input": {
+        "due": "2027-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-07-30",
+      "input": {
+        "due": "2027-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-07-31",
+      "input": {
+        "due": "2027-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-07-31",
+      "input": {
+        "due": "2027-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-07-31",
+      "input": {
+        "due": "2027-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-07-31",
+      "input": {
+        "due": "2027-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-08-28",
+      "input": {
+        "due": "2027-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-08-28",
+      "input": {
+        "due": "2027-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-08-28",
+      "input": {
+        "due": "2027-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-08-28",
+      "input": {
+        "due": "2027-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-08-29",
+      "input": {
+        "due": "2027-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-08-29",
+      "input": {
+        "due": "2027-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-08-29",
+      "input": {
+        "due": "2027-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-08-29",
+      "input": {
+        "due": "2027-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-08-30",
+      "input": {
+        "due": "2027-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-08-30",
+      "input": {
+        "due": "2027-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-08-30",
+      "input": {
+        "due": "2027-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-08-30",
+      "input": {
+        "due": "2027-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-08-31",
+      "input": {
+        "due": "2027-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-08-31",
+      "input": {
+        "due": "2027-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-08-31",
+      "input": {
+        "due": "2027-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-08-31",
+      "input": {
+        "due": "2027-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-09-28",
+      "input": {
+        "due": "2027-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-09-28",
+      "input": {
+        "due": "2027-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-09-28",
+      "input": {
+        "due": "2027-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-09-28",
+      "input": {
+        "due": "2027-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-09-29",
+      "input": {
+        "due": "2027-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-09-29",
+      "input": {
+        "due": "2027-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-09-29",
+      "input": {
+        "due": "2027-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-09-29",
+      "input": {
+        "due": "2027-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-09-30",
+      "input": {
+        "due": "2027-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-09-30",
+      "input": {
+        "due": "2027-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-09-30",
+      "input": {
+        "due": "2027-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2027-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-09-30",
+      "input": {
+        "due": "2027-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-10-28",
+      "input": {
+        "due": "2027-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-10-28",
+      "input": {
+        "due": "2027-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-10-28",
+      "input": {
+        "due": "2027-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-10-28",
+      "input": {
+        "due": "2027-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-10-29",
+      "input": {
+        "due": "2027-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-10-29",
+      "input": {
+        "due": "2027-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-10-29",
+      "input": {
+        "due": "2027-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-10-29",
+      "input": {
+        "due": "2027-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-10-30",
+      "input": {
+        "due": "2027-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-10-30",
+      "input": {
+        "due": "2027-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-10-30",
+      "input": {
+        "due": "2027-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-10-30",
+      "input": {
+        "due": "2027-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-10-31",
+      "input": {
+        "due": "2027-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-10-31",
+      "input": {
+        "due": "2027-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-10-31",
+      "input": {
+        "due": "2027-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-10-31",
+      "input": {
+        "due": "2027-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-11-28",
+      "input": {
+        "due": "2027-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-11-28",
+      "input": {
+        "due": "2027-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-11-28",
+      "input": {
+        "due": "2027-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-11-28",
+      "input": {
+        "due": "2027-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-11-29",
+      "input": {
+        "due": "2027-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-11-29",
+      "input": {
+        "due": "2027-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-11-29",
+      "input": {
+        "due": "2027-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-11-29",
+      "input": {
+        "due": "2027-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-11-30",
+      "input": {
+        "due": "2027-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2027-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-11-30",
+      "input": {
+        "due": "2027-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2027-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-11-30",
+      "input": {
+        "due": "2027-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-11-30",
+      "input": {
+        "due": "2027-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-12-28",
+      "input": {
+        "due": "2027-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-12-28",
+      "input": {
+        "due": "2027-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-12-28",
+      "input": {
+        "due": "2027-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-12-28",
+      "input": {
+        "due": "2027-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-12-29",
+      "input": {
+        "due": "2027-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-12-29",
+      "input": {
+        "due": "2027-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-12-29",
+      "input": {
+        "due": "2027-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-12-29",
+      "input": {
+        "due": "2027-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-12-30",
+      "input": {
+        "due": "2027-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-12-30",
+      "input": {
+        "due": "2027-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-12-30",
+      "input": {
+        "due": "2027-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-12-30",
+      "input": {
+        "due": "2027-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2027-12-31",
+      "input": {
+        "due": "2027-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2027-12-31",
+      "input": {
+        "due": "2027-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2027-12-31",
+      "input": {
+        "due": "2027-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2027-12-31",
+      "input": {
+        "due": "2027-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2028-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-01-28",
+      "input": {
+        "due": "2028-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-01-28",
+      "input": {
+        "due": "2028-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-01-28",
+      "input": {
+        "due": "2028-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-01-28",
+      "input": {
+        "due": "2028-01-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-01-29",
+      "input": {
+        "due": "2028-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-01-29",
+      "input": {
+        "due": "2028-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-01-29",
+      "input": {
+        "due": "2028-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-01-29",
+      "input": {
+        "due": "2028-01-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-01-30",
+      "input": {
+        "due": "2028-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-01-30",
+      "input": {
+        "due": "2028-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-01-30",
+      "input": {
+        "due": "2028-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-01-30",
+      "input": {
+        "due": "2028-01-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-01-31",
+      "input": {
+        "due": "2028-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-01-31",
+      "input": {
+        "due": "2028-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-01-31",
+      "input": {
+        "due": "2028-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-01-31",
+      "input": {
+        "due": "2028-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-02-28",
+      "input": {
+        "due": "2028-02-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-02-29",
+      "input": {
+        "due": "2028-02-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-02-29",
+      "input": {
+        "due": "2028-02-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-02-29",
+      "input": {
+        "due": "2028-02-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-02-29",
+      "input": {
+        "due": "2028-02-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-03-28",
+      "input": {
+        "due": "2028-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-03-28",
+      "input": {
+        "due": "2028-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-03-28",
+      "input": {
+        "due": "2028-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-03-28",
+      "input": {
+        "due": "2028-03-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-03-29",
+      "input": {
+        "due": "2028-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-03-29",
+      "input": {
+        "due": "2028-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-03-29",
+      "input": {
+        "due": "2028-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-03-29",
+      "input": {
+        "due": "2028-03-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-03-30",
+      "input": {
+        "due": "2028-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-03-30",
+      "input": {
+        "due": "2028-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-03-30",
+      "input": {
+        "due": "2028-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-03-30",
+      "input": {
+        "due": "2028-03-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-03-31",
+      "input": {
+        "due": "2028-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-04-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-03-31",
+      "input": {
+        "due": "2028-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-03-31",
+      "input": {
+        "due": "2028-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-03-31",
+      "input": {
+        "due": "2028-03-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-03-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-04-28",
+      "input": {
+        "due": "2028-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-04-28",
+      "input": {
+        "due": "2028-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-04-28",
+      "input": {
+        "due": "2028-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-04-28",
+      "input": {
+        "due": "2028-04-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-04-29",
+      "input": {
+        "due": "2028-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-04-29",
+      "input": {
+        "due": "2028-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-04-29",
+      "input": {
+        "due": "2028-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-04-29",
+      "input": {
+        "due": "2028-04-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-04-30",
+      "input": {
+        "due": "2028-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-05-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-04-30",
+      "input": {
+        "due": "2028-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-04-30",
+      "input": {
+        "due": "2028-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-04-30",
+      "input": {
+        "due": "2028-04-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-04-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-05-28",
+      "input": {
+        "due": "2028-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-05-28",
+      "input": {
+        "due": "2028-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-05-28",
+      "input": {
+        "due": "2028-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-05-28",
+      "input": {
+        "due": "2028-05-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-05-29",
+      "input": {
+        "due": "2028-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-05-29",
+      "input": {
+        "due": "2028-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-05-29",
+      "input": {
+        "due": "2028-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-05-29",
+      "input": {
+        "due": "2028-05-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-05-30",
+      "input": {
+        "due": "2028-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-05-30",
+      "input": {
+        "due": "2028-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-05-30",
+      "input": {
+        "due": "2028-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-05-30",
+      "input": {
+        "due": "2028-05-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-05-31",
+      "input": {
+        "due": "2028-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-06-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-05-31",
+      "input": {
+        "due": "2028-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-05-31",
+      "input": {
+        "due": "2028-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-05-31",
+      "input": {
+        "due": "2028-05-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-05-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-06-28",
+      "input": {
+        "due": "2028-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-06-28",
+      "input": {
+        "due": "2028-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-06-28",
+      "input": {
+        "due": "2028-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-06-28",
+      "input": {
+        "due": "2028-06-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-06-29",
+      "input": {
+        "due": "2028-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-06-29",
+      "input": {
+        "due": "2028-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-06-29",
+      "input": {
+        "due": "2028-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-06-29",
+      "input": {
+        "due": "2028-06-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-06-30",
+      "input": {
+        "due": "2028-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-07-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-06-30",
+      "input": {
+        "due": "2028-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-06-30",
+      "input": {
+        "due": "2028-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-06-30",
+      "input": {
+        "due": "2028-06-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-06-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-07-28",
+      "input": {
+        "due": "2028-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-07-28",
+      "input": {
+        "due": "2028-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-07-28",
+      "input": {
+        "due": "2028-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-07-28",
+      "input": {
+        "due": "2028-07-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-07-29",
+      "input": {
+        "due": "2028-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-07-29",
+      "input": {
+        "due": "2028-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-07-29",
+      "input": {
+        "due": "2028-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-07-29",
+      "input": {
+        "due": "2028-07-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-07-30",
+      "input": {
+        "due": "2028-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-07-30",
+      "input": {
+        "due": "2028-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-07-30",
+      "input": {
+        "due": "2028-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-07-30",
+      "input": {
+        "due": "2028-07-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-07-31",
+      "input": {
+        "due": "2028-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-08-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-07-31",
+      "input": {
+        "due": "2028-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-07-31",
+      "input": {
+        "due": "2028-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-07-31",
+      "input": {
+        "due": "2028-07-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-07-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-08-28",
+      "input": {
+        "due": "2028-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-08-28",
+      "input": {
+        "due": "2028-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-08-28",
+      "input": {
+        "due": "2028-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-08-28",
+      "input": {
+        "due": "2028-08-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-08-29",
+      "input": {
+        "due": "2028-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-08-29",
+      "input": {
+        "due": "2028-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-08-29",
+      "input": {
+        "due": "2028-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-08-29",
+      "input": {
+        "due": "2028-08-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-08-30",
+      "input": {
+        "due": "2028-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-08-30",
+      "input": {
+        "due": "2028-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-08-30",
+      "input": {
+        "due": "2028-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-08-30",
+      "input": {
+        "due": "2028-08-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-08-31",
+      "input": {
+        "due": "2028-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-09-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-08-31",
+      "input": {
+        "due": "2028-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-08-31",
+      "input": {
+        "due": "2028-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-08-31",
+      "input": {
+        "due": "2028-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-08-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-09-28",
+      "input": {
+        "due": "2028-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-09-28",
+      "input": {
+        "due": "2028-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-09-28",
+      "input": {
+        "due": "2028-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-09-28",
+      "input": {
+        "due": "2028-09-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-09-29",
+      "input": {
+        "due": "2028-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-09-29",
+      "input": {
+        "due": "2028-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-09-29",
+      "input": {
+        "due": "2028-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-09-29",
+      "input": {
+        "due": "2028-09-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-09-30",
+      "input": {
+        "due": "2028-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-10-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-09-30",
+      "input": {
+        "due": "2028-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-09-30",
+      "input": {
+        "due": "2028-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2028-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-09-30",
+      "input": {
+        "due": "2028-09-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-09-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-10-28",
+      "input": {
+        "due": "2028-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-10-28",
+      "input": {
+        "due": "2028-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-10-28",
+      "input": {
+        "due": "2028-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-10-28",
+      "input": {
+        "due": "2028-10-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-10-29",
+      "input": {
+        "due": "2028-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-10-29",
+      "input": {
+        "due": "2028-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-10-29",
+      "input": {
+        "due": "2028-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-10-29",
+      "input": {
+        "due": "2028-10-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-10-30",
+      "input": {
+        "due": "2028-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-10-30",
+      "input": {
+        "due": "2028-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-10-30",
+      "input": {
+        "due": "2028-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-10-30",
+      "input": {
+        "due": "2028-10-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-10-31",
+      "input": {
+        "due": "2028-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-11-30"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-10-31",
+      "input": {
+        "due": "2028-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-10-31",
+      "input": {
+        "due": "2028-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-10-31",
+      "input": {
+        "due": "2028-10-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-10-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-11-28",
+      "input": {
+        "due": "2028-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-11-28",
+      "input": {
+        "due": "2028-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-11-28",
+      "input": {
+        "due": "2028-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-11-28",
+      "input": {
+        "due": "2028-11-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-11-29",
+      "input": {
+        "due": "2028-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-11-29",
+      "input": {
+        "due": "2028-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-11-29",
+      "input": {
+        "due": "2028-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-11-29",
+      "input": {
+        "due": "2028-11-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-11-30",
+      "input": {
+        "due": "2028-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2028-12-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-11-30",
+      "input": {
+        "due": "2028-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2028-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-11-30",
+      "input": {
+        "due": "2028-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-02-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-11-30",
+      "input": {
+        "due": "2028-11-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-11-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-12-28",
+      "input": {
+        "due": "2028-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-12-28",
+      "input": {
+        "due": "2028-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-12-28",
+      "input": {
+        "due": "2028-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-12-28",
+      "input": {
+        "due": "2028-12-28",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-12-29",
+      "input": {
+        "due": "2028-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-12-29",
+      "input": {
+        "due": "2028-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-12-29",
+      "input": {
+        "due": "2028-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-12-29",
+      "input": {
+        "due": "2028-12-29",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-12-30",
+      "input": {
+        "due": "2028-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-12-30",
+      "input": {
+        "due": "2028-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-12-30",
+      "input": {
+        "due": "2028-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-12-30",
+      "input": {
+        "due": "2028-12-30",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly31-2028-12-31",
+      "input": {
+        "due": "2028-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "2029-01-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "monthly29-2028-12-31",
+      "input": {
+        "due": "2028-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "2029-01-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "quarterly31-2028-12-31",
+      "input": {
+        "due": "2028-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "2029-03-31"
+    },
+    {
+      "rule": "advance-due",
+      "name": "yearly-2028-12-31",
+      "input": {
+        "due": "2028-12-31",
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "2029-12-29"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-14",
+      "input": {
+        "due": "2026-12-14",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-15"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-14",
+      "input": {
+        "due": "2026-12-14",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-16"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-14",
+      "input": {
+        "due": "2026-12-14",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-19"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-14",
+      "input": {
+        "due": "2026-12-14",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-15"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-15",
+      "input": {
+        "due": "2026-12-15",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-16"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-15",
+      "input": {
+        "due": "2026-12-15",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-16"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-15",
+      "input": {
+        "due": "2026-12-15",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-19"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-15",
+      "input": {
+        "due": "2026-12-15",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-16"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-16",
+      "input": {
+        "due": "2026-12-16",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-17"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-16",
+      "input": {
+        "due": "2026-12-16",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-18"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-16",
+      "input": {
+        "due": "2026-12-16",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-19"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-16",
+      "input": {
+        "due": "2026-12-16",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-17"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-17",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-18"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-17",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-18"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-17",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-19"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-17",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-18"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-18",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-18",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-18",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-19"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-18",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-19"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-19",
+      "input": {
+        "due": "2026-12-19",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-19",
+      "input": {
+        "due": "2026-12-19",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-19",
+      "input": {
+        "due": "2026-12-19",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-20"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-19",
+      "input": {
+        "due": "2026-12-19",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-20",
+      "input": {
+        "due": "2026-12-20",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-20",
+      "input": {
+        "due": "2026-12-20",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-20",
+      "input": {
+        "due": "2026-12-20",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-26"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-20",
+      "input": {
+        "due": "2026-12-20",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-21",
+      "input": {
+        "due": "2026-12-21",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-22"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-21",
+      "input": {
+        "due": "2026-12-21",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-23"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-21",
+      "input": {
+        "due": "2026-12-21",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-26"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-21",
+      "input": {
+        "due": "2026-12-21",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-22"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-22",
+      "input": {
+        "due": "2026-12-22",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-23"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-22",
+      "input": {
+        "due": "2026-12-22",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-23"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-22",
+      "input": {
+        "due": "2026-12-22",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-26"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-22",
+      "input": {
+        "due": "2026-12-22",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-23"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-23",
+      "input": {
+        "due": "2026-12-23",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-24"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-23",
+      "input": {
+        "due": "2026-12-23",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-25"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-23",
+      "input": {
+        "due": "2026-12-23",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-26"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-23",
+      "input": {
+        "due": "2026-12-23",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-24"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-24",
+      "input": {
+        "due": "2026-12-24",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-25"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-24",
+      "input": {
+        "due": "2026-12-24",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-25"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-24",
+      "input": {
+        "due": "2026-12-24",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-26"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-24",
+      "input": {
+        "due": "2026-12-24",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-25"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-25",
+      "input": {
+        "due": "2026-12-25",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-25",
+      "input": {
+        "due": "2026-12-25",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-25",
+      "input": {
+        "due": "2026-12-25",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-26"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-25",
+      "input": {
+        "due": "2026-12-25",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-26"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-26",
+      "input": {
+        "due": "2026-12-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-26",
+      "input": {
+        "due": "2026-12-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-26",
+      "input": {
+        "due": "2026-12-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2026-12-27"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-26",
+      "input": {
+        "due": "2026-12-26",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "workdays-2026-12-27",
+      "input": {
+        "due": "2026-12-27",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "mwf-2026-12-27",
+      "input": {
+        "due": "2026-12-27",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "advance-due",
+      "name": "weekend-2026-12-27",
+      "input": {
+        "due": "2026-12-27",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "2027-01-02"
+    },
+    {
+      "rule": "advance-due",
+      "name": "sixDays-2026-12-27",
+      "input": {
+        "due": "2026-12-27",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "2026-12-28"
+    },
+    {
+      "rule": "next-occurrence-due",
+      "name": "weekly-2026-12-01-2026-12-17",
+      "input": {
+        "due": "2026-12-01",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        },
+        "today": "2026-12-17"
+      },
+      "expected": "2026-12-22"
+    },
+    {
+      "rule": "next-occurrence-due",
+      "name": "weekly-2026-12-17-2026-12-17",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        },
+        "today": "2026-12-17"
+      },
+      "expected": "2026-12-24"
+    },
+    {
+      "rule": "next-occurrence-due",
+      "name": "daily-2026-11-30-2026-12-17",
+      "input": {
+        "due": "2026-11-30",
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        },
+        "today": "2026-12-17"
+      },
+      "expected": "2026-12-18"
+    },
+    {
+      "rule": "next-occurrence-due",
+      "name": "monthly31-2026-08-31-2026-12-17",
+      "input": {
+        "due": "2026-08-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        },
+        "today": "2026-12-17"
+      },
+      "expected": "2026-12-31"
+    },
+    {
+      "rule": "next-occurrence-due",
+      "name": "workdays-2026-12-11-2026-12-19",
+      "input": {
+        "due": "2026-12-11",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        },
+        "today": "2026-12-19"
+      },
+      "expected": "2026-12-21"
+    },
+    {
+      "rule": "next-occurrence-due",
+      "name": "quarterly31-2026-01-31-2026-12-17",
+      "input": {
+        "due": "2026-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        },
+        "today": "2026-12-17"
+      },
+      "expected": "2027-01-31"
+    },
+    {
+      "rule": "due-rounds",
+      "name": "none-in",
+      "input": {
+        "due": "2026-12-20",
+        "repeat": null,
+        "today": "2026-12-17",
+        "end": "2026-12-30"
+      },
+      "expected": [
+        {
+          "date": "2026-12-20",
+          "round": false
+        }
+      ]
+    },
+    {
+      "rule": "due-rounds",
+      "name": "none-past",
+      "input": {
+        "due": "2026-12-16",
+        "repeat": null,
+        "today": "2026-12-17",
+        "end": "2026-12-30"
+      },
+      "expected": []
+    },
+    {
+      "rule": "due-rounds",
+      "name": "none-after",
+      "input": {
+        "due": "2026-12-31",
+        "repeat": null,
+        "today": "2026-12-17",
+        "end": "2026-12-30"
+      },
+      "expected": []
+    },
+    {
+      "rule": "due-rounds",
+      "name": "weekly-future",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        },
+        "today": "2026-12-17",
+        "end": "2026-12-30"
+      },
+      "expected": [
+        {
+          "date": "2026-12-18",
+          "round": false
+        },
+        {
+          "date": "2026-12-25",
+          "round": true
+        }
+      ]
+    },
+    {
+      "rule": "due-rounds",
+      "name": "weekly-overdue",
+      "input": {
+        "due": "2026-12-10",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        },
+        "today": "2026-12-17",
+        "end": "2026-12-30"
+      },
+      "expected": [
+        {
+          "date": "2026-12-24",
+          "round": true
+        }
+      ]
+    },
+    {
+      "rule": "due-rounds",
+      "name": "every3d-today",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        },
+        "today": "2026-12-17",
+        "end": "2026-12-30"
+      },
+      "expected": [
+        {
+          "date": "2026-12-17",
+          "round": false
+        },
+        {
+          "date": "2026-12-20",
+          "round": true
+        },
+        {
+          "date": "2026-12-23",
+          "round": true
+        },
+        {
+          "date": "2026-12-26",
+          "round": true
+        },
+        {
+          "date": "2026-12-29",
+          "round": true
+        }
+      ]
+    },
+    {
+      "rule": "due-rounds",
+      "name": "mwf-overdue",
+      "input": {
+        "due": "2026-12-14",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        },
+        "today": "2026-12-17",
+        "end": "2026-12-30"
+      },
+      "expected": [
+        {
+          "date": "2026-12-18",
+          "round": true
+        },
+        {
+          "date": "2026-12-21",
+          "round": true
+        },
+        {
+          "date": "2026-12-23",
+          "round": true
+        },
+        {
+          "date": "2026-12-25",
+          "round": true
+        },
+        {
+          "date": "2026-12-28",
+          "round": true
+        },
+        {
+          "date": "2026-12-30",
+          "round": true
+        }
+      ]
+    },
+    {
+      "rule": "due-rounds",
+      "name": "monthly31-over-feb",
+      "input": {
+        "due": "2027-01-31",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        },
+        "today": "2027-01-20",
+        "end": "2027-03-31"
+      },
+      "expected": [
+        {
+          "date": "2027-01-31",
+          "round": false
+        },
+        {
+          "date": "2027-02-28",
+          "round": true
+        },
+        {
+          "date": "2027-03-31",
+          "round": true
+        }
+      ]
+    },
+    {
+      "rule": "due-rounds",
+      "name": "biweekly",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        },
+        "today": "2026-12-17",
+        "end": "2027-01-31"
+      },
+      "expected": [
+        {
+          "date": "2026-12-17",
+          "round": false
+        },
+        {
+          "date": "2026-12-31",
+          "round": true
+        },
+        {
+          "date": "2027-01-14",
+          "round": true
+        },
+        {
+          "date": "2027-01-28",
+          "round": true
+        }
+      ]
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "none",
+      "input": {
+        "repeat": null
+      },
+      "expected": false
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "daily",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "short-repeat",
+      "name": "daily",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "daily",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 1
+        }
+      },
+      "expected": "毎日"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "every3d",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "every3d",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "every3d",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 3
+        }
+      },
+      "expected": "3日ごと"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "every8d",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "every8d",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "repeat-label",
+      "name": "every8d",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        }
+      },
+      "expected": "8日ごと"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "weekly",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "weekly",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "weekly",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        }
+      },
+      "expected": "毎週"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "biweekly",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "biweekly",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "repeat-label",
+      "name": "biweekly",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        }
+      },
+      "expected": "2週ごと"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "workdays",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "short-repeat",
+      "name": "workdays",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "workdays",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      "expected": "平日"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "mwf",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "mwf",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "mwf",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            3,
+            5
+          ]
+        }
+      },
+      "expected": "毎週 月・水・金"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "weekend",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "weekend",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "weekend",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "土日"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "sixDays",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "short-repeat",
+      "name": "sixDays",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "sixDays",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      },
+      "expected": "毎週 月・火・水・木・金・土"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "everyWeekday",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "short-repeat",
+      "name": "everyWeekday",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      },
+      "expected": true
+    },
+    {
+      "rule": "repeat-label",
+      "name": "everyWeekday",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
+      },
+      "expected": "毎日"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "monthly31",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "monthly31",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "repeat-label",
+      "name": "monthly31",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        }
+      },
+      "expected": "毎月"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "monthly30",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 30
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "monthly30",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 30
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "repeat-label",
+      "name": "monthly30",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 30
+        }
+      },
+      "expected": "毎月"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "monthly29",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "monthly29",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "repeat-label",
+      "name": "monthly29",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 29
+        }
+      },
+      "expected": "毎月"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "quarterly31",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "quarterly31",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "repeat-label",
+      "name": "quarterly31",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 3,
+          "day": 31
+        }
+      },
+      "expected": "3か月ごと"
+    },
+    {
+      "rule": "every-day-repeat",
+      "name": "yearly",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "short-repeat",
+      "name": "yearly",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": false
+    },
+    {
+      "rule": "repeat-label",
+      "name": "yearly",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 12,
+          "day": 29
+        }
+      },
+      "expected": "12か月ごと"
+    },
+    {
+      "rule": "repeat-label",
+      "name": "every2m",
+      "input": {
+        "repeat": {
+          "unit": "month",
+          "every": 2,
+          "day": 5
+        }
+      },
+      "expected": "2か月ごと"
+    },
+    {
+      "rule": "repeat-label",
+      "name": "every10d",
+      "input": {
+        "repeat": {
+          "unit": "day",
+          "every": 10
+        }
+      },
+      "expected": "10日ごと"
+    },
+    {
+      "rule": "repeat-label",
+      "name": "tuethu",
+      "input": {
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            2,
+            4
+          ]
+        }
+      },
+      "expected": "毎週 火・木"
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "none",
+      "input": {
+        "due": null,
+        "review_after": null,
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "none",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "overdue",
+      "input": {
+        "due": "2026-12-16",
+        "review_after": null,
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "overdue",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "today",
+      "input": {
+        "due": "2026-12-17",
+        "review_after": null,
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "today",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "week-end",
+      "input": {
+        "due": "2026-12-23",
+        "review_after": null,
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "week",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "later",
+      "input": {
+        "due": "2026-12-24",
+        "review_after": null,
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "later",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "review-future",
+      "input": {
+        "due": null,
+        "review_after": "2026-12-18",
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "none",
+        "hidden": true
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "review-today",
+      "input": {
+        "due": null,
+        "review_after": "2026-12-17",
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "none",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "near-due-review-future",
+      "input": {
+        "due": "2026-12-19",
+        "review_after": "2026-12-30",
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "week",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "far-due-review-future",
+      "input": {
+        "due": "2027-01-10",
+        "review_after": "2026-12-30",
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "later",
+        "hidden": true
+      }
+    },
+    {
+      "rule": "schedule-bucket",
+      "name": "far-due-review-past",
+      "input": {
+        "due": "2027-01-10",
+        "review_after": "2026-12-01",
+        "today": "2026-12-17"
+      },
+      "expected": {
+        "bucket": "later",
+        "hidden": false
+      }
+    },
+    {
+      "rule": "awaiting-round",
+      "name": "no-repeat",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": null,
+        "today": "2026-12-17"
+      },
+      "expected": false
+    },
+    {
+      "rule": "awaiting-round",
+      "name": "weekly-future",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        },
+        "today": "2026-12-17"
+      },
+      "expected": true
+    },
+    {
+      "rule": "awaiting-round",
+      "name": "weekly-today",
+      "input": {
+        "due": "2026-12-17",
+        "repeat": {
+          "unit": "week",
+          "every": 1
+        },
+        "today": "2026-12-17"
+      },
+      "expected": false
+    },
+    {
+      "rule": "awaiting-round",
+      "name": "every8d-future",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "day",
+          "every": 8
+        },
+        "today": "2026-12-17"
+      },
+      "expected": false
+    },
+    {
+      "rule": "awaiting-round",
+      "name": "monthly-future",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "month",
+          "every": 1,
+          "day": 31
+        },
+        "today": "2026-12-17"
+      },
+      "expected": false
+    },
+    {
+      "rule": "awaiting-round",
+      "name": "workdays-future",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 1,
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        },
+        "today": "2026-12-17"
+      },
+      "expected": true
+    },
+    {
+      "rule": "awaiting-round",
+      "name": "biweekly-future",
+      "input": {
+        "due": "2026-12-18",
+        "repeat": {
+          "unit": "week",
+          "every": 2
+        },
+        "today": "2026-12-17"
+      },
+      "expected": false
+    },
+    {
+      "rule": "due-placement",
+      "name": "overdue-firm",
+      "input": {
+        "bucket": "overdue",
+        "firmness": "firm"
+      },
+      "expected": "firm"
+    },
+    {
+      "rule": "due-placement",
+      "name": "overdue-soft",
+      "input": {
+        "bucket": "overdue",
+        "firmness": "soft"
+      },
+      "expected": "soft-late"
+    },
+    {
+      "rule": "due-placement",
+      "name": "overdue-none",
+      "input": {
+        "bucket": "overdue",
+        "firmness": null
+      },
+      "expected": "overdue"
+    },
+    {
+      "rule": "due-placement",
+      "name": "today-firm",
+      "input": {
+        "bucket": "today",
+        "firmness": "firm"
+      },
+      "expected": "firm"
+    },
+    {
+      "rule": "due-placement",
+      "name": "today-soft",
+      "input": {
+        "bucket": "today",
+        "firmness": "soft"
+      },
+      "expected": "today"
+    },
+    {
+      "rule": "due-placement",
+      "name": "today-none",
+      "input": {
+        "bucket": "today",
+        "firmness": null
+      },
+      "expected": "today"
+    },
+    {
+      "rule": "due-placement",
+      "name": "week-firm",
+      "input": {
+        "bucket": "week",
+        "firmness": "firm"
+      },
+      "expected": "week"
+    },
+    {
+      "rule": "due-placement",
+      "name": "week-soft",
+      "input": {
+        "bucket": "week",
+        "firmness": "soft"
+      },
+      "expected": "week"
+    },
+    {
+      "rule": "due-placement",
+      "name": "week-none",
+      "input": {
+        "bucket": "week",
+        "firmness": null
+      },
+      "expected": "week"
+    },
+    {
+      "rule": "hours-label",
+      "name": "0.25",
+      "input": {
+        "hours": 0.25
+      },
+      "expected": "15分"
+    },
+    {
+      "rule": "hours-label",
+      "name": "0.5",
+      "input": {
+        "hours": 0.5
+      },
+      "expected": "30分"
+    },
+    {
+      "rule": "hours-label",
+      "name": "0.75",
+      "input": {
+        "hours": 0.75
+      },
+      "expected": "45分"
+    },
+    {
+      "rule": "hours-label",
+      "name": "1",
+      "input": {
+        "hours": 1
+      },
+      "expected": "1時間"
+    },
+    {
+      "rule": "hours-label",
+      "name": "1.25",
+      "input": {
+        "hours": 1.25
+      },
+      "expected": "1.3時間"
+    },
+    {
+      "rule": "hours-label",
+      "name": "1.5",
+      "input": {
+        "hours": 1.5
+      },
+      "expected": "1.5時間"
+    },
+    {
+      "rule": "hours-label",
+      "name": "4",
+      "input": {
+        "hours": 4
+      },
+      "expected": "4時間"
+    },
+    {
+      "rule": "hours-label",
+      "name": "4.25",
+      "input": {
+        "hours": 4.25
+      },
+      "expected": "4.3時間"
+    },
+    {
+      "rule": "hours-label",
+      "name": "5.25",
+      "input": {
+        "hours": 5.25
+      },
+      "expected": "5.3時間"
+    },
+    {
+      "rule": "hours-label",
+      "name": "12",
+      "input": {
+        "hours": 12
+      },
+      "expected": "12時間"
+    },
+    {
+      "rule": "day-load-label",
+      "name": "empty-effort",
+      "input": {
+        "count": 3,
+        "hours": 0,
+        "unestimated": 3,
+        "firm": 0
+      },
+      "expected": "3件（手間の目安なし）"
+    },
+    {
+      "rule": "day-load-label",
+      "name": "mixed",
+      "input": {
+        "count": 6,
+        "hours": 5,
+        "unestimated": 2,
+        "firm": 0
+      },
+      "expected": "6件・手間 約5時間（目安なし2件）"
+    },
+    {
+      "rule": "day-load-label",
+      "name": "all-estimated",
+      "input": {
+        "count": 2,
+        "hours": 1.25,
+        "unestimated": 0,
+        "firm": 0
+      },
+      "expected": "2件・手間 約1.3時間"
+    },
+    {
+      "rule": "day-load-label",
+      "name": "firm",
+      "input": {
+        "count": 4,
+        "hours": 4.25,
+        "unestimated": 1,
+        "firm": 2
+      },
+      "expected": "4件・うち必ず2件・手間 約4.3時間（目安なし1件）"
+    },
+    {
+      "rule": "day-load-label",
+      "name": "firm-only",
+      "input": {
+        "count": 2,
+        "hours": 0,
+        "unestimated": 2,
+        "firm": 2
+      },
+      "expected": "2件・うち必ず2件（手間の目安なし）"
+    },
+    {
+      "rule": "due-load",
+      "name": "count-over",
+      "input": {
+        "today": "2026-12-17",
+        "settings": {
+          "days": 14,
+          "max_items": 2,
+          "max_hours": 4,
+          "effort_hours": {
+            "quick": 0.25,
+            "hour": 1,
+            "half-day": 4
+          },
+          "firm_crowded": 2
+        },
+        "entries": [
+          {
+            "scope": "hub",
+            "key": "a",
+            "due": "2026-12-20",
+            "repeat": null
+          },
+          {
+            "scope": "hub",
+            "key": "b",
+            "due": "2026-12-20",
+            "repeat": null
+          },
+          {
+            "scope": "_unassigned",
+            "key": "c",
+            "due": "2026-12-20",
+            "repeat": null
+          },
+          {
+            "scope": "docs",
+            "key": "d",
+            "due": "2026-12-21",
+            "repeat": null
+          }
+        ]
+      },
+      "expected": {
+        "days": [
+          {
+            "date": "2026-12-20",
+            "count": 3,
+            "hours": 0,
+            "unestimated": 3,
+            "firm": 0,
+            "crowded": true,
+            "items": [
+              "_unassigned/c",
+              "hub/a",
+              "hub/b"
+            ]
+          },
+          {
+            "date": "2026-12-21",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "docs/d"
+            ]
+          }
+        ],
+        "every_day": 0
+      }
+    },
+    {
+      "rule": "due-load",
+      "name": "hours-over",
+      "input": {
+        "today": "2026-12-17",
+        "settings": {
+          "days": 14,
+          "max_items": 2,
+          "max_hours": 4,
+          "effort_hours": {
+            "quick": 0.25,
+            "hour": 1,
+            "half-day": 4
+          },
+          "firm_crowded": 2
+        },
+        "entries": [
+          {
+            "scope": "hub",
+            "key": "a",
+            "due": "2026-12-20",
+            "repeat": null,
+            "effort": "half-day"
+          },
+          {
+            "scope": "hub",
+            "key": "b",
+            "due": "2026-12-20",
+            "repeat": null,
+            "effort": "quick"
+          },
+          {
+            "scope": "hub",
+            "key": "c",
+            "due": "2026-12-22",
+            "repeat": null,
+            "effort": "half-day"
+          }
+        ]
+      },
+      "expected": {
+        "days": [
+          {
+            "date": "2026-12-20",
+            "count": 2,
+            "hours": 4.25,
+            "unestimated": 0,
+            "firm": 0,
+            "crowded": true,
+            "items": [
+              "hub/a",
+              "hub/b"
+            ]
+          },
+          {
+            "date": "2026-12-22",
+            "count": 1,
+            "hours": 4,
+            "unestimated": 0,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/c"
+            ]
+          }
+        ],
+        "every_day": 0
+      }
+    },
+    {
+      "rule": "due-load",
+      "name": "firm-two",
+      "input": {
+        "today": "2026-12-17",
+        "settings": {
+          "days": 14,
+          "max_items": 2,
+          "max_hours": 4,
+          "effort_hours": {
+            "quick": 0.25,
+            "hour": 1,
+            "half-day": 4
+          },
+          "firm_crowded": 2
+        },
+        "entries": [
+          {
+            "scope": "hub",
+            "key": "a",
+            "due": "2026-12-20",
+            "repeat": null,
+            "firm": true
+          },
+          {
+            "scope": "docs",
+            "key": "b",
+            "due": "2026-12-20",
+            "repeat": null,
+            "firm": true
+          },
+          {
+            "scope": "hub",
+            "key": "c",
+            "due": "2026-12-21",
+            "repeat": null,
+            "firm": true
+          }
+        ]
+      },
+      "expected": {
+        "days": [
+          {
+            "date": "2026-12-20",
+            "count": 2,
+            "hours": 0,
+            "unestimated": 2,
+            "firm": 2,
+            "crowded": true,
+            "items": [
+              "docs/b",
+              "hub/a"
+            ]
+          },
+          {
+            "date": "2026-12-21",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 1,
+            "crowded": false,
+            "items": [
+              "hub/c"
+            ]
+          }
+        ],
+        "every_day": 0
+      }
+    },
+    {
+      "rule": "due-load",
+      "name": "repeats",
+      "input": {
+        "today": "2026-12-17",
+        "settings": {
+          "days": 14,
+          "max_items": 2,
+          "max_hours": 4,
+          "effort_hours": {
+            "quick": 0.25,
+            "hour": 1,
+            "half-day": 4
+          },
+          "firm_crowded": 2
+        },
+        "entries": [
+          {
+            "scope": "hub",
+            "key": "daily",
+            "due": "2026-12-10",
+            "repeat": {
+              "unit": "day",
+              "every": 1
+            }
+          },
+          {
+            "scope": "hub",
+            "key": "weekly",
+            "due": "2026-12-10",
+            "repeat": {
+              "unit": "week",
+              "every": 1
+            }
+          },
+          {
+            "scope": "hub",
+            "key": "mwf",
+            "due": "2026-12-18",
+            "repeat": {
+              "unit": "week",
+              "every": 1,
+              "weekdays": [
+                1,
+                3,
+                5
+              ]
+            }
+          },
+          {
+            "scope": "hub",
+            "key": "once",
+            "due": "2026-12-16",
+            "repeat": null
+          },
+          {
+            "scope": "hub",
+            "key": "workdays",
+            "due": "2026-12-18",
+            "repeat": {
+              "unit": "week",
+              "every": 1,
+              "weekdays": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "days": [
+          {
+            "date": "2026-12-18",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/mwf"
+            ]
+          },
+          {
+            "date": "2026-12-21",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/mwf+"
+            ]
+          },
+          {
+            "date": "2026-12-23",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/mwf+"
+            ]
+          },
+          {
+            "date": "2026-12-24",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/weekly+"
+            ]
+          },
+          {
+            "date": "2026-12-25",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/mwf+"
+            ]
+          },
+          {
+            "date": "2026-12-28",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/mwf+"
+            ]
+          },
+          {
+            "date": "2026-12-30",
+            "count": 1,
+            "hours": 0,
+            "unestimated": 1,
+            "firm": 0,
+            "crowded": false,
+            "items": [
+              "hub/mwf+"
+            ]
+          }
+        ],
+        "every_day": 2
+      }
+    },
+    {
+      "rule": "concern-text",
+      "name": "ascii",
+      "input": {
+        "text": "Deadline slips"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "ascii",
+      "input": {
+        "text": "Deadline slips"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "japanese",
+      "input": {
+        "text": "締切に間に合わない"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "japanese",
+      "input": {
+        "text": "締切に間に合わない"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "leading-space",
+      "input": {
+        "text": " 締切"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "leading-space",
+      "input": {
+        "text": " 締切"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "trailing-space",
+      "input": {
+        "text": "締切 "
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "trailing-space",
+      "input": {
+        "text": "締切 "
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "full-width-space",
+      "input": {
+        "text": "締切　"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "full-width-space",
+      "input": {
+        "text": "締切　"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "newline",
+      "input": {
+        "text": "締切\n遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "newline",
+      "input": {
+        "text": "締切\n遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "tab",
+      "input": {
+        "text": "締切\t遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "tab",
+      "input": {
+        "text": "締切\t遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "bidi",
+      "input": {
+        "text": "締切‮遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "bidi",
+      "input": {
+        "text": "締切‮遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "line-separator",
+      "input": {
+        "text": "締切 遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "line-separator",
+      "input": {
+        "text": "締切 遅れる"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-20",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-20",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-21",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯a"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-21",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯a"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-40",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-40",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-41",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-41",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "kana-40",
+      "input": {
+        "text": "ああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "kana-40",
+      "input": {
+        "text": "ああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "kana-41",
+      "input": {
+        "text": "あああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "kana-41",
+      "input": {
+        "text": "あああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "kana-60",
+      "input": {
+        "text": "いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "kana-60",
+      "input": {
+        "text": "いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "kana-61",
+      "input": {
+        "text": "いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "kana-61",
+      "input": {
+        "text": "いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-30",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-30",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-31",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀x"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-31",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀x"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-60",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-60",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-61",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-61",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "combining",
+      "input": {
+        "text": "がががががががががががががががががががが"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "combining",
+      "input": {
+        "text": "がががががががががががががががががががが"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-phase",
+      "name": "2026-11-30",
+      "input": {
+        "start": "2026-12-01",
+        "end": "2027-02-28",
+        "today": "2026-11-30"
+      },
+      "expected": {
+        "phase": "upcoming",
+        "days_left": 90
+      }
+    },
+    {
+      "rule": "goal-phase",
+      "name": "2026-12-01",
+      "input": {
+        "start": "2026-12-01",
+        "end": "2027-02-28",
+        "today": "2026-12-01"
+      },
+      "expected": {
+        "phase": "active",
+        "days_left": 89
+      }
+    },
+    {
+      "rule": "goal-phase",
+      "name": "2027-01-15",
+      "input": {
+        "start": "2026-12-01",
+        "end": "2027-02-28",
+        "today": "2027-01-15"
+      },
+      "expected": {
+        "phase": "active",
+        "days_left": 44
+      }
+    },
+    {
+      "rule": "goal-phase",
+      "name": "2027-02-28",
+      "input": {
+        "start": "2026-12-01",
+        "end": "2027-02-28",
+        "today": "2027-02-28"
+      },
+      "expected": {
+        "phase": "active",
+        "days_left": 0
+      }
+    },
+    {
+      "rule": "goal-phase",
+      "name": "2027-03-01",
+      "input": {
+        "start": "2026-12-01",
+        "end": "2027-02-28",
+        "today": "2027-03-01"
+      },
+      "expected": {
+        "phase": "ended",
+        "days_left": -1
+      }
+    },
+    {
+      "rule": "goal-phase",
+      "name": "2027-04-10",
+      "input": {
+        "start": "2026-12-01",
+        "end": "2027-02-28",
+        "today": "2027-04-10"
+      },
+      "expected": {
+        "phase": "ended",
+        "days_left": -41
+      }
+    },
+    {
+      "rule": "today-in",
+      "name": "2026-12-16T14:59:59Z",
+      "input": {
+        "now": "2026-12-16T14:59:59Z"
+      },
+      "expected": "2026-12-16"
+    },
+    {
+      "rule": "today-in",
+      "name": "2026-12-16T15:00:00Z",
+      "input": {
+        "now": "2026-12-16T15:00:00Z"
+      },
+      "expected": "2026-12-17"
+    },
+    {
+      "rule": "today-in",
+      "name": "2026-12-31T15:00:00Z",
+      "input": {
+        "now": "2026-12-31T15:00:00Z"
+      },
+      "expected": "2027-01-01"
+    },
+    {
+      "rule": "today-in",
+      "name": "2028-02-28T16:00:00Z",
+      "input": {
+        "now": "2028-02-28T16:00:00Z"
+      },
+      "expected": "2028-02-29"
+    }
+  ]
+}

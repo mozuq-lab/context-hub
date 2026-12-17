@@ -1,4 +1,4 @@
-import { addDays, nextOccurrenceDue, advanceDue, weekdayOf, type ScheduleRepeat } from './item-schedules.js';
+import { FIRM_CROWDED, addDays, nextOccurrenceDue, advanceDue, weekdayOf, type ScheduleRepeat } from './item-schedules.js';
 import { itemEffortLabels, type ItemEffort } from './item-efforts.js';
 import type { HubConfig } from './types.js';
 
@@ -16,11 +16,12 @@ export const DUE_LOAD_DAYS_MAX = 60;
 /** 設定の値（省いたものは既定値）。 */
 export const dueLoadSettings = (config: Pick<HubConfig, 'dueLoad'>): DueLoadSettings => ({ ...DEFAULT_DUE_LOAD, ...config.dueLoad });
 
-/** 数える項目。dueは本人が付けた期日、repeatは定例の繰り返し（なければnull）。 */
-export interface DueLoadEntry { scope: string; key: string; section: 'next' | 'open'; text: string; due: string; repeat: ScheduleRepeat | null; effort?: ItemEffort | undefined }
-/** 1日に数えた項目。roundは、定例の今の回より後の回（完了すると来る回の推定）。 */
-export interface DueLoadItem { scope: string; key: string; section: 'next' | 'open'; text: string; effort?: ItemEffort; round: boolean }
-export interface DueLoadDay { date: string; items: DueLoadItem[]; count: number; hours: number; unestimated: number; crowded: boolean }
+/** 数える項目。dueは本人が付けた期日、repeatは定例の繰り返し（なければnull）、firmは期日が「必ず」か。 */
+export interface DueLoadEntry { scope: string; key: string; section: 'next' | 'open'; text: string; due: string; repeat: ScheduleRepeat | null; effort?: ItemEffort | undefined; firm?: boolean }
+/** 1日に数えた項目。roundは、定例の今の回より後の回（完了すると来る回の推定）。firmは期日が「必ず」の項目だけにある。 */
+export interface DueLoadItem { scope: string; key: string; section: 'next' | 'open'; text: string; effort?: ItemEffort; round: boolean; firm?: true }
+/** firmはその日の「必ず」の件数。{@link FIRM_CROWDED}件以上なら、件数・手間の目安を問わず重なる日とする。 */
+export interface DueLoadDay { date: string; items: DueLoadItem[]; count: number; hours: number; unestimated: number; firm: number; crowded: boolean }
 export interface DueLoad { today: string; settings: DueLoadSettings; days: DueLoadDay[]; everyDay: DueLoadItem[] }
 
 /**
@@ -53,7 +54,7 @@ export function dueLoad(entries: DueLoadEntry[], today: string, settings: DueLoa
   const cmp = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   const order = (a: { scope: string; key: string }, b: { scope: string; key: string }) => cmp(a.scope, b.scope) || cmp(a.key, b.key);
   for (const e of [...entries].sort(order)) {
-    const base = { scope: e.scope, key: e.key, section: e.section, text: e.text, ...(e.effort ? { effort: e.effort } : {}) };
+    const base = { scope: e.scope, key: e.key, section: e.section, text: e.text, ...(e.effort ? { effort: e.effort } : {}), ...(e.firm ? { firm: true as const } : {}) };
     if (everyDayRepeat(e.repeat)) { everyDay.push({ ...base, round: false }); continue; }
     for (const r of dueRounds(e.due, e.repeat, today, end)) {
       const list = byDate.get(r.date) ?? [];
@@ -64,8 +65,8 @@ export function dueLoad(entries: DueLoadEntry[], today: string, settings: DueLoa
   const days: DueLoadDay[] = [];
   for (let i = 0; i < settings.days; i++) {
     const date = addDays(today, i), items = byDate.get(date) ?? [];
-    const hours = items.reduce((n, x) => n + (x.effort ? EFFORT_HOURS[x.effort] : 0), 0), unestimated = items.filter(x => !x.effort).length;
-    days.push({ date, items, count: items.length, hours, unestimated, crowded: items.length > settings.maxItems || hours > settings.maxHours });
+    const hours = items.reduce((n, x) => n + (x.effort ? EFFORT_HOURS[x.effort] : 0), 0), unestimated = items.filter(x => !x.effort).length, firm = items.filter(x => x.firm).length;
+    days.push({ date, items, count: items.length, hours, unestimated, firm, crowded: items.length > settings.maxItems || hours > settings.maxHours || firm >= FIRM_CROWDED });
   }
   return { today, settings, days, everyDay };
 }
@@ -78,14 +79,15 @@ export function hoursLabel(hours: number): string {
   if (hours < 1) return `${Math.round(hours * 60)}分`;
   return `${Math.round(hours * 10) / 10}時間`;
 }
-/** 1日の件数と手間の表示（6件・手間 約5時間（目安なし2件））。 */
-export function dayLoadLabel(day: Pick<DueLoadDay, 'count' | 'hours' | 'unestimated'>): string {
+/** 1日の件数と手間の表示（6件・うち必ず2件・手間 約5時間（目安なし2件））。 */
+export function dayLoadLabel(day: Pick<DueLoadDay, 'count' | 'hours' | 'unestimated'> & { firm?: number }): string {
+  const firm = day.firm ? `・うち必ず${day.firm}件` : '';
   const hours = day.hours > 0 ? `・手間 約${hoursLabel(day.hours)}` : '';
   const unknown = day.unestimated > 0 && day.unestimated < day.count ? `（目安なし${day.unestimated}件）` : day.unestimated > 0 && day.hours === 0 ? '（手間の目安なし）' : '';
-  return `${day.count}件${hours}${unknown}`;
+  return `${day.count}件${firm}${hours}${unknown}`;
 }
 /** 判定の目安の説明。 */
-export const dueLoadRule = (s: DueLoadSettings) => `今後${s.days}日のうち、期日が1日${s.maxItems}件を超えるか、手間の目安の合計が${hoursLabel(s.maxHours)}を超える日`;
+export const dueLoadRule = (s: DueLoadSettings) => `今後${s.days}日のうち、期日が1日${s.maxItems}件を超えるか、手間の目安の合計が${hoursLabel(s.maxHours)}を超えるか、「必ず」の期日が${FIRM_CROWDED}件以上ある日`;
 
 /**
  * HOME・今日の見通しの「期日が重なる日」の欄。重なる日がなければ空文字。
@@ -105,7 +107,7 @@ export function dueLoadText(load: DueLoad, placeTitle: (scope: string) => string
   for (const d of load.days) {
     if (!d.count) continue;
     lines.push(`## ${dateWithWeekday(d.date)} ${dayLoadLabel(d)}${d.crowded ? ' — 重なる' : ''}`);
-    for (const x of d.items) lines.push(`- ${placeTitle(x.scope)} ${x.section === 'next' ? '次の一手' : '未解決'}: ${x.text}${x.effort ? `（手間 ${itemEffortLabels[x.effort]}）` : ''}${x.round ? '（定例の次の回）' : ''} / ${x.scope} ${x.key}`);
+    for (const x of d.items) lines.push(`- ${placeTitle(x.scope)} ${x.section === 'next' ? '次の一手' : '未解決'}: ${x.text}${x.effort ? `（手間 ${itemEffortLabels[x.effort]}）` : ''}${x.round ? '（定例の次の回）' : ''}${x.firm ? '（必ず）' : ''} / ${x.scope} ${x.key}`);
   }
   if (!load.days.some(d => d.count)) lines.push('この期間に期日の来る項目はありません。');
   if (load.everyDay.length) lines.push('', `毎日・平日の定例（日ごとの判定に数えていません）: ${load.everyDay.length}件`);

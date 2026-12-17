@@ -184,7 +184,7 @@ test('日付を外した項目が次の作業要約で別の項目に移って�
 
 test('行動の追加と一緒に期日と繰り返しを付けられ、再送で重ねず、進めた期日を再送で戻さない', async () => {
   const { config, vault } = await fixture();
-  expect(intakeFeatures(config).action_fields).toEqual(['effort', 'contexts', 'due', 'repeat']);
+  expect(intakeFeatures(config).action_fields).toEqual(['effort', 'contexts', 'due', 'repeat', 'firmness']);
   // 受付ファイル1件で、プロジェクト未定の定例を登録する（追加の反映を待ってから期日を付け直さなくてよい）。
   const weekly = { unit: 'week' as const, every: 1 };
   const p = await packet(config, { kind: 'action', source: 'flutter-mac', due: '2026-12-01', repeat: weekly }, 'ゴミを出す');

@@ -92,7 +92,7 @@ test('HOMEの期日の欄・今日の見通し・ctx item loadに重なる日を
   // 目安を超えなければ欄を出さない。
   await rebuildDashboard({ ...config, dueLoad: { days: 14, maxItems: 5, maxHours: 4 } }, { now });
   expect((await vault.read('HOME.md'))!).not.toContain('期日が重なる日');
-  expect(intakeFeatures(config).due_load).toEqual({ days: 14, max_items: 2, max_hours: 4, effort_hours: { quick: 0.25, hour: 1, 'half-day': 4 } });
+  expect(intakeFeatures(config).due_load).toEqual({ days: 14, max_items: 2, max_hours: 4, effort_hours: { quick: 0.25, hour: 1, 'half-day': 4 }, firm_crowded: 2 });
 });
 
 test('設定のdueLoadは省くと既定値になり、範囲の外は断る', async () => {

@@ -66,7 +66,7 @@ function define<T extends ItemRecordLike>(kind: Omit<ItemMarkKind, 'read' | 'cle
 }
 
 export const itemMarkKinds: readonly ItemMarkKind[] = [
-  define({ kind: 'schedule', prefix: 'SCH', label: '期日・見直す日', conflictLabel: '日付', fields: ['due', 'review_after', 'repeat'], omitEmpty: ['repeat'], read: readItemSchedules, cleared: scheduleCleared, path: schedulePath, takeOver: 'always' }),
+  define({ kind: 'schedule', prefix: 'SCH', label: '期日・見直す日', conflictLabel: '日付', fields: ['due', 'review_after', 'repeat', 'firmness'], omitEmpty: ['repeat', 'firmness'], read: readItemSchedules, cleared: scheduleCleared, path: schedulePath, takeOver: 'always' }),
   define({ kind: 'effort', prefix: 'EFF', label: '手間の目安', conflictLabel: '手間の目安', fields: ['effort'], read: readItemEfforts, cleared: effortCleared, path: effortPath, takeOver: 'always' }),
   define({ kind: 'steps', prefix: 'STP', label: '手順', conflictLabel: '手順', fields: ['steps'], read: readItemSteps, cleared: stepsCleared, path: stepsPath, takeOver: 'always' }),
   define({ kind: 'progress', prefix: 'PROG', label: '取りかかり中', conflictLabel: '取りかかり中', fields: ['progress'], read: readItemProgress, cleared: progressCleared, path: progressPath, takeOver: 'always', keepCreatedAt: true }),

@@ -7,7 +7,7 @@ import { setItemReferences, readItemReferences, ITEM_REFERENCES_MAX, type ItemRe
 import { setItemEffort, readItemEfforts, itemEfforts, itemEffortLabels, type ItemEffort } from '../item-efforts.js';
 import { setItemProgress, readItemProgress, effectiveProgress, PROGRESS_NOTE_CHARS, PROGRESS_STALE_DAYS, type ItemProgress } from '../item-progress.js';
 import { readNowItems, readItemResolutions, activeResolutions, UNASSIGNED_SCOPE } from '../item-resolutions.js';
-import { setItemSchedule, readItemSchedules, activeSchedules, effectiveSchedules, completeOccurrence, readItemOccurrences, repeatLabel, todayIn, REPEAT_EVERY_MAX, type RepeatRule } from '../item-schedules.js';
+import { setItemSchedule, readItemSchedules, activeSchedules, effectiveSchedules, completeOccurrence, readItemOccurrences, repeatLabel, todayIn, dueFirmnessLabels, REPEAT_EVERY_MAX, type DueFirmness, type RepeatRule } from '../item-schedules.js';
 import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday } from '../item-somedays.js';
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
 import { setItemWait, readItemWaits, effectiveWaits, WAIT_WHO_CHARS, type ItemWaiting } from '../item-waits.js';
@@ -69,11 +69,17 @@ function scheduleCommand(item: Command, config: LoadConfig): void {
     .option('--due <date>', '期日（YYYY-MM-DD、またはnone）')
     .option('--review <date>', '次に見直す日（YYYY-MM-DD、またはnone）。この日まではHOMEの一覧でたたむ')
     .option('--repeat <rule>', '定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど、またはnone）。期日が必要')
-    .option('--clear', '期日・見直す日・繰り返しをすべて外す')
+    .option('--firm', '期日を「必ず」（人や外部と約束した締め切り）にする。HOMEの期日の欄の先頭に出す')
+    .option('--soft', '期日を「目安」（自分で決めた日）にする。過ぎたらHOMEでは1行にまとめる')
+    .addOption(new Option('--firmness <value>', '期日の重みを外す（none）').choices(['none']))
+    .option('--clear', '期日・見直す日・繰り返し・重みをすべて外す')
     .requiredOption('--confirm', '項目を確認した本人による操作')
     .action(async (id, key, opts) => {
-      if (opts.clear && (opts.due !== undefined || opts.review !== undefined || opts.repeat !== undefined)) throw new Error('--clearと--due・--review・--repeatは同時に指定できません');
-      if (!opts.clear && opts.due === undefined && opts.review === undefined && opts.repeat === undefined) throw new Error('--due・--review・--repeat・--clearのいずれかを指定してください');
+      const firmnessGiven = [opts.firm, opts.soft, opts.firmness].filter(x => x !== undefined).length;
+      if (firmnessGiven > 1) throw new Error('--firm・--soft・--firmness noneはどれか1つを指定してください');
+      if (opts.clear && (opts.due !== undefined || opts.review !== undefined || opts.repeat !== undefined || firmnessGiven)) throw new Error('--clearと--due・--review・--repeat・--firm・--soft・--firmnessは同時に指定できません');
+      if (!opts.clear && opts.due === undefined && opts.review === undefined && opts.repeat === undefined && !firmnessGiven) throw new Error('--due・--review・--repeat・--firm・--soft・--firmness・--clearのいずれかを指定してください');
+      const firmness: DueFirmness | null | undefined = opts.firm ? 'firm' : opts.soft ? 'soft' : opts.firmness === 'none' ? null : undefined;
       const rule = opts.repeat === undefined ? undefined : parseRepeat(opts.repeat);
       const c = await config(), vault = new Vault(c), records = (await readItemSchedules(vault)).records, list = (await readNowItems(vault, id))?.items ?? [];
       // 指定しなかった欄は、項目に今効いている日付（文面を直す前・引き継いだ記録を含む）から保つ。NOWから外れた記録はその記録から。
@@ -81,15 +87,16 @@ function scheduleCommand(item: Command, config: LoadConfig): void {
       const pick = (value: string | undefined, kept: string | null) => value === undefined ? kept : value === 'none' ? null : value;
       const due = opts.clear ? null : pick(opts.due, current?.due ?? null), reviewAfter = opts.clear ? null : pick(opts.review, current?.review_after ?? null);
       // 直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する。
-      const tag = rule === undefined ? 'keep' : rule === null ? 'none' : `${rule.every}${rule.unit}${rule.weekdays?.join('') ?? ''}`;
+      if (firmness && !due) throw new Error('必ず・目安には期日が必要です（--dueで付けてください）');
+      const tag = (rule === undefined ? 'keep' : rule === null ? 'none' : `${rule.every}${rule.unit}${rule.weekdays?.join('') ?? ''}`) + (firmness === undefined ? '' : `-${firmness ?? 'nofirm'}`);
       const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
       const event = last && last.source === 'cli' && last.due === due && last.review_after === reviewAfter && last.source_event_id?.endsWith(`:${tag}`) ? last.source_event_id : `cli:${key}:schedule:${due ?? '-'}:${reviewAfter ?? '-'}:${last?.id ?? 'none'}:${tag}`;
       // CLIで指定した繰り返しはそのとおりにする（weeklyは曜日の指定も外す。欄を省くと、本体は今の曜日を保つため）。
       const requested = rule && !rule.weekdays ? { ...rule, weekdays: null } : rule;
-      const result = await setItemSchedule(c, { projectId: id, itemKey: key, due, reviewAfter, ...(opts.clear ? { repeat: null } : requested !== undefined ? { repeat: requested } : {}), source: 'cli', sourceEventId: event });
+      const result = await setItemSchedule(c, { projectId: id, itemKey: key, due, reviewAfter, ...(opts.clear ? { repeat: null } : requested !== undefined ? { repeat: requested } : {}), ...(opts.clear ? { firmness: null } : firmness !== undefined ? { firmness } : {}), source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       const saved = (await readItemSchedules(vault)).records.find(r => r.id === result.scheduleId);
-      output({ ...result, due, review_after: reviewAfter, repeat: saved?.repeat ? repeatLabel(saved.repeat) : null });
+      output({ ...result, due, review_after: reviewAfter, repeat: saved?.repeat ? repeatLabel(saved.repeat) : null, firmness: saved?.firmness ? dueFirmnessLabels[saved.firmness] : null });
     });
 }
 

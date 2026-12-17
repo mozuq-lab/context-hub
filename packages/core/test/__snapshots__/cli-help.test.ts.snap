@@ -17,6 +17,7 @@ Commands:
   init                                 保存先を初期化（既存ノートは保持）
   add [options] [text]                 原文を保存
   project                              人によるプロジェクト管理
+  goal [options]                       期間のある目標（3件まで。期間は183日以内）を見る・本人が置く・閉じる。進行中のプロジェクトを結び、HOMEと週次レビューに結んだプロジェクトの動きと残りの日数を出す。AIは目標を作らず、閉じない
   correct [options] <id> [text]        元原文を保持して最新入力を訂正
   item                                 NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、または未解決へ戻す
   history [project]                    プロジェクトの経緯HISTORY.mdを根拠と処理記録から作り直す（省略時は全プロジェクト）
@@ -418,6 +419,28 @@ Options:
   --confirm        本文を確認した本人による保存
   -h, --help       display help for command
 ",
+  "ctx goal": "Usage: ctx goal [options]
+
+期間のある目標（3件まで。期間は183日以内）を見る・本人が置く・閉じる。進行中のプロジェクトを結び、HOMEと週次レビューに結んだプロジェクトの動きと残りの日数を出す。AIは目標を作らず、閉じない
+
+Options:
+  --add <title>        目標を足す（名前。40文字以内。--endと--projectが必要）
+  --edit <goal>        目標を書き直す（目標のIDか、1からの番号。--title・--done-when・--start・--endと一緒に。終了日を延ばすと持ち越しになる）
+  --link <goal>        目標にプロジェクトを結ぶ（--projectと一緒に。新しく結べるのは進行中のプロジェクトだけ）
+  --unlink <goal>      目標からプロジェクトを外す（--projectと一緒に）
+  --close <goal>       目標を閉じる（--outcomeと一緒に。経緯に載る）
+  --remove <goal>      目標を外す（置いたのが誤りだったとき。経緯には載らない）
+  --title <text>       新しい名前
+  --done-when <text>   達成の目安（80文字以内。noneで外す）
+  --start <date>       開始日（YYYY-MM-DD。足すときの既定は今日）
+  --end <date>         終了日（YYYY-MM-DD）
+  --project <id>       結ぶ・外すプロジェクト（繰り返して複数可） (default: [])
+  --outcome <outcome>  閉じるときの結果（achieved: 達成・dropped: やめる） (choices: "achieved",
+                       "dropped")
+  --note <text>        閉じるときのひとこと（200文字以内）
+  --confirm            目標を確認した本人による変更（変えるときに必要）
+  -h, --help           display help for command
+",
   "ctx history": "Usage: ctx history [options] [project]
 
 プロジェクトの経緯HISTORY.mdを根拠と処理記録から作り直す（省略時は全プロジェクト）
@@ -557,6 +580,8 @@ Options:
   --context <tag>     一緒に付ける場所・道具の札（1つずつ指定。繰り返して複数可・8個まで。同じ受付IDの再送では最初の札のまま）
   --due <date>        一緒に付ける期日（YYYY-MM-DD。同じ受付IDの再送では最初の期日のまま）
   --repeat <rule>     一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど。noneは付けない）。--dueが必要
+  --firmness <value>  一緒に付ける期日の重み（firm=必ず・soft=目安）。--dueが必要 (choices: "firm",
+                      "soft")
   --event-id <id>     再送判定用ID（付けると、途中で止まった追加を同じIDで再送しても重複しない）
   --confirm           文面を確認した本人による追加
   -h, --help          display help for command
@@ -767,12 +792,15 @@ Options:
 項目に期日・次に見直す日・繰り返しを付ける（noneで外す。指定しなかったものは今のものを保つ）
 
 Options:
-  --due <date>     期日（YYYY-MM-DD、またはnone）
-  --review <date>  次に見直す日（YYYY-MM-DD、またはnone）。この日まではHOMEの一覧でたたむ
-  --repeat <rule>  定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど、またはnone）。期日が必要
-  --clear          期日・見直す日・繰り返しをすべて外す
-  --confirm        項目を確認した本人による操作
-  -h, --help       display help for command
+  --due <date>        期日（YYYY-MM-DD、またはnone）
+  --review <date>     次に見直す日（YYYY-MM-DD、またはnone）。この日まではHOMEの一覧でたたむ
+  --repeat <rule>     定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど、またはnone）。期日が必要
+  --firm              期日を「必ず」（人や外部と約束した締め切り）にする。HOMEの期日の欄の先頭に出す
+  --soft              期日を「目安」（自分で決めた日）にする。過ぎたらHOMEでは1行にまとめる
+  --firmness <value>  期日の重みを外す（none） (choices: "none")
+  --clear             期日・見直す日・繰り返し・重みをすべて外す
+  --confirm           項目を確認した本人による操作
+  -h, --help          display help for command
 ",
   "ctx item show": "Usage: ctx item show [options] <project> <key>
 

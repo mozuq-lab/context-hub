@@ -55,6 +55,24 @@ export function resolveRequestedRepeat(kept: Pick<RepeatRule, 'unit' | 'every' |
   if (weekdays) return { ...base, weekdays };
   return weekdays === undefined && base.unit === 'week' && base.every === 1 && kept?.weekdays ? { ...base, weekdays: kept.weekdays } : base;
 }
+/**
+ * 期日の重み。firm（必ず）は人や外部と約束した締め切り、soft（目安）は自分で「この日までにやれたら」と決めた日。
+ * 本人が選ぶ（AIは付けない・推測しない）。付けていない期日は今までどおりの扱い（どちらでもない）。期日のある記録にだけ付く。
+ */
+export const dueFirmnesses = ['firm', 'soft'] as const;
+export type DueFirmness = typeof dueFirmnesses[number];
+export const dueFirmnessSchema = z.enum(dueFirmnesses);
+export const dueFirmnessLabels: Record<DueFirmness, string> = { firm: '必ず', soft: '目安' };
+/** 記録の期日の重み（付けていなければnull）。 */
+export const firmnessOf = (schedule: { firmness?: DueFirmness | null | undefined }): DueFirmness | null => schedule.firmness ?? null;
+/**
+ * 期日に付ける重みを決める。依頼の重み（省略は今のものを保つ・nullは外す）と、今その項目に効いている日付（currentの重み）から決める。
+ * 期日がなければ付かない（期日を外すと重みも外れる）。重みを知らない版のアプリは欄を送らないので、期日を付け直しても重みは保たれる。
+ */
+export function firmnessForDue(current: { firmness?: DueFirmness | null | undefined } | undefined, requested: DueFirmness | null | undefined, due: string | null): DueFirmness | null {
+  const next = requested === undefined ? (current ? firmnessOf(current) : null) : requested;
+  return due === null ? null : next;
+}
 export const scheduleRepeatSchema = z.object({ unit: z.enum(repeatUnits), every: z.number().int().min(1).max(REPEAT_EVERY_MAX), day: z.number().int().min(1).max(31).optional(), weekdays: repeatWeekdaysSchema.optional() }).strict()
   .refine(r => r.unit === 'month' ? r.day !== undefined : r.day === undefined, '日は毎月の繰り返しにだけ付けます')
   .refine(weekdaysOnWeekly, '曜日は毎週の繰り返しにだけ付けます');
@@ -68,8 +86,10 @@ export const itemScheduleSchema = z.object({
   text: z.string().max(4000), input_id: inputIdSchema, due: scheduleDateSchema.nullable(), review_after: scheduleDateSchema.nullable(),
   // 繰り返しのない記録（旧版を含む）にはない。
   repeat: scheduleRepeatSchema.nullable().optional(),
+  // 期日の重み（必ず・目安）。付けていない記録（旧版を含む）にはない。
+  firmness: dueFirmnessSchema.optional(),
   source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
-}).strict().refine(r => !r.repeat || r.due !== null, '繰り返しには期日が必要です');
+}).strict().refine(r => !r.repeat || r.due !== null, '繰り返しには期日が必要です').refine(r => !r.firmness || r.due !== null, '必ず・目安には期日が必要です');
 export type ItemSchedule = z.infer<typeof itemScheduleSchema>;
 /** 記録の繰り返し（なければnull）。 */
 export const repeatOf = (schedule: Pick<ItemSchedule, 'repeat'>): ScheduleRepeat | null => schedule.repeat ?? null;
@@ -228,6 +248,25 @@ export function scheduleBucket(schedule: Pick<ItemSchedule, 'due' | 'review_afte
   const hidden = schedule.review_after !== null && schedule.review_after > today && (bucket === 'none' || bucket === 'later');
   return { bucket, hidden };
 }
+/** 「必ず」の期日が1日にこの件数以上重なる日は、目安の数や手間を問わず「期日が重なる日」とする。 */
+export const FIRM_CROWDED = 2;
+/** 「目安」の期日を過ぎてこの日数以上たった項目は、週次レビューで付け直しを促す。 */
+export const SOFT_LATE_REVIEW_DAYS = 7;
+/**
+ * HOMEとアプリの期日の欄での置き場。「必ず」の期限切れ・今日は先頭の「必ず」へ、「目安」の期限切れは1行の「目安を過ぎた」へまとめる。
+ * それ以外（重みのない期日・必ずの7日以内・目安の今日と7日以内）は今までの区分のまま。
+ */
+export type DuePlacement = 'firm' | 'soft-late' | 'overdue' | 'today' | 'week';
+export function duePlacement(bucket: 'overdue' | 'today' | 'week', firmness: DueFirmness | null): DuePlacement {
+  if (firmness === 'firm' && (bucket === 'overdue' || bucket === 'today')) return 'firm';
+  if (firmness === 'soft' && bucket === 'overdue') return 'soft-late';
+  return bucket;
+}
+/** 期日の後ろに付ける繰り返しと重みの表示（「（毎週・必ず）」。どちらもなければ空）。 */
+export function dueNotes(schedule: { repeat?: Pick<ScheduleRepeat, 'unit' | 'every' | 'weekdays'> | null | undefined; firmness?: DueFirmness | null | undefined }): string {
+  const notes = [schedule.repeat ? repeatLabel(schedule.repeat) : '', schedule.firmness ? dueFirmnessLabels[schedule.firmness] : ''].filter(Boolean).join('・');
+  return notes ? `（${notes}）` : '';
+}
 /**
  * 次の回を待っている定例か（間隔の短い繰り返し（{@link shortRepeat}）があり、期日が今日より後）。HOME・週次レビュー・アプリは、期日が来た回（今日・期限切れ）だけを
  * 期日の欄に出し、待っている回は「定例」としてまとめる（毎日・毎週の定例が「7日以内」に出続けないように）。見直す日まで休ませている項目は呼ぶ側で先に除く。
@@ -257,9 +296,9 @@ export function repeatLabel(repeat: Pick<ScheduleRepeat, 'unit' | 'every' | 'wee
   return `${repeat.every}${{ day: '日', week: '週', month: 'か月' }[repeat.unit]}ごと`;
 }
 /** NOW・HOMEで項目の後ろに付ける日付の表示。 */
-export function scheduleLabel(schedule: Pick<ItemSchedule, 'due' | 'review_after' | 'repeat'>): string {
-  const repeat = repeatOf(schedule);
-  return [schedule.due ? `期日 ${schedule.due}${repeat ? `（${repeatLabel(repeat)}）` : ''}` : '', schedule.review_after ? `見直す日 ${schedule.review_after}` : ''].filter(Boolean).join('・');
+export function scheduleLabel(schedule: Pick<ItemSchedule, 'due' | 'review_after' | 'repeat'> & { firmness?: DueFirmness | null | undefined }): string {
+  const repeat = repeatOf(schedule), firmness = firmnessOf(schedule), notes = [repeat ? repeatLabel(repeat) : '', firmness ? dueFirmnessLabels[firmness] : ''].filter(Boolean).join('・');
+  return [schedule.due ? `期日 ${schedule.due}${notes ? `（${notes}）` : ''}` : '', schedule.review_after ? `見直す日 ${schedule.review_after}` : ''].filter(Boolean).join('・');
 }
 const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate();
 /** 期日から繰り返しの間隔を1回分進めた日。毎月は本人が付けた日（day）を短い月では月末に丸める。曜日の指定は、期日より後の指定した曜日の最初の日。 */
@@ -317,12 +356,16 @@ export function assertRecordTarget(unassigned: boolean, item: Pick<NowItem, 'act
  * repeatは繰り返しの全体。nullで外し、省略すると今の繰り返しを保つ（期日を外すと繰り返しも外れる）。
  * 繰り返しを知らない版のアプリが期日だけを送っても、定例が外れないようにするため。
  */
-export interface ItemScheduleRequest { projectId: string; itemKey: string; due: string | null; reviewAfter: string | null; repeat?: RequestedRepeat | null; source: string; sourceEventId?: string }
+export interface ItemScheduleRequest {
+  projectId: string; itemKey: string; due: string | null; reviewAfter: string | null; repeat?: RequestedRepeat | null;
+  /** 期日の重み。nullで外し、省略すると今の重みを保つ（重みを知らない版のアプリが期日だけを送っても外れないように）。 */ firmness?: DueFirmness | null;
+  source: string; sourceEventId?: string;
+}
 export interface ItemScheduleResult { projectId: string; itemKey: string; scheduleId: string; deduped: boolean }
 const requestSchema = z.object({
   projectId: itemScopeSchema, itemKey: digest, due: scheduleDateSchema.nullable(), reviewAfter: scheduleDateSchema.nullable(), repeat: requestedRepeatSchema.nullable().optional(),
-  source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(),
-}).strict().refine(r => !r.repeat || r.due !== null, '繰り返しには期日が必要です');
+  firmness: dueFirmnessSchema.nullable().optional(), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(),
+}).strict().refine(r => !r.repeat || r.due !== null, '繰り返しには期日が必要です').refine(r => !r.firmness || r.due !== null, '必ず・目安には期日が必要です');
 
 /**
  * 直近に生成したNOW項目の一覧にある項目へ、期日と見直す日を付ける（両方nullで外す）。
@@ -340,7 +383,8 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
         // 引き継いだ日付を外した記録は、引き継ぎ元のキーで残る。繰り返しを省略した依頼は、記録した繰り返しを問わない。
         // 毎月の日（day）は期日を変えなかったときに前の記録から引き継ぐため、照合は間隔だけで行う。
         const recorded = repeatOf(previous), requested = resolveRequestedRepeat(recorded, r.repeat), repeatDiffers = requested !== undefined && !sameRule(recorded, requested && r.due ? requested : null);
-        if (previous.project_id !== r.projectId || (previous.item_key !== r.itemKey && (r.due !== null || r.reviewAfter !== null)) || previous.due !== r.due || previous.review_after !== r.reviewAfter || repeatDiffers) throw new Error('同じ受付IDで別の日付が記録されています');
+        const firmnessDiffers = r.firmness !== undefined && firmnessOf(previous) !== (r.due ? r.firmness : null);
+        if (previous.project_id !== r.projectId || (previous.item_key !== r.itemKey && (r.due !== null || r.reviewAfter !== null)) || previous.due !== r.due || previous.review_after !== r.reviewAfter || repeatDiffers || firmnessDiffers) throw new Error('同じ受付IDで別の日付が記録されています');
         await rebuild();
         return { projectId: r.projectId, itemKey: r.itemKey, scheduleId: previous.id, deduped: true };
       }
@@ -370,7 +414,9 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
     // 期日を変えずに同じ間隔を送ったときは、覚えている日を保つ（31日の毎月が月末に丸められた期日のまま、日を30日に覚え直さない）。
     // 曜日の欄のない毎週は、今の曜日を保つ（曜日を知らない版のアプリの依頼で曜日の指定を外さない）。
     const kept = current ? repeatOf(current) : null, repeat = repeatForDue(current, resolveRequestedRepeat(kept, r.repeat), r.due);
-    if (current && current.due === r.due && current.review_after === r.reviewAfter && sameRepeat(kept, repeat)) {
+    // 重みは、省略なら今のものを保つ。期日を外すと重みも外れる。
+    const firmness = firmnessForDue(current, r.firmness, r.due);
+    if (current && current.due === r.due && current.review_after === r.reviewAfter && sameRepeat(kept, repeat) && firmnessOf(current) === firmness) {
       // 受付IDのある依頼（端末・CLI）が今の日付と同じ（別の端末や二度押しで同じ依頼が重なった）なら、望んだ状態になっているので受け付けて何も記録しない
       // （手間の目安などの印と同じ扱い）。
       if (r.sourceEventId) return { projectId: r.projectId, itemKey: r.itemKey, scheduleId: current.id, deduped: true };
@@ -380,7 +426,7 @@ export async function setItemSchedule(config: HubConfig, request: ItemScheduleRe
     const target = clearing && current && current.item_key !== r.itemKey ? current : item ?? orphan!;
     const record: ItemSchedule = {
       schema_version: 1, id: `SCH-${ulid()}`, project_id: r.projectId, item_key: 'item_key' in target ? target.item_key : target.key, section: target.section as ItemSection, text: target.text, input_id: target.input_id,
-      due: r.due, review_after: r.reviewAfter, ...(repeat ? { repeat } : {}), source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
+      due: r.due, review_after: r.reviewAfter, ...(repeat ? { repeat } : {}), ...(firmness ? { firmness } : {}), source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
     };
     if (!await vault.create(schedulePath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('日付の記録が競合しました');
     await rebuild();
@@ -400,6 +446,8 @@ export const occurrenceIdSchema = z.string().regex(/^OCC-[0-9A-HJKMNP-TV-Z]{26}$
 export const itemOccurrenceSchema = z.object({
   schema_version: z.literal(1), id: occurrenceIdSchema, project_id: itemScopeSchema, item_key: digest, section: z.enum(itemSections),
   text: z.string().max(4000), input_id: inputIdSchema, action: occurrenceActionSchema, due: scheduleDateSchema, next_due: scheduleDateSchema, schedule_id: scheduleIdSchema, repeat: scheduleRepeatSchema,
+  // 次の回へ引き継ぐ期日の重み（必ず・目安）。重みのない定例（旧版を含む）にはない。
+  firmness: dueFirmnessSchema.optional(),
   source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
 }).strict();
 export type ItemOccurrence = z.infer<typeof itemOccurrenceSchema>;
@@ -464,7 +512,7 @@ export async function completeOccurrence(config: HubConfig, request: OccurrenceR
       if (await vault.read(schedulePath(occurrence.schedule_id)) !== undefined) return;
       const next: ItemSchedule = {
         schema_version: 1, id: occurrence.schedule_id, project_id: occurrence.project_id, item_key: occurrence.item_key, section: occurrence.section, text: occurrence.text, input_id: occurrence.input_id,
-        due: occurrence.next_due, review_after: null, repeat: occurrence.repeat, source: occurrence.source, created_at: occurrence.created_at,
+        due: occurrence.next_due, review_after: null, repeat: occurrence.repeat, ...(occurrence.firmness ? { firmness: occurrence.firmness } : {}), source: occurrence.source, created_at: occurrence.created_at,
       };
       if (!await vault.create(schedulePath(next.id), JSON.stringify(next, null, 2) + '\n')) throw new Error('日付の記録が競合しました');
     };
@@ -497,7 +545,8 @@ export async function completeOccurrence(config: HubConfig, request: OccurrenceR
     const occurrence: ItemOccurrence = {
       schema_version: 1, id: `OCC-${ulid()}`, project_id: r.projectId, item_key: item.key, section: item.section, text: item.text, input_id: item.input_id,
       action: r.action, due: current.due, next_due: nextDue, schedule_id: `SCH-${ulid()}`,
-      repeat, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
+      // 必ず・目安はその項目の性質なので、次の回へそのまま引き継ぐ（見直す日は引き継がない）。
+      repeat, ...(current.firmness ? { firmness: current.firmness } : {}), source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
     };
     if (!await vault.create(occurrencePath(occurrence.id), JSON.stringify(occurrence, null, 2) + '\n')) throw new Error('定例の記録が競合しました');
     await ensureNext(occurrence);

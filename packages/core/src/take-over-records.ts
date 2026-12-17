@@ -5,7 +5,7 @@ import { readProjects, resolveProject } from './projects.js';
 import { readInputs } from './capture.js';
 import { actionSource } from './actions.js';
 import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemKey, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, effectiveSchedules, readItemSchedules, repeatForDue, repeatRuleSchema, scheduleDateSchema, schedulePath, takeOverEvent, type ItemSchedule, type RepeatRule } from './item-schedules.js';
+import { dueFirmnessSchema, effectiveItemRecords, effectiveSchedules, firmnessForDue, readItemSchedules, repeatForDue, repeatRuleSchema, scheduleDateSchema, schedulePath, takeOverEvent, type DueFirmness, type ItemSchedule, type RepeatRule } from './item-schedules.js';
 import { effortPath, itemEffortSchema, readItemEfforts, type ItemEffort, type ItemEffortRecord } from './item-efforts.js';
 import { contextPath, contextTagsSchema, readItemContexts, type ItemContextRecord } from './item-contexts.js';
 import { latestMilestones, readProjectMilestones } from './project-milestones.js';
@@ -49,8 +49,8 @@ export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vaul
  * 行動の追加に添えて付ける手間の目安、場所・道具の札、期日、定例の繰り返し（どれも任意。繰り返しには期日が要る）。
  * 繰り返しのnullは「付けない」（AIの行を行動にするときに、元の行の繰り返しを引き継がない）。省略は、元の行に繰り返しがあればそれを保つ。
  */
-export const actionTagsSchema = z.object({ effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional() }).strict()
-  .refine(v => v.repeat === undefined || v.due !== undefined, '繰り返しには期日が必要です');
+export const actionTagsSchema = z.object({ effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), firmness: dueFirmnessSchema.nullable().optional() }).strict()
+  .refine(v => v.repeat === undefined || v.due !== undefined, '繰り返しには期日が必要です').refine(v => v.firmness === undefined || v.due !== undefined, '必ず・目安には期日が必要です');
 /** 行動の追加に添えた手間の目安・札・日付の記録の受付ID（行動の入力ID）。 */
 const actionTagEvent = (inputId: string) => `action-add:${inputId}`;
 /**
@@ -61,7 +61,7 @@ const actionTagEvent = (inputId: string) => `action-add:${inputId}`;
  * 期日は日付の全体のうち期日だけを置き換える。元の行の見直す日は保ち、繰り返しは添えなければ元の行のものを保つ（期日の依頼で繰り返しを省いたときと同じ。nullは付けない）。
  * 元の行の日付は、一覧が行動に効かせるものと同じ決め方で探す（写した記録のほか、項目キーなしで引き取った同じ置き場の元の行の記録も、[from]からたどる）。
  */
-export async function writeActionTagsLocked(vault: Vault, action: { inputId: string; scope?: string; text: string; source: string; from?: { input_id: string; text: string; key?: string }; effort?: ItemEffort; contexts?: string[]; due?: string; repeat?: RepeatRule | null }): Promise<void> {
+export async function writeActionTagsLocked(vault: Vault, action: { inputId: string; scope?: string; text: string; source: string; from?: { input_id: string; text: string; key?: string }; effort?: ItemEffort; contexts?: string[]; due?: string; repeat?: RepeatRule | null; firmness?: DueFirmness | null }): Promise<void> {
   const scope = action.scope ?? UNASSIGNED_SCOPE, event = actionTagEvent(action.inputId), now = new Date().toISOString();
   const base = { schema_version: 1 as const, project_id: scope, item_key: itemKey(scope, 'next', action.inputId, action.text), section: 'next' as const, text: action.text, input_id: action.inputId, source: action.source, source_event_id: event, created_at: now };
   if (action.effort !== undefined && !(await readItemEfforts(vault, { raw: true })).records.some(r => r.input_id === action.inputId && !r.source_event_id?.startsWith('take-over:'))) {
@@ -78,8 +78,8 @@ export async function writeActionTagsLocked(vault: Vault, action: { inputId: str
       // 元の行から引き継ぐ日付。行動だけの一覧として読み、一覧と同じ規則（同じ入力の記録・引き取った元の行の記録のうち最新）で選ぶ。
       const resolved = activeResolutions(await readItemResolutions(vault), scope);
       const carried = effectiveSchedules((await readItemSchedules(vault)).records, scope, [{ key: base.item_key, section: 'next', text: action.text, resolution: null, input_id: action.inputId, action: action.from ? { from: action.from } : {} }], resolved).byKey.get(base.item_key);
-      const repeat = repeatForDue(carried, action.repeat, action.due);
-      const record: ItemSchedule = { ...base, id: `SCH-${ulid()}`, due: action.due, review_after: carried?.review_after ?? null, ...(repeat ? { repeat } : {}) };
+      const repeat = repeatForDue(carried, action.repeat, action.due), firmness = firmnessForDue(carried, action.firmness, action.due);
+      const record: ItemSchedule = { ...base, id: `SCH-${ulid()}`, due: action.due, review_after: carried?.review_after ?? null, ...(repeat ? { repeat } : {}), ...(firmness ? { firmness } : {}) };
       if (!await vault.create(schedulePath(record.id), itemMarkJson(itemMarkKind('schedule'), record))) throw new Error('日付の記録が競合しました');
     }
   }

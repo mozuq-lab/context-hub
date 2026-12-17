@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Vault } from './storage.js';
 import { redactText, secretSettings } from './secrets.js';
 import { UNASSIGNED_SCOPE } from './item-resolutions.js';
+import type { DueFirmness } from './item-schedules.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -16,13 +17,16 @@ const TITLE_CHARS = 30;
 /** 説明に入れる項目の本文の文字数。 */
 const DESCRIPTION_CHARS = 500;
 export type CalendarTitles = 'item' | 'project';
-export interface CalendarSettings { enabled: boolean; reviewDates: boolean; titles: CalendarTitles }
-export const defaultCalendar = (): CalendarSettings => ({ enabled: false, reviewDates: false, titles: 'item' });
+/** 書き出す期日。allはすべて、firmは本人が「必ず」を付けた期日だけ。 */
+export type CalendarDueDates = 'all' | 'firm';
+export interface CalendarSettings { enabled: boolean; reviewDates: boolean; titles: CalendarTitles; dueDates: CalendarDueDates }
+export const defaultCalendar = (): CalendarSettings => ({ enabled: false, reviewDates: false, titles: 'item', dueDates: 'all' });
 export function calendarSettings(config: Pick<HubConfig, 'calendar'>): CalendarSettings { return { ...defaultCalendar(), ...config.calendar }; }
 
 export interface CalendarItem {
   projectId: string; projectTitle: string; itemKey: string; section: 'next' | 'open'; text: string;
-  due: string | null; reviewAfter: string | null; /** 日付を付けた記録の日時。予定の更新日時（DTSTAMP）にする。 */ scheduledAt: string;
+  due: string | null; reviewAfter: string | null; /** 期日の重み（必ず・目安。付けていなければnull）。 */ firmness?: DueFirmness | null;
+  /** 日付を付けた記録の日時。予定の更新日時（DTSTAMP）にする。 */ scheduledAt: string;
 }
 interface CalendarEvent { uid: string; date: string; stamp: string; summary: string; description: string }
 
@@ -63,10 +67,10 @@ export function calendarEvents(config: Pick<HubConfig, 'calendar' | 'privacy'>, 
   const events: CalendarEvent[] = [];
   for (const item of items) {
     const dates: ['due' | 'review', string][] = [];
-    if (item.due) dates.push(['due', item.due]);
+    if (item.due && (settings.dueDates === 'all' || item.firmness === 'firm')) dates.push(['due', item.due]);
     if (settings.reviewDates && item.reviewAfter) dates.push(['review', item.reviewAfter]);
     for (const [kind, date] of dates) {
-      const label = kind === 'due' ? '期日' : '見直す日';
+      const label = kind === 'due' ? (item.firmness === 'firm' ? '期日・必ず' : item.firmness === 'soft' ? '期日・目安' : '期日') : '見直す日';
       // 本文は伏せ字にしてから切る（切ってから伏せると、途中で切れた値が検出されずに残る）。
       const body = hide(item.text);
       const summary = settings.titles === 'item' ? `[${label}] ${item.projectTitle}: ${clip(body, TITLE_CHARS)}` : `[${label}] ${item.projectTitle}: ${sectionLabel(item.section)}`;
