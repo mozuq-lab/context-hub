@@ -7,7 +7,7 @@ import { CONTEXT_TAGS_MAX } from '../item-contexts.js';
 import { itemEfforts, type ItemEffort } from '../item-efforts.js';
 import { itemDetail, itemSummary } from '../item-detail.js';
 import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons, exclusionReasonLabels, itemKey, UNASSIGNED_SCOPE } from '../item-resolutions.js';
-import { repeatLabel, repeatOfListed } from '../item-schedules.js';
+import { dueFirmnessLabels, repeatLabel, repeatOfListed } from '../item-schedules.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { Vault, hash } from '../storage.js';
 import { DECISION_REASON_CHARS } from '../item-options.js';
@@ -163,7 +163,7 @@ function addCommand(item: Command, config: LoadConfig): void {
       await rebuildDashboard(c);
       // 期日を添えたときは、行動に効いている期日と繰り返しを示す（同じ受付IDの再送では、最初に付けたもののまま）。
       const schedule = opts.due === undefined ? undefined : (await readNowItems(vault, id))?.items.find(i => i.key === key)?.schedule;
-      output({ ...result, projectId: id, itemKey: key, ...(opts.due === undefined ? {} : { due: schedule?.due ?? null, repeat: schedule?.repeat ? repeatLabel(repeatOfListed(schedule)!) : null }) });
+      output({ ...result, projectId: id, itemKey: key, ...(opts.due === undefined ? {} : { due: schedule?.due ?? null, repeat: schedule?.repeat ? repeatLabel(repeatOfListed(schedule)!) : null, firmness: schedule?.firmness ? dueFirmnessLabels[schedule.firmness] : null }) });
     });
 }
 

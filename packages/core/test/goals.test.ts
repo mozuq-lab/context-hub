@@ -66,7 +66,7 @@ test('目標を置くと、HOMEに残りの日数と結んだプロジェクト�
   const summaries = goalSummaries(goals, projects, activity, clock, config.timezone);
   expect(summaries.map(s => [s.phase, s.active, s.moved, s.quiet])).toEqual([['active', 2, 1, false], ['ended', 1, 0, false], ['active', 1, 0, true]]);
   expect(goalSummaryLabel(summaries[0]!)).toBe('残り41日・結んだ2プロジェクトのうち14日で動いたのは1つ');
-  expect(goalSummaryLabel(summaries[1]!)).toBe('期間が終わりました（2026-12-10）・結んだ1プロジェクトのうち14日で動いたのは0つ');
+  expect(goalSummaryLabel(summaries[1]!)).toBe('期間が終わりました（2026-12-10）・結んだプロジェクトは14日動いていない');
   expect(unlinkedProjects(goals, projects).map(p => p.id)).toEqual([]);
 
   await rebuildDashboard(config, { now: clock });
@@ -138,3 +138,34 @@ test('受付の目標の依頼を受け付け、理由付きで断り、不正�
   expect((await doctor(config)).issues).toContain('目標の記録が不正です: 90_system/goals/GLS-01JZ0000000000000000000000.json');
 });
 
+
+test('統合先が休止していても、結んだままの目標は書き直せる', async () => {
+  const { config, vault } = await fixture();
+  const placed = await setGoals(config, { base: null, decidedAt: '2026-12-01T01:00:00Z', source: 'cli', goals: [{ title: 'まとめる', start: '2026-12-01', end: '2027-01-31', projectIds: ['tool'] }] });
+  await mergeProjects(config, { fromId: 'tool', intoId: 'hub', fromHash: hash(await definition(vault, 'tool')), intoHash: hash(await definition(vault, 'hub')), source: 'cli' });
+  await setProjectStatus(config, { projectId: 'hub', status: 'paused', expectedHash: hash(await definition(vault, 'hub')), source: 'cli' });
+  const [g] = latestGoals((await readGoals(vault)).records)!.goals as [Goal];
+  // 統合先のIDで送っても、今結んでいるものとして扱う（新しく結ぶのではないので、休止でも断らない）。
+  const edited = await setGoals(config, { base: placed.goalsId, decidedAt: '2026-12-02T01:00:00Z', source: 'cli', goals: [{ id: g.id, title: 'まとめ直す', start: g.start, end: g.end, projectIds: ['hub'] }] });
+  expect(latestGoals((await readGoals(vault)).records)!.goals[0]).toMatchObject({ title: 'まとめ直す', project_ids: ['hub'] });
+  // 元のIDのままでも書き直せる。
+  await setGoals(config, { base: edited.goalsId, decidedAt: '2026-12-02T01:00:00Z', source: 'cli', goals: [{ id: g.id, title: 'まとめる', start: g.start, end: g.end, projectIds: ['tool'] }] });
+  // 新しく結ぶのは進行中のプロジェクトだけ。
+  const latest = latestGoals((await readGoals(vault)).records)!;
+  await expect(setGoals(config, { base: latest.id, decidedAt: '2026-12-02T01:00:00Z', source: 'cli', goals: [{ id: g.id, title: 'まとめる', start: g.start, end: g.end, projectIds: ['tool', 'rest'] }] })).rejects.toMatchObject({ reason: { cause: 'project-not-active' } });
+});
+
+test('置いたばかりの目標は動いていないと数えず、結んだプロジェクトがすべて完了した目標は週次レビューに出す', async () => {
+  const { config, vault } = await fixture();
+  const clock = new Date('2026-12-17T03:00:00Z'), projects = await readProjects(config);
+  const fresh = goalSummaries([goal({ project_ids: ['docs'], since: '2026-12-10' }), goal({ project_ids: ['docs'] })], projects, new Map(), clock, config.timezone);
+  expect(fresh.map(s => [s.moved, s.quiet])).toEqual([[0, false], [0, true]]);
+  await setProjectStatus(config, { projectId: 'docs', status: 'done', expectedHash: hash(await definition(vault, 'docs')), source: 'cli' });
+  await setGoals(config, { base: null, decidedAt: '2026-12-16T01:00:00Z', source: 'cli', goals: [{ title: '説明書を仕上げる', start: '2026-12-01', end: '2027-01-31', projectIds: ['hub'] }] });
+  const first = latestGoals((await readGoals(vault)).records)!, [g] = first.goals as [Goal];
+  // 結んだ後に完了したプロジェクトだけの目標にする（新しく結ぶのは進行中だけなので、記録を直接作る）。
+  await vault.write(`90_system/goals/${first.id}.json`, JSON.stringify({ ...first, goals: [{ ...g, project_ids: ['docs'] }] }, null, 2) + '\n');
+  const list = await buildWeeklyReview(config, vault, clock);
+  expect(list.goals?.map(r => [r.title, r.all_done, r.ended, r.quiet])).toEqual([['説明書を仕上げる', true, false, false]]);
+  expect(weeklyReviewDigestLines(list, clock, config.timezone).join('\n')).toContain('説明書を仕上げる（残り45日・結んだプロジェクトはすべて完了）');
+});

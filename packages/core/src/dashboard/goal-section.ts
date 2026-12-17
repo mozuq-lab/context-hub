@@ -37,8 +37,8 @@ export async function goalSection(config: HubConfig, vault: Vault, errors: strin
       lines.push(`  - [${plain(p.title)}](10_projects/${p.id}/project.md)（${state}${milestone}）`);
     }
   }
-  const ended = summaries.filter(s => s.phase === 'ended').length, quiet = summaries.filter(s => s.quiet).length;
-  const notes = [ended ? `期間が終わった目標が${ended}件あります。アプリの目標か\`ctx goal --close\`で、達成・持ち越す（期間を延ばす）・やめるを選んでください。` : '', quiet ? `結んだプロジェクトがどれも${GOAL_QUIET_DAYS}日動いていない目標が${quiet}件あります。` : ''].filter(Boolean).join('');
+  const ended = summaries.filter(s => s.phase === 'ended').length, done = summaries.filter(s => s.phase !== 'ended' && s.allDone).length, quiet = summaries.filter(s => s.quiet).length;
+  const notes = [ended ? `期間が終わった目標が${ended}件あります。アプリの目標で、達成・持ち越す（期間を延ばす）・やめるを選んでください（CLIでは達成・やめるは\`ctx goal --close\`、持ち越すは\`ctx goal --edit N --end\`）。` : '', done ? `結んだプロジェクトがすべて完了した目標が${done}件あります。達成にするなら目標を閉じてください。` : '', quiet ? `結んだプロジェクトがどれも${GOAL_QUIET_DAYS}日動いていない目標が${quiet}件あります。` : ''].filter(Boolean).join('');
   const unlinked = unlinkedProjects(goals, projects).length;
   return `## 目標（${goals.length}件）\n本人が置いた期間のある目標です。「動いた」は結んだ進行中のプロジェクトのメモ・作業要約・定例の完了で数えます（休止・完了したプロジェクトは数えません）。${notes}\n${lines.join('\n')}${unlinked ? `\n- どの目標にも結んでいない進行中のプロジェクト: ${unlinked}件` : ''}`;
 }

@@ -12,6 +12,7 @@ import { addDays, completeOccurrence, duePlacement, readItemSchedules, scheduleL
 import { dueLoad, dayLoadLabel } from '../src/item-load.js';
 import { buildCalendar } from '../src/calendar.js';
 import { buildWeeklyReview, weeklyReviewDigestLines } from '../src/weekly-review.js';
+import { unassignedItemLabel } from '../src/unassigned-actions.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 const summary = '## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n- [確認済み] 見積書を返す\n- [確認済み] 名前を決める\n- [確認済み] 説明を書く\n## 未解決\n- 配布方法が決まっていない';
@@ -80,6 +81,10 @@ test('必ずはHOMEの期日の欄の先頭に出し、過ぎた目安は1行に
   expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === open.key)!.schedule).not.toHaveProperty('firmness');
 });
 
+test('プロジェクト未定の行動にも必ず・目安を添える', () => {
+  expect(unassignedItemLabel({ schedule: { due: '2026-12-24', review_after: null, firmness: 'firm' } } as Parameters<typeof unassignedItemLabel>[0])).toBe('（期日 2026-12-24（必ず））');
+});
+
 test('定例の次の回は重みを引き継ぐ', async () => {
   const { config, vault, items } = await fixture();
   const key = items[0]!.key;
@@ -121,7 +126,9 @@ test('目安を7日以上過ぎたままの項目を週次レビューに出し�
   const list = await buildWeeklyReview(config, vault, clock);
   expect(list.soft_late).toMatchObject([{ item_key: items[1]!.key, due: addDays(today, -7) }]);
   expect(list).toMatchObject({ soft_late_total: 1, soft_late_days: 7 });
-  expect(list.dated.find(d => d.item_key === items[1]!.key)).toMatchObject({ firmness: 'soft' });
+  // 過ぎた目安はHOMEと同じく期限切れに数えない。
+  expect(list.dated.filter(d => d.item_key === items[1]!.key || d.item_key === items[2]!.key)).toEqual([]);
+  expect(list.dated_counts.overdue).toBe(0);
   expect(weeklyReviewDigestLines(list, clock, config.timezone).join('\n')).toContain('目安を7日以上過ぎたままの項目（1件。付け直す・期日を外す・いつかやるへ移す）');
 
   // 受付の期日の依頼（firmness）。

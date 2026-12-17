@@ -146,9 +146,10 @@ export async function setGoals(config: HubConfig, request: GoalsRequest): Promis
     if (new Set(r.goals.map(g => titleKey(g.title))).size !== r.goals.length) throw new GoalError({ code: 'goal-refused', cause: 'duplicate' });
     const projects = await readProjects(config), byId = new Map(projects.map(p => [p.id, p])), merged = mergeTargets(projects);
     for (const g of r.goals) {
-      const before = new Set(g.id === undefined ? [] : known.get(g.id)!.project_ids);
+      // 今結んでいるID（統合されたものは統合先でも、統合元でも）は、新しく結ぶものとみなさない（統合先が休止・完了でも、ほかの変更を断らない）。
+      const raw = g.id === undefined ? [] : known.get(g.id)!.project_ids, before = new Set([...raw, ...raw.map(id => merged.get(id) ?? id)]);
       for (const id of g.projectIds) {
-        if (before.has(id)) continue;
+        if (before.has(id) || before.has(merged.get(id) ?? id)) continue;
         const project = byId.get(id);
         if (!project) throw new GoalError({ code: 'goal-refused', cause: 'project-missing' });
         if (merged.has(id) || lifecycleOf(project) !== 'active') throw new GoalError({ code: 'goal-refused', cause: 'project-not-active' });
@@ -196,7 +197,7 @@ export interface GoalSummary {
   goal: Goal; phase: GoalPhase; daysLeft: number; projects: GoalProjectState[];
   /** 進行中の結んだプロジェクトの数と、そのうち動いたものの数。 */ active: number; moved: number;
   /** 結んだプロジェクトがすべて完了した。 */ allDone: boolean;
-  /** 期間中で、進行中の結んだプロジェクトがあり、どれも直近{@link GOAL_QUIET_DAYS}日動いていない。 */ quiet: boolean;
+  /** 期間中で、置いてから{@link GOAL_QUIET_DAYS}日以上たち、進行中の結んだプロジェクトがあり、どれも直近{@link GOAL_QUIET_DAYS}日動いていない。 */ quiet: boolean;
 }
 /**
  * 目標ごとのまとめ（モデルは使わない）。activityはプロジェクトの最後に動いた日時（NOWの最終根拠と定例の完了の新しいほう。なければundefined）。
@@ -210,13 +211,16 @@ export function goalSummaries(goals: readonly Goal[], projects: readonly Project
       return { id, title: project.title, lifecycle, latest, moved: lifecycle === 'active' ? latest !== null && Date.parse(latest) >= since : null };
     });
     const active = states.filter(s => s.lifecycle === 'active').length, moved = states.filter(s => s.moved).length, phase = goalPhase(goal, today);
-    return { goal, phase, daysLeft: goalDaysLeft(goal, today), projects: states, active, moved, allDone: states.length > 0 && states.every(s => s.lifecycle === 'done'), quiet: phase === 'active' && active > 0 && moved === 0 };
+    return { goal, phase, daysLeft: goalDaysLeft(goal, today), projects: states, active, moved, allDone: states.length > 0 && states.every(s => s.lifecycle === 'done'), quiet: phase === 'active' && active > 0 && moved === 0 && goalSpanDays(goal.since, today) >= GOAL_QUIET_DAYS };
   });
 }
+/** 進行中の結んだプロジェクトがどれも動いていないことの言い方（「結んだプロジェクトは14日動いていない」「結んだ3プロジェクトはどれも14日動いていない」）。 */
+export const goalQuietText = (active: number, days = GOAL_QUIET_DAYS) => active === 1 ? `結んだプロジェクトは${days}日動いていない` : `結んだ${active}プロジェクトはどれも${days}日動いていない`;
 /** 目標の1行のまとめ（「残り41日・結んだ3プロジェクトのうち14日で動いたのは1つ」）。 */
 export function goalSummaryLabel(s: GoalSummary): string {
   const when = s.phase === 'ended' ? `期間が終わりました（${s.goal.end}）` : s.phase === 'upcoming' ? `${s.goal.start}から` : s.daysLeft === 0 ? '今日まで' : `残り${s.daysLeft}日`;
-  const motion = s.allDone ? '結んだプロジェクトはすべて完了' : s.active === 0 ? '進行中の結んだプロジェクトなし' : `結んだ${s.active}プロジェクトのうち${GOAL_QUIET_DAYS}日で動いたのは${s.moved}つ`;
+  const motion = s.allDone ? '結んだプロジェクトはすべて完了' : s.active === 0 ? '進行中の結んだプロジェクトなし' : s.moved === 0 ? goalQuietText(s.active)
+    : s.active === 1 ? `結んだプロジェクトは${GOAL_QUIET_DAYS}日以内に動いた` : `結んだ${s.active}プロジェクトのうち${GOAL_QUIET_DAYS}日で動いたのは${s.moved}つ`;
   return `${when}・${motion}`;
 }
 /** どの目標にも結んでいない、進行中（統合されていない）のプロジェクト（期間が終わって閉じていない目標に結んだものも、結んでいるとみなす）。 */

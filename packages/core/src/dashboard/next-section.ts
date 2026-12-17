@@ -20,7 +20,7 @@ export function datedBuckets(datedRows:Dated[]):string{
  const firm=datedRows.filter(x=>x.bucket==='firm'),soft=datedRows.filter(x=>x.bucket==='soft-late');
  const firmPart=firm.length?`\n### 必ず（${firm.length}件）\n人や外部と約束した、期限切れか今日が期日の項目です。\n${firm.map(x=>x.row).join('\n')}\n`:'';
  const oldest=soft.map(x=>x.due).sort()[0];
- const softPart=soft.length?`\n### 目安を過ぎた項目（${soft.length}件）\n- 自分で決めた目安の日を過ぎた項目が${soft.length}件あります（最も古い目安 ${oldest}）。付け直す・期日を外す・いつかやるへ移すを、アプリの期日の欄か\`ctx item schedule\`で選んでください。項目はNOWの期日の表示で確かめられます。\n`:'';
+ const softPart=soft.length?`\n### 目安を過ぎた項目（${soft.length}件）\n- 自分で決めた目安の日を過ぎた項目が${soft.length}件あります（最も古い目安 ${oldest}）。付け直す・期日を外す・いつかやるへ移すを、アプリの期日の欄で選んでください（CLIでは付け直す・外すは\`ctx item schedule\`、移すは\`ctx item someday\`）。項目はNOWの期日の表示で確かめられます。\n`:'';
  return firmPart+(['overdue','today','week'] as const).map(b=>{const r=datedRows.filter(x=>x.bucket===b);return r.length?`\n### ${scheduleBucketLabels[b]}（${r.length}件）\n${r.map(x=>x.row).join('\n')}\n`:'';}).join('')+softPart;
 }
 /**

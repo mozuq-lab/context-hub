@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { latestMilestones, milestoneSummary, readProjectMilestones, type ProjectMilestonesRecord } from './project-milestones.js';
-import { GOAL_QUIET_DAYS, goalActivity, goalSummaries, latestGoals, readGoals, type Goal } from './goals.js';
+import { GOAL_QUIET_DAYS, goalActivity, goalQuietText, goalSummaries, latestGoals, readGoals, type Goal } from './goals.js';
 import { CONCERN_QUIET_DAYS, concernDue, concernLastLooked, concernQuiet, concernWeights, latestConcerns, readProjectConcerns, type ProjectConcernsRecord } from './project-concerns.js';
 import { METRIC_STALE_DAYS, projectMetricSummaries, readMetricValues, readProjectMetrics, type MetricValue, type ProjectMetricsRecord } from './project-metrics.js';
 import { ulid } from 'ulid';
@@ -96,7 +96,7 @@ const promiseUndatedSchema = itemRef.extend({ since: scheduleDateSchema, person:
 /** 決めかねている問い。sinceは選択肢を最初に並べた日、countは選択肢の数。 */
 const undecidedSchema = itemRef.extend({ since: scheduleDateSchema, count: z.number().int().min(2) }).strict();
 /**
- * 見直す目標。endedは期間が終わったもの（達成・持ち越す・やめるを選ぶ）、quietは期間中で、結んだ進行中のプロジェクトがどれも goal_quiet_days 日動いていないもの。
+ * 見直す目標。endedは期間が終わったもの（達成・持ち越す・やめるを選ぶ）、all_doneは結んだプロジェクトがすべて完了したもの（達成にできる）、quietは期間中で、結んだ進行中のプロジェクトがどれも goal_quiet_days 日動いていないもの。
  * activeは進行中の結んだプロジェクトの数、movedはそのうち動いたものの数、all_doneは結んだプロジェクトがすべて完了したこと。
  */
 const goalRowSchema = z.object({ goal_id: z.string(), title: z.string(), start: scheduleDateSchema, end: scheduleDateSchema, days_left: z.number().int(), active: z.number().int().nonnegative(), moved: z.number().int().nonnegative(), all_done: z.boolean(), ended: z.boolean(), quiet: z.boolean() }).strict();
@@ -133,7 +133,7 @@ export const weeklyReviewListSchema = z.object({
   lingering: z.array(lingeringSchema).max(ROWS_MAX), lingering_total: z.number().int().nonnegative(),
   /** 5. 連絡待ち（頼んだ日の古い順）。checkは見直す日が来たもの。 */
   waiting: z.array(waitingSchema),
-  /** 6. 期日（期限切れ・今日・7日以内の順、同じ区分は期日の順）。dated_totalは全件の数、dated_countsは区分ごとの全件の数。 */
+  /** 6. 期日（期限切れ・今日・7日以内の順、同じ区分は期日の順）。dated_totalは全件の数、dated_countsは区分ごとの全件の数。目安の日を過ぎた項目はHOMEと同じく期限切れに数えない（長く過ぎたものは soft_late に出す）。 */
   dated: z.array(datedSchema).max(ROWS_MAX), dated_total: z.number().int().nonnegative(),
   dated_counts: z.object({ overdue: z.number().int().nonnegative(), today: z.number().int().nonnegative(), week: z.number().int().nonnegative() }).strict(),
   /** 7. 「いつかやる」の件数と、長く見直していないものの件数（行はsomeday.jsonで読む）。 */
@@ -154,9 +154,9 @@ export const weeklyReviewListSchema = z.object({
   /** 5. 期日のない頼まれたこと（頼まれてから promise_undated_days 日以上たち、期日のないもの。頼まれた日の古い順）。1件でもあるときだけある。 */
   promise_undated: z.array(promiseUndatedSchema).max(ROWS_MAX).optional(), promise_undated_total: z.number().int().nonnegative().optional(), promise_undated_days: z.number().int().min(1).optional(),
   /** 3. 見直す懸念（見直す日が来たものは見直す日、重さ「大」で長く見直していないものは最後に見直した日の古い順）。concerns_totalは全件の数。進行中のプロジェクトの懸念だけ。1件でもあるときだけある。 */
-  /** 3. 見直す目標（期間が終わったもの・結んだプロジェクトが動いていないもの。目標の並びの順）。1件でもあるときだけある。 */
-  goals: z.array(goalRowSchema).max(ROWS_MAX).optional(), goal_quiet_days: z.number().int().min(1).optional(),
   concerns: z.array(concernRowSchema).max(ROWS_MAX).optional(), concerns_total: z.number().int().nonnegative().optional(), concern_quiet_days: z.number().int().min(1).optional(),
+  /** 3. 見直す目標（期間が終わったもの・結んだプロジェクトがすべて完了したもの・結んだプロジェクトが動いていないもの。目標の並びの順）。1件でもあるときだけある。 */
+  goals: z.array(goalRowSchema).max(ROWS_MAX).optional(), goal_quiet_days: z.number().int().min(1).optional(),
   /** 3. 決めかねている問い（選択肢を並べて undecided_days 日以上たっても決めていない未解決。並べた日の古い順）。1件でもあるときだけある。「長く残っている項目」には重ねない。 */
   undecided: z.array(undecidedSchema).max(ROWS_MAX).optional(), undecided_total: z.number().int().nonnegative().optional(), undecided_days: z.number().int().min(1).optional(),
 }).strict();
@@ -192,7 +192,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   const addDated = (scope: string, i: NowItem, schedule: (Pick<ItemSchedule, 'due' | 'review_after' | 'repeat'> & { firmness?: DueFirmness | null | undefined }) | undefined) => {
     if (!schedule?.due) return;
     const { bucket, hidden } = scheduleBucket(schedule, today);
-    if (!hidden && !awaitingRound(schedule, today) && (bucket === 'overdue' || bucket === 'today' || bucket === 'week')) dated.push({ ...ref(scope, i), due: schedule.due, bucket, review_after: schedule.review_after, ...(schedule.firmness ? { firmness: schedule.firmness } : {}) });
+    if (!hidden && !awaitingRound(schedule, today) && (bucket === 'overdue' || bucket === 'today' || bucket === 'week') && !(bucket === 'overdue' && schedule.firmness === 'soft')) dated.push({ ...ref(scope, i), due: schedule.due, bucket, review_after: schedule.review_after, ...(schedule.firmness ? { firmness: schedule.firmness } : {}) });
     if (!hidden && schedule.firmness === 'soft' && schedule.due <= softLateBefore) softLate.push({ ...ref(scope, i), due: schedule.due });
   };
   const addWaiting = (scope: string, i: NowItem, schedule: Pick<ItemSchedule, 'review_after'> | undefined) => {
@@ -221,7 +221,7 @@ export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = n
   let goalList: Goal[] = [];
   try { goalList = latestGoals((await readGoals(vault)).records)?.goals ?? []; } catch { /* 上のとおり。 */ }
   const goalRows: z.infer<typeof goalRowSchema>[] = goalList.length ? goalSummaries(goalList, projects, await goalActivity(vault, goalList, projects), now, config.timezone)
-    .filter(s => s.phase === 'ended' || s.quiet)
+    .filter(s => s.phase === 'ended' || s.allDone || s.quiet)
     .map(s => ({ goal_id: s.goal.id, title: s.goal.title, start: s.goal.start, end: s.goal.end, days_left: s.daysLeft, active: s.active, moved: s.moved, all_done: s.allDone, ended: s.phase === 'ended', quiet: s.quiet })) : [];
   const ordered: { row: WeeklyReviewList['projects'][number]; at: number }[] = [];
   for (const project of projects) {
@@ -419,8 +419,8 @@ export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timez
     ].filter(Boolean).join(' / ')}`);
   }
   if (list.goals?.length) {
-    lines.push(`   - 見直す目標（${list.goals.length}件。期間が終わった目標は達成・持ち越す（期間を延ばす）・やめるを選び、動いていない目標は結んだプロジェクトの次の一手を確かめる）:`);
-    for (const g of list.goals) lines.push(`     - ${listText(g.title)}（${g.ended ? `期間が終わりました（${g.end}）${g.all_done ? '・結んだプロジェクトはすべて完了' : ''}` : `残り${g.days_left}日・結んだ${g.active}プロジェクトがどれも${list.goal_quiet_days ?? GOAL_QUIET_DAYS}日動いていない`}）`);
+    lines.push(`   - 見直す目標（${list.goals.length}件。期間が終わった目標は達成・持ち越す（期間を延ばす）・やめるを選び、結んだプロジェクトがすべて完了した目標は達成にするかを決め、動いていない目標は結んだプロジェクトの次の一手を確かめる）:`);
+    for (const g of list.goals) lines.push(`     - ${listText(g.title)}（${g.ended ? `期間が終わりました（${g.end}）${g.all_done ? '・結んだプロジェクトはすべて完了' : ''}` : `残り${g.days_left}日・${g.all_done ? '結んだプロジェクトはすべて完了' : goalQuietText(g.active, list.goal_quiet_days ?? GOAL_QUIET_DAYS)}`}）`);
   }
   if (list.concerns?.length) {
     lines.push(`   - 見直す懸念（${list.concerns_total ?? list.concerns.length}件。まだある（次の見直す日）・起きた（備えを次の一手に）・もう心配ないを選ぶ）:`);
