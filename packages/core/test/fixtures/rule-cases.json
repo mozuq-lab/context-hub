@@ -14,8 +14,8 @@
     "hours-label": "時間の表示（hoursLabel）",
     "day-load-label": "1日の件数と手間の表示（dayLoadLabel）",
     "due-load": "期日が重なる日（dueLoad）。件数・手間・必ずの件数・重なるか（件数のある日だけ）と、毎日・平日の定例の数",
-    "concern-text": "懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はUTF-16の単位で数える",
-    "goal-title": "目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はUTF-16の単位で数える",
+    "concern-text": "懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
+    "goal-title": "目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
     "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
     "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）"
   },
@@ -6892,14 +6892,14 @@
     },
     {
       "rule": "repeat-label",
-      "name": "every14d",
+      "name": "every10d",
       "input": {
         "repeat": {
           "unit": "day",
-          "every": 14
+          "every": 10
         }
       },
-      "expected": "14日ごと"
+      "expected": "10日ごと"
     },
     {
       "rule": "repeat-label",
@@ -7887,7 +7887,7 @@
     },
     {
       "rule": "concern-text",
-      "name": "emoji-40",
+      "name": "emoji-20",
       "input": {
         "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
       },
@@ -7895,7 +7895,7 @@
     },
     {
       "rule": "goal-title",
-      "name": "emoji-40",
+      "name": "emoji-20",
       "input": {
         "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
       },
@@ -7903,7 +7903,7 @@
     },
     {
       "rule": "concern-text",
-      "name": "emoji-41",
+      "name": "emoji-21",
       "input": {
         "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯a"
       },
@@ -7911,11 +7911,43 @@
     },
     {
       "rule": "goal-title",
-      "name": "emoji-41",
+      "name": "emoji-21",
       "input": {
         "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯a"
       },
       "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-40",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-40",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-41",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-41",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": false
     },
     {
       "rule": "concern-text",
@@ -7983,7 +8015,7 @@
     },
     {
       "rule": "concern-text",
-      "name": "emoji-60",
+      "name": "emoji-30",
       "input": {
         "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
       },
@@ -7991,7 +8023,7 @@
     },
     {
       "rule": "goal-title",
-      "name": "emoji-60",
+      "name": "emoji-30",
       "input": {
         "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
       },
@@ -7999,7 +8031,7 @@
     },
     {
       "rule": "concern-text",
-      "name": "emoji-61",
+      "name": "emoji-31",
       "input": {
         "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀x"
       },
@@ -8007,11 +8039,43 @@
     },
     {
       "rule": "goal-title",
-      "name": "emoji-61",
+      "name": "emoji-31",
       "input": {
         "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀x"
       },
       "expected": true
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-60",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": true
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-60",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": false
+    },
+    {
+      "rule": "concern-text",
+      "name": "emoji-61",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": false
+    },
+    {
+      "rule": "goal-title",
+      "name": "emoji-61",
+      "input": {
+        "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expected": false
     },
     {
       "rule": "concern-text",

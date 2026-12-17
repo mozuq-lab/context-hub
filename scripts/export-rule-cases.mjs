@@ -26,8 +26,8 @@ const RULES = {
   'hours-label': '時間の表示（hoursLabel）',
   'day-load-label': '1日の件数と手間の表示（dayLoadLabel）',
   'due-load': '期日が重なる日（dueLoad）。件数・手間・必ずの件数・重なるか（件数のある日だけ）と、毎日・平日の定例の数',
-  'concern-text': '懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はUTF-16の単位で数える',
-  'goal-title': '目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はUTF-16の単位で数える',
+  'concern-text': '懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
+  'goal-title': '目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
   'goal-phase': '目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）',
   'today-in': '設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
 };
@@ -71,7 +71,7 @@ export function buildRuleCases(core) {
       add('repeat-label', label, { repeat: repeatJson(repeat) }, core.repeatLabel(repeat));
     }
   }
-  for (const [label, repeat] of [['every2m', { unit: 'month', every: 2, day: 5 }], ['every14d', { unit: 'day', every: 14 }], ['tuethu', { unit: 'week', every: 1, weekdays: [2, 4] }]]) add('repeat-label', label, { repeat: repeatJson(repeat) }, core.repeatLabel(repeat));
+  for (const [label, repeat] of [['every2m', { unit: 'month', every: 2, day: 5 }], ['every10d', { unit: 'day', every: 10 }], ['tuethu', { unit: 'week', every: 1, weekdays: [2, 4] }]]) add('repeat-label', label, { repeat: repeatJson(repeat) }, core.repeatLabel(repeat));
   const today = '2026-12-17';
   for (const [name, due, review] of [['none', null, null], ['overdue', '2026-12-16', null], ['today', today, null], ['week-end', '2026-12-23', null], ['later', '2026-12-24', null], ['review-future', null, '2026-12-18'], ['review-today', null, today], ['near-due-review-future', '2026-12-19', '2026-12-30'], ['far-due-review-future', '2027-01-10', '2026-12-30'], ['far-due-review-past', '2027-01-10', '2026-12-01']])
     add('schedule-bucket', name, { due, review_after: review, today }, core.scheduleBucket({ due, review_after: review }, today));
@@ -92,7 +92,7 @@ export function buildRuleCases(core) {
   load('firm-two', [{ scope: 'hub', key: 'a', due: '2026-12-20', firm: true }, { scope: 'docs', key: 'b', due: '2026-12-20', firm: true }, { scope: 'hub', key: 'c', due: '2026-12-21', firm: true }]);
   load('repeats', [{ scope: 'hub', key: 'daily', due: '2026-12-10', repeat: repeats.daily }, { scope: 'hub', key: 'weekly', due: '2026-12-10', repeat: repeats.weekly }, { scope: 'hub', key: 'mwf', due: '2026-12-18', repeat: repeats.mwf }, { scope: 'hub', key: 'once', due: '2026-12-16' }, { scope: 'hub', key: 'workdays', due: '2026-12-18', repeat: repeats.workdays }]);
   const texts = [['ascii', 'Deadline slips'], ['japanese', '締切に間に合わない'], ['empty', ''], ['leading-space', ' 締切'], ['trailing-space', '締切 '], ['full-width-space', '締切\u3000'], ['newline', '締切\n遅れる'], ['tab', '締切\t遅れる'], ['bidi', '締切\u202e遅れる'], ['line-separator', '締切\u2028遅れる'],
-    ['emoji-40', '🎯'.repeat(20)], ['emoji-41', `${'🎯'.repeat(20)}a`], ['kana-40', 'あ'.repeat(40)], ['kana-41', 'あ'.repeat(41)], ['kana-60', 'い'.repeat(60)], ['kana-61', 'い'.repeat(61)], ['emoji-60', '😀'.repeat(30)], ['emoji-61', `${'😀'.repeat(30)}x`], ['combining', 'が'.normalize('NFD').repeat(20)]];
+    ['emoji-20', '🎯'.repeat(20)], ['emoji-21', `${'🎯'.repeat(20)}a`], ['emoji-40', '🎯'.repeat(40)], ['emoji-41', '🎯'.repeat(41)], ['kana-40', 'あ'.repeat(40)], ['kana-41', 'あ'.repeat(41)], ['kana-60', 'い'.repeat(60)], ['kana-61', 'い'.repeat(61)], ['emoji-30', '😀'.repeat(30)], ['emoji-31', `${'😀'.repeat(30)}x`], ['emoji-60', '😀'.repeat(60)], ['emoji-61', '😀'.repeat(61)], ['combining', 'が'.normalize('NFD').repeat(20)]];
   for (const [name, text] of texts) {
     add('concern-text', name, { text }, core.concernTextSchema.safeParse(text).success);
     add('goal-title', name, { text }, core.goalTitleSchema.safeParse(text).success);

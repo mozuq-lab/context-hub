@@ -219,7 +219,7 @@ export function goalSummaryLabel(s: GoalSummary): string {
   const motion = s.allDone ? '結んだプロジェクトはすべて完了' : s.active === 0 ? '進行中の結んだプロジェクトなし' : `結んだ${s.active}プロジェクトのうち${GOAL_QUIET_DAYS}日で動いたのは${s.moved}つ`;
   return `${when}・${motion}`;
 }
-/** 期間中・始まる前の目標に結んでいない、進行中（統合されていない）のプロジェクト。 */
+/** どの目標にも結んでいない、進行中（統合されていない）のプロジェクト（期間が終わって閉じていない目標に結んだものも、結んでいるとみなす）。 */
 export function unlinkedProjects(goals: readonly Goal[], projects: readonly Project[]): Project[] {
   const merged = mergeTargets([...projects]), linked = new Set(goals.flatMap(g => goalProjectIds(g, projects)));
   return projects.filter(p => !merged.has(p.id) && lifecycleOf(p) === 'active' && !linked.has(p.id));
