@@ -973,25 +973,28 @@ Options:
 人によるプロジェクト管理
 
 Options:
-  -h, --help                display help for command
+  -h, --help                    display help for command
 
 Commands:
   add [options] <id>
-  list                      定義・状態・確認用ハッシュを一覧
-  status [options] <id>     本人の判断でプロジェクトを進行中・休止・完了に切り替える
-  area [options] <id>       本人の判断でプロジェクトに領域（責任範囲。例:
-                            仕事・家）を付ける・外す。HOMEと週次レビューで領域ごとにまとめて見る。AIは付けず、帰属の推定にも使わない
-  milestone [options] <id>  プロジェクトの節目（途中の区切り。6個まで）を見る・本人が置く。節目は順に越え、次の一手・未解決を節目に振り分けると（item
-                            milestone）、HOMEに今の節目までの残りが出る。AIは節目を作らず、越えたことにもしない。指定がなければ今の節目を示す
-  metric [options] <id>     プロジェクトで追っている数字（3つまで。原稿の枚数・通過率など）を見る・本人が置く・値を記録する。HOMEに今の値・目標・7日の変化・目標日に届く見込みが出る。AIは数字を作らず、メモから値を拾わない
-  concern [options] <id>    プロジェクトの懸念（起きたら困ること。5件まで）を見る・本人が置く・見直す。見直す日が来るとHOMEと週次レビューに出る。AIは懸念を作らず、閉じない
-  edit [options] <id>       本人の確認でプロジェクトの名前・別名・キーワード・望む結果を書き換える（帰属未確定のメモは次のcycleで再関連付けの対象になる）
-  merge [options] <from>    同じものを指すプロジェクトを、本人の確認で統合先へまとめる（統合元の入力・完了報告・日付は統合先のものとして読み替える。原文と記録は動かさない）
-  unmerge [options] <from>  統合を取り消し、統合元を統合前の状態へ戻す（統合で統合先へ足した別名・キーワードのうち残っているものを外す）
+  list                          定義・状態・確認用ハッシュを一覧
+  status [options] <id>         本人の判断でプロジェクトを進行中・休止・完了に切り替える
+  area [options] <id>           本人の判断でプロジェクトに領域（責任範囲。例:
+                                仕事・家）を付ける・外す。HOMEと週次レビューで領域ごとにまとめて見る。AIは付けず、帰属の推定にも使わない
+  milestone [options] <id>      プロジェクトの節目（途中の区切り。6個まで）を見る・本人が置く。節目は順に越え、次の一手・未解決を節目に振り分けると（item
+                                milestone）、HOMEに今の節目までの残りが出る。AIは節目を作らず、越えたことにもしない。指定がなければ今の節目を示す
+  metric [options] <id>         プロジェクトで追っている数字（3つまで。原稿の枚数・通過率など）を見る・本人が置く・値を記録する。HOMEに今の値・目標・7日の変化・目標日に届く見込みが出る。AIは数字を作らず、メモから値を拾わない
+  concern [options] <id>        プロジェクトの懸念（起きたら困ること。5件まで）を見る・本人が置く・見直す。見直す日が来るとHOMEと週次レビューに出る。AIは懸念を作らず、閉じない
+  edit [options] <id>           本人の確認でプロジェクトの名前・別名・キーワード・望む結果を書き換える（帰属未確定のメモは次のcycleで再関連付けの対象になる）
+  keyword-hints [options] <id>  キーワードの候補を見る・本人が「候補にしない」を選ぶ。本人がプロジェクトを決めたメモのうち名前・別名・キーワードが本文に出てこないもの（直近90日）に、3件以上出る語を、モデルを使わずに拾う。加えるときは
+                                project edit --add-keyword
+                                を使う。AIは候補を作らず、自動では加えない
+  merge [options] <from>        同じものを指すプロジェクトを、本人の確認で統合先へまとめる（統合元の入力・完了報告・日付は統合先のものとして読み替える。原文と記録は動かさない）
+  unmerge [options] <from>      統合を取り消し、統合元を統合前の状態へ戻す（統合で統合先へ足した別名・キーワードのうち残っているものを外す）
   candidates
   approve [options] <id>
   reject [options] <id>
-  help [command]            display help for command
+  help [command]                display help for command
 ",
   "ctx project add": "Usage: ctx project add [options] <id>
 
@@ -1062,6 +1065,16 @@ Options:
   --hash <sha256>          project listで確認したproject.mdのハッシュ
   --confirm                定義を確認した本人による変更
   -h, --help               display help for command
+",
+  "ctx project keyword-hints": "Usage: ctx project keyword-hints [options] <id>
+
+キーワードの候補を見る・本人が「候補にしない」を選ぶ。本人がプロジェクトを決めたメモのうち名前・別名・キーワードが本文に出てこないもの（直近90日）に、3件以上出る語を、モデルを使わずに拾う。加えるときは
+project edit --add-keyword を使う。AIは候補を作らず、自動では加えない
+
+Options:
+  --dismiss <term>  この語を候補にしない（どの端末でも次から出さない）
+  --confirm         候補を確認した本人による操作（--dismissに必要）
+  -h, --help        display help for command
 ",
   "ctx project list": "Usage: ctx project list [options]
 

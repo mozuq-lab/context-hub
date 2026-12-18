@@ -8,6 +8,9 @@ import { mergeProjects, unmergeProject, readProjectMerges } from '../project-mer
 import { listProjectCandidates, decideProject } from '../project-proposals.js';
 import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STATUS_NOTE_LINES } from '../project-status.js';
 import { addProject, readProjects } from '../projects.js';
+import { KEYWORD_HINT_MIN_MEMOS, KEYWORD_HINT_WINDOW_DAYS, buildKeywordHints, dismissKeywordHint, readKeywordHintDismissals } from '../project-keyword-hints.js';
+import { readEffectiveInputs } from '../effective-inputs.js';
+import { inspectPeople } from '../people.js';
 import { MILESTONES_MAX, MILESTONE_NOTE_CHARS, MILESTONE_TITLE_CHARS, latestMilestones, milestoneSummary, milestoneSummaryLabel, readProjectMilestones, setProjectMilestones, type Milestone, type MilestoneDraft } from '../project-milestones.js';
 import { METRICS_MAX, METRIC_NAME_CHARS, METRIC_NOTE_CHARS, METRIC_UNIT_CHARS, latestMetrics, metricSeries, metricSummaryLabel, projectMetricSummaries, readMetricValues, readProjectMetrics, setMetricValue, setProjectMetrics, type MetricDraft } from '../project-metrics.js';
 import { CONCERNS_MAX, CONCERN_PREP_CHARS, CONCERN_SIGN_CHARS, CONCERN_TEXT_CHARS, concernDue, concernQuiet, concernWeights, latestConcerns, readProjectConcerns, setProjectConcerns, type ConcernClose, type ConcernDraft, type ConcernWeight } from '../project-concerns.js';
@@ -28,6 +31,7 @@ export const registerProject: RegisterCommand = (program, config) => {
   metricCommand(project, config);
   concernCommand(project, config);
   editCommand(project, config);
+  keywordHintsCommand(project, config);
   mergeCommand(project, config);
   unmergeCommand(project, config);
   candidatesCommands(project, config);
@@ -315,6 +319,24 @@ function editCommand(project: Command, config: LoadConfig): void {
       const result = await setProjectDefinition(c, { projectId: id, expectedHash: opts.hash, ...next, source: 'cli', sourceEventId: cliEventId(`cli:${id}:${opts.hash}:${hash(JSON.stringify(next))}`, history) });
       await rebuildDashboard(c);
       output({ ...result, definition: next });
+    });
+}
+
+function keywordHintsCommand(project: Command, config: LoadConfig): void {
+  project.command('keyword-hints <id>').description(`キーワードの候補を見る・本人が「候補にしない」を選ぶ。本人がプロジェクトを決めたメモのうち名前・別名・キーワードが本文に出てこないもの（直近${KEYWORD_HINT_WINDOW_DAYS}日）に、${KEYWORD_HINT_MIN_MEMOS}件以上出る語を、モデルを使わずに拾う。加えるときは project edit --add-keyword を使う。AIは候補を作らず、自動では加えない`)
+    .option('--dismiss <term>', 'この語を候補にしない（どの端末でも次から出さない）')
+    .option('--confirm', '候補を確認した本人による操作（--dismissに必要）')
+    .action(async (id, opts) => {
+      const c = await config(), vault = new Vault(c), projects = await readProjects(c), current = projects.find(p => p.id === id);
+      if (!current) throw new Error('プロジェクトが見つかりません');
+      if (opts.dismiss !== undefined) {
+        if (!opts.confirm) throw new Error('--dismissには、候補を確認した本人であることを示す--confirmが必要です');
+        const history = (await readKeywordHintDismissals(vault)).records.filter(r => r.project_id === id);
+        output(await dismissKeywordHint(c, { projectId: id, term: opts.dismiss, source: 'cli', sourceEventId: cliEventId(`cli:keyword-hint:${id}:${hash(opts.dismiss)}`, history) }));
+        return;
+      }
+      const hints = buildKeywordHints(c, { projects, effective: await readEffectiveInputs(c), people: (await inspectPeople(vault)).people, dismissals: (await readKeywordHintDismissals(vault)).records });
+      output(hints.projects.find(p => p.project_id === id) ?? { project_id: id, title: current.title, hints: [] });
     });
 }
 

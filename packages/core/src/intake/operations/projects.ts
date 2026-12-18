@@ -14,6 +14,7 @@ import { scheduleDateSchema } from '../../item-schedules.js';
 import { METRICS_MAX, metricDirections, metricIdSchema, metricNameSchema, metricNoteSchema, metricNumberSchema, metricUnitSchema, metricValueIdSchema, metricsRecordIdSchema, setMetricValue, setProjectMetrics } from '../../project-metrics.js';
 import { CONCERNS_MAX, concernIdSchema, concernOutcomes, concernPrepSchema, concernSignSchema, concernTextSchema, concernWeights, concernsRecordIdSchema, setProjectConcerns } from '../../project-concerns.js';
 import { GOALS_MAX, GOAL_SPAN_DAYS_MAX, goalDoneWhenSchema, goalIdSchema, goalNoteSchema, goalOutcomes, goalProjectIdsSchema, goalSpanDays, goalTitleSchema, goalsRecordIdSchema, setGoals } from '../../goals.js';
+import { dismissKeywordHint, keywordHintDismissalIdSchema, keywordHintTermSchema } from '../../project-keyword-hints.js';
 import { defineOperation } from '../operation.js';
 import { digest, outcomeField, requestBase } from '../fields.js';
 
@@ -169,4 +170,13 @@ export const goals = defineOperation({
     goals: packet.goals.map(g => ({ ...(g.id !== undefined ? { id: g.id } : {}), title: g.title, doneWhen: g.done_when ?? null, start: g.start, end: g.end, projectIds: g.project_ids })),
     ...(packet.closed?.length ? { closed: packet.closed.map(c => ({ id: c.id, outcome: c.outcome, note: c.note ?? null })) } : {}),
   }),
+});
+
+// キーワードの候補（project-keyword-hints.json）の語を「候補にしない」。termは候補の語（書き方は問わず、NFKCと小文字で同じ語を同じとみなす）。
+// 加えるときは定義の変更（project-definition）を使う。
+export const keywordHintDismiss = defineOperation({
+  operation: 'keyword-hint-dismiss',
+  request: z.object({ ...requestBase, operation: z.literal('keyword-hint-dismiss'), project_id: projectIdSchema, term: keywordHintTermSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, term: z.string(), dismissalId: keywordHintDismissalIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => dismissKeywordHint(config, { projectId: packet.project_id, term: packet.term, source: packet.source, sourceEventId: id }),
 });

@@ -70,6 +70,8 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/weekly-review.json   週次レビューの点検の一覧（派生。アプリが読む）
 90_system/item-flow.json       増えた・片付けたの週ごとの推移と、積んだ週ごとの残り（派生。アプリが読む）
 90_system/tags.json            メモの本文に書いた #タグ ごとの件数と最後に使った日時（派生。アプリが読む）
+90_system/project-keyword-hints.json 手がかりのないメモに繰り返し出る語（プロジェクトのキーワードの候補。派生。アプリが読む。本文は置かない）
+90_system/keyword-hint-dismissals/ 本人がキーワードの候補から外した語（「候補にしない」）
 90_system/answers/             記録に聞くの問いと答え（30日で片付ける）
 90_system/research/            調べてまとめるの依頼と下書き（30日で片付ける）
 90_system/intake-archive/       受け付けて日数の過ぎた依頼の本文と受領記録の、受付の月ごとのまとめ（YYYY-MM.jsonl。アプリは読まない）

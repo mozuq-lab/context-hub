@@ -28,6 +28,7 @@ import { receiptStatus } from './dashboard/status-section.js';
 import { revisitSection } from './dashboard/revisit-section.js';
 import { concernSection } from './dashboard/concern-section.js';
 import { goalSection } from './dashboard/goal-section.js';
+import { keywordHintSection } from './dashboard/keyword-hint-section.js';
 import { lookingBackSection } from './dashboard/looking-back-section.js';
 import { backupSection,policyReviewSection,recordProblems,rereadProblems } from './dashboard/problems.js';
 export { daysSince } from './dashboard/shared.js';
@@ -95,6 +96,8 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   // 前の今ごろ（1か月前・3か月前・半年前・1年前の同じ日に書いた記録）。読めなくてもHOMEは作る。
   let lookingBackText='';
   try{lookingBackText=await lookingBackSection(config,{clock,effective,projects});}catch(error){sectionProblems.push(`- 前の今ごろを作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
+  // プロジェクトのキーワードの候補（アプリが読む派生物も書く）。プロジェクトの一覧の後に置く。記録の不正は「失敗と競合」に示す。
+  const keywordText=await keywordHintSection(config,vault,sectionProblems,{clock,projects,effective});
   const lead=[dayNote,insightsText,goalText,nextText,revisitText,concernText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));
@@ -115,7 +118,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   // 本人が誤りとして外した項目のメモの読み直しに失敗したもの。外した項目は外れたままで、読み直しだけを再試行できる。
   await rereadProblems(config,vault,errors,effective);
   for(const p of gitProblems)errors.push(`- 作業記録の下書き（${plain(p.projectId)} / ${plain(p.repo)}）: ${plain(p.error)}`);
-  const text=`# ContextHub\n\n生成時点: ${clock.toISOString()}\n同期された時点の表示です。端末保存・Mac mini受領・整理完了はそれぞれ別の状態です。${reviewLink}${weeklyLine}${peopleLink}${backupLine}\n\n${lead}${projectText}${draftSection}\n\n## 確認待ち（${pending.length}件）\n${reviewRows(pending)}\n\n候補を開いて内容・理由・出典を確認し、QuickAddの承認／却下を実行してください。保留は閉じるだけです。AI候補は未承認です。${policyText}\n\n## 要確認（${attention.length}件）\n${attention.length?'古くなった候補（元のメモの訂正・同じ名前のプロジェクトなど）と、同期・形式を確かめられない候補です。古くなった候補は採用できません。不要なら却下すると判断履歴へ移ります。\n':''}${reviewRows(attention)}\n\n## 有効方針\n[共通方針](POLICY.md)。各プロジェクトのPOLICY.mdに対象方針を掲載します。参考知識は必要時に検索します。\n\n## 判断履歴\n${reviewRows(history)}${ideaText}${unassignedReferenceSection(config,effective,effectiveReferenceMarks(referenceMarks.records),new Set(receipts.filter(r=>r.status==='failed').map(r=>r.input_id)))}${secretRows}\n\n## 受領と整理状況\n${usageNote}${statusSummary}${statuses.join('\n')||'入力はありません。'}\n\n## 失敗と競合\n${errors.join('\n')||'記録された失敗・競合はありません。'}\n\n正式知識は根拠が訂正されても自動変更しません。根拠の訂正履歴と承認内容を確認してください。\n`;
+  const text=`# ContextHub\n\n生成時点: ${clock.toISOString()}\n同期された時点の表示です。端末保存・Mac mini受領・整理完了はそれぞれ別の状態です。${reviewLink}${weeklyLine}${peopleLink}${backupLine}\n\n${lead}${projectText}${keywordText?`\n\n${keywordText}`:''}${draftSection}\n\n## 確認待ち（${pending.length}件）\n${reviewRows(pending)}\n\n候補を開いて内容・理由・出典を確認し、QuickAddの承認／却下を実行してください。保留は閉じるだけです。AI候補は未承認です。${policyText}\n\n## 要確認（${attention.length}件）\n${attention.length?'古くなった候補（元のメモの訂正・同じ名前のプロジェクトなど）と、同期・形式を確かめられない候補です。古くなった候補は採用できません。不要なら却下すると判断履歴へ移ります。\n':''}${reviewRows(attention)}\n\n## 有効方針\n[共通方針](POLICY.md)。各プロジェクトのPOLICY.mdに対象方針を掲載します。参考知識は必要時に検索します。\n\n## 判断履歴\n${reviewRows(history)}${ideaText}${unassignedReferenceSection(config,effective,effectiveReferenceMarks(referenceMarks.records),new Set(receipts.filter(r=>r.status==='failed').map(r=>r.input_id)))}${secretRows}\n\n## 受領と整理状況\n${usageNote}${statusSummary}${statuses.join('\n')||'入力はありません。'}\n\n## 失敗と競合\n${errors.join('\n')||'記録された失敗・競合はありません。'}\n\n正式知識は根拠が訂正されても自動変更しません。根拠の訂正履歴と承認内容を確認してください。\n`;
   return writeGeneratedLocked(vault,'HOME.md',generatedMarkdown({schema_version:1,generated_by:{model:'deterministic-writer',prompt_version:1},generated_at:clock.toISOString(),verified:false},text));
  }
 }
