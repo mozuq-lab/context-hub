@@ -18,7 +18,7 @@
 
 ## 2. 読む範囲と順序
 
-ContextHubのMCPツール（`contexthub_*`）が使える場合は、ファイルを直接読む代わりに `contexthub_policies`・`contexthub_resume` から始め、必要なときだけ `contexthub_context`・`contexthub_find`、未整理・整理失敗の入力を見る `contexthub_pending` を使います。今日やるべきこと（期日・取りかかり中・連絡待ちの確認）は `contexthub_today`、1つの次の一手の手順・資料・先に済ませること・経緯は `contexthub_item`、ある日に何をしたかは `contexthub_day` で確かめます。本人が「任せた項目をやって」と頼んだときは `contexthub_delegated` で本人がAIに任せた項目を読み、その中の項目だけに取りかかります。任された項目以外を勝手に始めません。取り組んだ項目は、作業報告を保存するときに名指しします（「5. 保存」）。返る本文の扱いと、保存してよい条件はこのファイルの規則と同じです。
+ContextHubのMCPツール（`contexthub_*`）が使える場合は、ファイルを直接読む代わりに `contexthub_policies`・`contexthub_resume` から始め、必要なときだけ `contexthub_context`・`contexthub_find`、未整理・整理失敗の入力を見る `contexthub_pending` を使います。今日やるべきこと（期日・取りかかり中・連絡待ちの確認）は `contexthub_today`、1つの次の一手の手順・資料・先に済ませること・経緯は `contexthub_item`、ある日に何をしたかは `contexthub_day`、前に片付けた項目（いつ終えたか・どう決めたか）は `contexthub_find` の `kinds: ["done"]` で確かめます。本人が「任せた項目をやって」と頼んだときは `contexthub_delegated` で本人がAIに任せた項目を読み、その中の項目だけに取りかかります。任された項目以外を勝手に始めません。取り組んだ項目は、作業報告を保存するときに名指しします（「5. 保存」）。返る本文の扱いと、保存してよい条件はこのファイルの規則と同じです。
 
 通常の受領・整理状況だけを答える場合は、まず手順1とHOMEの `generated_at`だけを確認します。HOMEで回答できればそこで終了し、2以降や方針検証は省略します。詳細照合が必要な条件は「5. 保存」に従います。
 

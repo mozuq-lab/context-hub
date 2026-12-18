@@ -158,7 +158,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_find', {
     title: '記録を探す',
-    description: `原文・アイデア・知識・NOWを検索する（ctx findと同じ）。projectを省くとすべてのプロジェクトから探す（作業フォルダーでは絞らない）。${dataNotice}`,
+    description: `原文・アイデア・知識・NOW・片付けた項目（完了・解決にした項目。kinds: done）を検索する（ctx findと同じ）。projectを省くとすべてのプロジェクトから探す（作業フォルダーでは絞らない）。${personal ? '' : '選択肢から決めた未解決の、選んだ案と理由は返しません（設定mcp.includePersonalNotesを有効にしたときだけ返します）。'}${dataNotice}`,
     inputSchema: {
       query: z.string().max(500).optional().describe('検索語。絞り込み条件があれば省略可'),
       project: projectIdSchema.optional().describe('このプロジェクトに帰属・関連する記録だけにする'),
@@ -173,7 +173,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     annotations: { title: '記録を探す', ...readOnly },
   }, async ({ query, project, kinds, tag, since, until, sort, limit, offset }) => guard(async () =>
     // 続きの案内はCLIの --offset ではなく、このツールのoffset引数で示す。
-    text(hide(await find(config, query ?? '', { project, kinds: kinds as FindKind[] | undefined, tag, since, until, sort, limit, offset, pagingHint: true, hide }))
+    text(hide(await find(config, query ?? '', { project, kinds: kinds as FindKind[] | undefined, tag, since, until, sort, limit, offset, pagingHint: true, personal, hide }))
       // 読めなかった記録の知らせが後ろに付くこともあるので、行末で置き換える（文字列の末尾に限らない）。
       // メモの本文に同じ文が書かれていても書き換えないよう、件数の案内の行だけを対象にする。
       .replace(/^(該当\d+件中 \d+〜\d+件目)。続きは --offset (\d+)$/m, '$1。続きは offset: $2 で取得'))));
