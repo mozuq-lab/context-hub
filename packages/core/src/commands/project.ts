@@ -7,7 +7,7 @@ import { setProjectDefinition, editDefinition, normalizeDefinition, definitionEr
 import { mergeProjects, unmergeProject, readProjectMerges } from '../project-merges.js';
 import { listProjectCandidates, decideProject } from '../project-proposals.js';
 import { setProjectStatus, projectStatuses, lifecycleOf, STATUS_NOTE_CHARS, STATUS_NOTE_LINES } from '../project-status.js';
-import { addProject, readProjects } from '../projects.js';
+import { addProject, mergeTargets, readProjects } from '../projects.js';
 import { KEYWORD_HINT_MIN_MEMOS, KEYWORD_HINT_WINDOW_DAYS, buildKeywordHints, dismissKeywordHint, readKeywordHintDismissals } from '../project-keyword-hints.js';
 import { readEffectiveInputs } from '../effective-inputs.js';
 import { inspectPeople } from '../people.js';
@@ -336,7 +336,9 @@ function keywordHintsCommand(project: Command, config: LoadConfig): void {
         return;
       }
       const hints = buildKeywordHints(c, { projects, effective: await readEffectiveInputs(c), people: (await inspectPeople(vault)).people, dismissals: (await readKeywordHintDismissals(vault)).records });
-      output(hints.projects.find(p => p.project_id === id) ?? { project_id: id, title: current.title, hints: [] });
+      // 統合済みのプロジェクトは統合先の候補を示す（候補は統合先にまとめて出す）。
+      const target = mergeTargets(projects).get(id) ?? id, shown = projects.find(p => p.id === target) ?? current;
+      output(hints.projects.find(p => p.project_id === target) ?? { project_id: target, title: shown.title, hints: [] });
     });
 }
 

@@ -152,7 +152,7 @@ async function collectDocs(config: HubConfig, options: { personal?: boolean } = 
   return { inputs, effective, docs, relation, assigned, unreadable };
 }
 /** 読めない記録の注意。CLIで本人が見る出力なのでパスを示す（多いときは先頭だけ）。 */
-const unreadableNotice = (paths: string[]) => paths.length ? `注意: 読めない記録が${paths.length}件あります（frontmatterの形式が不正なため除いています。ctx doctorで確認してください）: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ' ほか' : ''}` : '';
+const unreadableNotice = (paths: string[]) => paths.length ? `注意: 読めない記録が${paths.length}件あります（frontmatter・JSONの形式が不正なため除いています。ctx doctorで確認してください）: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ' ほか' : ''}` : '';
 export async function find(config: HubConfig, query: string, options: FindOptions = {}): Promise<string> {
   const tokens = query.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const kinds = options.kinds?.length ? new Set(options.kinds) : undefined;

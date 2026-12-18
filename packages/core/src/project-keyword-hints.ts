@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
-import { mergeTargets, normalizeName, projectIdSchema, readProjects } from './projects.js';
+import { assertNotMerged, mergeTargets, normalizeName, projectIdSchema, readProjects } from './projects.js';
 import { lifecycleOf } from './project-status.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { inspectPeople } from './people.js';
@@ -46,10 +46,12 @@ export function keywordTerms(text: string): Map<string, string> {
     .replace(/#[^\s#]+/g, ' ')
     .replace(/\]\([^)]*\)/g, ' ');
   const terms = new Map<string, string>();
-  const add = (term: string) => { const key = keywordTermKey(term); if (!COMMON_TERMS.has(key) && !terms.has(key)) terms.set(key, term); };
-  for (const [run] of visible.matchAll(/[\p{Script=Katakana}ー]+/gu)) if (Array.from(run).length >= 3 && /[^ー]/.test(run)) add(run);
+  // 「候補にしない」で送れる長さ（KEYWORD_HINT_TERM_CHARS）を超える語（ハッシュなど）は語にしない。
+  const add = (term: string) => { const key = keywordTermKey(term); if (Array.from(term).length <= KEYWORD_HINT_TERM_CHARS && !COMMON_TERMS.has(key) && !terms.has(key)) terms.set(key, term); };
+  // カタカナの連なりは先頭の長音記号を除く（「ーーーア」は語にしない）。漢字の連なりは「ヶ」「ヵ」「々」「〆」を含めて1つに数え（「三ヶ月後」から「月後」を拾わない）、漢字を含まないものは語にしない。
+  for (const [run] of visible.matchAll(/[\p{Script=Katakana}ー]+/gu)) { const term = run.replace(/^ー+/, ''); if (Array.from(term).length >= 3) add(term); }
   for (const [word] of visible.matchAll(/[A-Za-z0-9]+/g)) if (word.length >= 3 && /[A-Za-z]/.test(word)) add(word);
-  for (const [run] of visible.matchAll(/[\p{Script=Han}々]+/gu)) { const n = Array.from(run).length; if (n >= 2 && n <= 6) add(run); }
+  for (const [run] of visible.matchAll(/[\p{Script=Han}々〆ヶヵ]+/gu)) { const n = Array.from(run).length; if (n >= 2 && n <= 6 && /[^々〆ヶヵ]/u.test(run)) add(run); }
   return terms;
 }
 
@@ -87,7 +89,17 @@ export async function readKeywordHintDismissals(vault: Vault): Promise<{ records
 }
 
 /** プロジェクトの名前・別名・キーワード・IDが本文に出てくるか（NFKCと小文字で比べる）。 */
-const mentions = (text: string, project: Project) => [project.id, project.title, ...project.aliases, ...project.keywords].map(normalizeName).some(n => n.length > 0 && text.includes(n));
+const mentions = (text: string, project: Project) => [project.id, project.title, ...project.aliases, ...project.keywords].map(normalizeName).some(n => mentioned(text, n));
+/** 英数字で始まる・終わる名前は、前後が英数字でないときだけ出てきたとみなす（IDの「hub」がURLの「github」に一致しない）。和文は含まれていれば一致。 */
+function mentioned(text: string, name: string): boolean {
+  if (!name) return false;
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    const before = text[at - 1] ?? '', after = text[at + name.length] ?? '';
+    if ((/^[a-z0-9]/.test(name) && /[a-z0-9]/.test(before)) || (/[a-z0-9]$/.test(name) && /[a-z0-9]/.test(after))) continue;
+    return true;
+  }
+  return false;
+}
 
 export interface KeywordHintSources { projects: Project[]; effective: EffectiveInput[]; people: { name: string; aliases: string[] }[]; dismissals: KeywordHintDismissal[] }
 
@@ -97,6 +109,9 @@ export function buildKeywordHints(config: HubConfig, sources: KeywordHintSources
   const since = now.getTime() - KEYWORD_HINT_WINDOW_DAYS * 86_400_000;
   // どのプロジェクトの名前・別名・キーワード・IDにある語と、登録した人の名前と呼び名は候補にしない。
   const known = new Set([...projects.flatMap(p => [p.id, p.title, ...p.aliases, ...p.keywords]), ...people.flatMap(p => [p.name, ...p.aliases])].map(keywordTermKey));
+  // 人の名前は、名前・呼び名の一部（「山田太郎」の「山田」）や、名前を含む語（「田中さん」）も候補にしない（キーワードはAIへ渡るため）。
+  const names = people.flatMap(p => [p.name, ...p.aliases]).map(keywordTermKey).filter(n => Array.from(n).length >= 2);
+  const personal = (key: string) => names.some(n => n.includes(key) || key.includes(n));
   const dismissed = new Set(dismissals.map(d => `${merged.get(d.project_id) ?? d.project_id}\n${keywordTermKey(d.term)}`));
   // 期間内の、本人がプロジェクトを決めたメモ（統合元のものは統合先のメモとして数える）。新しい順。
   const memos = effective
@@ -125,7 +140,7 @@ export function buildKeywordHints(config: HubConfig, sources: KeywordHintSources
     }
     const others = (key: string) => [...byProject].reduce((n, [id, counts]) => id === project.id ? n : n + (counts.get(key) ?? 0), 0);
     const hints = [...found]
-      .filter(([key, e]) => e.ids.length >= KEYWORD_HINT_MIN_MEMOS && !known.has(key) && !dismissed.has(`${project.id}\n${key}`) && others(key) * 2 < e.ids.length)
+      .filter(([key, e]) => e.ids.length >= KEYWORD_HINT_MIN_MEMOS && !known.has(key) && !personal(key) && !dismissed.has(`${project.id}\n${key}`) && others(key) * 2 < e.ids.length)
       .map(([key, e]) => ({ term: e.term, memos: e.ids.length, others: others(key), input_ids: e.ids.slice(0, KEYWORD_HINT_INPUTS_MAX) }))
       .sort((a, b) => b.memos - a.memos || a.others - b.others || keywordTermKey(a.term).localeCompare(keywordTermKey(b.term)))
       .slice(0, KEYWORD_HINTS_MAX);
@@ -168,7 +183,8 @@ export async function dismissKeywordHint(config: HubConfig, request: KeywordHint
     const projects = await readProjects(config), project = projects.find(p => p.id === r.projectId);
     const { records } = await readKeywordHintDismissals(vault);
     const result = (id: string, deduped: boolean): KeywordHintDismissResult => ({ projectId: r.projectId, term: r.term, dismissalId: id, deduped });
-    const rebuild = async () => { await rebuildKeywordHintsLocked(config, vault, r.now ?? new Date(), { projects }); };
+    // 一覧の作り直しは記録の後の手間で、失敗しても記録は残る（次のHOMEの作成で作り直す）。依頼を失敗にすると、再試行のたびに同じ作り直しで止まるため。
+    const rebuild = async () => { try { await rebuildKeywordHintsLocked(config, vault, r.now ?? new Date(), { projects }); } catch { /* HOMEの作成で作り直し、失敗はそこで示す */ } };
     if (r.sourceEventId) {
       const previous = records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
@@ -178,8 +194,11 @@ export async function dismissKeywordHint(config: HubConfig, request: KeywordHint
       }
     }
     if (!project) throw new Error('プロジェクトが見つかりません');
-    if (project.merged_into) throw new Error('統合済みのプロジェクトです。統合先で選んでください');
-    const same = records.find(x => x.project_id === r.projectId && keywordTermKey(x.term) === keywordTermKey(r.term));
+    // 統合済みのプロジェクトは、理由付きで断る（受付は再試行しない）。
+    assertNotMerged(projects, r.projectId);
+    // 統合元で記録した「候補にしない」も、統合先の記録として同じ語を比べる（候補の計算と同じ）。
+    const merged = mergeTargets(projects);
+    const same = records.find(x => (merged.get(x.project_id) ?? x.project_id) === r.projectId && keywordTermKey(x.term) === keywordTermKey(r.term));
     if (same) { await rebuild(); return result(same.id, true); }
     const record: KeywordHintDismissal = { schema_version: 1, id: `KHD-${ulid()}`, project_id: r.projectId, term: r.term, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
     if (!await vault.create(`${dismissalDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('「候補にしない」の記録が競合しました');

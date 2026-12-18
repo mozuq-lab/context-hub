@@ -21,6 +21,9 @@ test('語は、カタカナ3文字以上・英数字3文字以上（文字を含
   expect(terms('東京都千代田区で')).toEqual([]);
   // URL・#タグ・伏せ字・よく出る語は除く。同じ語は大文字小文字・全角半角をそろえて1つ（最初の書き方）。
   expect(terms('https://example.com/foo を見る #仕事 [伏せ字:APIキー] 確認 API api')).toEqual(['API']);
+  // 先頭の長音記号は除き、「ヶ」を含む漢字の連なりは1つに数える。漢字を含まない「々々」と、送れる長さを超える語は語にしない。
+  expect(terms('ーーーアイウ 三ヶ月後 々々')).toEqual(['アイウ', '三ヶ月後']);
+  expect(terms(`${'a'.repeat(101)} ${'b'.repeat(100)}`)).toEqual(['b'.repeat(100)]);
 });
 
 async function fixture() {
@@ -87,5 +90,26 @@ test('ほかのプロジェクトのメモでの件数が自分の半分以上�
   expect(hints.projects[0]!.hints.map(h => [h.term, h.others])).toEqual([['受付', 0]]);
   // 人の名前を登録していなければ、名前も語になりうる（登録した人の名前は除く）。
   expect(buildKeywordHints(config, { projects: await readProjects(config), effective: await readEffectiveInputs(config), people: [{ name: '田中さん', aliases: ['田中'] }], dismissals: [] }).projects[0]!.hints.map(h => h.term)).not.toContain('田中');
+  // 登録した人の名前・呼び名の一部（「田中さん」の「田中」）や、名前を含む語も候補にしない。
+  for (const n of [8, 9, 10]) await capture(config, { source: 'cli', kind: 'memo', project: 'hub', occurredAt: new Date(Date.now() - n * 86_400_000).toISOString(), text: '山田と打ち合わせ' });
+  const named = async (people: { name: string; aliases: string[] }[]) => buildKeywordHints(config, { projects: await readProjects(config), effective: await readEffectiveInputs(config), people, dismissals: [] }).projects[0]!.hints.map(h => h.term);
+  expect(await named([])).toContain('山田');
+  expect(await named([{ name: '山田太郎', aliases: [] }])).not.toContain('山田');
   void vault;
+}, 60_000);
+
+test('英数字の名前・IDは前後が英数字でないときだけ手がかりとみなす。統合済みのプロジェクトへの「候補にしない」は理由付きで断る', async () => {
+  const { config } = await workflowSetup(roots);
+  await addProject(config, { id: 'hub', title: '集約ツール' });
+  for (const [n, text] of [[1, 'github の Syncthing 設定'], [2, 'Syncthingの同期 hubs'], [3, 'Syncthingの競合 hub2']] as const) {
+    await capture(config, { source: 'cli', kind: 'memo', project: 'hub', occurredAt: new Date(Date.now() - n * 86_400_000).toISOString(), text });
+  }
+  const hints = buildKeywordHints(config, { projects: await readProjects(config), effective: await readEffectiveInputs(config), people: [], dismissals: [] });
+  expect(hints.projects[0]).toMatchObject({ hintless: 3, hints: [{ term: 'Syncthing', memos: 3 }] });
+  await addProject(config, { id: 'old-hub', title: '旧集約' });
+  const { mergeProjects } = await import('../src/project-merges.js');
+  const vault = new (await import('../src/storage.js')).Vault(config);
+  const h = async (id: string) => hash((await vault.read(`10_projects/${id}/project.md`))!);
+  await mergeProjects(config, { fromId: 'old-hub', intoId: 'hub', fromHash: await h('old-hub'), intoHash: await h('hub'), source: 'cli' });
+  await expect(dismissKeywordHint(config, { projectId: 'old-hub', term: 'Syncthing', source: 'cli' })).rejects.toMatchObject({ reason: { code: 'project-merged', project_id: 'hub' } });
 }, 60_000);
