@@ -1,0 +1,369 @@
+{
+  "schema_version": 1,
+  "generated_at": "<TIME>",
+  "interval_days": 7,
+  "next_stale_days": 14,
+  "open_stale_days": 30,
+  "project_stale_days": 14,
+  "someday_review_days": 30,
+  "last_review": {
+    "id": "<ID>",
+    "on": "2026-12-01",
+    "created_at": "<TIME>"
+  },
+  "inbox": {
+    "candidates": 0,
+    "drafts": 0
+  },
+  "unassigned": {
+    "actions": 2,
+    "suggestions": 0
+  },
+  "projects": [
+    {
+      "project_id": "hub",
+      "title": "集約ツール",
+      "next": 9,
+      "open": 2,
+      "waiting": 0,
+      "hints": 0,
+      "last_evidence": "<TIME>",
+      "last_occurrence": "<TIME>",
+      "stale": false,
+      "milestone": {
+        "title": "β版を配る",
+        "position": 1,
+        "total": 2,
+        "target": "2026-12-01",
+        "days_left": -14,
+        "remaining": 1,
+        "ready": false
+      },
+      "metrics": [
+        {
+          "id": "<ID>",
+          "name": "利用者",
+          "unit": "人",
+          "value": 4,
+          "target": 10,
+          "last_on": "2026-12-10",
+          "stale": false
+        },
+        {
+          "id": "<ID>",
+          "name": "不具合",
+          "value": null,
+          "last_on": null,
+          "stale": false
+        }
+      ]
+    },
+    {
+      "project_id": "empty",
+      "title": "空のプロジェクト",
+      "next": 0,
+      "open": 0,
+      "waiting": 0,
+      "hints": 0,
+      "last_evidence": "<TIME>",
+      "stale": false
+    },
+    {
+      "project_id": "garden",
+      "title": "家庭菜園",
+      "area": "家",
+      "next": 1,
+      "open": 1,
+      "waiting": 1,
+      "hints": 0,
+      "last_evidence": "<TIME>",
+      "stale": true
+    }
+  ],
+  "lingering": [
+    {
+      "scope": "garden",
+      "item_key": "<HASH>",
+      "section": "open",
+      "label": "未解決: ",
+      "text": "雨の日の対応",
+      "since": "2026-09-01"
+    },
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "利用者に見せる",
+      "since": "2026-10-20"
+    },
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "open",
+      "label": "未解決: ",
+      "text": "配布方法が決まっていない",
+      "since": "2026-10-20"
+    }
+  ],
+  "lingering_total": 3,
+  "waiting": [
+    {
+      "scope": "garden",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "柵を直す",
+      "since": "2026-11-12",
+      "check": true
+    },
+    {
+      "scope": "_unassigned",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "本人が追加: ",
+      "text": "保険の書類を出す",
+      "since": "2026-12-01",
+      "check": false
+    }
+  ],
+  "dated": [
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "バックアップを確かめる",
+      "due": "2026-11-30",
+      "bucket": "overdue",
+      "review_after": null
+    },
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "名前を決める",
+      "due": "2026-12-12",
+      "bucket": "overdue",
+      "review_after": null,
+      "firmness": "firm"
+    },
+    {
+      "scope": "_unassigned",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "本人が追加: ",
+      "text": "電球を買う",
+      "due": "2026-12-14",
+      "bucket": "overdue",
+      "review_after": null
+    },
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "説明を書く",
+      "due": "2026-12-15",
+      "bucket": "today",
+      "review_after": null
+    },
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "価格を決める",
+      "due": "2026-12-19",
+      "bucket": "week",
+      "review_after": null,
+      "firmness": "soft"
+    }
+  ],
+  "dated_total": 5,
+  "dated_counts": {
+    "overdue": 3,
+    "today": 1,
+    "week": 1
+  },
+  "someday": {
+    "total": 2,
+    "stale": 1
+  },
+  "areas": [
+    {
+      "area": "家",
+      "active": 1,
+      "paused": 0,
+      "done": 0,
+      "last_evidence": "<TIME>",
+      "no_active": false,
+      "quiet": true
+    },
+    {
+      "area": "趣味",
+      "active": 0,
+      "paused": 1,
+      "done": 0,
+      "last_evidence": "<TIME>",
+      "no_active": true,
+      "quiet": false
+    },
+    {
+      "area": null,
+      "active": 2,
+      "paused": 0,
+      "done": 0,
+      "last_evidence": "<TIME>",
+      "no_active": false,
+      "quiet": false
+    }
+  ],
+  "area_quiet_days": 30,
+  "progress_stale": [
+    {
+      "scope": "garden",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "苗を買う",
+      "since": "2026-11-01",
+      "updated": "2026-11-01",
+      "note": "店を2軒見た"
+    }
+  ],
+  "progress_stale_total": 1,
+  "progress_stale_days": 14,
+  "growing": [
+    {
+      "scope": "hub",
+      "title": "集約ツール",
+      "open": 11
+    }
+  ],
+  "growing_weeks": 4,
+  "lagging_repeats": [
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "バックアップを確かめる",
+      "due": "2026-11-30",
+      "recent": [
+        "done",
+        "skip",
+        "skip",
+        "skip"
+      ],
+      "skip_streak": 3
+    }
+  ],
+  "lagging_repeats_total": 1,
+  "delegated_stale": [
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "競合を調べる",
+      "since": "2026-11-01",
+      "moved": "2026-11-01",
+      "to": "codex"
+    }
+  ],
+  "delegated_stale_total": 1,
+  "delegated_stale_days": 14,
+  "soft_late": [
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "図を描く",
+      "due": "2026-11-20"
+    }
+  ],
+  "soft_late_total": 1,
+  "soft_late_days": 7,
+  "promise_undated": [
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "next",
+      "label": "",
+      "text": "見積もりを送る",
+      "since": "2026-11-01",
+      "person": "tanaka"
+    }
+  ],
+  "promise_undated_total": 1,
+  "promise_undated_days": 14,
+  "undecided": [
+    {
+      "scope": "hub",
+      "item_key": "<HASH>",
+      "section": "open",
+      "label": "未解決: ",
+      "text": "料金体系をどうするか",
+      "since": "2026-11-20",
+      "count": 2
+    }
+  ],
+  "undecided_total": 1,
+  "undecided_days": 14,
+  "goals": [
+    {
+      "goal_id": "<ID>",
+      "title": "菜園を軌道に乗せる",
+      "start": "2026-10-01",
+      "end": "2026-12-10",
+      "days_left": -5,
+      "active": 1,
+      "moved": 0,
+      "all_done": false,
+      "ended": true,
+      "quiet": false
+    },
+    {
+      "goal_id": "<ID>",
+      "title": "βを出す",
+      "start": "2026-10-01",
+      "end": "2027-01-31",
+      "days_left": 47,
+      "active": 1,
+      "moved": 0,
+      "all_done": false,
+      "ended": false,
+      "quiet": true
+    }
+  ],
+  "goal_quiet_days": 14,
+  "concerns": [
+    {
+      "project_id": "hub",
+      "title": "集約ツール",
+      "concern_id": "<ID>",
+      "text": "APIの値上げで費用が合わない",
+      "weight": "high",
+      "review_on": null,
+      "last_looked": "2026-11-01",
+      "due": false,
+      "quiet": true
+    },
+    {
+      "project_id": "hub",
+      "title": "集約ツール",
+      "concern_id": "<ID>",
+      "text": "相手の返事が遅れて発注が止まる",
+      "weight": "high",
+      "review_on": "2026-12-10",
+      "last_looked": "2026-11-01",
+      "due": true,
+      "quiet": false
+    }
+  ],
+  "concerns_total": 2,
+  "concern_quiet_days": 30
+}

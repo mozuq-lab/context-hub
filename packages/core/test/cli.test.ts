@@ -381,3 +381,16 @@ test('ctx add --workedは項目ごとに繰り返し、本文を後ろに書い�
  expect(input.text).toContain('見積もりを送った');
  expect(input.worked_items).toEqual([{key,state:'progressed'},{key:other,state:'maybe-done',quote:'見積もりを送った'}]);
 });
+test('CLIでキーワードの候補を見て、確認した本人だけが「候補にしない」を選べる（同じ引数の再実行は同じ記録）',async()=>{
+ const{config}=await setup();await cli(config,['init']);
+ expect((await cli(config,['project','add','hub','--title','集約ツール'])).code).toBe(0);
+ for(const text of ['Syncthingの受付を直す','Syncthingを入れ直す','Syncthingの競合を消す'])expect((await cli(config,['add','--project','hub'],text)).code).toBe(0);
+ const listed=JSON.parse((await cli(config,['project','keyword-hints','hub'])).out);
+ expect(listed).toMatchObject({project_id:'hub',hintless:3,hints:[{term:'Syncthing',memos:3,others:0}]});
+ const refused=await cli(config,['project','keyword-hints','hub','--dismiss','Syncthing']);expect(refused.code).not.toBe(0);expect(refused.err).toContain('--confirm');
+ const first=await cli(config,['project','keyword-hints','hub','--dismiss','Syncthing','--confirm']);expect(first.code).toBe(0);
+ const again=await cli(config,['project','keyword-hints','hub','--dismiss','Syncthing','--confirm']);
+ expect(JSON.parse(again.out)).toMatchObject({dismissalId:JSON.parse(first.out).dismissalId,deduped:true});
+ expect(JSON.parse((await cli(config,['project','keyword-hints','hub'])).out)).toEqual({project_id:'hub',title:'集約ツール',hints:[]});
+ expect((await cli(config,['project','keyword-hints','nope'])).code).not.toBe(0);
+},20000);

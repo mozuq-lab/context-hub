@@ -14,6 +14,9 @@ import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from '.
 import { nowText, sliceUnits } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
 import { parseTagQuery, recordTags, tagKey, tagMatches } from './tags.js';
+import { activeResolutions, readItemResolutions, UNASSIGNED_SCOPE } from './item-resolutions.js';
+import { decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
+import { historyPath } from './history.js';
 
 export function displayTime(value: string): string {
   if (!Number.isFinite(Date.parse(value))) return '不明';
@@ -57,7 +60,8 @@ export async function pending(config: HubConfig, options: ExcerptOptions = {}): 
   return lines.join('\n\n') || '見つかりません（未整理・失敗なし）';
 }
 /** referenceは種類ではなく絞り込みの条件で、資料棚に載るメモ・作業要約（訂正を含む）に当たる。本人が資料棚に加えたもの、またはAIが参考資料に分類し本人が外していないもの。 */
-export const findKinds = ['memo','work-summary','action','correction','idea','knowledge','now','reference'] as const;
+/** doneは片付けた項目（完了・解決にした次の一手・未解決と、完了にしたプロジェクト未定の行動）。 */
+export const findKinds = ['memo','work-summary','action','correction','idea','knowledge','now','reference','done'] as const;
 export type FindKind = typeof findKinds[number];
 export interface FindOptions extends ExcerptOptions {
   /** このContextHubプロジェクトに帰属・関連する記録だけにする。AI推定の関連候補は結果で区別する。 */
@@ -75,6 +79,8 @@ export interface FindOptions extends ExcerptOptions {
   offset?: number;
   /** 続きがあるときにCLIの --offset を案内する。チャット経由の呼び出しでは付けない。 */
   pagingHint?: boolean;
+  /** falseなら、片付けた項目のうち選択肢から決めた未解決の、選んだ案と理由を載せず、探す対象にもしない（MCPで本人のメモを返さないとき）。既定はtrue。 */
+  personal?: boolean;
 }
 /** 検索の期間指定を解釈する。日付だけなら日本時間の1日の始まり（endOfDayなら終わり）にする。 */
 export function parseFindTime(value: string, endOfDay = false): number {
@@ -87,9 +93,14 @@ export function parseFindTime(value: string, endOfDay = false): number {
   if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error('期間はYYYY-MM-DDまたはタイムゾーン付き日時で指定してください');
   return Date.parse(value);
 }
-type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string };
-/** 検索と束ねた文脈で共有する記録の一覧。原文・アイデア・知識・NOWと、入力ごとのプロジェクトの帰属を読む。 */
-async function collectDocs(config: HubConfig) {
+type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string; /** 一覧で本文の前に示す1行（片付けた項目の詳細の開き方）。 */ detail?:string };
+/** 片付けた項目の本文。欄と片付け方の見出し、項目の本文、選択肢から決めた未解決なら選んだ案と理由（personalがfalseなら決めたことだけ）。 */
+export function doneItemText(r: { project_id: string; section: 'next' | 'open'; text: string }, decision: Pick<ResolvedDecision, 'chosen' | 'reason' | 'others'> | undefined, personal = true): string {
+  const head = r.project_id === UNASSIGNED_SCOPE ? '完了にした行動' : r.section === 'next' ? '完了にした次の一手' : '解決にした未解決';
+  return `${head}: ${r.text}${decision ? `\n${personal ? decisionLabel(decision) : '並べた選択肢から決めた'}` : ''}`;
+}
+/** 検索と束ねた文脈で共有する記録の一覧。原文・アイデア・知識・NOW・片付けた項目と、入力ごとのプロジェクトの帰属を読む。 */
+async function collectDocs(config: HubConfig, options: { personal?: boolean } = {}) {
   const vault = new Vault(config), inputs = await readInputs(config);
   const effective=await readEffectiveInputs(config);
   // 入力IDごとの帰属。本人が指定したプロジェクトは確定、整理結果の関連候補はAI推定として区別する。
@@ -118,9 +129,21 @@ async function collectDocs(config: HubConfig) {
     const at=String(meta.generated_at ?? meta.approved_at ?? '');
     docs.push({path,text,id:String(meta.id ?? meta.project ?? path),at,when:String((kind==='now'?meta.last_evidence_at:kind==='idea'?meta.occurred_at:undefined) ?? at),retracted:meta.retracted===true,source:meta.verified === true ? '人の承認記録付き' : 'AI生成・未検証',ids:Array.isArray(meta.input_ids)?meta.input_ids.map(String):[],kind,...(dir === '10_projects' ? {owner:path.split('/')[1]} : {})});
   }
+  // 片付けた項目。項目ごとに最後の記録が完了・解決のものだけ（誤りとして外した・未解決へ戻したままの項目は出さず、戻してから再び片付けたものは最後の記録を出す）。
+  // 定例の「今回を完了」は回の記録なのでここには出ず、定例そのものを片付けたときだけ出る。統合元の項目は読み込みで統合先のものとして読んでいる。
+  // 日時は片付けた日時（期間の絞り込みと新しい順もこれで判断する）。プロジェクトの項目は経緯（HISTORY.md）、プロジェクト未定の行動は元のメモへつなぐ。
+  try {
+    const decisions = await readItemOptions(vault).then(o => decisionsByResolution(o.records), () => new Map<string, ResolvedDecision>());
+    const paths = new Map(inputs.map(i => [i.id, i.path]));
+    for (const r of activeResolutions(await readItemResolutions(vault)).values()) {
+      if (r.action !== 'resolve') continue;
+      const unassigned = r.project_id === UNASSIGNED_SCOPE;
+      docs.push({ path: unassigned ? paths.get(r.input_id) ?? '' : historyPath(r.project_id), text: doneItemText(r, decisions.get(r.id), options.personal ?? true), id: r.id, at: r.created_at, when: r.created_at, source: `本人の報告（${r.source}）`, ids: [r.input_id], kind: 'done', owner: r.project_id, detail: `項目の詳細: ctx item show ${r.project_id} ${r.item_key}` });
+    }
+  } catch { unreadable.push('90_system/item-resolutions/'); }
   // プロジェクトとの関係。NOWとプロジェクト知識はフォルダーで確定し、アイデアは元の入力の帰属に従う。共通知識はどのプロジェクトにも含めない。
   const relation = (doc: Doc, project: string): 'owned' | 'estimated' | undefined => {
-    if (doc.kind === 'now' || doc.kind === 'knowledge') return doc.owner === project ? 'owned' : undefined;
+    if (doc.kind === 'now' || doc.kind === 'knowledge' || doc.kind === 'done') return doc.owner === project ? 'owned' : undefined;
     const links = doc.ids.map(id => assigned.get(id));
     if (links.some(l => l?.owned.has(project))) return 'owned';
     if (links.some(l => l?.estimated.has(project))) return 'estimated';
@@ -129,7 +152,7 @@ async function collectDocs(config: HubConfig) {
   return { inputs, effective, docs, relation, assigned, unreadable };
 }
 /** 読めない記録の注意。CLIで本人が見る出力なのでパスを示す（多いときは先頭だけ）。 */
-const unreadableNotice = (paths: string[]) => paths.length ? `注意: 読めない記録が${paths.length}件あります（frontmatterの形式が不正なため除いています。ctx doctorで確認してください）: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ' ほか' : ''}` : '';
+const unreadableNotice = (paths: string[]) => paths.length ? `注意: 読めない記録が${paths.length}件あります（frontmatter・JSONの形式が不正なため除いています。ctx doctorで確認してください）: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ' ほか' : ''}` : '';
 export async function find(config: HubConfig, query: string, options: FindOptions = {}): Promise<string> {
   const tokens = query.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const kinds = options.kinds?.length ? new Set(options.kinds) : undefined;
@@ -152,7 +175,7 @@ export async function find(config: HubConfig, query: string, options: FindOption
     if (!projects.some(p => p.id === scope)) return '見つかりません（プロジェクト未登録）';
     scope = resolveProject(projects, scope);
   }
-  const { inputs, effective, docs, relation, unreadable } = await collectDocs(config);
+  const { inputs, effective, docs, relation, unreadable } = await collectDocs(config, { personal: options.personal ?? true });
   // タグはタグの一覧（tags.json）と同じく、元のメモ・作業要約ごとに、訂正があれば最新の訂正の本文（秘密情報らしい文字列を伏せたもの）から拾い、
   // 元の入力1件として返す（訂正そのものと、行動・アイデア・知識・NOWは返さない）。
   const settings = secretSettings(config), tagged = tag === undefined ? undefined : new Set(effective.filter(u => recordTags(settings, u).some(t => tagMatches(tagKey(t), tag))).map(u => u.chain.root.id));
@@ -186,7 +209,8 @@ export async function find(config: HubConfig, query: string, options: FindOption
     const relatedNotice=doc.related==='estimated'?'関連候補（AI推定、帰属未確定）\n  ':'';
     const group=doc.kind==='idea'?groups.get(doc.id):undefined;
     const groupNotice=group?`束ねたアイデア: ${group.ideas.filter(id=>id!==doc.id).map(id=>`[${id}](20_ideas/${id}.md)`).join(', ')}\n  `:'';
-    return `- [${doc.id}](${doc.path}) | ${doc.display ?? displayTime(doc.at)} | ${doc.source}\n  出典: ${refs || '原文参照なし'}\n  ${relatedNotice}${groupNotice}${knowledgeNotice}${notices.join('\n  ')}\n  ${sliceUnits(text,start,start+220).replace(/\r?\n/g,' ')}`;
+    const detail=doc.detail?`${doc.detail}\n  `:'';
+    return `- [${doc.id}](${doc.path}) | ${doc.display ?? displayTime(doc.at)} | ${doc.source}\n  出典: ${refs || '原文参照なし'}\n  ${relatedNotice}${groupNotice}${knowledgeNotice}${detail}${notices.join('\n  ')}\n  ${sliceUnits(text,start,start+220).replace(/\r?\n/g,' ')}`;
   });
   if (!lines.length) return withBroken(offset > 0 && hits.length ? `見つかりません（該当${hits.length}件。開始位置が件数を超えています）` : '見つかりません');
   const more = offset + page.length < hits.length;
@@ -263,7 +287,7 @@ export function fenced(text: string): string {
   return `${fence}text\n${text.trim()}\n${fence}`;
 }
 const oneLine = (value: string) => value.replace(/[\u0000-\u001f\u007f]+/g, ' ');
-const kindLabels: Record<Doc['kind'],string> = { memo:'メモ', 'work-summary':'作業要約', action:'本人が追加した行動', correction:'訂正', idea:'アイデア', knowledge:'知識', now:'NOW' };
+const kindLabels: Record<Doc['kind'],string> = { memo:'メモ', 'work-summary':'作業要約', action:'本人が追加した行動', correction:'訂正', idea:'アイデア', knowledge:'知識', now:'NOW', done:'片付けた項目' };
 /** 続きの前のメモへのリンク。前のメモが読めなければIDだけを示す。 */
 function continuationRef(id: string, units: Map<string, EffectiveInput>): string {
   const root = units.get(id)?.chain.root;
@@ -289,7 +313,8 @@ export async function bundle(config: HubConfig, ids: string[], maxChars = config
     // 統合済みのプロジェクトのIDは、統合先のNOWと方針として扱う（統合元のNOWは根拠を持たない）。
     const id = projects.has(given) ? resolveProject(definitions, given) : given;
     // NOWがまだないプロジェクトは、再開と同じく「不明」のNOWとして扱う。
-    const doc = docs.find(d => d.id === id || d.path === id)
+    // 片付けた項目は束ねない（検索で見つけた元のメモか、項目の詳細を使う）。
+    const doc = docs.find(d => d.kind !== 'done' && (d.id === id || d.path === id))
       ?? (projects.has(id) ? { path: `10_projects/${id}/NOW.md`, text: '', id, at: '', when: '', source: 'AI生成・未検証', ids: [], kind: 'now' as const, owner: id } : undefined);
     // 読めない記録は、読めないことだけを示して続ける。
     if (!doc && unreadable.some(p => p === id || p.endsWith(`/${id}.md`))) { if (!seen.has(id)) { seen.add(id); blocks.push({ id, text: `## ${id}\n読めない記録です（frontmatterの形式が不正です。ctx doctorで確認してください）。` }); } continue; }
