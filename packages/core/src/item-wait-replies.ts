@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { decodeTime, ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { itemKeySchema, itemScopeSchema, itemSections, readNowItems, UNASSIGNED_SCOPE, type NowItem } from './item-resolutions.js';
-import { mergeTargets, readProjects } from './projects.js';
+import { assertNotMerged, mergeTargets, readProjects } from './projects.js';
 import { lifecycleOf } from './project-status.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { findMention, inspectPeople, mentionExcerpt, personTerms, type Person } from './people.js';
@@ -75,6 +75,11 @@ function counterpart(who: string | undefined, people: Person[]): { terms: string
 function markedTime(id: string): number {
   try { return decodeTime(id.replace(/^WAIT-/, '')); } catch { return Number.POSITIVE_INFINITY; }
 }
+/** 印を付けた日（設定のタイムゾーン）。読めなければundefined。 */
+function markedOn(id: string, tz: string): string | undefined {
+  const at = markedTime(id);
+  return Number.isFinite(at) ? localDate(new Date(at).toISOString(), tz) : undefined;
+}
 /** 候補を計算する（書き込まない）。 */
 export function buildWaitReplies(config: HubConfig, sources: WaitReplySources, now = new Date()): WaitReplies {
   const settings = secretSettings(config), tz = config.timezone, dismissed = new Set(sources.dismissals.map(d => `${d.project_id}\n${d.item_key}\n${d.input_id}`));
@@ -87,12 +92,14 @@ export function buildWaitReplies(config: HubConfig, sources: WaitReplySources, n
   for (const { scope, item } of sources.waiting) {
     const who = counterpart(item.waiting.who, sources.people);
     if (!who) continue;
-    // 項目の本文の語。相手の名前を含む語・名前の一部は手がかりにしない（名前だけで当たってしまうため）。
+    // 項目の本文の語。見出し（「本人が追加: 」「提案・判断待ち: 」など）は項目の内容ではないので含めない。
+    // 相手の名前を含む語・名前の一部は手がかりにしない（名前だけで当たってしまうため）。
     const personal = (key: string) => who.terms.some(t => t.includes(key) || key.includes(t));
-    const words = [...keywordTerms(`${item.label}${item.text}`).keys()].filter(k => !personal(k)).map(keywordTermKey);
+    const words = [...keywordTerms(item.text).keys()].filter(k => !personal(k)).map(keywordTermKey);
     if (!words.length) continue;
-    // 頼んだ日より後に書いたもの。同じ日は印を付けた時刻より後のものだけ（印を付ける前のメモを返事と読まない）。
-    const markedAt = markedTime(item.waiting.id);
+    // 頼んだ日より後に書いたもの。頼んだ日に印を付けたときは、その日のメモは印を付けた時刻より後のものだけ（印を付ける前のメモを返事と読まない）。
+    // 頼んだ日をさかのぼって付けた印は、頼んだ日の翌日からを日付だけで数える（印を付け直しても基準を動かさない）。
+    const markedAt = markedOn(item.waiting.id, tz) === item.waiting.since ? markedTime(item.waiting.id) : Number.POSITIVE_INFINITY;
     const found = memos.find(m => m.id !== item.input_id && (m.on > item.waiting.since || (m.on === item.waiting.since && m.at > markedAt))
       && !dismissed.has(`${scope}\n${item.key}\n${m.id}`) && findMention(m.text, who.terms) !== undefined && findMention(m.text, words) !== undefined);
     if (!found) continue;
@@ -141,10 +148,11 @@ export async function rebuildWaitRepliesLocked(config: HubConfig, vault: Vault, 
   return replies;
 }
 /** 候補を計算する（書き込まない。今日の見通し用）。 */
-export async function computeWaitReplies(config: HubConfig, vault: Vault, now = new Date(), inputs: { projects?: Project[]; effective?: EffectiveInput[] } = {}): Promise<{ replies: WaitReplies; problems: string[] }> {
+export async function computeWaitReplies(config: HubConfig, vault: Vault, now = new Date(), inputs: { projects?: Project[]; effective?: EffectiveInput[]; /** この置き場の項目だけ（今日の見通しの絞り込み。上限の件数は絞った後に数える）。 */ scope?: string } = {}): Promise<{ replies: WaitReplies; problems: string[] }> {
   const projects = inputs.projects ?? await readProjects(config), effective = inputs.effective ?? await readEffectiveInputs(config);
   const people = (await inspectPeople(vault)).people, { records, problems } = await readWaitReplyDismissals(vault);
-  return { replies: buildWaitReplies(config, { waiting: await waitingItems(vault, projects), effective, people, dismissals: records }, now), problems };
+  const waiting = (await waitingItems(vault, projects)).filter(w => inputs.scope === undefined || w.scope === inputs.scope);
+  return { replies: buildWaitReplies(config, { waiting, effective, people, dismissals: records }, now), problems };
 }
 
 export interface WaitReplyDismissRequest { projectId: string; itemKey: string; inputId: string; source: string; sourceEventId?: string; /** 今日（検証用）。 */ now?: Date }
@@ -158,6 +166,12 @@ const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: itemKeySch
 export async function dismissWaitReply(config: HubConfig, request: WaitReplyDismissRequest): Promise<WaitReplyDismissResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
   return vault.withLock(async () => {
+    // 置き場は、プロジェクト未定か、統合していないプロジェクトだけ（存在しない・統合済みの置き場への記録を残さない）。
+    if (r.projectId !== UNASSIGNED_SCOPE) {
+      const projects = await readProjects(config), project = projects.find(p => p.id === r.projectId);
+      if (!project) throw new Error('プロジェクトが見つかりません');
+      assertNotMerged(projects, project.id);
+    }
     const { records } = await readWaitReplyDismissals(vault);
     const result = (id: string, deduped: boolean): WaitReplyDismissResult => ({ projectId: r.projectId, itemKey: r.itemKey, inputId: r.inputId, dismissalId: id, deduped });
     // 一覧の作り直しは記録の後の手間で、失敗しても記録は残る（次のHOMEの作成で作り直す）。

@@ -4,6 +4,7 @@ import { Vault } from './storage.js';
 import { readPolicies, formatPolicies } from './policies.js';
 import { readProjects, resolveProject } from './projects.js';
 import { candidateProjects } from './project-status.js';
+import { notDoingLines } from './project-not-doing.js';
 import { activeExclusions, itemMergeTargets, readItemResolutions, wrongProjectsByInput, type ItemResolution } from './item-resolutions.js';
 import { rereadResultSchema, type ExcludedItemRef, type RereadResult } from './llm.js';
 import { evidenceUnchangedLocked } from './associations.js';
@@ -94,12 +95,14 @@ const EXCLUDED_OWN_MAX = 10, EXCLUDED_OTHERS_MAX = 10, EXCLUDED_TEXT_CHARS = 200
  * この入力から外された項目はすべての理由を、ほかの入力の例は読み違い・「別のプロジェクトの話」・「やらないと決めたこと」だけを、それぞれ新しい順に見せる。
  * 本人がプロジェクトを指定した入力にはそのプロジェクトの例だけ、指定のない入力には帰属候補として示すプロジェクトの例を見せる。
  */
-export function excludedRefsFor(overlays: Pick<ExclusionOverlays, 'exclusions' | 'targets'>, root: { id: string; project?: string }, offeredProjectIds: string[]): ExcludedItemRef[] {
+export function excludedRefsFor(overlays: Pick<ExclusionOverlays, 'exclusions' | 'targets'>, root: { id: string; project?: string }, offeredProjectIds: string[], projects: readonly Project[]): ExcludedItemRef[] {
   const { exclusions } = overlays, owner = ownerOf(overlays, root);
   const ref = (own: boolean) => (r: ItemResolution): ExcludedItemRef => ({ project: r.project_id, section: r.section, reason: r.reason!, text: r.text.slice(0, EXCLUDED_TEXT_CHARS), ...(r.note ? { note: r.note } : {}), ...(r.not_doing_line ? { not_doing: r.not_doing_line } : {}), own });
   const scope = new Set(owner ? [owner] : offeredProjectIds);
   const own = exclusions.filter(r => r.input_id === root.id && r.reason).slice(-EXCLUDED_OWN_MAX).reverse();
-  const others = exclusions.filter(r => r.input_id !== root.id && scope.has(r.project_id) && (r.reason === 'misread' || r.reason === 'wrong-project' || r.reason === 'out-of-scope')).slice(-EXCLUDED_OTHERS_MAX).reverse();
+  // 「やらないと決めたこと」の例は、その行が今もプロジェクトのやらないことにあるときだけ渡す（本人が行を消したら、もう避けさせない）。
+  const stillNotDoing = (r: ItemResolution) => r.reason !== 'out-of-scope' || (r.not_doing_line !== undefined && notDoingLines(projects.find(p => p.id === r.project_id)?.not_doing).includes(r.not_doing_line));
+  const others = exclusions.filter(r => r.input_id !== root.id && scope.has(r.project_id) && (r.reason === 'misread' || r.reason === 'wrong-project' || r.reason === 'out-of-scope') && stillNotDoing(r)).slice(-EXCLUDED_OTHERS_MAX).reverse();
   return [...own.map(ref(true)), ...others.map(ref(false))];
 }
 /** この入力について、本人が「別のプロジェクトの話」として外したプロジェクト。本人が指定したプロジェクトは含めない。 */
@@ -130,7 +133,7 @@ export async function prepareRereadLocked(config: HubConfig, effective: Effectiv
     schema_version: 1, input_id: chain.root.id, latest_input_id: chain.latest.id, evidence_hash: chain.evidenceHash, receipt_organized_at: receipt.organized_at, resolution_ids: ids,
     status: 'reread', attempts: (bound?.attempts ?? 0) + 1, result: null, error: null, reread_at: new Date().toISOString(), model: config.organize.llm.model ?? (config.organize.llm.provider === 'mock' ? 'mock' : 'inherited-unverified'), views_complete: false,
   };
-  return { effective, projects, snapshot: JSON.stringify(projects), record, policyText: formatPolicies(policies), policyRevision: policies.revision, excludedItems: excludedRefsFor(overlays, chain.root, offered), wrongProjects, replaces: existing?.status === 'reread' };
+  return { effective, projects, snapshot: JSON.stringify(projects), record, policyText: formatPolicies(policies), policyRevision: policies.revision, excludedItems: excludedRefsFor(overlays, chain.root, offered, projects), wrongProjects, replaces: existing?.status === 'reread' };
 }
 async function receiptOrganizedAt(vault: Vault, id: string): Promise<string | undefined> {
   const raw = await vault.read(`90_system/receipts/${id}.json`);

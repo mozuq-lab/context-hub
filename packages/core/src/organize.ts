@@ -184,7 +184,7 @@ interface OrganizePlan { chain: CorrectionChain; input: Input; projects: Project
  */
 function exclusionContext(overlays: ExclusionOverlays | undefined, chain: CorrectionChain, projects: Project[]): ExclusionContext {
   if (!overlays?.exclusions.length) return noExclusions;
-  return { items: excludedRefsFor(overlays, chain.root, candidateProjects(projects, resolveProject(projects, chain.root.project)).map(p => p.id)), wrongProjects: new Set() };
+  return { items: excludedRefsFor(overlays, chain.root, candidateProjects(projects, resolveProject(projects, chain.root.project)).map(p => p.id), projects), wrongProjects: new Set() };
 }
 async function policyRevision(config: HubConfig, projectId: string | undefined): Promise<string | undefined> {
   try { return (await readPolicies(config, projectId)).revision; } catch { return undefined; }

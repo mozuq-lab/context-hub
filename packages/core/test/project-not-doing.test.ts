@@ -171,15 +171,20 @@ test('次の一手を「やらないと決めたこと」として外すと、�
   expect(await buildHistory(config, 'garden')).toContain('誤りとして外した（やらないと決めたこと「温室は建てない」）');
   // 同じ受付の再送は、同じ行のときだけ同じ記録。
   expect(await setItemResolution(config, { ...base, reason: 'out-of-scope', notDoingLine: '温室は建てない', sourceEventId: 'cli:1' })).toMatchObject({ deduped: true });
-  // 行を後で消しても、外した記録はそのまま残る。
-  await setProjectDefinition(config, { projectId: 'garden', title: '家庭菜園', aliases: [], keywords: [], notDoing: [], expectedHash: hash(await read(vault)), source: 'cli' });
-  expect(await vault.read('10_projects/garden/NOW.md')).toContain('— 理由: やらないと決めたこと「温室は建てない」');
   // 次の整理（同じプロジェクトの別のメモ）で、外した例として当たった行を添えて渡す。
   await capture(config, { source: 'cli', project: 'garden', occurredAt: '2026-10-02T10:00:00Z', text: '温室の見積もりを取る' });
   const prompts: string[] = [], mock = new MockLlm();
-  await organize(config, { complete: async (prompt: string, options: never) => { prompts.push(prompt); return mock.complete(prompt, options); } } as never);
+  const llm = { complete: async (prompt: string, options: never) => { prompts.push(prompt); return mock.complete(prompt, options); } } as never;
+  await organize(config, llm);
   expect(prompts.at(-1)).toContain('"reason":"out-of-scope","text":"温室を建てる","not_doing":"温室は建てない","own":false');
   expect(prompts.at(-1)).toContain('out-of-scope（本人が「やらない」と決めた範囲の外。not_doingは当たった行）');
+  // 行を後で消しても、外した記録はそのまま残る。ただし整理のモデルには、もう避ける例として渡さない。
+  await setProjectDefinition(config, { projectId: 'garden', title: '家庭菜園', aliases: [], keywords: [], notDoing: [], expectedHash: hash(await read(vault)), source: 'cli' });
+  expect(await vault.read('10_projects/garden/NOW.md')).toContain('— 理由: やらないと決めたこと「温室は建てない」');
+  await capture(config, { source: 'cli', project: 'garden', occurredAt: '2026-10-03T10:00:00Z', text: '温室の部品を調べる' });
+  await organize(config, llm);
+  expect(prompts.at(-1)).toContain('温室の部品を調べる');
+  expect(prompts.at(-1)).not.toContain('"reason":"out-of-scope"');
 });
 
 test('Inputからやらないことを変更・作成・採用でき、送らない変更では消さない。外す依頼には当たった行を添える', async () => {

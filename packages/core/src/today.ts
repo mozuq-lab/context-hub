@@ -51,7 +51,7 @@ export async function todayOverview(config: HubConfig, options: TodayOptions): P
   };
   const all = await collectNextItems(config, vault, { clock, projects, effective, unassigned, ...(options.hide ? { hide: options.hide } : {}) });
   // 連絡待ちの「返事が来たかも」（HOMEと同じ規則。ここでは一覧を書かない）。作れなくても見通しは返す。
-  try { all.replies.push(...(await computeWaitReplies(config, vault, clock, { projects, effective })).replies.replies); } catch { /* HOMEとdoctorで示す。 */ }
+  try { all.replies.push(...(await computeWaitReplies(config, vault, clock, { projects, effective, ...(target === undefined ? {} : { scope: target }) })).replies.replies); } catch { /* HOMEとdoctorで示す。 */ }
   const keep = <T extends { id: string }>(rows: T[]) => target === undefined ? rows : rows.filter(r => r.id === target);
   const next = { ...all, dated: keep(all.dated), waiting: keep(all.waiting), progressing: keep(all.progressing), delegated: keep(all.delegated), promised: keep(all.promised), ready: keep(all.ready), replies: all.replies.filter(r => target === undefined || r.project_id === target) };
   // 期日が重なる日は本人の1日の量なので全体で数え、絞ったときはそのプロジェクトの項目がある日だけを示す。

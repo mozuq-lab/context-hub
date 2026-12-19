@@ -27,7 +27,7 @@ export function notDoingLines(value: unknown): string[] {
   const raw = typeof value === 'string' ? value.split(/\r\n?|\n/) : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
   const seen = new Set<string>(), out: string[] = [];
   for (const line of raw.map(cleanNotDoingLine)) {
-    const key = line.normalize('NFKC').toLocaleLowerCase();
+    const key = line.normalize('NFKC').toLowerCase();
     if (!line || seen.has(key)) continue;
     seen.add(key); out.push(line);
   }

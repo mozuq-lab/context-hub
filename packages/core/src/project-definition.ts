@@ -5,7 +5,7 @@ import { Vault, hash, parseMarkdown } from './storage.js';
 import { frontmatterParts, withFrontmatterBody } from './frontmatter-lines.js';
 import { PROJECT_OUTCOME_CHARS, ProjectChangeError, assertNotMerged, cleanOutcome, normalizeOutcome, outcomeLines, projectIdSchema, projectSchema, readProjects } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
-import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, normalizeNotDoing, notDoingLines } from './project-not-doing.js';
+import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, cleanNotDoingLine, normalizeNotDoing, notDoingLines } from './project-not-doing.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -280,6 +280,6 @@ export function editDefinition(current: ProjectDefinition, edit: { title?: strin
     if (missing.length) throw new Error(`削除する語が定義にありません: ${missing.join('、')}`);
     return [...list.filter(v => !removing.has(key(v))), ...add];
   };
-  const notDoing = edit.clearNotDoing ? [] : edit.addNotDoing?.length || edit.removeNotDoing?.length ? apply(notDoingLines(current.notDoing), edit.addNotDoing, edit.removeNotDoing?.map(l => l.trim())) : undefined;
+  const notDoing = edit.clearNotDoing ? [] : edit.addNotDoing?.length || edit.removeNotDoing?.length ? apply(notDoingLines(current.notDoing), edit.addNotDoing, edit.removeNotDoing?.map(cleanNotDoingLine)) : undefined;
   return { title: edit.title ?? current.title, aliases: apply(current.aliases, edit.addAliases, edit.removeAliases), keywords: apply(current.keywords, edit.addKeywords, edit.removeKeywords), ...(edit.outcome !== undefined ? { outcome: edit.outcome } : {}), ...(notDoing !== undefined ? { notDoing } : {}) };
 }

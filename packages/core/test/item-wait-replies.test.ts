@@ -13,6 +13,8 @@ import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemSchedule } from '../src/item-schedules.js';
 import { setItemWait } from '../src/item-waits.js';
 import { setPerson } from '../src/people.js';
+import { mergeProjects } from '../src/project-merges.js';
+import { hash } from '../src/storage.js';
 import { buildWaitReplies, computeWaitReplies, dismissWaitReply, readWaitReplies, waitRepliesPath } from '../src/item-wait-replies.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -132,6 +134,34 @@ test('「違う」はそのメモについてだけ見送り、別のメモが�
   expect((await doctor(config)).issues).toContain('連絡待ちの「返事が来たかも」の「違う」の記録が不正です: 90_system/wait-reply-dismissals/WREP-01J00000000000000000000000.json');
   await rebuildDashboard(config, { now: clock });
   expect((await vault.read('HOME.md'))!).toContain('「返事が来たかも」の「違う」の記録を読めません');
+});
+
+test('見出しの語では当てず、さかのぼった頼んだ日は日付だけで数え、置き場で絞ってから数える。統合済み・無いプロジェクトの「違う」は断る', async () => {
+  const { config, vault, estimate } = await fixture();
+  const marked = `WAIT-${encodeTime(Date.parse('2026-11-10T05:00:00Z'))}${'0'.repeat(16)}`;
+  const item = (label: string, since: string) => ({ scope: 'hub', item: { key: estimate, section: 'next' as const, label, text: '見積もりを田中さんに頼む', input_id: 'IN-01J00000000000000000000000', resolution: null, waiting: { id: marked, since, who: '田中さん' } } });
+  const unit = (id: string, text: string, occurredAt: string) => ({ chain: { root: { id, kind: 'memo', occurred_at: occurredAt }, latest: { text } } });
+  const sources = (waiting: ReturnType<typeof item>[], memos: ReturnType<typeof unit>[]) => ({ waiting: waiting as never, effective: memos as never, people: [], dismissals: [] });
+  // 「本人が追加: 」の「本人」「追加」は項目の内容ではないので、手がかりにしない。
+  expect(buildWaitReplies(config, sources([item('本人が追加: ', '2026-11-01')], [unit('IN-01J00000000000000000000001', '田中さんに追加で本人確認を頼んだ', '2026-11-12T00:00:00Z')]), clock).replies).toEqual([]);
+  // 頼んだ日（11-08）を印の日（11-10）よりさかのぼったときは、頼んだ日のメモは含めず、翌日からを数える。
+  const back = buildWaitReplies(config, sources([item('', '2026-11-08')], [
+    unit('IN-01J00000000000000000000002', '田中さんの見積もりの話（頼んだ日）', '2026-11-08T06:00:00Z'),
+    unit('IN-01J00000000000000000000003', '田中さんの見積もりが来た', '2026-11-09T01:00:00Z'),
+  ]), clock);
+  expect(back.replies.map(r => r.input_id)).toEqual(['IN-01J00000000000000000000003']);
+  // 置き場で絞る（今日の見通しのプロジェクト指定）。
+  await addProject(config, { id: 'tool', title: '道具' });
+  await setItemWait(config, { projectId: 'hub', itemKey: estimate, waiting: { who: '田中さん', since: '2026-11-05' }, source: 'cli', now: clock });
+  const hit = await memo(config, '田中さんから見積もりが届いた', '2026-11-12T01:00:00Z');
+  expect((await computeWaitReplies(config, vault, clock, { scope: 'hub' })).replies.replies.map(r => r.input_id)).toEqual([hit.inputId]);
+  expect((await computeWaitReplies(config, vault, clock, { scope: 'tool' })).replies.replies).toEqual([]);
+  expect(await todayOverview(config, { projectId: 'tool', personal: true, now: clock })).not.toContain('返事が来たかも（');
+  // 無いプロジェクト・統合済みのプロジェクトには「違う」を記録しない。
+  await expect(dismissWaitReply(config, { projectId: 'nope', itemKey: estimate, inputId: hit.inputId, source: 'cli' })).rejects.toThrow('プロジェクトが見つかりません');
+  const definition = async (id: string) => hash((await vault.read(`10_projects/${id}/project.md`))!);
+  await mergeProjects(config, { fromId: 'tool', intoId: 'hub', fromHash: await definition('tool'), intoHash: await definition('hub'), source: 'cli' });
+  await expect(dismissWaitReply(config, { projectId: 'tool', itemKey: estimate, inputId: hit.inputId, source: 'cli' })).rejects.toThrow('統合されています');
 });
 
 function encodeTime(ms: number): string {
