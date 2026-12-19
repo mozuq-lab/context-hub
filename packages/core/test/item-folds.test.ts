@@ -53,6 +53,12 @@ describe('同じ文面かの比べ方', () => {
     expect(foldText('C++を学ぶ')).not.toBe(foldText('Cを学ぶ'));
     expect(foldText('C#を学ぶ')).not.toBe(foldText('Cを学ぶ'));
     expect(foldText('1/23に送る')).toBe(foldText('1 / 23 に送る。'));
+    // 先頭の箇条書きの印・番号・欄の札は比べない（AIが本文に付けることがある）。
+    expect(foldText('- [提案] Vault の AGENTS.md を配布元の最新版に揃える。')).toBe(foldText('VaultのAGENTS.mdを配布元の最新版に揃える'));
+    expect(foldText('1. 半年先の仕事をどうするか')).toBe(foldText('・半年先の仕事をどうするか？'));
+    expect(foldText('【未解決】配布方法を決める')).toBe(foldText('配布方法を決める'));
+    expect(foldText('1.5kgの米を買う')).not.toBe(foldText('5kgの米を買う'));
+    expect(foldText('[A社] 連絡')).not.toBe(foldText('[B社] 連絡'));
     // 2文字に満たない行はまとめない。
     expect(foldText('。')).toBe('');
     expect(foldText('する')).toBe('');
@@ -246,6 +252,21 @@ describe('言い換えの判定（AI）', () => {
     expect(dedupeFolds('{"groups":[{"refs":["r5","r2"]}]}', old)).toEqual([{ scope: 'a', key: 'k2', into: 'k5', text: '資料2', into_text: '資料5' }]);
     const many = new Map(Array.from({ length: DEDUPE_GROUP_MAX + 1 }, (_, i) => [`r${i}`, { scope: 'a', key: `k${i}`, section: 'next' as const, text: `行${i}`, own: false, locked: false, at: i, fresh: true }] as const));
     expect(dedupeFolds(JSON.stringify({ groups: [{ refs: [...many.keys()] }] }), many)).toEqual([]);
+  });
+
+  test('プロジェクトの提案の行も言い換えの判定に渡し、まとめる', async () => {
+    const { config, vault } = await setup();
+    await addProject(config, { id: 'hub', title: '集約ツール' });
+    await memo(config, '本体を更新して確かめる', '2026-11-01T09:00:00+09:00', result({ category: 'task', summary: '本体を更新して確かめる' }), { project: 'hub' });
+    await memo(config, '本体を更新して確かめる（言い換え）', '2026-11-02T09:00:00+09:00', result({ category: 'task', summary: '本体を更新して確かめる（言い換え）' }), { project: 'hub' });
+    await rebuildNow(config, 'hub');
+    expect((await readNowItems(vault, 'hub'))!.proposals!.map(p => p.text)).toEqual(['本体を更新して確かめる', '本体を更新して確かめる（言い換え）']);
+    expect(await runItemDedupe(config, new MockLlm())).toMatchObject({ status: 'done', folded: 1 });
+    const items = (await readNowItems(vault, 'hub'))!;
+    expect(items.proposals!.map(p => p.text)).toEqual(['本体を更新して確かめる']);
+    expect(items.folds).toMatchObject([{ section: 'proposal', text: '本体を更新して確かめる（言い換え）', into: { section: 'proposal', text: '本体を更新して確かめる' }, source: 'ai' }]);
+    const now = (await vault.read('10_projects/hub/NOW.md'))!;
+    expect(now.slice(now.indexOf('## 提案'), now.indexOf('# まとめた似た行')).match(/本体を更新して確かめる/g)).toHaveLength(1);
   });
 
   test('上限を超える置き場は、新しい行と新しい方の行から上限まで渡す', () => {

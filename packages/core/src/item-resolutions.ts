@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { foldEntrySchema } from './item-folds.js';
+import { foldEntrySchema, foldProposalSchema } from './item-folds.js';
 import { ulid } from 'ulid';
 import { Vault, hash, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
@@ -95,7 +95,7 @@ const nowItemSchema = z.object({
 }).strict();
 export type NowItem = z.infer<typeof nowItemSchema>;
 // foldsは、ほぼ同じ行として代表の行へまとめた行（item-folds.ts）。まとめた行はitemsに載らない。まとめのない一覧と旧版の一覧にはない。
-export const nowItemsSchema = z.object({ schema_version: z.literal(1), project: itemScopeSchema, generated_at: z.string().datetime({ offset: true }), items: z.array(nowItemSchema), folds: z.array(foldEntrySchema).max(2000).optional() }).strict();
+export const nowItemsSchema = z.object({ schema_version: z.literal(1), project: itemScopeSchema, generated_at: z.string().datetime({ offset: true }), items: z.array(nowItemSchema), folds: z.array(foldEntrySchema).max(2000).optional(), proposals: z.array(foldProposalSchema).max(500).optional() }).strict();
 export type NowItems = z.infer<typeof nowItemsSchema>;
 
 /**
