@@ -83,14 +83,15 @@ export function proposalFoldKey(projectId: string, inputId: string, text: string
 }
 
 /** 行の先頭の、箇条書きの印・番号と、AIが付けた欄の札（「- [提案] 」「1. 」「・」など）。本文ではないので比べない。 */
-const leadingMarker = /^\s*(?:[-*+・•●○◦]|\d{1,2}[.)．）、](?!\d)|[(（]\d{1,2}[)）]|[①-⑳]|[\[［【](?:提案|未解決|未確認|次の一手|todo|task|タスク)[\]］】])\s*/iu;
+// 番号は後ろに空白があるときだけ印とみなす（「(1)の件」と「(2)の件」、「1.5倍」と「5倍」は別の行のまま）。丸数字はNFKCで数字になるので、その前に除く。
+const leadingMarker = /^\s*(?:[-*+・•●○◦]\s*|(?:\d{1,2}[.)．）、]|[(（]\d{1,2}[)）])\s+|[\[［【](?:提案|未解決|未確認|次の一手|todo|task|タスク)[\]］】]\s*)/iu;
 /**
  * 同じ文面かを比べるための形。NFKC・小文字にし、先頭の箇条書きの印・番号・欄の札と「TODO:」「タスク:」、空白・句読点・記号を除き、
  * 末尾の「する」「します」「しよう」「したい」「しておく」「をする」をそろえる。2文字に満たない行はまとめない（空文字を返す）。
  * 数字の間の記号・空白（「1/23」と「12/3」、「1.5」と「15」）と、英字の後の「+」「#」（「C++」と「C」）は意味を変えるので、区切りとして残す。
  */
 export function foldText(text: string): string {
-  let s = text.normalize('NFKC').toLowerCase();
+  let s = text.replace(/^\s*[①-⑳]\s*/u, '').normalize('NFKC').toLowerCase();
   for (let before = ''; before !== s;) { before = s; s = s.replace(leadingMarker, '').replace(/^\s*(?:todo|task|タスク)\s*[:：]\s*/u, ''); }
   // 私用領域の文字は句読点・記号・空白に当たらないので、次の除去で消えない。
   s = s.replace(/(\d)[\s\p{P}\p{S}]+(?=\d)/gu, '$1\uE000').replace(/([a-z])([+#]+)/gu, (_, a: string, b: string) => a + b.replace(/\+/g, '\uE001').replace(/#/g, '\uE002'));

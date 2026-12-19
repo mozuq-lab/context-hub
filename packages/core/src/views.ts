@@ -298,6 +298,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const windows = await closedMergeWindows(vault, mergeTargets(projects)), owners = [projectId, ...sources];
   const formerInto = [...windows.values()].flat().filter(w => owners.includes(w.from));
   const otherScopes = [...sources, ...new Set(formerInto.map(w => w.into))], foldAlias = new Map<string, string>();
+  // 提案を「やることに確定」すると、提案の行は欄から消えて行動になる。その提案へのまとめは、行動へのまとめとして読む（言い換えの行が提案に戻らないように）。
+  for (const i of items.values()) if (i.action?.from && !i.action.from.key) foldAlias.set(proposalFoldKey(projectId, i.action.from.input_id, i.action.from.text), i.key);
   for (const row of foldRows.values()) for (const other of otherScopes) {
     if (row.section === 'proposal') foldAlias.set(proposalFoldKey(other, row.input_id!, row.text), row.key);
     else foldAlias.set(itemKey(other, row.section as ItemSection, row.input_id!, row.text), row.key);

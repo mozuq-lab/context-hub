@@ -59,6 +59,9 @@ describe('同じ文面かの比べ方', () => {
     expect(foldText('【未解決】配布方法を決める')).toBe(foldText('配布方法を決める'));
     expect(foldText('1.5kgの米を買う')).not.toBe(foldText('5kgの米を買う'));
     expect(foldText('[A社] 連絡')).not.toBe(foldText('[B社] 連絡'));
+    expect(foldText('(1)の件を確認')).not.toBe(foldText('(2)の件を確認'));
+    expect(foldText('1.の手順を直す')).not.toBe(foldText('2.の手順を直す'));
+    expect(foldText('① 資料を送る')).toBe(foldText('資料を送る'));
     // 2文字に満たない行はまとめない。
     expect(foldText('。')).toBe('');
     expect(foldText('する')).toBe('');
@@ -257,7 +260,7 @@ describe('言い換えの判定（AI）', () => {
   test('プロジェクトの提案の行も言い換えの判定に渡し、まとめる', async () => {
     const { config, vault } = await setup();
     await addProject(config, { id: 'hub', title: '集約ツール' });
-    await memo(config, '本体を更新して確かめる', '2026-11-01T09:00:00+09:00', result({ category: 'task', summary: '本体を更新して確かめる' }), { project: 'hub' });
+    const leadInput = await memo(config, '本体を更新して確かめる', '2026-11-01T09:00:00+09:00', result({ category: 'task', summary: '本体を更新して確かめる' }), { project: 'hub' });
     await memo(config, '本体を更新して確かめる（言い換え）', '2026-11-02T09:00:00+09:00', result({ category: 'task', summary: '本体を更新して確かめる（言い換え）' }), { project: 'hub' });
     await rebuildNow(config, 'hub');
     expect((await readNowItems(vault, 'hub'))!.proposals!.map(p => p.text)).toEqual(['本体を更新して確かめる', '本体を更新して確かめる（言い換え）']);
@@ -267,6 +270,12 @@ describe('言い換えの判定（AI）', () => {
     expect(items.folds).toMatchObject([{ section: 'proposal', text: '本体を更新して確かめる（言い換え）', into: { section: 'proposal', text: '本体を更新して確かめる' }, source: 'ai' }]);
     const now = (await vault.read('10_projects/hub/NOW.md'))!;
     expect(now.slice(now.indexOf('## 提案'), now.indexOf('# まとめた似た行')).match(/本体を更新して確かめる/g)).toHaveLength(1);
+    // 代表の提案を「やることに確定」しても、言い換えの行は提案に戻らず、行動へまとめたまま。
+    await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', text: '本体を更新する', meta: { action_from_input: leadInput, action_from_text: '本体を更新して確かめる' } });
+    await rebuildNow(config, 'hub');
+    const after = (await readNowItems(vault, 'hub'))!;
+    expect(after.proposals).toBeUndefined();
+    expect(after.folds).toMatchObject([{ section: 'proposal', text: '本体を更新して確かめる（言い換え）', into: { section: 'next', text: '本体を更新する' }, source: 'ai' }]);
   });
 
   test('上限を超える置き場は、新しい行と新しい方の行から上限まで渡す', () => {
