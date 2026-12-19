@@ -9,6 +9,7 @@ import {readProjects} from './projects.js';
 import {readKnowledgeCandidate,reviewRead,unavailableCandidate} from './knowledge-candidates.js';
 import {projectProposalSchema} from './llm.js';
 import {policyReviewDays,policyReviewItems} from './policy-reviews.js';
+import {POLICY_FOLD_SCOPE,computeFolds,foldRecordsFor,readFoldRecords,ulidTime} from './item-folds.js';
 export interface ReviewCandidate {
   id:string; kind:'project'|'knowledge'|'decision'|'preference'|'unknown';
   path:string; title:string; claim:string; rationale:string; inputIds:string[];
@@ -27,6 +28,10 @@ export interface ReviewCandidate {
    * 名前か別名が一致する案は古い案になるので、ここに付くのは名前が含まれる・キーワードの大半が同じで名前も似ている案。採用はできる（別のプロジェクトになる）。
    */
   similarProjects?:string[];
+  /** 確認待ちの方針の候補だけ。ほぼ同じ内容として代表の候補へまとめた候補に付く、代表の候補のID（item-folds.ts）。 */
+  foldedInto?:string;
+  /** 確認待ちの方針の候補だけ。代表の候補に付く、まとめた候補のID（古い順）とまとめた理由（same-text: 同じ文面 / ai: AIが同じことと判定）。 */
+  folded?:{id:string;source:'same-text'|'ai'}[];
   dependencies:Record<string,string|null>;
   /** 有効な方針（判断・好み）だけ。採用か前回「まだ有効」と確かめた日時（since）から、見直しの日数（reviewDays）が過ぎたか。0日の設定では付かない。 */
   policyReview?:{due:boolean;since:string;days:number;reviewDays:number;confirmedAt?:string};
@@ -110,6 +115,12 @@ export async function readReviewCandidates(config:HubConfig,options:{now?:Date}=
    if(similar.length)item.similarProjects=similar;
   }
  }catch{/* 上のとおり。 */}
+ // ほぼ同じ内容の確認待ちの方針の候補を、代表の候補へまとめる（item-folds.ts）。まとめた候補も一覧に残し（まとめを知らない版の端末は個別に表示する）、代表の候補を示す。
+ try{
+  const pending=items.filter(i=>i.id.startsWith('CAN-')&&i.status==='pending'),records=foldRecordsFor(await readFoldRecords(vault),POLICY_FOLD_SCOPE);
+  const folded=computeFolds(pending.map(i=>({key:i.id,section:'policy' as const,text:i.claim,at:ulidTime(i.id)})),records.ai,records.unfolded);
+  for(const e of folded.entries){byId.get(e.key)!.foldedInto=e.into.key;(byId.get(e.into.key)!.folded??=[]).push({id:e.key,source:e.source});}
+ }catch{/* まとめの記録を読めないときは、まとめずに示す。 */}
  // 有効な方針に見直しの状態を添える。読めなくても一覧は作る（HOMEの「失敗と競合」に示す）。
  try{const reviewDays=policyReviewDays(config),{items:reviews}=await policyReviewItems(config,vault,{now:options.now});for(const r of reviews){const item=byId.get(`CAN-${r.knowledgeId.slice(4)}`);if(item&&item.status==='approved'&&!item.retired)item.policyReview={due:r.due,since:r.since,days:r.days,reviewDays,...(r.confirmedAt?{confirmedAt:r.confirmedAt}:{})};}}catch{/* 方針の集約を読めないときは見直しの状態を付けない。 */}
  return items.sort((a,b)=>(b.generatedAt??'').localeCompare(a.generatedAt??'')||a.id.localeCompare(b.id));

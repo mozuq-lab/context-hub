@@ -249,11 +249,12 @@ describe('プロジェクト未定の次の一手', () => {
 
   test('片付けた行は新しい報告から上限までを項目一覧に残す', async () => {
     const { config, vault } = await setup();
-    const suggestions = Array.from({ length: 10 }, (_, i) => `提案${i}`);
+    // メモごとに文面を変える（同じ文面の行は、最初のメモの行へまとめるため）。
+    const suggestions = (m: number) => Array.from({ length: 10 }, (_, i) => `メモ${m}の提案${i}`);
     const ids: string[] = [];
-    for (let i = 0; i < 4; i++) ids.push(await memo(config, `メモ${i}`, `2026-11-0${i + 1}T09:00:00+09:00`, result({ next_action_suggestions: suggestions })));
+    for (let i = 0; i < 4; i++) ids.push(await memo(config, `メモ${i}`, `2026-11-0${i + 1}T09:00:00+09:00`, result({ next_action_suggestions: suggestions(i) })));
     await rebuildDashboard(config);
-    for (const id of ids) for (const s of suggestions) await setItemResolution(config, { projectId: UNASSIGNED_SCOPE, itemKey: unassignedItemKey(id, s), action: 'resolve', source: 'cli' });
+    for (const [m, id] of ids.entries()) for (const s of suggestions(m)) await setItemResolution(config, { projectId: UNASSIGNED_SCOPE, itemKey: unassignedItemKey(id, s), action: 'resolve', source: 'cli' });
     const items = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items;
     expect(items).toHaveLength(UNASSIGNED_CLOSED_MAX);
     expect(items.every(i => i.resolution !== null)).toBe(true);

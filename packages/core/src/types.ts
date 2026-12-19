@@ -22,6 +22,8 @@ export interface HubConfig {
    * 90_system/intake-archive/の月ごとの1ファイルへまとめて消す（確かめた復元点が新しいときだけ）。nullなら自動ではまとめない（ctx intake archiveで手動）。
    */
   intake?: { archiveAfterDays: number | null };
+  /** 似た行のまとめで、言い換えをAIに判定させる設定（item-dedupe.ts）。省略時は既定値（有効）。 */
+  dedupe?: { enabled: boolean; timeoutSec: number; maxRows: number };
   /**
    * 週次の統合。たまったメモをモデルがまとめて読み、メモ1件を読むだけでは分からないこと（つながり・考えの変化・止まっている意図・次の一手・問い）を返す。
    * 既定では無効。有効にすると、cycleがintervalDaysごとに1回だけ実行する。モデルの接続先はorganize.llmを使い、思考の深さ（thinking）は整理と別に決める。

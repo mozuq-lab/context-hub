@@ -20,6 +20,7 @@ import { keepItemRounds, roundKeepIdSchema } from '../../item-rounds.js';
 import { itemMilestoneIdSchema, setItemMilestone } from '../../item-milestones.js';
 import { milestoneIdSchema } from '../../project-milestones.js';
 import { decisionReasonSchema, decisionRequestSchema, itemOptionListSchema, optionsIdSchema, setItemOptions } from '../../item-options.js';
+import { foldKeySchema, foldScopeSchema, unfoldIdSchema, unfoldItem } from '../../item-folds.js';
 import { defineOperation } from '../operation.js';
 import { digest, requestBase } from '../fields.js';
 
@@ -175,4 +176,13 @@ export const itemOptions = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-options'), project_id: projectIdSchema, item_key: itemKeySchema, options: itemOptionListSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: projectIdSchema, itemKey: digest, optionsId: optionsIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemOptions(config, { projectId: packet.project_id, itemKey: packet.item_key, options: packet.options, source: packet.source, sourceEventId: id }),
+});
+
+// ほぼ同じ行としてまとめた行（方針の候補を含む）を分けて、元の欄へ戻す（item-folds.ts）。project_idは置き場（プロジェクト・_unassigned・_policies）、
+// item_keyはまとめた行のキー（項目一覧のfoldsのkey、方針の候補は候補ID）。行が既にまとめから外れていても受け付ける。
+export const itemUnfold = defineOperation({
+  operation: 'item-unfold',
+  request: z.object({ ...requestBase, operation: z.literal('item-unfold'), project_id: foldScopeSchema, item_key: foldKeySchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ scope: foldScopeSchema, key: foldKeySchema, unfoldId: unfoldIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => unfoldItem(config, { scope: packet.project_id, key: packet.item_key, text: packet.text.slice(0, 4000), source: packet.source, sourceEventId: id }),
 });

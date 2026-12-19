@@ -9,6 +9,7 @@ import { itemDetail, itemSummary } from '../item-detail.js';
 import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons, exclusionReasonLabels, itemKey, UNASSIGNED_SCOPE } from '../item-resolutions.js';
 import { dueFirmnessLabels, repeatLabel, repeatOfListed } from '../item-schedules.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
+import { unfoldItem } from '../item-folds.js';
 import { Vault, hash } from '../storage.js';
 import { DECISION_REASON_CHARS } from '../item-options.js';
 import { readDueLoad } from '../today.js';
@@ -27,6 +28,7 @@ export const registerItem: RegisterCommand = (program, config) => {
   addCommand(item, config);
   moveCommand(item, config);
   dismissHintCommand(item, config);
+  unfoldCommand(item, config);
   registerItemMarkCommands(item, config);
 };
 
@@ -175,6 +177,17 @@ function moveCommand(item: Command, config: LoadConfig): void {
     .action(async (id, key, to, opts) => {
       const c = await config();
       const result = await moveAction(c, { from: id, itemKey: key, to, source: 'cli', sourceEventId: opts.eventId, occurredAt: new Date().toISOString() });
+      await rebuildDashboard(c);
+      output(result);
+    });
+}
+
+function unfoldCommand(item: Command, config: LoadConfig): void {
+  item.command('unfold <scope> <key>').description('ほぼ同じ行としてまとめた行を分けて、元の欄へ戻す（scopeはプロジェクトID・_unassigned・_policies、keyは項目一覧のfoldsのkeyか方針の候補ID）')
+    .requiredOption('--confirm', 'まとめた行を確認した本人による操作')
+    .action(async (scope, key, _opts) => {
+      const c = await config();
+      const result = await unfoldItem(c, { scope, key, text: '', source: 'cli', sourceEventId: `cli:${scope}:${key}:unfold` });
       await rebuildDashboard(c);
       output(result);
     });

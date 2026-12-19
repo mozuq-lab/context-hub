@@ -1,4 +1,5 @@
 import {projectIdSchema} from './projects.js';
+import { DEFAULT_DEDUPE } from './item-dedupe-settings.js';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve, join, relative, isAbsolute } from 'node:path';
@@ -55,6 +56,8 @@ const configSchema = z.object({
     maxFocusMemos: positive.max(100), maxContextMemos: z.number().int().min(0).max(500), maxCalls: positive.max(4) }).strict().default(defaultSynthesis()),
   // 既定で有効。本人が問いを送ったときだけモデルを呼ぶ。
   ask: z.object({ enabled: z.boolean(), maxSources: positive.max(50), timeoutSec: positive.max(600), maxPerCycle: positive.max(20), dailyLimit: positive.max(1000) }).strict().default(defaultAsk()),
+  // 既定で有効。cycleで新しい行があるときだけ、似た行の組をモデルに判定させる（item-dedupe.ts）。
+  dedupe: z.object({ enabled: z.boolean(), timeoutSec: positive.max(600), maxRows: positive.min(2).max(500) }).strict().optional(),
   // 既定では無効。有効にしたときだけ、アプリや ctx research の依頼でエージェントにWebを調べさせる。許す道具は検索と取得が既定で、ブラウザは書いたときだけ。
   research: z.object({ enabled: z.boolean(), tools: researchToolsSchema, maxRecords: z.number().int().min(0).max(20), timeoutSec: positive.min(60).max(3600), maxPerCycle: positive.max(5), dailyLimit: positive.max(100),
     model: z.string().min(1).max(200).regex(/^[^\s]+$/).optional(), thinking: z.enum(['off', 'minimal', 'low', 'medium', 'high']).optional() }).strict().default(defaultResearch()),
@@ -97,7 +100,8 @@ function patternReasons(error: ZodError): string {
   return reasons.length ? `（${[...new Set(reasons)].slice(0, 5).join('／')}）` : '';
 }
 /** 設定ファイルへ上書きする値。入れ子は部分指定でよい。 */
-export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'research' | 'privacy' | 'backup' | 'calendar' | 'intake' | 'mcp' | 'dueLoad'>> & {
+export type ConfigOverrides = Partial<Omit<HubConfig, 'capture' | 'organize' | 'retrieve' | 'logging' | 'git' | 'synthesis' | 'ask' | 'research' | 'privacy' | 'backup' | 'calendar' | 'intake' | 'mcp' | 'dueLoad' | 'dedupe'>> & {
+  dedupe?: Partial<NonNullable<HubConfig['dedupe']>>;
   dueLoad?: Partial<NonNullable<HubConfig['dueLoad']>>;
   mcp?: Partial<NonNullable<HubConfig['mcp']>>;
   intake?: Partial<NonNullable<HubConfig['intake']>>;
@@ -136,6 +140,7 @@ export async function loadConfig(path?: string, overrides: ConfigOverrides = {})
     calendar: { enabled: false, reviewDates: false, titles: 'item', ...raw.calendar, ...overrides.calendar },
     intake: { archiveAfterDays: null, ...raw.intake, ...overrides.intake },
     mcp: { includePersonalNotes: false, ...raw.mcp, ...overrides.mcp },
+    dedupe: { ...DEFAULT_DEDUPE, ...raw.dedupe, ...overrides.dedupe },
     dueLoad: { ...DEFAULT_DUE_LOAD, ...raw.dueLoad, ...overrides.dueLoad },
   };
   // 値は秘密を含みうるので出さず、誤りのあるキーの場所だけを示す。
