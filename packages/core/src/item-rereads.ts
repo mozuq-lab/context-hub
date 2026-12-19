@@ -91,15 +91,15 @@ export function overlayReread(result: OrganizeResult, reread: RereadResult): Org
 const EXCLUDED_OWN_MAX = 10, EXCLUDED_OTHERS_MAX = 10, EXCLUDED_TEXT_CHARS = 200;
 /**
  * 整理・読み直しのときにモデルへ見せる、本人が誤りとして外した項目。
- * この入力から外された項目はすべての理由を、ほかの入力の例は読み違いと「別のプロジェクトの話」だけを、それぞれ新しい順に見せる。
+ * この入力から外された項目はすべての理由を、ほかの入力の例は読み違い・「別のプロジェクトの話」・「やらないと決めたこと」だけを、それぞれ新しい順に見せる。
  * 本人がプロジェクトを指定した入力にはそのプロジェクトの例だけ、指定のない入力には帰属候補として示すプロジェクトの例を見せる。
  */
 export function excludedRefsFor(overlays: Pick<ExclusionOverlays, 'exclusions' | 'targets'>, root: { id: string; project?: string }, offeredProjectIds: string[]): ExcludedItemRef[] {
   const { exclusions } = overlays, owner = ownerOf(overlays, root);
-  const ref = (own: boolean) => (r: ItemResolution): ExcludedItemRef => ({ project: r.project_id, section: r.section, reason: r.reason!, text: r.text.slice(0, EXCLUDED_TEXT_CHARS), ...(r.note ? { note: r.note } : {}), own });
+  const ref = (own: boolean) => (r: ItemResolution): ExcludedItemRef => ({ project: r.project_id, section: r.section, reason: r.reason!, text: r.text.slice(0, EXCLUDED_TEXT_CHARS), ...(r.note ? { note: r.note } : {}), ...(r.not_doing_line ? { not_doing: r.not_doing_line } : {}), own });
   const scope = new Set(owner ? [owner] : offeredProjectIds);
   const own = exclusions.filter(r => r.input_id === root.id && r.reason).slice(-EXCLUDED_OWN_MAX).reverse();
-  const others = exclusions.filter(r => r.input_id !== root.id && scope.has(r.project_id) && (r.reason === 'misread' || r.reason === 'wrong-project')).slice(-EXCLUDED_OTHERS_MAX).reverse();
+  const others = exclusions.filter(r => r.input_id !== root.id && scope.has(r.project_id) && (r.reason === 'misread' || r.reason === 'wrong-project' || r.reason === 'out-of-scope')).slice(-EXCLUDED_OTHERS_MAX).reverse();
   return [...own.map(ref(true)), ...others.map(ref(false))];
 }
 /** この入力について、本人が「別のプロジェクトの話」として外したプロジェクト。本人が指定したプロジェクトは含めない。 */

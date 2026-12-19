@@ -136,7 +136,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_resume', {
     title: 'プロジェクトの現在地',
-    description: `プロジェクトの望む結果・現在地・次の一手・未解決を返す（ctx resumeと同じ）。作業を再開する前に読む。${dataNotice}`,
+    description: `プロジェクトの望む結果・やらないこと（本人が決めた範囲の外）・現在地・次の一手・未解決を返す（ctx resumeと同じ）。作業を再開する前に読む。${dataNotice}`,
     inputSchema: { project: projectArg },
     annotations: { title: 'プロジェクトの現在地', ...readOnly },
   }, async ({ project }) => guard(async () => {

@@ -48,7 +48,7 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 
 | ツール | 種類 | 中身 |
 |---|---|---|
-| `contexthub_resume` | 読取 | 望む結果・現在地・次の一手・未解決（`ctx resume`） |
+| `contexthub_resume` | 読取 | 望む結果・やらないこと（本人が決めた範囲の外。これに当たる作業はしない）・現在地・次の一手・未解決（`ctx resume`） |
 | `contexthub_context` | 読取 | 有効方針を含む文脈。`max_chars`の既定は設定の`retrieve.contextMaxChars`（`ctx context`） |
 | `contexthub_find` | 読取 | 原文・アイデア・知識・NOW・片付けた項目（`kinds: done`）の検索（`ctx find`） |
 | `contexthub_policies` | 読取 | 有効方針（`ctx policies`） |

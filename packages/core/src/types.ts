@@ -107,6 +107,8 @@ export interface Project {
   area?: string;
   /** 本人が書いた望む結果（何をもって完了か）。書いていなければ無い。AIの整理と再関連付けにも渡す。 */
   outcome?: string;
+  /** 本人が書いたやらないこと（範囲の外。1行1件）。書いていなければ無い。整理のAIへ引用データとして渡すが、登録簿のハッシュには含めない。 */
+  not_doing?: string[];
 }
 export interface ExtractedItem { text: string; status: 'confirmed' | 'proposal' | 'unverified'; input_id?: string }
 export interface OrganizeResult {

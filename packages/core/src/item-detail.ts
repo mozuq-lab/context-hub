@@ -1,7 +1,7 @@
 import { readInputs } from './capture.js';
 import { locatePrerequisite, prerequisiteLists, prerequisiteState, type PrerequisiteState } from './item-blocks.js';
 import { itemEffortLabels, type ItemEffort } from './item-efforts.js';
-import { activeResolutions, exclusionReasonLabels, itemKey, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
+import { activeResolutions, exclusionReasonLabels, exclusionReasonText, itemKey, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type ExclusionReason, type ItemResolution, type NowItem } from './item-resolutions.js';
 import { dueFirmnessLabels, effectiveItemRecords, readItemOccurrences, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { stepsLabel } from './item-steps.js';
@@ -257,7 +257,7 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       if (r.action === 'reopen') return '未解決に戻した';
       if (r.action === 'exclude') {
         if (r.project_id === UNASSIGNED_SCOPE) return '却下した';
-        const reason = exclusionReasonLabels[r.reason as ExclusionReason];
+        const reason = exclusionReasonLabels[r.reason as ExclusionReason] ? exclusionReasonText(r.reason as ExclusionReason, typeof r.not_doing_line === 'string' ? r.not_doing_line : undefined) : undefined;
         return reason ? `誤りとして外した（${reason}）` : '誤りとして外した';
       }
       return null;

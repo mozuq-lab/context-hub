@@ -3,12 +3,13 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { readInputs } from './capture.js';
 import { readProjects, mergedSources, mergeTargets, outcomeSection } from './projects.js';
+import { notDoingSection } from './project-not-doing.js';
 import { organizeResultSchema } from './llm.js';
 import { correctionNotice, effectiveFromInputs, groundedResult } from './effective-inputs.js';
 import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
-import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonLabels, itemKey, nowItemsPath, readItemResolutions, type ItemSection, type NowItem } from './item-resolutions.js';
+import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, readItemResolutions, type ItemSection, type NowItem } from './item-resolutions.js';
 import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, todayIn, type ItemOccurrence } from './item-schedules.js';
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
@@ -172,9 +173,9 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const entry = (section: ItemSection, text: string, input: Input, label = ''): string[] => {
     const key = itemKey(projectId, section, input.id, text), resolution = resolved.get(key);
     if (!items.has(key)) {
-      const wrong = resolution?.action === 'exclude' && resolution.reason ? { action: 'exclude' as const, reason: resolution.reason, ...(resolution.note ? { note: resolution.note } : {}) } : undefined;
+      const wrong = resolution?.action === 'exclude' && resolution.reason ? { action: 'exclude' as const, reason: resolution.reason, ...(resolution.note ? { note: resolution.note } : {}), ...(resolution.not_doing_line ? { not_doing_line: resolution.not_doing_line } : {}) } : undefined;
       items.set(key, { key, section, label, text, input_id: input.id, resolution: resolution ? { id: resolution.id, at: resolution.created_at, source: resolution.source, ...wrong } : null, schedule: null });
-      if (wrong) excluded.push(`- ${label || (section === 'next' ? '次の一手: ' : '未解決: ')}${plain(text)} ${ref(input)} — 理由: ${exclusionReasonLabels[wrong.reason]}${wrong.note ? `（${plain(wrong.note)}）` : ''} / 本人報告 ${dateLabel(resolution!.created_at, config.timezone)} ${resolution!.id}`);
+      if (wrong) excluded.push(`- ${label || (section === 'next' ? '次の一手: ' : '未解決: ')}${plain(text)} ${ref(input)} — 理由: ${exclusionReasonText(wrong.reason, resolution!.not_doing_line)}${wrong.note ? `（${plain(wrong.note)}）` : ''} / 本人報告 ${dateLabel(resolution!.created_at, config.timezone)} ${resolution!.id}`);
       else if (resolution) done.push(`- ${section === 'next' ? '完了' : '解決'}: ${label}${plain(text)} ${ref(input)} — 本人報告 ${dateLabel(resolution.created_at, config.timezone)} ${resolution.id}`);
     }
     return resolution ? [] : [`${row(text, input, label)}${mark}${key}`];
@@ -223,8 +224,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     const detached = input.project !== projectId && overlays.wrongProjects.get(input.id)?.has(projectId) === true;
     if (!detached && r.section === 'next' && latest && latest.input.id !== input.id) continue;
     const reread = appliedReread(overlays, unit)?.resolution_ids.includes(r.id);
-    items.set(r.item_key, { key: r.item_key, section: r.section, label: '', text: r.text, input_id: r.input_id, resolution: { id: r.id, at: r.created_at, source: r.source, action: 'exclude', reason: r.reason, ...(r.note ? { note: r.note } : {}) }, schedule: null });
-    excluded.push(`- ${r.section === 'next' ? '次の一手: ' : '未解決: '}${plain(r.text)} ${ref(input)} — 理由: ${exclusionReasonLabels[r.reason]}${r.note ? `（${plain(r.note)}）` : ''} / 本人報告 ${dateLabel(r.created_at, config.timezone)} ${r.id}${detached ? ' / このメモはこのプロジェクトから外しています' : reread ? ' / メモを読み直しました' : ' / いまの整理結果にはない項目です'}`);
+    items.set(r.item_key, { key: r.item_key, section: r.section, label: '', text: r.text, input_id: r.input_id, resolution: { id: r.id, at: r.created_at, source: r.source, action: 'exclude', reason: r.reason, ...(r.note ? { note: r.note } : {}), ...(r.not_doing_line ? { not_doing_line: r.not_doing_line } : {}) }, schedule: null });
+    excluded.push(`- ${r.section === 'next' ? '次の一手: ' : '未解決: '}${plain(r.text)} ${ref(input)} — 理由: ${exclusionReasonText(r.reason, r.not_doing_line)}${r.note ? `（${plain(r.note)}）` : ''} / 本人報告 ${dateLabel(r.created_at, config.timezone)} ${r.id}${detached ? ' / このメモはこのプロジェクトから外しています' : reread ? ' / メモを読み直しました' : ' / いまの整理結果にはない項目です'}`);
   }
   const scheduled = effectiveSchedules((await readItemSchedules(vault)).records, projectId, [...items.values()], resolved).byKey;
   const efforts = effectiveEfforts((await readItemEfforts(vault)).records, projectId, [...items.values()], resolved);
@@ -347,8 +348,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const fallback = '- 不明（根拠となる入力がありません）';
   // 欄が空になった理由。誤りとして外した項目だけで空になったときは、完了・解決と書かない。
   const closedNote = (section: ItemSection, reported: string) => [...items.values()].some(i => i.section === section && i.resolution && i.resolution.action !== 'exclude') ? reported : '誤りとして外した項目のみ';
-  // 本人が書いた望む結果を先頭に置く（定義を変えたときと、手で書き換えた定義をcycleで見つけたときに作り直す）。
-  const auto = `\n${outcomeSection(projects.find(p => p.id === projectId)?.outcome)}# 現在地\n${current.join('\n') || fallback}\n\n# 次の一手\n${next.join('\n') || ((latest || actions.length) && [...items.values()].some(i => i.section === 'next') ? `- 残っている次の一手はありません（${closedNote('next', '完了報告済み')}）` : fallback)}\n\n## 提案\n${[...new Set(proposalRows)].join('\n') || '- 提案はありません'}\n\n# 未解決\n${[...new Set(open)].join('\n') || ([...items.values()].some(i => i.section === 'open') ? `- 残っている未解決はありません（${closedNote('open', '解決報告済み')}）` : '- 不明（未解決事項の確認が必要です）')}\n${hintRows.length ? `\n# 片付いたかも（AI推定・本人の確認待ち）\nメモの記述から、片付いた可能性がある項目です。AIの推定で、まだ完了・解決にはしていません。アプリで確認するか、\`ctx item list\`でキーを確かめて\`ctx item resolve\`（違う場合は\`ctx item dismiss-hint\`）を使ってください。\n${hintRows.join('\n')}\n` : ''}${done.length ? `\n# 解決済み・完了（本人報告）\n${done.join('\n')}\n` : ''}${excluded.length ? `\n# 誤りとして外した項目（本人報告）\nAIの読み違いなどとして、本人が外した項目です。完了・解決ではありません。理由と一言は、次からの整理でAIへ渡します。戻すときはアプリか\`ctx item reopen\`を使ってください。\n${excluded.join('\n')}\n` : ''}`;
+  // 本人が書いた望む結果・やらないことを先頭に置く（定義を変えたときと、手で書き換えた定義をcycleで見つけたときに作り直す）。
+  const auto = `\n${definitionSections(projects.find(p => p.id === projectId))}# 現在地\n${current.join('\n') || fallback}\n\n# 次の一手\n${next.join('\n') || ((latest || actions.length) && [...items.values()].some(i => i.section === 'next') ? `- 残っている次の一手はありません（${closedNote('next', '完了報告済み')}）` : fallback)}\n\n## 提案\n${[...new Set(proposalRows)].join('\n') || '- 提案はありません'}\n\n# 未解決\n${[...new Set(open)].join('\n') || ([...items.values()].some(i => i.section === 'open') ? `- 残っている未解決はありません（${closedNote('open', '解決報告済み')}）` : '- 不明（未解決事項の確認が必要です）')}\n${hintRows.length ? `\n# 片付いたかも（AI推定・本人の確認待ち）\nメモの記述から、片付いた可能性がある項目です。AIの推定で、まだ完了・解決にはしていません。アプリで確認するか、\`ctx item list\`でキーを確かめて\`ctx item resolve\`（違う場合は\`ctx item dismiss-hint\`）を使ってください。\n${hintRows.join('\n')}\n` : ''}${done.length ? `\n# 解決済み・完了（本人報告）\n${done.join('\n')}\n` : ''}${excluded.length ? `\n# 誤りとして外した項目（本人報告）\nAIの読み違いなどとして、本人が外した項目です。完了・解決ではありません。理由と一言は、次からの整理でAIへ渡します。戻すときはアプリか\`ctx item reopen\`を使ってください。\n${excluded.join('\n')}\n` : ''}`;
   // 項目一覧はNOWの手動編集と無関係に、常に最新の整理結果から書き直す。
   await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()] }, null, 2) + '\n');
   // NOWは書く直前に読み、手編集の有無を判定する（読んでから書くまでの間に同期で届いた手編集を上書きしにくくする）。
@@ -404,8 +405,10 @@ export function mergeProposalCopies(proposals: readonly { input_id: string; text
   return { openKeys, proposalIndexes: new Set(proposals.flatMap((p, i) => copied.has(sourceRef(p.input_id, p.text)) ? [i] : [])) };
 }
 
+/** NOWの先頭に置く、本人が書いた望む結果とやらないことの欄。 */
+const definitionSections = (project: Pick<Project, 'outcome' | 'not_doing'> | undefined): string => outcomeSection(project?.outcome) + notDoingSection(project?.not_doing);
 /**
- * NOWの先頭の望む結果の欄が、今の定義と違うか（手で書き換えた定義をcycleで反映するため）。
+ * NOWの先頭の望む結果・やらないことの欄が、今の定義と違うか（手で書き換えた定義をcycleで反映するため）。
  * 自動領域が手で変えられたNOWは対象にしない（作り直すと競合の退避になるため。競合を片付けるときに反映される）。
  */
 export async function nowOutcomeOutdated(vault: Vault, project: Project): Promise<boolean> {
@@ -413,7 +416,7 @@ export async function nowOutcomeOutdated(vault: Vault, project: Project): Promis
   try {
     const parsed = parseMarkdown(raw), region = autoRegion(parsed.text);
     if (!region || parsed.meta.generated_hash !== `sha256:${hash(region.auto)}`) return false;
-    return !region.auto.startsWith(`\n${outcomeSection(project.outcome)}# 現在地\n`);
+    return !region.auto.startsWith(`\n${definitionSections(project)}# 現在地\n`);
   } catch { return false; }
 }
 /** 定例の回を最後に完了した日時（記録から。統合元の回は統合先のものとして数え、見送りは数えない）。完了した回がなければundefined。 */
