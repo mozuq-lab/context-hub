@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import { inputIdSchema } from '../../capture.js';
 import { projectIdSchema } from '../../projects.js';
-import { exclusionNoteRequestSchema, exclusionReasonSchema, itemActionSchema, itemKeySchema, itemScopeSchema, setItemResolution, UNASSIGNED_EXCLUSION_REASON, UNASSIGNED_SCOPE } from '../../item-resolutions.js';
+import { exclusionNoteRequestSchema, exclusionReasonSchema, notDoingLineSchema, itemActionSchema, itemKeySchema, itemScopeSchema, setItemResolution, UNASSIGNED_EXCLUSION_REASON, UNASSIGNED_SCOPE } from '../../item-resolutions.js';
 import { completeOccurrence, dueFirmnessSchema, occurrenceActionSchema, occurrenceIdSchema, requestedRepeatSchema, scheduleDateSchema, scheduleIdSchema, setItemSchedule } from '../../item-schedules.js';
 import { dismissResolutionHint, hintDismissalIdSchema } from '../../resolution-hints.js';
 import { effortIdSchema, itemEffortSchema, setItemEffort } from '../../item-efforts.js';
 import { contextIdSchema, contextTagsSchema, setItemContexts } from '../../item-contexts.js';
 import { itemReferenceIdSchema, itemReferencesSchema, setItemReferences } from '../../item-references.js';
 import { itemWaitingSchema, setItemWait, waitIdSchema } from '../../item-waits.js';
+import { dismissWaitReply, waitReplyDismissalIdSchema } from '../../item-wait-replies.js';
 import { agendaIdSchema, setItemAgenda } from '../../item-agendas.js';
 import { itemPromiseSchema, promiseIdSchema, setItemPromise } from '../../item-promises.js';
 import { delegationIdSchema, itemDelegationSchema, setItemDelegation } from '../../item-delegations.js';
@@ -26,15 +27,17 @@ import { digest, requestBase } from '../fields.js';
 // NOWの次の一手・未解決の項目（またはプロジェクト未定の本人の行動）への記録。project_idは置き場、item_keyは項目のキー。
 
 // 誤りとして外す（exclude）ときだけ理由が必須で、一言を添えられる。承認操作の本文は空のままにするため、一言はfrontmatterで送る。
+// 理由が「やらないと決めたこと」（out-of-scope）のときは、当たったproject.mdのnot_doingの行（not_doing_line）を必ず添える。
 export const itemResolution = defineOperation({
   operation: 'item-resolution',
   // chosenは、並べた選択肢から決めて解決にするときの選んだ選択肢の名前、decision_reasonはその理由（どちらも解決にするときだけ。item-options）。
-  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), chosen: decisionRequestSchema.shape.chosen.optional(), decision_reason: decisionReasonSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), not_doing_line: notDoingLineSchema.optional(), chosen: decisionRequestSchema.shape.chosen.optional(), decision_reason: decisionReasonSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
     .refine(v => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined, '理由は誤りとして外すときだけ指定します')
+    .refine(v => (v.not_doing_line === undefined) === (v.reason !== 'out-of-scope'), '「やらないと決めたこと」として外すときは、当たる行を1つ指定します（ほかの理由では指定しません）')
     .refine(v => v.chosen !== undefined ? v.action === 'resolve' : v.decision_reason === undefined, '選んだ選択肢と理由は、解決にするときだけ指定します')
     .refine(v => v.project_id !== UNASSIGNED_SCOPE || v.action !== 'exclude' || v.reason === UNASSIGNED_EXCLUSION_REASON, 'プロジェクト未定の行は、「もう古い」としてだけ外せます'),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: itemActionSchema, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, ...(packet.chosen !== undefined ? { decision: { chosen: packet.chosen, ...(packet.decision_reason !== undefined ? { reason: packet.decision_reason } : {}) } } : {}), source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, ...(packet.not_doing_line !== undefined ? { notDoingLine: packet.not_doing_line } : {}), ...(packet.chosen !== undefined ? { decision: { chosen: packet.chosen, ...(packet.decision_reason !== undefined ? { reason: packet.decision_reason } : {}) } } : {}), source: packet.source, sourceEventId: id }),
 });
 
 export const itemHintDismiss = defineOperation({
@@ -85,6 +88,15 @@ export const itemWait = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-wait'), project_id: itemScopeSchema, item_key: itemKeySchema, waiting: itemWaitingSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, waitId: waitIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemWait(config, { projectId: packet.project_id, itemKey: packet.item_key, waiting: packet.waiting, source: packet.source, sourceEventId: id }),
+});
+
+// 連絡待ちの「返事が来たかも」（wait-replies.json）を「違う」として見送る。項目（project_id・item_key）と根拠のメモ（input_id）の組で、
+// 同じ項目に別のメモが来れば再び候補に出る。印を外す・完了は、今までの依頼（item-wait・item-resolution）を使う。
+export const itemWaitReply = defineOperation({
+  operation: 'item-wait-reply',
+  request: z.object({ ...requestBase, operation: z.literal('item-wait-reply'), action: z.literal('dismiss'), project_id: itemScopeSchema, item_key: itemKeySchema, input_id: inputIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, inputId: inputIdSchema, dismissalId: waitReplyDismissalIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => dismissWaitReply(config, { projectId: packet.project_id, itemKey: packet.item_key, inputId: packet.input_id, source: packet.source, sourceEventId: id }),
 });
 
 // 「いつかやる」。somedayは変更後の全体（移した日と、最後に見直した日）で、nullは元の欄へ戻す依頼。

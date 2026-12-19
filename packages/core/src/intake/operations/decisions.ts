@@ -6,17 +6,18 @@ import { adoptionTargetSchema } from '../../knowledge-scope.js';
 import { retireKnowledge } from '../../knowledge-retirement.js';
 import { keepPolicy, policyReviewIdSchema } from '../../policy-reviews.js';
 import { defineOperation } from '../operation.js';
-import { digest, outcomeField, requestBase } from '../fields.js';
+import { digest, notDoingField, outcomeField, requestBase } from '../fields.js';
 
 // プロジェクトの案の採用・却下。
 // cover_idsは、同じ対象の案として同じ判断にまとめる確認待ちの案。cover_hashesは同じ順で、本人が確認した内容のハッシュ。本体が同じ組の案かを検証する。
 const projectDecisionRequest = <const Name extends 'project-approve' | 'project-reject'>(operation: Name) =>
-  z.object({ ...requestBase, operation: z.literal(operation), candidate_id: z.string().regex(/^PCAN-[0-9A-HJKMNP-TV-Z]{26}$/), candidate_hash: digest, confirmation_token: digest, cover_ids: z.array(z.string().regex(/^PCAN-[0-9A-HJKMNP-TV-Z]{26}$/)).min(1).max(PROJECT_COVERS_MAX).optional(), cover_hashes: z.array(digest).min(1).max(PROJECT_COVERS_MAX).optional(), outcome: outcomeField.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+  z.object({ ...requestBase, operation: z.literal(operation), candidate_id: z.string().regex(/^PCAN-[0-9A-HJKMNP-TV-Z]{26}$/), candidate_hash: digest, confirmation_token: digest, cover_ids: z.array(z.string().regex(/^PCAN-[0-9A-HJKMNP-TV-Z]{26}$/)).min(1).max(PROJECT_COVERS_MAX).optional(), cover_hashes: z.array(digest).min(1).max(PROJECT_COVERS_MAX).optional(), outcome: outcomeField.optional(), not_doing: notDoingField.optional(), confirmed: z.literal(true), text: z.string() }).strict()
     .refine(v => v.outcome === undefined || v.operation === 'project-approve', '望む結果は採用のときだけ送ります')
+    .refine(v => v.not_doing === undefined || v.operation === 'project-approve', 'やらないことは採用のときだけ送ります')
     .refine(v => (v.cover_ids?.length ?? 0) === (v.cover_hashes?.length ?? 0), 'まとめる案のIDとハッシュの数が一致しません');
 const projectDecisionResult = z.object({ candidateId: z.string().regex(/^PCAN-[0-9A-HJKMNP-TV-Z]{26}$/), projectId: z.string().regex(/^project-[0-9a-hjkmnp-tv-z]{26}$/), decisionId: z.string().regex(/^PAPR-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict();
 const decideProjectFrom = (action: 'approve' | 'reject') => ({ config, id, packet }: { config: Parameters<typeof decideProject>[0]; id: string; packet: z.output<ReturnType<typeof projectDecisionRequest>> }) =>
-  decideProject(config, { candidateId: packet.candidate_id, expectedHash: packet.candidate_hash, confirmationToken: packet.confirmation_token, confirmed: packet.confirmed, action, source: packet.source, sourceEventId: id, ...(packet.cover_ids ? { covers: packet.cover_ids.map((candidateId, i) => ({ candidateId, expectedHash: packet.cover_hashes![i]! })) } : {}), ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}) });
+  decideProject(config, { candidateId: packet.candidate_id, expectedHash: packet.candidate_hash, confirmationToken: packet.confirmation_token, confirmed: packet.confirmed, action, source: packet.source, sourceEventId: id, ...(packet.cover_ids ? { covers: packet.cover_ids.map((candidateId, i) => ({ candidateId, expectedHash: packet.cover_hashes![i]! })) } : {}), ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), ...(packet.not_doing !== undefined ? { notDoing: packet.not_doing } : {}) });
 
 export const projectApprove = defineOperation({
   operation: 'project-approve',

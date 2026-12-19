@@ -5,6 +5,7 @@ import { readEffectiveInputs, correctionNotice, type EffectiveInput } from './ef
 import { readInputs } from './capture.js';
 import { readCorrectionChains } from './corrections.js';
 import { OUTCOME_HEADING, outcomeSection, readProjects, projectIdSchema, resolveProject } from './projects.js';
+import { NOT_DOING_HEADING, notDoingSection } from './project-not-doing.js';
 import { Vault, parseMarkdown, hash } from './storage.js';
 import type { HubConfig, Input } from './types.js';
 import { redactText, secretSettings } from './secrets.js';
@@ -217,9 +218,11 @@ export async function find(config: HubConfig, query: string, options: FindOption
   if (!options.pagingHint) return withBroken(lines.join('\n\n'));
   return withBroken(lines.join('\n\n') + (offset > 0 || more ? `\n\n該当${hits.length}件中 ${offset+1}〜${offset+page.length}件目${more ? `。続きは --offset ${offset+page.length}` : ''}` : ''));
 }
-/** NOWの自動領域の先頭にある望む結果の欄を除く。 */
+/** NOWの自動領域の先頭にある望む結果・やらないことの欄を除く（今の定義から示し直すため）。 */
 function withoutOutcome(auto: string): string {
-  return auto.startsWith(`${OUTCOME_HEADING}\n`) ? auto.replace(/^[^\n]*\n(?:- [^\n]*\n)*\n*/, '') : auto;
+  let rest = auto;
+  while ([OUTCOME_HEADING, NOT_DOING_HEADING].some(h => rest.startsWith(`${h}\n`))) rest = rest.replace(/^[^\n]*\n(?:- [^\n]*\n)*\n*/, '');
+  return rest;
 }
 async function statusNoteSection(vault: Vault, project: { id: string; status: string }): Promise<string> {
   let closing;
@@ -239,7 +242,8 @@ export async function resume(config: HubConfig, project: string): Promise<string
   const notices=(await readEffectiveInputs(config)).filter(e=>e.pendingCorrection&&(e.chain.root.project===project||(e.receipt&&associatedProjects(e.chain.root,e.receipt,config).includes(project)))).map(correctionNotice).join('\n');
   // 望む結果は今の定義から示す（NOWに載せた欄は、手で書き換えた定義をまだ反映していないことがあるため置き換える）。
   // 休止・完了で、切り替えたときに本人が残した締めのひとこと（再開の手がかりなど）を望む結果の前に添える。壊れた状態の記録はdoctorで示し、ここでは省く。
-  const outcome = await statusNoteSection(new Vault(config), definition) + outcomeSection(definition.outcome);
+  // やらないことも今の定義から、望む結果の後に示す（別のAIが範囲を広げないように）。
+  const outcome = await statusNoteSection(new Vault(config), definition) + outcomeSection(definition.outcome) + notDoingSection(definition.not_doing);
   if (!raw) return `# ${definition.title}\n\n${outcome}# 現在地\n不明（整理済みの根拠なし）\n\n# 次の一手\n不明\n\n# 未解決\n不明\n`;
   let parsed: { meta: Record<string, unknown>; text: string };
   try { parsed = parseMarkdown(raw); } catch { return '不明（NOW.mdを読めません。frontmatterの形式が不正です。doctorで確認してください）'; }

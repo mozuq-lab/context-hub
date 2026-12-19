@@ -18,9 +18,11 @@ import { readMetricValues, readProjectMetrics } from './project-metrics.js';
 import { readProjectConcerns } from './project-concerns.js';
 import { readGoals } from './goals.js';
 import { readKeywordHintDismissals } from './project-keyword-hints.js';
+import { readWaitReplyDismissals } from './item-wait-replies.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { readOrganizeRetries } from './organize-retries.js';
 import { AREA_CHARS, invalidArea } from './areas.js';
+import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, invalidNotDoing, notDoingLimitMessage } from './project-not-doing.js';
 import { readProjectAreaChanges } from './project-areas.js';
 import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
@@ -77,6 +79,8 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   // 手で書いた領域が規則に合わなければ、付いていないものとして読む。書き直しを促す。
   try { for (const project of await readProjects(config)) { const raw = await vault.read(`10_projects/${project.id}/project.md`); if (raw !== undefined && invalidArea(parseMarkdown(raw).meta.area)) issues.push(`領域（area）が読めません（1行・${AREA_CHARS}文字以内の名前にしてください。読めるまで領域なしとして扱います）: 10_projects/${project.id}/project.md`); } } catch { /* 不正な定義は上で示す。 */ }
   try { for (const path of (await readProjectAreaChanges(vault)).problems) issues.push(`領域の変更の記録が不正です: ${path}`); } catch { issues.push('領域の変更の記録を走査できません'); }
+  // 手で書いたやらないことが規則に合わない・上限を超えていても、読める行は読む（AIへは先頭の5件・各100文字だけを渡す）。書き直しを促す。
+  try { for (const project of await readProjects(config)) { const raw = await vault.read(`10_projects/${project.id}/project.md`); if (raw !== undefined && invalidNotDoing(parseMarkdown(raw).meta.not_doing)) issues.push(`${notDoingLimitMessage}（1行1件の一覧で書いてください。AIへは先頭の${PROJECT_NOT_DOING_MAX}件・各${PROJECT_NOT_DOING_CHARS}文字だけを渡します）: 10_projects/${project.id}/project.md`); } } catch { /* 定義の不正は上で報告する。 */ }
   // 手で書いた望む結果が上限を超えていても定義は読む（AIへは先頭だけを渡す）。書き直しを促す。
   try { for (const project of await readProjects(config)) { try { normalizeOutcome(project.outcome ?? ''); } catch (error) { issues.push(`${error instanceof Error ? error.message : '望む結果を確認してください'}${cleanOutcome(project.outcome).length > PROJECT_OUTCOME_CHARS ? `（AIへは先頭の${PROJECT_OUTCOME_CHARS}文字だけを渡します）` : ''}: 10_projects/${project.id}/project.md`); } } } catch { /* 定義の不正は上で報告する。 */ }
   try { for (const project of await readProjects(config)) if (await historyStopped(vault, project.id)) issues.push(`経緯の更新が止まっています（手で変更されています）: 10_projects/${project.id}/HISTORY.md`); } catch { /* 定義の不正は上で報告する。 */ }
@@ -92,6 +96,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readProjectConcerns(vault)).problems) issues.push(`懸念の記録が不正です: ${path}`); } catch { issues.push('懸念の記録を走査できません'); }
   try { for (const path of (await readGoals(vault)).problems) issues.push(`目標の記録が不正です: ${path}`); } catch { issues.push('目標の記録を走査できません'); }
+  try { for (const path of (await readWaitReplyDismissals(vault)).problems) issues.push(`連絡待ちの「返事が来たかも」の「違う」の記録が不正です: ${path}`); } catch { issues.push('連絡待ちの「返事が来たかも」の「違う」の記録を走査できません'); }
   try { for (const path of (await readKeywordHintDismissals(vault)).problems) issues.push(`キーワードの候補の「候補にしない」の記録が不正です: ${path}`); } catch { issues.push('キーワードの候補の「候補にしない」の記録を走査できません'); }
   try { for (const path of (await readDayCloses(vault)).problems) issues.push(`1日の締めの記録が不正です: ${path}`); } catch { issues.push('1日の締めの記録を走査できません'); }
   try { for (const path of (await readReferenceMarks(vault)).problems) issues.push(`資料の記録が不正です: ${path}`); } catch { issues.push('資料の記録を走査できません'); }

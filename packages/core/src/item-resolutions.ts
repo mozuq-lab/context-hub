@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault, hash, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
-import { assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, readProjects } from './projects.js';
+import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, readProjects } from './projects.js';
+import { PROJECT_NOT_DOING_CHARS, notDoingLines } from './project-not-doing.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -13,18 +14,25 @@ export const itemSections = ['next', 'open'] as const;
 export type ItemSection = typeof itemSections[number];
 export const itemActions = ['resolve', 'reopen', 'exclude'] as const;
 export type ItemAction = typeof itemActions[number];
-/** 誤りとして外す理由。wrong-project: このプロジェクトの話ではない / misread: AIの読み違い / outdated: もう古い。 */
-export const exclusionReasons = ['wrong-project', 'misread', 'outdated'] as const;
+/**
+ * 誤りとして外す理由。wrong-project: このプロジェクトの話ではない / misread: AIの読み違い / outdated: もう古い /
+ * out-of-scope: 本人がプロジェクトの「やらないこと」と決めた範囲の外（どの行に当たるかをnot_doing_lineに残す。project-not-doing.ts）。
+ */
+export const exclusionReasons = ['wrong-project', 'misread', 'outdated', 'out-of-scope'] as const;
 export type ExclusionReason = typeof exclusionReasons[number];
 export const exclusionReasonSchema = z.enum(exclusionReasons);
-export const exclusionReasonLabels: Record<ExclusionReason, string> = { 'wrong-project': '別のプロジェクトの話', misread: '読み違い', outdated: 'もう古い' };
+export const exclusionReasonLabels: Record<ExclusionReason, string> = { 'wrong-project': '別のプロジェクトの話', misread: '読み違い', outdated: 'もう古い', 'out-of-scope': 'やらないと決めたこと' };
+/** 「やらないこと」に当たるとして外した行（外したときの行の文。後で行を消しても記録は残す）。 */
+export const notDoingLineSchema = z.string().min(1).max(PROJECT_NOT_DOING_CHARS).regex(/^[^\p{Cc}]+$/u).refine(v => v.trim() === v, '前後の空白は付けられません');
+/** 外した理由の表示（やらないことに当たるときは、当たった行を添える）。 */
+export const exclusionReasonText = (reason: ExclusionReason, line?: string): string => `${exclusionReasonLabels[reason]}${reason === 'out-of-scope' && line ? `「${line}」` : ''}`;
 export const EXCLUSION_NOTE_CHARS = 200;
 /** 本人の一言。1行で、制御文字を含めない（NOWの1行とモデルへ渡す資料に載せるため）。 */
 export const exclusionNoteSchema = z.string().min(1).max(EXCLUSION_NOTE_CHARS).regex(/^[^\p{Cc}]+$/u).refine(v => v.trim() === v, '前後の空白は付けられません');
 /** 依頼で受け付ける一言。行区切り（U+2028・U+2029）も改行として断る（記録の読み取りは、これを確かめる前の記録も読めるよう上の規則のまま）。 */
 export const exclusionNoteRequestSchema = exclusionNoteSchema.refine(v => !/[\u2028\u2029]/.test(v), '一言は1行で書いてください');
 /** 理由は「外す」にだけ必須で、一言は「外す」にだけ付けられる。 */
-const exclusionFields = (v: { action: ItemAction; reason?: ExclusionReason; note?: string }) => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined;
+const exclusionFields = (v: { action: ItemAction; reason?: ExclusionReason; note?: string; not_doing_line?: string }) => (v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined) && (v.not_doing_line === undefined) === (v.reason !== 'out-of-scope');
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const resolutionIdSchema = z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/);
 const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -42,13 +50,13 @@ export const itemResolutionSchema = z.object({
   schema_version: z.literal(1), id: resolutionIdSchema, project_id: itemScopeSchema, item_key: digest, section: z.enum(itemSections),
   text: z.string().max(4000), input_id: inputIdSchema, action: z.enum(itemActions), source: z.string().min(1).max(200),
   source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
-  reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional(),
-}).strict().refine(exclusionFields, '理由は誤りとして外す記録にだけ指定します');
+  reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional(), not_doing_line: notDoingLineSchema.optional(),
+}).strict().refine(exclusionFields, '理由は誤りとして外す記録にだけ指定します（やらないことに当たる行は、その理由のときだけ）');
 export type ItemResolution = z.infer<typeof itemResolutionSchema>;
 const nowItemSchema = z.object({
   key: digest, section: z.enum(itemSections), label: z.string().max(200), text: z.string().max(4000), input_id: inputIdSchema,
   // 完了・解決（actionなし）か、誤りとして外した記録（action: exclude と理由・一言）。どちらも欄からは外れる。
-  resolution: z.object({ id: resolutionIdSchema, at: z.string().datetime({ offset: true }), source: z.string().max(200), action: z.literal('exclude').optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional() }).strict().nullable(),
+  resolution: z.object({ id: resolutionIdSchema, at: z.string().datetime({ offset: true }), source: z.string().max(200), action: z.literal('exclude').optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional(), not_doing_line: notDoingLineSchema.optional() }).strict().nullable(),
   // 本人が付けた期日・見直す日（item-schedules）。旧版の一覧にはない。
   // repeatは定例の繰り返し（unit・every、毎月はday）。繰り返しのない項目と旧版の一覧にはない。
   // weekdaysは曜日の指定（1=月 … 7=日）。曜日を知らない版のアプリがrepeatを読めるよう、repeatの外に置く（記録ではrepeatの中にある）。
@@ -247,10 +255,11 @@ export async function readNowItems(vault: Vault, projectId: string): Promise<Now
 
 export interface ItemResolutionRequest {
   projectId: string; itemKey: string; action: ItemAction; source: string; sourceEventId?: string; /** 誤りとして外す理由（action: exclude のときだけ、必須）。 */ reason?: ExclusionReason; /** 本人の一言（任意）。 */ note?: string;
+  /** やらないことに当たるとして外すときの、当たった行（reason: out-of-scope のときだけ、必須。今のproject.mdのnot_doingの行であること）。 */ notDoingLine?: string;
   /** 並べた選択肢から決めて解決にするときの、選んだ選択肢の名前と理由（action: resolve の未解決だけ。item-options.ts）。 */ decision?: { chosen: string; reason?: string };
 }
 export interface ItemResolutionResult { projectId: string; itemKey: string; action: ItemAction; resolutionId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), decision: z.object({ chosen: z.string(), reason: z.string().optional() }).strict().optional() }).strict();
+const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), notDoingLine: notDoingLineSchema.optional(), decision: z.object({ chosen: z.string(), reason: z.string().optional() }).strict().optional() }).strict();
 
 /**
  * 直近に生成したNOW項目の一覧にある項目だけを、完了・解決にする、誤りとして外す、または未解決へ戻す。
@@ -259,7 +268,7 @@ const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, ac
  */
 export async function setItemResolution(config: HubConfig, request: ItemResolutionRequest): Promise<ItemResolutionResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (!exclusionFields(r)) throw new Error(r.action === 'exclude' ? '誤りとして外す理由を指定してください' : '理由と一言は、誤りとして外すときだけ指定できます');
+  if (!exclusionFields({ ...r, ...(r.notDoingLine !== undefined ? { not_doing_line: r.notDoingLine } : {}) })) throw new Error(r.action !== 'exclude' ? '理由と一言は、誤りとして外すときだけ指定できます' : r.reason === undefined ? '誤りとして外す理由を指定してください' : '「やらないと決めたこと」として外すときは、当たる行を1つ指定してください（ほかの理由では指定しません）');
   // NOWの再生成はviews.tsに依存するため、循環を避けて遅延読込する。
   const { rebuildNowLocked, rebuildNowsForInputLocked, readReceipts } = await import('./views.js');
   const unassigned = r.projectId === UNASSIGNED_SCOPE;
@@ -288,7 +297,7 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
       // 再送の照合は記録のままで行う（受け付けた後にプロジェクトが統合されても、同じ依頼として扱う）。
       const previous = (await readItemResolutions(vault, { raw: true })).find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
-        if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey || previous.action !== r.action || previous.reason !== r.reason || previous.note !== r.note) throw new Error('同じ受付IDで別の解決報告が記録されています');
+        if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey || previous.action !== r.action || previous.reason !== r.reason || previous.note !== r.note || previous.not_doing_line !== r.notDoingLine) throw new Error('同じ受付IDで別の解決報告が記録されています');
         // 決めた記録は解決の記録より先に書くので、解決の記録があれば決めた記録もある。同じ決め方かを確かめる。
         if (decision || previous.action === 'resolve') {
           const { readItemOptions } = decide ?? await import('./item-options.js');
@@ -308,7 +317,9 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     if (r.action !== 'reopen' && active) throw new ItemTargetError({ code: 'item-closed', state: active.action === 'exclude' ? 'excluded' : 'resolved' }, active.action === 'exclude' ? 'この項目は既に誤りとして外しています。変えるときは未解決に戻してから操作してください' : 'この項目は既に解決済みです');
     if (r.action === 'reopen' && !active) throw new ItemTargetError({ code: 'item-open' }, 'この項目は解決済みではありません');
     // 本人が追加した行動はAIの読み取りではないため、読み違い・別のプロジェクトの話としては外さない（その例をモデルへ渡さないため）。
-    if (r.action === 'exclude' && item.action && r.reason !== 'outdated') throw new Error('本人が追加した行動は、「もう古い」としてだけ外せます（読み違い・別のプロジェクトの話はAIの読み取りに使います）');
+    if (r.action === 'exclude' && item.action && r.reason !== 'outdated') throw new Error('本人が追加した行動は、「もう古い」としてだけ外せます（読み違い・別のプロジェクトの話・やらないと決めたことはAIの読み取りに使います）');
+    // 「やらないと決めたこと」は、今の定義にある行に当たるときだけ（行を消した・書き換えた後の依頼は、定義を確かめ直してもらう）。
+    if (r.notDoingLine !== undefined && !notDoingLines(projects.find(p => p.id === r.projectId)?.not_doing).includes(r.notDoingLine)) throw new ProjectChangeError('changed', 'やらないことの行が見つかりません。プロジェクトの定義を確かめ直してください');
     let id = `RES-${ulid()}`;
     if (decide && decision) {
       // 決めた記録を先に書き、そこに解決の記録IDを残す（解決の記録を書く前に停止しても、同じ受付IDの再送で同じIDの解決の記録を書く）。
@@ -319,7 +330,7 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     const record: ItemResolution = {
       schema_version: 1, id, project_id: r.projectId, item_key: r.itemKey, section: item.section, text: item.text, input_id: item.input_id,
       action: r.action, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
-      ...(r.reason ? { reason: r.reason } : {}), ...(r.note ? { note: r.note } : {}),
+      ...(r.reason ? { reason: r.reason } : {}), ...(r.note ? { note: r.note } : {}), ...(r.notDoingLine !== undefined ? { not_doing_line: r.notDoingLine } : {}),
     };
     if (!await vault.create(`${resolutionDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('解決記録が競合しました');
     await rebuild(wide(record, active));

@@ -30,6 +30,9 @@ const RULES = {
   'goal-title': '目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
   'goal-phase': '目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）',
   'today-in': '設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
+  'not-doing-lines': 'project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く',
+  'not-doing-normalize': '送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）',
+  'not-doing-line': '「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか',
 };
 
 /** 本体のビルド（@context-hub/core）から、規則ごとの {rule, name, input, expected} を作る。 */
@@ -100,6 +103,14 @@ export function buildRuleCases(core) {
   const goal = { start: '2026-12-01', end: '2027-02-28' };
   for (const day of ['2026-11-30', '2026-12-01', '2027-01-15', '2027-02-28', '2027-03-01', '2027-04-10'])
     add('goal-phase', day, { ...goal, today: day }, { phase: core.goalPhase(goal, day), days_left: core.goalDaysLeft(goal, day) });
+  const notDoing = [['plain', ['iOS版は作らない', '有料プランは扱わない']], ['bullets', ['- iOS版は作らない', '* 英語版', '+ 有料', '・ 紙の資料', '-- 二重']], ['blank-and-dup', ['', '  ', 'ＡＢＣ', 'abc', 'Abc ']], ['controls', ['iOS\t版\u0007は作らない', '行\u2028区切り']],
+    ['string', 'iOS版は作らない\r\n- 英語版\n\n有料プラン'], ['non-string', [1, 'ok', null]], ['six', ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']], ['emoji-100', ['🎯'.repeat(100)]], ['emoji-101', ['🎯'.repeat(101)]], ['kana-101', ['あ'.repeat(101)]], ['empty', []]];
+  for (const [name, value] of notDoing) {
+    add('not-doing-lines', name, { value }, core.notDoingLines(value));
+    if (Array.isArray(value) && value.every(v => typeof v === 'string')) { let out = null; try { out = core.normalizeNotDoing(value); } catch { /* 上限を超える */ } add('not-doing-normalize', name, { value }, out); }
+  }
+  for (const [name, text] of [['ok', 'iOS版は作らない — 端末を持っていない'], ['empty', ''], ['leading-space', ' iOS'], ['tab', 'iOS\t版'], ['newline', 'iOS\n版'], ['emoji-100', '🎯'.repeat(100)], ['emoji-101', '🎯'.repeat(101)], ['full-width-space', 'iOS\u3000']])
+    add('not-doing-line', name, { text }, core.notDoingLineSchema.safeParse(text).success);
   for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
     add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
   return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };
