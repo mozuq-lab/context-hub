@@ -70,9 +70,13 @@ test('受付ファイルで追加した行動は、モデルを呼ばずに本�
   await organize(config, llm);
   expect(section(await now(), '次の一手')).toContain('本人が追加: 見積もりを依頼する');
   expect(section(await now(), '次の一手')).not.toContain('利用者に見せる');
-  // 次のcycleでも整理の対象にしない。
+  // 次のcycleでも整理の対象にしない（モデルを呼ぶのは、まだ見せていない行がある置き場の似た行の判定の1回だけ）。
+  const cycled = await runCycle(config, llm);
+  expect(cycled.organize.processed).toBe(0);
+  expect(cycled.dedupe).toMatchObject({ ran: true, scopes: 1 });
+  expect(llm.calls).toBe(3);
   await runCycle(config, llm);
-  expect(llm.calls).toBe(2);
+  expect(llm.calls).toBe(3);
 });
 
 test('追加した行動に、完了報告・未解決へ戻す・誤りとして外す・期日と見直す日が既存の操作のまま使える', async () => {

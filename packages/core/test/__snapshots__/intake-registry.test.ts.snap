@@ -57,6 +57,7 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-options",
     "goals",
     "keyword-hint-dismiss",
+    "item-unfold",
     "item-wait-reply"
   ],
   "capture_fields": [

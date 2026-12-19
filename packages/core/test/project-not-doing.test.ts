@@ -147,7 +147,8 @@ test('NOWとresumeの望む結果の後にやらないことを示し、手で�
   expect(await resume(config, 'garden')).toContain('# やらないこと（本人が決めた範囲の外）\n- 品種改良\n');
   expect(await resume(config, 'garden')).not.toContain('温室は建てない');
   const llm = { complete: vi.fn(async () => { throw new Error('呼ばない'); }) };
-  await runCycle(config, llm);
+  // 似た行の判定（dedupe）は新しい行をモデルに見せるので、ここでは止めて定義の反映だけを見る。
+  await runCycle({ ...config, dedupe: { ...config.dedupe!, enabled: false } }, llm);
   expect(llm.complete).not.toHaveBeenCalled();
   expect(await vault.read(nowPath)).toContain('# やらないこと（本人が決めた範囲の外）\n- 品種改良\n\n# 現在地');
 });

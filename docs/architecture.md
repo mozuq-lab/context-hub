@@ -72,6 +72,8 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/tags.json            メモの本文に書いた #タグ ごとの件数と最後に使った日時（派生。アプリが読む）
 90_system/project-keyword-hints.json 手がかりのないメモに繰り返し出る語（プロジェクトのキーワードの候補。派生。アプリが読む。本文は置かない）
 90_system/keyword-hint-dismissals/ 本人がキーワードの候補から外した語（「候補にしない」）
+90_system/folds/               言い換えの似た行をAIが同じことと判定した記録（FLD-*.json）と、AIに見せた行の記録（checked.json）
+90_system/unfolds/             本人がまとめた行を分けた記録
 90_system/wait-replies.json 連絡待ちの「返事が来たかも」（派生。アプリが読む。抜き書きは伏せ字を通す）
 90_system/wait-reply-dismissals/ 本人が「違う」とした、連絡待ちの項目と根拠のメモの組
 90_system/answers/             記録に聞くの問いと答え（30日で片付ける）

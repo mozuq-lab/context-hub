@@ -28,6 +28,7 @@ import { blockedLabel, effectiveBlocks, readItemBlocks, type ItemBlockRecord } f
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL } from './item-somedays.js';
 import { evidenceBound, inputWhen } from './happened.js';
 import { dismissalKey, readHintDismissals } from './resolution-hints.js';
+import { computeScopeFolds, foldRecordsFor, foldSectionRows, proposalFoldKey, readFoldRecords, type FoldRow } from './item-folds.js';
 import { appliedReread, readExclusionOverlays } from './item-rereads.js';
 import { ACTION_LABEL, actionSource, movedActionIds, sourceRef } from './actions.js';
 import type { HubConfig, Input, Project, Receipt } from './types.js';
@@ -288,7 +289,29 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, promises, delegations, choices, milestones, somedays, steps, blocks, progress].some(m => m.has(key)));
   for (const key of copies.openKeys) items.delete(key);
   open.splice(0, open.length, ...open.filter(r => !copies.openKeys.has(r.slice(r.lastIndexOf(mark) + 1))));
-  const proposalRows = proposals.filter((_, i) => !copies.proposalIndexes.has(i)).map(p => p.row);
+  // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、欄から外す（item-folds.ts）。本人が扱った行はまとめない。
+  const markedKey = (key: string) => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, promises, delegations, choices, milestones, somedays, steps, blocks, progress].some(m => m.has(key));
+  const keptProposals = proposals.filter((_, i) => !copies.proposalIndexes.has(i)), foldAt = (inputId: string) => Date.parse(occurredAt.get(inputId) ?? '') || 0;
+  const foldRows = new Map<string, FoldRow>();
+  for (const i of items.values()) foldRows.set(i.key, { key: i.key, section: i.section, text: i.text, input_id: i.input_id, at: foldAt(i.input_id), own: i.action !== undefined, locked: markedKey(i.key), resolution: i.resolution ? { at: i.resolution.at, ...(i.resolution.action === 'exclude' ? { action: 'exclude' as const } : {}) } : null });
+  for (const p of keptProposals) { const key = proposalFoldKey(projectId, p.input_id, p.text); if (!foldRows.has(key)) foldRows.set(key, { key, section: 'proposal', text: p.text, input_id: p.input_id, at: foldAt(p.input_id) }); }
+  // 統合元（と、統合を取り消した後の統合先）で作ったまとめ・分けた記録は、そのプロジェクトIDで作ったキーなので、このプロジェクトのキーへ読み替える（下の「片付いたかも」と同じ範囲）。
+  const windows = await closedMergeWindows(vault, mergeTargets(projects)), owners = [projectId, ...sources];
+  const formerInto = [...windows.values()].flat().filter(w => owners.includes(w.from));
+  const otherScopes = [...sources, ...new Set(formerInto.map(w => w.into))], foldAlias = new Map<string, string>();
+  // 提案を「やることに確定」すると、提案の行は欄から消えて行動になる。その提案へのまとめは、行動へのまとめとして読む（言い換えの行が提案に戻らないように）。
+  for (const i of items.values()) if (i.action?.from && !i.action.from.key) foldAlias.set(proposalFoldKey(projectId, i.action.from.input_id, i.action.from.text), i.key);
+  for (const row of foldRows.values()) for (const other of otherScopes) {
+    if (row.section === 'proposal') foldAlias.set(proposalFoldKey(other, row.input_id!, row.text), row.key);
+    else foldAlias.set(itemKey(other, row.section as ItemSection, row.input_id!, row.text), row.key);
+  }
+  const folded = computeScopeFolds([...foldRows.values()], foldRecordsFor(await readFoldRecords(vault), [projectId, ...otherScopes], k => foldAlias.get(k) ?? k));
+  for (const key of folded.into.keys()) items.delete(key);
+  const unfoldedRow = (r: string) => !folded.into.has(r.slice(r.lastIndexOf(mark) + 1));
+  next.splice(0, next.length, ...next.filter(unfoldedRow)); open.splice(0, open.length, ...open.filter(unfoldedRow));
+  const shownProposals = keptProposals.filter(p => !folded.into.has(proposalFoldKey(projectId, p.input_id, p.text))), proposalRows = shownProposals.map(p => p.row);
+  // 欄に並ぶ提案の行は、項目一覧にも載せる（言い換えの判定に渡すため。item-dedupe.ts）。同じ行は1回だけ。
+  const listedProposals = [...new Map(shownProposals.map(p => [proposalFoldKey(projectId, p.input_id, p.text), { key: proposalFoldKey(projectId, p.input_id, p.text), text: p.text.slice(0, 4000), input_id: p.input_id }])).values()].slice(0, 500);
   // 連絡待ちの印は行末に示す（相手の名前は載せない。NOWは別AI向けのcontext・bundleの元になるため。相手は項目一覧とHOMEに載せる）。
   // 「いつかやる」へ移した項目も、欄に置いたまま行末に示す（今は取り組まないことを、NOWを読む別AIにも伝える）。
   const dated = (rows: string[]) => rows.map(r => r.replace(new RegExp(`${mark}([a-f0-9]{64})$`), (_, key: string) => { const s = scheduled.get(key), e = efforts.get(key), t = contexts.get(key), f = references.get(key), w = waits.get(key), d = somedays.get(key), p = steps.get(key), b = blocks.get(key), g = progress.get(key), o = promises.get(key), l = delegations.get(key), c = choices.get(key), label = [d ? SOMEDAY_LABEL : '', o ? promiseLabel(o) : '', l ? delegationLabel(l) : '', w ? waitingLabel(w) : '', b ? blockedLabel(b) : '', g && !w && !d ? progressLabel(g) : '', s ? scheduleLabel(s) : '', e ? effortLabel(e) : '', t ? contextsLabel(t) : '', f ? referencesLabel(f) : '', p ? nowStepsLabel(p) : '', c ? optionsLabel(c) : ''].filter(Boolean).join('・'); return label ? ` — ${label}` : ''; }));
@@ -297,10 +320,10 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   // 訂正が未反映のメモ・本人が「違う」と見送った組・最後の「未解決に戻す」より前の整理からは示さない。
   // 統合元で整理・見送りしたときの項目キーは統合元のIDで作られているため、同じ項目のこのプロジェクトでのキーへ対応付ける。
   // 統合を取り消した後は、統合していた間に統合先で見送った組も、このプロジェクトの見送りとして読む（完了報告・日付の読み替えと同じ期間）。
-  const windows = await closedMergeWindows(vault, mergeTargets(projects)), owners = [projectId, ...sources];
-  const formerInto = [...windows.values()].flat().filter(w => owners.includes(w.from));
   const alias = new Map<string, string>();
   for (const item of items.values()) for (const other of [...sources, ...new Set(formerInto.map(w => w.into))]) alias.set(itemKey(other, item.section, item.input_id, item.text), item.key);
+  // まとめた行を指す「片付いたかも」・作業の名指しは、代表の行のものとして読む。
+  for (const [key, lead] of folded.into) if (items.has(lead)) alias.set(key, lead);
   const dismissed = new Set((await readHintDismissals(vault)).filter(d => d.project_id === projectId || sources.includes(d.project_id) || formerInto.some(w => w.into === d.project_id && withinMergeWindow(windows, w.into, w.from, d.created_at))).map(d => dismissalKey(projectId, alias.get(d.item_key) ?? d.item_key, d.input_id)));
   const reopenedAt = new Map<string, number>();
   for (const r of resolutionRecords) if (r.project_id === projectId && r.action === 'reopen') reopenedAt.set(r.item_key, Math.max(reopenedAt.get(r.item_key) ?? 0, Date.parse(r.created_at)));
@@ -349,9 +372,9 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   // 欄が空になった理由。誤りとして外した項目だけで空になったときは、完了・解決と書かない。
   const closedNote = (section: ItemSection, reported: string) => [...items.values()].some(i => i.section === section && i.resolution && i.resolution.action !== 'exclude') ? reported : '誤りとして外した項目のみ';
   // 本人が書いた望む結果・やらないことを先頭に置く（定義を変えたときと、手で書き換えた定義をcycleで見つけたときに作り直す）。
-  const auto = `\n${definitionSections(projects.find(p => p.id === projectId))}# 現在地\n${current.join('\n') || fallback}\n\n# 次の一手\n${next.join('\n') || ((latest || actions.length) && [...items.values()].some(i => i.section === 'next') ? `- 残っている次の一手はありません（${closedNote('next', '完了報告済み')}）` : fallback)}\n\n## 提案\n${[...new Set(proposalRows)].join('\n') || '- 提案はありません'}\n\n# 未解決\n${[...new Set(open)].join('\n') || ([...items.values()].some(i => i.section === 'open') ? `- 残っている未解決はありません（${closedNote('open', '解決報告済み')}）` : '- 不明（未解決事項の確認が必要です）')}\n${hintRows.length ? `\n# 片付いたかも（AI推定・本人の確認待ち）\nメモの記述から、片付いた可能性がある項目です。AIの推定で、まだ完了・解決にはしていません。アプリで確認するか、\`ctx item list\`でキーを確かめて\`ctx item resolve\`（違う場合は\`ctx item dismiss-hint\`）を使ってください。\n${hintRows.join('\n')}\n` : ''}${done.length ? `\n# 解決済み・完了（本人報告）\n${done.join('\n')}\n` : ''}${excluded.length ? `\n# 誤りとして外した項目（本人報告）\nAIの読み違いなどとして、本人が外した項目です。完了・解決ではありません。理由と一言は、次からの整理でAIへ渡します。戻すときはアプリか\`ctx item reopen\`を使ってください。\n${excluded.join('\n')}\n` : ''}`;
+  const auto = `\n${definitionSections(projects.find(p => p.id === projectId))}# 現在地\n${current.join('\n') || fallback}\n\n# 次の一手\n${next.join('\n') || ((latest || actions.length) && [...items.values()].some(i => i.section === 'next') ? `- 残っている次の一手はありません（${closedNote('next', '完了報告済み')}）` : fallback)}\n\n## 提案\n${[...new Set(proposalRows)].join('\n') || '- 提案はありません'}\n\n# 未解決\n${[...new Set(open)].join('\n') || ([...items.values()].some(i => i.section === 'open') ? `- 残っている未解決はありません（${closedNote('open', '解決報告済み')}）` : '- 不明（未解決事項の確認が必要です）')}\n${hintRows.length ? `\n# 片付いたかも（AI推定・本人の確認待ち）\nメモの記述から、片付いた可能性がある項目です。AIの推定で、まだ完了・解決にはしていません。アプリで確認するか、\`ctx item list\`でキーを確かめて\`ctx item resolve\`（違う場合は\`ctx item dismiss-hint\`）を使ってください。\n${hintRows.join('\n')}\n` : ''}${done.length ? `\n# 解決済み・完了（本人報告）\n${done.join('\n')}\n` : ''}${excluded.length ? `\n# 誤りとして外した項目（本人報告）\nAIの読み違いなどとして、本人が外した項目です。完了・解決ではありません。理由と一言は、次からの整理でAIへ渡します。戻すときはアプリか\`ctx item reopen\`を使ってください。\n${excluded.join('\n')}\n` : ''}${folded.entries.length ? `\n# まとめた似た行（自動）\nほぼ同じ内容の行を、→の先の行へまとめました。欄には→の先の行だけを載せています。分けるときはアプリか\`ctx item unfold\`を使ってください。\n${foldSectionRows(folded.entries, plain).join('\n')}\n` : ''}`;
   // 項目一覧はNOWの手動編集と無関係に、常に最新の整理結果から書き直す。
-  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()] }, null, 2) + '\n');
+  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(listedProposals.length ? { proposals: listedProposals } : {}) }, null, 2) + '\n');
   // NOWは書く直前に読み、手編集の有無を判定する（読んでから書くまでの間に同期で届いた手編集を上書きしにくくする）。
   const relative = `10_projects/${projectId}/NOW.md`; const existing = await vault.read(relative);
   let before = `${manualPlaceholder}\n\n`; let after = '\n'; let oldMeta: Record<string, unknown> = {}; let conflict = false;

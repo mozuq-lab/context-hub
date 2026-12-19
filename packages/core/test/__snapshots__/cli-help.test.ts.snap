@@ -548,6 +548,7 @@ Commands:
   add [options] <project> [text]                     本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
   move [options] <project> <key> <to>                本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。戻すときは、移した先の行動をもう一度移す
   dismiss-hint [options] <project> <key> <input-id>  「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
+  unfold [options] <scope> <key>                     ほぼ同じ行としてまとめた行を分けて、元の欄へ戻す（scopeはプロジェクトID・_unassigned・_policies、keyは項目一覧のfoldsのkeyか方針の候補ID）
   schedule [options] <project> <key>                 項目に期日・次に見直す日・繰り返しを付ける（noneで外す。指定しなかったものは今のものを保つ）
   effort [options] <project> <key>                   項目に手間の目安を付ける（quick=15分ほど、hour=1時間ほど、half-day=半日以上。noneで外す）。空いた時間に合う項目を選ぶ手掛かりにする。AIは推測しない
   contexts [options] <project> <key> [tags...]       項目の場所・道具の札（例: 家・外出先・PC・電話）を、指定した札の全体に置き換える（8個まで・1つ20文字以内）。今いる場所や手元の道具でできる項目を選ぶ手掛かりにする。AIは付けない
@@ -840,6 +841,14 @@ Options:
   --back      終えた手順を1つ戻す
   --clear     手順を外す
   --confirm   項目を確認した本人による操作
+  -h, --help  display help for command
+",
+  "ctx item unfold": "Usage: ctx item unfold [options] <scope> <key>
+
+ほぼ同じ行としてまとめた行を分けて、元の欄へ戻す（scopeはプロジェクトID・_unassigned・_policies、keyは項目一覧のfoldsのkeyか方針の候補ID）
+
+Options:
+  --confirm   まとめた行を確認した本人による操作
   -h, --help  display help for command
 ",
   "ctx item wait": "Usage: ctx item wait [options] <project> <key>

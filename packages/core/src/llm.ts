@@ -218,6 +218,18 @@ function mockSynthesis(payload: MockSynthesisPayload): string {
   });
 }
 
+interface MockDedupePayload { scopes?: { rows: { ref: string; text: string; new?: boolean }[] }[] }
+/** デモ・検証用: 似た行の判定へ、末尾の「（言い換え）」を除くと同じ文面になる行を組にして返す（同じ文面だけの組はコードがまとめるので返さない）。 */
+function mockDedupe(payload: MockDedupePayload): string {
+  const groups: { refs: string[] }[] = [];
+  for (const scope of payload.scopes ?? []) {
+    const by = new Map<string, { ref: string; text: string; new?: boolean }[]>();
+    for (const row of scope.rows) { const base = row.text.replace(/（言い換え）$/, ''); by.set(base, [...(by.get(base) ?? []), row]); }
+    for (const rows of by.values()) if (rows.length >= 2 && rows.some(r => r.new) && rows.some(r => r.text.endsWith('（言い換え）'))) groups.push({ refs: rows.map(r => r.ref) });
+  }
+  return JSON.stringify({ groups });
+}
+
 interface MockAskPayload { sources?: { ref: string; text: string }[] }
 /** デモ・検証用: 記録に聞くの依頼へ、問いに最も近い記録（先頭）の最初の行をそのまま引用して答える。 */
 function mockAsk(payload: MockAskPayload): string {
@@ -246,6 +258,7 @@ export class MockLlm implements LlmClient {
     const payload = JSON.parse(prompt.slice(prompt.indexOf(dataMarker) + dataMarker.length)) as { operation?:string; metadata: { kind: string }; existing_projects: Pick<Project, 'id' | 'title' | 'aliases' | 'keywords'>[]; source_text: string; open_items?: { ref: string; text: string }[]; excluded_items?: { text: string; reason: string; own: boolean }[] };
     if (payload.operation === 'synthesis') return { text: mockSynthesis(payload as unknown as MockSynthesisPayload), model: 'mock' };
     if (payload.operation === 'ask') return { text: mockAsk(payload as unknown as MockAskPayload), model: 'mock' };
+    if (payload.operation === 'dedupe') return { text: mockDedupe(payload as unknown as MockDedupePayload), model: 'mock' };
     if (payload.operation === 'research-records') return { text: mockResearchRecords(payload as unknown as MockResearchRecordsPayload), model: 'mock' };
     const text = payload.source_text;
     const result: OrganizeResult = { category: 'unclassified', summary: text.trim().replace(/\s+/g, ' ').slice(0, 200), project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null };

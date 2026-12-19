@@ -119,6 +119,7 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts.goals = await accept(config, { operation: 'goals', base: null, goals: [{ title: 'βを出す', done_when: '10人に使ってもらう', start: '2026-12-01', end: '2027-03-31', project_ids: ['hub'] }], confirmed: true });
   receipts['item-options'] = await accept(config, { operation: 'item-options', project_id: 'hub', item_key: key('配布方法が決まっていない'), options: [{ label: 'ストアで配る', pros: '更新が楽', cons: '審査に時間がかかる' }, { label: '直接渡す' }], confirmed: true });
   receipts['keyword-hint-dismiss'] = await accept(config, { operation: 'keyword-hint-dismiss', project_id: 'hub', term: 'Syncthing', confirmed: true });
+  receipts['item-unfold'] = await accept(config, { operation: 'item-unfold', project_id: 'hub', item_key: key('名前を決める'), confirmed: true });
   receipts['item-wait-reply'] = await accept(config, { operation: 'item-wait-reply', action: 'dismiss', project_id: 'hub', item_key: key('見積もりを取る'), input_id: hinted.inputId, confirmed: true });
   receipts['client-preferences'] = await accept(config, { operation: 'client-preferences', confirmed: true }, JSON.stringify({ schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T01:00:00Z', value: { ids: ['hub'] } } } }));
   receipts.ask = await accept(config, { operation: 'ask', project: 'hub' }, '配布方法はどうなった？');
