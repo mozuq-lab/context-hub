@@ -44,6 +44,8 @@ export * from './project-metrics.js';
 export * from './project-concerns.js';
 export * from './goals.js';
 export * from './project-keyword-hints.js';
+export * from './item-folds.js';
+export * from './item-dedupe.js';
 export * from './looking-back.js';
 export * from './item-progress.js';
 export * from './item-somedays.js';
