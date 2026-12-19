@@ -32,6 +32,7 @@ export interface CycleExtras {
  * - `failed`: 失敗があった（終了コードを1にする）。受付の拒否・整理の失敗・統合の失敗に加えて、問いへの答えの処理・作業記録の下書き・
  *   経緯・資料棚・人ごとの見返し・古い依頼のまとめが止まったときと、Gitへの記録に失敗したときも失敗にする（派生物なのでcycleは止めないが、
  *   黙って成功にしない）。個々の問いに答えられなかっただけ（ask.failed）は、結果を出すが失敗にはしない。
+ *   似た行の判定（AI）の失敗も失敗にする（続けて失敗したときは間を空けて試すので、毎回の失敗にはならない）。
  * 答え待ちが上限で次の回に回っただけ・古い問いを片付けただけ・古い依頼をまとめただけの回は、知らせるものがないので空として扱う。
  */
 export function cycleOutcome(result:CycleResult):{empty:boolean;failed:boolean}{
@@ -45,7 +46,8 @@ export function cycleOutcome(result:CycleResult):{empty:boolean;failed:boolean}{
  const planned=result.organize.dryRun&&(result.organize.inputIds.length>0||!!result.organize.recovered||result.intake.requestIds.length>0);
  const empty=!planned&&!result.intake.accepted&&!result.intake.rejected&&!result.organize.processed&&!result.organize.failed
   &&!result.intake.conflicts.length&&!result.dashboard?.conflict&&!result.digest?.conflict&&!result.git?.created.length&&!synthesized&&!deduped&&!answered&&!derivedFailed;
- return{empty,failed:!!result.intake.rejected||!!result.organize.failed||synthesisFailed||derivedFailed};
+ const dedupeFailed=result.dedupe!==undefined&&('error' in result.dedupe||result.dedupe.status==='failed');
+ return{empty,failed:!!result.intake.rejected||!!result.organize.failed||synthesisFailed||derivedFailed||dedupeFailed};
 }
 export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions={},extras:CycleExtras={}):Promise<CycleResult>{
  const intake=await ingest(config,{dryRun:options.dryRun});

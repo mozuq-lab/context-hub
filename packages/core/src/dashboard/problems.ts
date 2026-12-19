@@ -6,6 +6,8 @@ import { itemMarkKinds,itemMarkProblems } from '../item-mark-kinds.js';
 import { readRecordExcerpts } from '../record-excerpts.js';
 import { readMetricValues,readProjectMetrics } from '../project-metrics.js';
 import { readWeeklyReviews } from '../weekly-review.js';
+import { readItemFolds,readItemUnfolds } from '../item-folds.js';
+import { readDedupeChecked } from '../item-dedupe.js';
 import { readItemRoundKeeps } from '../item-rounds.js';
 import { readItemOccurrences,type readItemSchedules } from '../item-schedules.js';
 import { readAskRecords } from '../ask.js';
@@ -55,6 +57,11 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  for(const path of (await readDayCloses(vault)).problems)errors.push(`- [1日の締めの記録が不正です](${path})`);
  for(const path of (await readRecordExcerpts(vault)).problems)errors.push(`- [抜き書きの記録が不正です](${path})`);
  for(const path of [...(await readProjectMetrics(vault)).problems,...(await readMetricValues(vault)).problems])errors.push(`- [数字の記録が不正です](${path})`);
+ // ほぼ同じ行のまとめ（item-folds.ts）。分けた記録を読めないときは、分けた行をまとめ直さないよう、どの置き場もまとめない。
+ for(const path of (await readItemUnfolds(vault).catch(()=>({problems:['90_system/unfolds']}))).problems)errors.push(`- [分けた行の記録が不正です](${path}) — 分けた行をまとめ直さないよう、ほぼ同じ行のまとめを止めています`);
+ for(const path of (await readItemFolds(vault).catch(()=>({problems:['90_system/folds']}))).problems)errors.push(`- [似た行のまとめの記録が不正です](${path}) — この記録は無いものとしてまとめています`);
+ const dedupe=await readDedupeChecked(vault);
+ if(dedupe?.failures)errors.push(`- 似た行の判定（AI）が${dedupe.failures}回続けて失敗しています — ${dedupe.retry_after?dateLabel(dedupe.retry_after,config.timezone)+'以降に':'次のcycleで'}もう一度試します。同じ文面のまとめは続けています`);
  // 資料を加える・外す記録の不正。不正な記録は無いものとして資料棚を作る。
  const referenceMarks=await readReferenceMarks(vault);
  for(const path of referenceMarks.problems)errors.push(`- [資料の記録が不正です](${path}) — この記録は無いものとして資料棚を作っています`);

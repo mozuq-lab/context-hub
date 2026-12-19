@@ -19,7 +19,7 @@ import { effectiveAgendas, readItemAgendas, type ItemAgendaRecord } from './item
 import { effectivePromises, promiseLabel, readItemPromises, type ItemPromiseRecord } from './item-promises.js';
 import { delegationLabel, effectiveDelegations, readItemDelegations, type ItemDelegationRecord } from './item-delegations.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
-import { computeFolds, foldRecordsFor, noFoldRecords, readFoldRecords, type FoldRecords, type FoldRow } from './item-folds.js';
+import { computeScopeFolds, foldRecordsFor, noFoldRecords, readFoldRecords, type FoldRecords, type FoldRow } from './item-folds.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -178,7 +178,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const foldResolution = (r: NowItem['resolution']) => r ? { at: r.at, ...(r.action === 'exclude' ? { action: 'exclude' as const } : {}) } : null;
   for (const i of ownItems) foldRows.set(i.key, { key: i.key, section: 'next', text: i.text, input_id: i.input_id, at: ownAt.get(i.input_id) ?? 0, own: true, resolution: foldResolution(i.resolution) });
   for (const { memo, rows } of found) for (const r of rows) if (!foldRows.has(r.key)) foldRows.set(r.key, { key: r.key, section: 'next', text: r.text, input_id: memo.input_id, at: Date.parse(memo.occurred_at), resolution: foldResolution(r.resolution) });
-  const foldScope = foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE), folded = computeFolds([...foldRows.values()], foldScope.ai, foldScope.unfolded);
+  const folded = computeScopeFolds([...foldRows.values()], foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE));
   for (const entry of found) entry.rows = entry.rows.filter(r => !folded.into.has(r.key));
   for (const { memo, rows } of found) {
     // 同じ本文の行（メモの本文と提案が同じなど）は同じ項目になる。1回だけ数える。

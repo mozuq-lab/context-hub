@@ -9,7 +9,7 @@ import {readProjects} from './projects.js';
 import {readKnowledgeCandidate,reviewRead,unavailableCandidate} from './knowledge-candidates.js';
 import {projectProposalSchema} from './llm.js';
 import {policyReviewDays,policyReviewItems} from './policy-reviews.js';
-import {POLICY_FOLD_SCOPE,computeFolds,foldRecordsFor,readFoldRecords,ulidTime} from './item-folds.js';
+import {POLICY_FOLD_SCOPE,computeScopeFolds,foldRecordsFor,readFoldRecords,ulidTime} from './item-folds.js';
 export interface ReviewCandidate {
   id:string; kind:'project'|'knowledge'|'decision'|'preference'|'unknown';
   path:string; title:string; claim:string; rationale:string; inputIds:string[];
@@ -118,7 +118,7 @@ export async function readReviewCandidates(config:HubConfig,options:{now?:Date}=
  // ほぼ同じ内容の確認待ちの方針の候補を、代表の候補へまとめる（item-folds.ts）。まとめた候補も一覧に残し（まとめを知らない版の端末は個別に表示する）、代表の候補を示す。
  try{
   const pending=items.filter(i=>i.id.startsWith('CAN-')&&i.status==='pending'),records=foldRecordsFor(await readFoldRecords(vault),POLICY_FOLD_SCOPE);
-  const folded=computeFolds(pending.map(i=>({key:i.id,section:'policy' as const,text:i.claim,at:ulidTime(i.id)})),records.ai,records.unfolded);
+  const folded=computeScopeFolds(pending.map(i=>({key:i.id,section:'policy' as const,text:i.claim,at:ulidTime(i.id)})),records);
   for(const e of folded.entries){byId.get(e.key)!.foldedInto=e.into.key;(byId.get(e.into.key)!.folded??=[]).push({id:e.key,source:e.source});}
  }catch{/* まとめの記録を読めないときは、まとめずに示す。 */}
  // 有効な方針に見直しの状態を添える。読めなくても一覧は作る（HOMEの「失敗と競合」に示す）。

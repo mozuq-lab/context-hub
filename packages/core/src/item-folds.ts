@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ulid } from 'ulid';
+import { monotonicFactory } from 'ulid';
 import { Vault, hash } from './storage.js';
 import type { HubConfig } from './types.js';
 
@@ -41,6 +41,19 @@ export const itemUnfoldSchema = z.object({
 }).strict();
 export type ItemUnfold = z.infer<typeof itemUnfoldSchema>;
 const foldDir = '90_system/folds', unfoldDir = '90_system/unfolds';
+const ulid = monotonicFactory();
+
+/** 分ける依頼を断る理由。断った依頼は再試行しない（同じ依頼は何度受け付けても同じ結果になるため）。 */
+export const unfoldRefusalCauses = ['project-missing', 'event-conflict'] as const;
+export type UnfoldReason = { code: 'unfold-refused'; cause: typeof unfoldRefusalCauses[number] };
+export function unfoldMessage(reason: UnfoldReason): string {
+  return reason.cause === 'project-missing'
+    ? '分けようとした行のプロジェクトが見つかりません。同期して今のプロジェクトを確かめてから、もう一度操作してください。'
+    : '同じ受付IDで別の行を分ける記録があります。保存と反映から依頼を確かめてください。';
+}
+export class UnfoldError extends Error {
+  constructor(readonly reason: UnfoldReason) { super(unfoldMessage(reason)); this.name = 'UnfoldError'; }
+}
 
 export type FoldSection = 'next' | 'open' | 'proposal' | 'policy';
 /** 項目一覧（now-items）の`folds`の1件。まとめた行と、まとめ先の代表の行。 */
@@ -69,9 +82,12 @@ export function proposalFoldKey(projectId: string, inputId: string, text: string
 /**
  * 同じ文面かを比べるための形。NFKC・小文字にし、先頭の「TODO:」「タスク:」、空白・句読点・記号を除き、
  * 末尾の「する」「します」「しよう」「したい」「しておく」「をする」をそろえる。2文字に満たない行はまとめない（空文字を返す）。
+ * 数字の間の記号・空白（「1/23」と「12/3」、「1.5」と「15」）と、英字の後の「+」「#」（「C++」と「C」）は意味を変えるので、区切りとして残す。
  */
 export function foldText(text: string): string {
   let s = text.normalize('NFKC').toLowerCase().replace(/^\s*(?:todo|task|タスク)\s*[:：]\s*/u, '');
+  // 私用領域の文字は句読点・記号・空白に当たらないので、次の除去で消えない。
+  s = s.replace(/(\d)[\s\p{P}\p{S}]+(?=\d)/gu, '$1\uE000').replace(/([a-z])([+#]+)/gu, (_, a: string, b: string) => a + b.replace(/\+/g, '\uE001').replace(/#/g, '\uE002'));
   s = s.replace(/[\s\p{P}\p{S}]+/gu, '');
   s = s.replace(/(?:をする|をします|する|します|しよう|したい|しておく|しとく)$/u, '');
   return [...s].length >= 2 ? s : '';
@@ -136,6 +152,12 @@ export function computeFolds(rows: readonly FoldRow[], ai: readonly Pick<ItemFol
       if (lead) join(member, lead, 'same-text');
     }
   }
+  // 付け替えで、片付いた代表の下に解決より後の行が入ることがある（まとめた行の子が、後から片付いた代表へ移る）。
+  // 代表がまとめられない行は、自分を代表にする（その行の子は、その行へまとめたまま）。
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const key of [...parent.keys()]) if (!canLead(byKey.get(root(key))!, byKey.get(key)!)) { parent.delete(key); source.delete(key); changed = true; }
+  }
   const into = new Map<string, string>();
   for (const key of parent.keys()) into.set(key, root(key));
   const entries = [...into].map(([key, lead]) => ({ member: byKey.get(key)!, lead: byKey.get(lead)! }))
@@ -147,7 +169,11 @@ export function computeFolds(rows: readonly FoldRow[], ai: readonly Pick<ItemFol
   return { into, entries };
 }
 
-export interface FoldRecords { folds: ItemFold[]; unfolds: ItemUnfold[] }
+/**
+ * まとめと分けた記録。unreadableは、分けた記録の一部を読めなかったこと（同期の競合・壊れたファイル・走査できない）。
+ * そのときは、本人が分けた行をまたまとめないよう、どの置き場でもまとめない（まとめは補助で、分けた判断は失えないため）。
+ */
+export interface FoldRecords { folds: ItemFold[]; unfolds: ItemUnfold[]; unreadable?: boolean }
 export const noFoldRecords: FoldRecords = { folds: [], unfolds: [] };
 /** 記録を読む。形式に合わない記録は飛ばしてproblemsに入れる（doctorで示す）。 */
 async function readDir<T extends { id: string }>(vault: Vault, dir: string, prefix: string, schema: z.ZodType<T>): Promise<{ records: T[]; problems: string[] }> {
@@ -164,16 +190,33 @@ async function readDir<T extends { id: string }>(vault: Vault, dir: string, pref
 }
 export const readItemFolds = (vault: Vault) => readDir(vault, foldDir, 'FLD', itemFoldSchema as unknown as z.ZodType<ItemFold>);
 export const readItemUnfolds = (vault: Vault) => readDir(vault, unfoldDir, 'UNF', itemUnfoldSchema);
-/** まとめと分けた記録の、読めたもの。走査できないときは、まとめの記録がないものとして扱う（doctorで示す）。 */
+/**
+ * まとめと分けた記録の、読めたもの。AIの判定を読めないときは、その判定がないものとして扱う（doctorで示す）。
+ * 分けた記録を読めないときはunreadableにする（[FoldRecords]）。
+ */
 export async function readFoldRecords(vault: Vault): Promise<FoldRecords> {
-  let folds: ItemFold[] = [], unfolds: ItemUnfold[] = [];
+  let folds: ItemFold[] = [], unfolds: ItemUnfold[] = [], unreadable = false;
   try { folds = (await readItemFolds(vault)).records; } catch { /* 上のとおり。 */ }
-  try { unfolds = (await readItemUnfolds(vault)).records; } catch { /* 上のとおり。 */ }
-  return { folds, unfolds };
+  try { const read = await readItemUnfolds(vault); unfolds = read.records; unreadable = read.problems.length > 0; } catch { unreadable = true; }
+  return { folds, unfolds, ...(unreadable ? { unreadable } : {}) };
 }
-/** 置き場のAIの判定（古い順）と、本人が分けた行のキー。 */
-export function foldRecordsFor(records: FoldRecords, scope: string): { ai: ItemFold[]; unfolded: Set<string> } {
-  return { ai: records.folds.filter(f => f.scope === scope), unfolded: new Set(records.unfolds.filter(u => u.scope === scope).map(u => u.key)) };
+/** 置き場のまとめの材料。offなら、この置き場ではまとめない（分けた記録を読めないとき）。 */
+export interface ScopeFolds { ai: Pick<ItemFold, 'key' | 'into'>[]; unfolded: Set<string>; off: boolean }
+/**
+ * 置き場のAIの判定（古い順）と、本人が分けた行のキー。scopesの先頭がこの置き場で、残りは統合元など同じ行を別のキーで持つ置き場。
+ * remapは、別の置き場のキーをこの置き場のキーへ読み替える（統合元のプロジェクトIDで作った項目キーを、統合先の項目キーへ）。
+ */
+export function foldRecordsFor(records: FoldRecords, scopes: string | readonly string[], remap: (key: string) => string = k => k): ScopeFolds {
+  const own = new Set(typeof scopes === 'string' ? [scopes] : scopes);
+  return {
+    ai: records.folds.filter(f => own.has(f.scope)).map(f => ({ key: remap(f.key), into: remap(f.into) })),
+    unfolded: new Set(records.unfolds.filter(u => own.has(u.scope)).map(u => remap(u.key))),
+    off: records.unreadable === true,
+  };
+}
+/** 置き場の行のまとめ。offなら何もまとめない。 */
+export function computeScopeFolds(rows: readonly FoldRow[], scoped: ScopeFolds): FoldResult {
+  return scoped.off ? { into: new Map(), entries: [] } : computeFolds(rows, scoped.ai, scoped.unfolded);
 }
 
 /** NOWの末尾に置く「まとめた似た行」の行。 */
@@ -182,15 +225,18 @@ export function foldSectionRows(entries: readonly FoldEntry[], plain: (s: string
 }
 
 export interface FoldWrite { scope: string; key: string; into: string; text: string; into_text: string }
-/** AIの判定を記録する（Writerロック内）。同じ行に効いている判定があれば作らない。 */
+/**
+ * AIの判定を記録する（Writerロック内）。同じ行を同じ代表へまとめる判定があれば作らない。
+ * 同じ行に別の代表への判定が残っていても作る（前の代表が片付いた・消えたときに、新しい判定を使う。[computeFolds]は古い判定から使える方を使う）。
+ */
 export async function writeItemFoldsLocked(vault: Vault, folds: readonly FoldWrite[], now = new Date()): Promise<ItemFold[]> {
-  const existing = (await readItemFolds(vault)).records, have = new Set(existing.map(f => `${f.scope}\n${f.key}`)), written: ItemFold[] = [];
+  const existing = (await readItemFolds(vault)).records, id = (f: Pick<ItemFold, 'scope' | 'key' | 'into'>) => `${f.scope}\n${f.key}\n${f.into}`, have = new Set(existing.map(id)), written: ItemFold[] = [];
   for (const f of folds) {
-    if (have.has(`${f.scope}\n${f.key}`) || f.key === f.into) continue;
+    if (have.has(id(f)) || f.key === f.into) continue;
     const record: ItemFold = { schema_version: 1, id: `FLD-${ulid(now.getTime())}`, scope: f.scope, key: f.key, into: f.into, text: f.text.slice(0, 4000), into_text: f.into_text.slice(0, 4000), source: 'ai', created_at: now.toISOString() };
     itemFoldSchema.parse(record);
     if (!await vault.create(`${foldDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('まとめの記録が競合しました');
-    have.add(`${f.scope}\n${f.key}`); written.push(record);
+    have.add(id(f)); written.push(record);
   }
   return written;
 }
@@ -213,19 +259,24 @@ export async function unfoldItem(config: HubConfig, request: UnfoldRequest): Pro
     if (r.sourceEventId) {
       const previous = records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
-        if (previous.scope !== r.scope || previous.key !== r.key) throw new Error('同じ受付IDで別の行を分ける記録があります');
+        if (previous.scope !== r.scope || previous.key !== r.key) throw new UnfoldError({ code: 'unfold-refused', cause: 'event-conflict' });
         await rebuild();
         return result(previous.id, true);
       }
     }
     if (r.scope !== UNASSIGNED_SCOPE && r.scope !== POLICY_FOLD_SCOPE) {
       const { assertNotMerged, readProjects } = await import('./projects.js'), projects = await readProjects(config);
-      if (!projects.some(p => p.id === r.scope)) throw new Error('プロジェクトが見つかりません');
+      if (!projects.some(p => p.id === r.scope)) throw new UnfoldError({ code: 'unfold-refused', cause: 'project-missing' });
       assertNotMerged(projects, r.scope);
     }
     const same = records.find(x => x.scope === r.scope && x.key === r.key);
     if (same) { await rebuild(); return result(same.id, true); }
-    const record: ItemUnfold = { schema_version: 1, id: `UNF-${ulid()}`, scope: r.scope, key: r.key, text: r.text, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
+    // 本文のない依頼（アプリ・CLI）は、項目一覧のまとめた行の本文を残す（記録だけで何を分けたかが分かるように）。
+    let text = r.text;
+    if (!text && r.scope !== POLICY_FOLD_SCOPE) {
+      try { const { readNowItems } = await import('./item-resolutions.js'); text = (await readNowItems(vault, r.scope))?.folds?.find(f => f.key === r.key)?.text ?? ''; } catch { /* 読めなければ本文なしで残す。 */ }
+    }
+    const record: ItemUnfold = { schema_version: 1, id: `UNF-${ulid()}`, scope: r.scope, key: r.key, text, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
     if (!await vault.create(`${unfoldDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('分けた記録が競合しました');
     await rebuild();
     return result(record.id, false);

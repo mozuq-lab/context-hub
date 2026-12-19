@@ -124,7 +124,7 @@ export class ItemUnchangedError extends Error {
 }
 /** 受付ファイルで依頼した本人とHOMEへ示す文。CLIの例外文とは別に、何が起きた可能性があるかと次の操作を示す。 */
 export function itemTargetMessage(reason: ItemTargetReason): string {
-  if (reason.code === 'item-missing') return 'NOWにこの項目がありませんでした。先に届いた依頼で片付いたか、同じメモの別の項目を「別のプロジェクトの話」として外し、メモごとプロジェクトから外れた可能性があります。再読込してNOWを確認してください。';
+  if (reason.code === 'item-missing') return 'NOWにこの項目がありませんでした。先に届いた依頼で片付いたか、同じメモの別の項目を「別のプロジェクトの話」として外し、メモごとプロジェクトから外れたか、ほぼ同じ行として別の行へまとめられた可能性があります。再読込してNOWを確認してください（まとめた行は、代表の行の「似た行」から分けられます）。';
   if (reason.code === 'item-closed') return `この項目は既に${reason.state === 'excluded' ? '誤りとして外されていました' : '解決済み・完了になっていました'}。変える場合は未解決に戻してから操作してください。`;
   if (reason.code === 'item-not-action') return 'プロジェクト未定の行に期日・手間の目安を付けられるのは、本人が追加した行動だけです。先に「やることに確定」してください';
   return 'この項目は解決済みではありませんでした。既に未解決に戻っている可能性があります。再読込してNOWを確認してください。';

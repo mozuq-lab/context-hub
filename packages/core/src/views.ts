@@ -27,7 +27,7 @@ import { blockedLabel, effectiveBlocks, readItemBlocks, type ItemBlockRecord } f
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL } from './item-somedays.js';
 import { evidenceBound, inputWhen } from './happened.js';
 import { dismissalKey, readHintDismissals } from './resolution-hints.js';
-import { computeFolds, foldRecordsFor, foldSectionRows, proposalFoldKey, readFoldRecords, type FoldRow } from './item-folds.js';
+import { computeScopeFolds, foldRecordsFor, foldSectionRows, proposalFoldKey, readFoldRecords, type FoldRow } from './item-folds.js';
 import { appliedReread, readExclusionOverlays } from './item-rereads.js';
 import { ACTION_LABEL, actionSource, movedActionIds, sourceRef } from './actions.js';
 import type { HubConfig, Input, Project, Receipt } from './types.js';
@@ -294,7 +294,15 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const foldRows = new Map<string, FoldRow>();
   for (const i of items.values()) foldRows.set(i.key, { key: i.key, section: i.section, text: i.text, input_id: i.input_id, at: foldAt(i.input_id), own: i.action !== undefined, locked: markedKey(i.key), resolution: i.resolution ? { at: i.resolution.at, ...(i.resolution.action === 'exclude' ? { action: 'exclude' as const } : {}) } : null });
   for (const p of keptProposals) { const key = proposalFoldKey(projectId, p.input_id, p.text); if (!foldRows.has(key)) foldRows.set(key, { key, section: 'proposal', text: p.text, input_id: p.input_id, at: foldAt(p.input_id) }); }
-  const foldRecords = foldRecordsFor(await readFoldRecords(vault), projectId), folded = computeFolds([...foldRows.values()], foldRecords.ai, foldRecords.unfolded);
+  // 統合元（と、統合を取り消した後の統合先）で作ったまとめ・分けた記録は、そのプロジェクトIDで作ったキーなので、このプロジェクトのキーへ読み替える（下の「片付いたかも」と同じ範囲）。
+  const windows = await closedMergeWindows(vault, mergeTargets(projects)), owners = [projectId, ...sources];
+  const formerInto = [...windows.values()].flat().filter(w => owners.includes(w.from));
+  const otherScopes = [...sources, ...new Set(formerInto.map(w => w.into))], foldAlias = new Map<string, string>();
+  for (const row of foldRows.values()) for (const other of otherScopes) {
+    if (row.section === 'proposal') foldAlias.set(proposalFoldKey(other, row.input_id!, row.text), row.key);
+    else foldAlias.set(itemKey(other, row.section as ItemSection, row.input_id!, row.text), row.key);
+  }
+  const folded = computeScopeFolds([...foldRows.values()], foldRecordsFor(await readFoldRecords(vault), [projectId, ...otherScopes], k => foldAlias.get(k) ?? k));
   for (const key of folded.into.keys()) items.delete(key);
   const unfoldedRow = (r: string) => !folded.into.has(r.slice(r.lastIndexOf(mark) + 1));
   next.splice(0, next.length, ...next.filter(unfoldedRow)); open.splice(0, open.length, ...open.filter(unfoldedRow));
@@ -307,8 +315,6 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   // 訂正が未反映のメモ・本人が「違う」と見送った組・最後の「未解決に戻す」より前の整理からは示さない。
   // 統合元で整理・見送りしたときの項目キーは統合元のIDで作られているため、同じ項目のこのプロジェクトでのキーへ対応付ける。
   // 統合を取り消した後は、統合していた間に統合先で見送った組も、このプロジェクトの見送りとして読む（完了報告・日付の読み替えと同じ期間）。
-  const windows = await closedMergeWindows(vault, mergeTargets(projects)), owners = [projectId, ...sources];
-  const formerInto = [...windows.values()].flat().filter(w => owners.includes(w.from));
   const alias = new Map<string, string>();
   for (const item of items.values()) for (const other of [...sources, ...new Set(formerInto.map(w => w.into))]) alias.set(itemKey(other, item.section, item.input_id, item.text), item.key);
   // まとめた行を指す「片付いたかも」・作業の名指しは、代表の行のものとして読む。

@@ -16,7 +16,10 @@ import { unassignedItemKey } from '../src/unassigned-actions.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemEffort } from '../src/item-efforts.js';
 import { POLICY_FOLD_SCOPE, computeFolds, foldText, unfoldItem, type FoldRow } from '../src/item-folds.js';
-import { applyFoldsOnce, dedupeCheckedPath, dedupeFolds, runItemDedupe, selectDedupeScopes, type DedupeRow } from '../src/item-dedupe.js';
+import { mergeProjects } from '../src/project-merges.js';
+import { refusalReason } from '../src/intake/refusals.js';
+import { hash } from '../src/storage.js';
+import { DEDUPE_GROUP_MAX, applyFoldsOnce, dedupeCheckedPath, dedupeFolds, runItemDedupe, selectDedupeScopes, type DedupeRow } from '../src/item-dedupe.js';
 import { runCycle } from '../src/cycle.js';
 import type { HubConfig, LlmClient, OrganizeResult } from '../src/types.js';
 
@@ -44,6 +47,12 @@ describe('同じ文面かの比べ方', () => {
     expect(foldText('TODO: 請求書を出す')).toBe(foldText('請求書を出す'));
     expect(foldText('牛乳を買う')).not.toBe(foldText('卵を買う'));
     expect(foldText('A社に連絡')).not.toBe(foldText('B社に連絡'));
+    // 数字の間の記号と、英字の後の「+」「#」は意味を変えるのでそろえない。
+    expect(foldText('1/23に請求書を送る')).not.toBe(foldText('12/3に請求書を送る'));
+    expect(foldText('1.5kg買う')).not.toBe(foldText('15kg買う'));
+    expect(foldText('C++を学ぶ')).not.toBe(foldText('Cを学ぶ'));
+    expect(foldText('C#を学ぶ')).not.toBe(foldText('Cを学ぶ'));
+    expect(foldText('1/23に送る')).toBe(foldText('1 / 23 に送る。'));
     // 2文字に満たない行はまとめない。
     expect(foldText('。')).toBe('');
     expect(foldText('する')).toBe('');
@@ -77,6 +86,14 @@ describe('まとめる行の決め方', () => {
     expect(folded.entries.every(e => e.source === 'ai')).toBe(true);
     // 分けた行はAIの判定でもまとめない。代表が消えた判定は使わない。
     expect(Object.fromEntries(computeFolds(rows, [{ key: 'b', into: 'a' }, { key: 'c', into: 'z' }], new Set(['b'])).into)).toEqual({});
+    // 同じ行への判定が2つあれば、古い方から使えるものを使う（前の代表が消えたら新しい判定）。
+    expect(Object.fromEntries(computeFolds(rows, [{ key: 'c', into: 'z' }, { key: 'c', into: 'a' }], new Set()).into)).toEqual({ c: 'a' });
+  });
+
+  test('付け替えで片付いた代表の下に入った、解決より後の行はまとめない', () => {
+    // CはBへ（AI）、Bは片付いたAへ（同じ文面）。Cは解決より後なので、Aの下に入れない。
+    const rows = [row('a', '請求書を出す', 1, { resolution: { at: new Date(100).toISOString() } }), row('b', '請求書を出す。', 50), row('c', '請求書の発行', 200)];
+    expect(Object.fromEntries(computeFolds(rows, [{ key: 'c', into: 'b' }], new Set()).into)).toEqual({ b: 'a' });
   });
 });
 
@@ -102,6 +119,32 @@ describe('プロジェクト未定の行のまとめ', () => {
     expect(after.folds).toBeUndefined();
     expect(after.items.filter(i => i.resolution === null).map(i => i.text).sort()).toEqual(['卵を買う', '牛乳を買う。'].sort());
     expect(await unfoldItem(config, { scope: UNASSIGNED_SCOPE, key: member, text: '', source: 'cli', sourceEventId: 'unfold-1' })).toMatchObject({ unfoldId: unfolded.unfoldId, deduped: true });
+    // 同じ受付IDで別の行を分ける依頼は、理由を付けて断る（再試行しない）。
+    const conflict = await unfoldItem(config, { scope: UNASSIGNED_SCOPE, key: kept, text: '', source: 'cli', sourceEventId: 'unfold-1' }).catch(e => e);
+    expect(refusalReason(conflict)).toEqual({ code: 'unfold-refused', cause: 'event-conflict' });
+    const missing = await unfoldItem(config, { scope: 'nope', key: member, text: '', source: 'cli' }).catch(e => e);
+    expect(refusalReason(missing)).toEqual({ code: 'unfold-refused', cause: 'project-missing' });
+  });
+
+  test('分けた記録を読めないときは、どの置き場もまとめず、HOMEに示す。本文のない依頼はまとめた行の本文を残す', async () => {
+    const { config, vault } = await setup();
+    const first = await memo(config, '買い物メモ', '2026-11-01T09:00:00+09:00', result({ next_action_suggestions: ['牛乳を買う'] }));
+    const second = await memo(config, 'また買い物', '2026-11-03T09:00:00+09:00', result({ next_action_suggestions: ['牛乳を買う。'] }));
+    void first;
+    await rebuildDashboard(config);
+    expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.folds).toHaveLength(1);
+    const member = unassignedItemKey(second, '牛乳を買う。');
+    const unfolded = await unfoldItem(config, { scope: UNASSIGNED_SCOPE, key: member, text: '', source: 'cli' });
+    expect(JSON.parse((await vault.read(`90_system/unfolds/${unfolded.unfoldId}.json`))!).text).toBe('牛乳を買う。');
+    // 分けた記録が壊れると、分けた行をまとめ直さないよう、まとめを止める。
+    await vault.write(`90_system/unfolds/${unfolded.unfoldId}.json`, '{');
+    await rebuildDashboard(config);
+    expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.folds).toBeUndefined();
+    const home = (await vault.read('HOME.md'))!;
+    expect(home).toContain('分けた行の記録が不正です');
+    // モデルも呼ばない。
+    const llm: LlmClient = { complete: async () => { throw new Error('呼ばない'); } };
+    expect(await runItemDedupe(config, llm)).toMatchObject({ ran: false });
   });
 });
 
@@ -122,10 +165,30 @@ describe('プロジェクトのNOWのまとめ', () => {
     expect(now).toContain('# まとめた似た行（自動）');
     const items = (await readNowItems(vault, 'hub'))!;
     expect(items.folds!.map(f => [f.section, f.input_id, f.into.input_id, f.source])).toEqual([['open', c, b, 'same-text'], ['proposal', b, a, 'same-text']]);
+    expect(items.folds!.find(f => f.section === 'open')!.key).toBe(hash(`hub\nopen\n${c}\n配布方法を 決める`));
     // 代表の行に印を付けても、まとめはそのまま（まとめた行は欄にないので、印は代表の行に付ける）。
     const member = items.folds!.find(f => f.section === 'open')!;
     await setItemEffort(config, { projectId: 'hub', itemKey: member.into.key, effort: 'quick', source: 'cli' });
     expect((await readNowItems(vault, 'hub'))!.folds!.find(f => f.section === 'open')).toBeDefined();
+  });
+
+  test('統合元で分けた行は、統合先でもまとめない', async () => {
+    const { config, vault } = await setup();
+    await addProject(config, { id: 'hub', title: '集約ツール' });
+    await addProject(config, { id: 'tool', title: '道具' });
+    await memo(config, '一つ目', '2026-11-01T09:00:00+09:00', result({ extracted: { current: [], next: [], open: [{ text: '配布方法を決める', status: 'unverified' }] } }), { project: 'tool' });
+    await memo(config, '二つ目', '2026-11-02T09:00:00+09:00', result({ extracted: { current: [], next: [], open: [{ text: '配布方法を決める。', status: 'unverified' }] } }), { project: 'tool' });
+    await rebuildNow(config, 'tool');
+    const folded = (await readNowItems(vault, 'tool'))!.folds!;
+    expect(folded).toHaveLength(1);
+    await unfoldItem(config, { scope: 'tool', key: folded[0]!.key, text: '', source: 'cli' });
+    expect((await readNowItems(vault, 'tool'))!.folds).toBeUndefined();
+    const hashes = async (id: string) => hash((await vault.read(`10_projects/${id}/project.md`))!);
+    await mergeProjects(config, { fromId: 'tool', intoId: 'hub', fromHash: await hashes('tool'), intoHash: await hashes('hub'), source: 'cli' });
+    await rebuildNow(config, 'hub');
+    const merged = (await readNowItems(vault, 'hub'))!;
+    expect(merged.folds).toBeUndefined();
+    expect(merged.items.filter(i => i.resolution === null).map(i => i.text).sort()).toEqual(['配布方法を決める', '配布方法を決める。'].sort());
   });
 });
 
@@ -159,8 +222,17 @@ describe('言い換えの判定（AI）', () => {
     await memo(config, 'メモ1', '2026-11-01T09:00:00+09:00', result({ next_action_suggestions: ['資料を集める', '資料を集めておく（別の言い方）'] }));
     await rebuildDashboard(config);
     const failing: LlmClient = { complete: async () => { throw new Error('接続できません'); } };
-    expect(await runItemDedupe(config, failing)).toMatchObject({ ran: true, status: 'failed', folded: 0 });
-    expect(await vault.read(dedupeCheckedPath)).toBeUndefined();
+    const now = new Date('2026-11-05T00:00:00Z');
+    expect(await runItemDedupe(config, failing, { now })).toMatchObject({ ran: true, status: 'failed', folded: 0 });
+    // 見せた記録は残さず、失敗の回数と次に試す日時（1時間後）だけを残す。
+    expect(JSON.parse((await vault.read(dedupeCheckedPath))!)).toMatchObject({ keys: [], failures: 1, retry_after: '2026-11-05T01:00:00.000Z' });
+    expect((await rebuildDashboard(config, { now })) && (await vault.read('HOME.md'))!).toContain('似た行の判定（AI）が1回続けて失敗しています');
+    // 次に試す日時までは呼ばない。続けて失敗すると間を倍にする。成功すると失敗の記録を消す。
+    expect(await runItemDedupe(config, failing, { now: new Date('2026-11-05T00:30:00Z') })).toMatchObject({ ran: false });
+    expect(await runItemDedupe(config, failing, { now: new Date('2026-11-05T01:00:01Z') })).toMatchObject({ status: 'failed' });
+    expect(JSON.parse((await vault.read(dedupeCheckedPath))!)).toMatchObject({ failures: 2, retry_after: '2026-11-05T03:00:01.000Z' });
+    expect(await runItemDedupe(config, new MockLlm(), { now: new Date('2026-11-05T04:00:00Z') })).toMatchObject({ status: 'done' });
+    expect(JSON.parse((await vault.read(dedupeCheckedPath))!).failures).toBeUndefined();
     const rows = new Map<string, DedupeRow & { fresh: boolean }>([
       ['r1', { scope: 'a', key: 'k1', section: 'next', text: '資料', own: true, locked: false, at: 1, fresh: false }],
       ['r2', { scope: 'a', key: 'k2', section: 'next', text: '資料2', own: false, locked: false, at: 2, fresh: true }],
@@ -169,6 +241,11 @@ describe('言い換えの判定（AI）', () => {
     ]);
     expect(dedupeFolds('{"groups":[{"refs":["r2","r1"]},{"refs":["r2","r3"]},{"refs":["r2","r9"]},{"refs":["r1","r4"]}]}', rows)).toEqual([{ scope: 'a', key: 'k2', into: 'k1', text: '資料2', into_text: '資料' }]);
     expect(() => dedupeFolds('組はありません', rows)).toThrow('形式が不正');
+    // 前に見せた行はまとめない（代表にだけなる）。上限を超える組は使わない。
+    const old = new Map([...rows, ['r5', { scope: 'a', key: 'k5', section: 'next' as const, text: '資料5', own: false, locked: false, at: 0, fresh: false }]]);
+    expect(dedupeFolds('{"groups":[{"refs":["r5","r2"]}]}', old)).toEqual([{ scope: 'a', key: 'k2', into: 'k5', text: '資料2', into_text: '資料5' }]);
+    const many = new Map(Array.from({ length: DEDUPE_GROUP_MAX + 1 }, (_, i) => [`r${i}`, { scope: 'a', key: `k${i}`, section: 'next' as const, text: `行${i}`, own: false, locked: false, at: i, fresh: true }] as const));
+    expect(dedupeFolds(JSON.stringify({ groups: [{ refs: [...many.keys()] }] }), many)).toEqual([]);
   });
 
   test('上限を超える置き場は、新しい行と新しい方の行から上限まで渡す', () => {
@@ -192,7 +269,7 @@ describe('言い換えの判定（AI）', () => {
 
 describe('確認待ちの方針の候補のまとめ', () => {
   test('同じ文面の確認待ちの候補を代表の候補へまとめ、分けると戻す', async () => {
-    const { config } = await setup();
+    const { config, vault } = await setup();
     const first = await propose(config, { claim: '週末は仕事の連絡を見ない', kind: 'preference' });
     const second = await propose(config, { claim: '週末は、仕事の連絡を見ない。', kind: 'preference' });
     const other = await propose(config, { claim: '平日は8時に始める', kind: 'preference' });
@@ -201,6 +278,11 @@ describe('確認待ちの方針の候補のまとめ', () => {
     expect(byId.get(second.candidateId)!.foldedInto).toBe(first.candidateId);
     expect(byId.get(first.candidateId)!.folded).toEqual([{ id: second.candidateId, source: 'same-text' }]);
     expect(byId.get(other.candidateId)!.foldedInto).toBeUndefined();
+    // HOMEには代表の候補だけを並べ、まとめた候補を添える。
+    await rebuildDashboard(config);
+    const home = (await vault.read('HOME.md'))!;
+    expect(home).toContain('ほぼ同じ候補1件をまとめています');
+    expect(home.match(/週末は、仕事の連絡を見ない。\]\(/g)).toBeNull();
     await unfoldItem(config, { scope: POLICY_FOLD_SCOPE, key: second.candidateId, text: '', source: 'cli' });
     expect((await readReviewCandidates(config)).find(i => i.id === second.candidateId)!.foldedInto).toBeUndefined();
   });
