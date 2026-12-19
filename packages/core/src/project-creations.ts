@@ -5,6 +5,7 @@ import { captureAndReflectLocked, captureLocked } from './capture.js';
 import { actionTextSchema, assertActionMeta } from './actions.js';
 import { ItemTargetError } from './item-resolutions.js';
 import { PROJECT_OUTCOME_CHARS, normalizeOutcome, overlappingProject, projectSchema, readProjects } from './projects.js';
+import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, normalizeNotDoing } from './project-not-doing.js';
 import { rebuildPoliciesLocked } from './policies.js';
 import { areaSchema } from './areas.js';
 import type { HubConfig } from './types.js';
@@ -28,16 +29,18 @@ export const projectCreateFieldsSchema = z.object({
   outcome: z.string().min(1).max(PROJECT_OUTCOME_CHARS).refine(s => { try { return normalizeOutcome(s) === s; } catch { return false; } }, '望む結果の書き方が不正です').optional(),
   // 本人が選んだ領域（任意）。
   area: areaSchema.optional(),
+  // やらないこと（任意）。正規化した行だけを受け付ける。空の一覧は送らない。
+  not_doing: z.array(z.string().min(1).max(PROJECT_NOT_DOING_CHARS)).min(1).max(PROJECT_NOT_DOING_MAX).refine(l => { try { return JSON.stringify(normalizeNotDoing(l)) === JSON.stringify(l); } catch { return false; } }, 'やらないことの書き方が不正です').optional(),
 }).strict();
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const projectCreationSchema = z.object({
-  schema_version: z.literal(1), id: projectCreationIdSchema, project_id: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: z.string().optional(), area: z.string().optional(),
+  schema_version: z.literal(1), id: projectCreationIdSchema, project_id: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: z.string().optional(), area: z.string().optional(), not_doing: z.array(z.string()).optional(),
   project_hash: digest, first_memo_hash: digest.optional(), first_action_hash: digest.optional(), source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(1000).optional(), created_at: z.string().datetime({ offset: true }),
 }).strict();
 export type ProjectCreation = z.infer<typeof projectCreationSchema>;
 /** 最初の次の一手。fromは引き取る元の行（根拠の入力ID・本文・任意の項目キー。行動の入力のaction_from_*と同じ）。 */
 export interface ProjectFirstAction { text: string; from?: { inputId: string; text: string; key?: string } }
-export interface ProjectCreateRequest { projectId: string; title: string; aliases: string[]; keywords: string[]; outcome?: string; area?: string; firstMemo?: string; firstAction?: ProjectFirstAction; occurredAt: string; source: string; sourceEventId?: string }
+export interface ProjectCreateRequest { projectId: string; title: string; aliases: string[]; keywords: string[]; outcome?: string; notDoing?: string[]; area?: string; firstMemo?: string; firstAction?: ProjectFirstAction; occurredAt: string; source: string; sourceEventId?: string }
 export interface ProjectCreateResult { projectId: string; creationId: string; firstMemoInputId?: string; firstActionInputId?: string; deduped: boolean }
 const firstActionSchema = z.object({ text: actionTextSchema, from: z.object({ inputId: z.string(), text: z.string(), key: z.string().optional() }).strict().optional() }).strict();
 const creationDir = '90_system/project-creations';
@@ -64,10 +67,10 @@ function definition(id: string, fields: z.infer<typeof projectCreateFieldsSchema
 }
 
 export async function createProject(config: HubConfig, request: ProjectCreateRequest): Promise<ProjectCreateResult> {
-  const r = z.object({ projectId: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: z.string().optional(), area: z.string().optional(), firstMemo: z.string().optional(), firstAction: firstActionSchema.optional(), occurredAt: z.string(), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(1000).optional() }).strict().parse(request);
+  const r = z.object({ projectId: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: z.string().optional(), notDoing: z.array(z.string()).optional(), area: z.string().optional(), firstMemo: z.string().optional(), firstAction: firstActionSchema.optional(), occurredAt: z.string(), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(1000).optional() }).strict().parse(request);
   // 望む結果は正規化してから検証する（空なら書かない）。
-  const outcome = r.outcome === undefined ? '' : normalizeOutcome(r.outcome);
-  const fields = projectCreateFieldsSchema.parse({ title: r.title, aliases: r.aliases, keywords: r.keywords, ...(outcome ? { outcome } : {}), ...(r.area !== undefined ? { area: r.area } : {}) });
+  const outcome = r.outcome === undefined ? '' : normalizeOutcome(r.outcome), notDoing = normalizeNotDoing(r.notDoing ?? []);
+  const fields = projectCreateFieldsSchema.parse({ title: r.title, aliases: r.aliases, keywords: r.keywords, ...(outcome ? { outcome } : {}), ...(notDoing.length ? { not_doing: notDoing } : {}), ...(r.area !== undefined ? { area: r.area } : {}) });
   const memo = r.firstMemo?.trim() ? r.firstMemo : undefined;
   if (memo !== undefined && memo.length > config.capture.maxInputChars) throw new Error('最初のメモが文字数上限を超えています');
   // 最初の次の一手は、行動の入力と同じ規則で確かめる（1行・200文字以内、元の行は入力IDと本文の組）。

@@ -544,7 +544,7 @@ Commands:
   load [options]                                     期日が重なる日: 今日から日ごとに、期日の来る項目の件数と手間の目安の合計を表示（定例の次の回も推定して数える。記録は書かない）
   resolve [options] <project> <key>                  項目を完了・解決にする。未解決に並べた選択肢（item options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）
   reopen [options] <project> <key>                   解決済み、または誤りとして外した項目を未解決へ戻す
-  exclude [options] <project> <key>                  AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す
+  exclude [options] <project> <key>                  AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い、out-of-scope=やらないと決めたこと。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す。out-of-scopeは--not-doingで、当たったプロジェクトの「やらないこと」の行を指定する
   add [options] <project> [text]                     本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
   move [options] <project> <key> <to>                本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。戻すときは、移した先の行動をもう一度移す
   dismiss-hint [options] <project> <key> <input-id>  「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
@@ -555,6 +555,7 @@ Commands:
   refs [options] <project> <key>                     次の一手・未解決に、取りかかるときに見る資料（記録・URL）を添える。指定した資料の全体に置き換える（5件まで、記録を先・URLを後に並べる。今添えている同じ資料の名前は引き継ぐ）。URLの中身は取得せず、NOWには件数だけを示す。AIは付けない
   steps [options] <project> <key> [steps...]         大きな次の一手を手順（2〜10個・1つ200文字以内）に分ける。手順を指定すると全体を置き換えて最初からにし、--nextで今の手順を終えて次へ進め、--backで1つ戻す。NOW・HOMEには今の1歩だけが出る。AIは手順を作らない
   wait [options] <project> <key>                     項目に「連絡待ち」の印を付ける（人に頼んだこと・返事を待っていること）。印を付けた項目はHOMEの「次の一手」から外れ、「連絡待ち」にまとまる。見直す日（schedule --review）が来ると「次の一手」の先頭に確認として出る。AIは付けない
+  wait-reply                                         連絡待ちの「返事が来たかも」: 相手の名前と項目の語が出てくる、頼んだ日より後のメモ（モデルを使わずに拾う。10件まで）。返事が来ていれば item wait --clear（印を外す）か item resolve（完了）、違えば dismiss
   agenda [options] <project> <key>                   項目を、登録した人と「次に話すこと」にする（その人に会ったときに聞く・伝えること）。その人の画面（40_people/<id>/SUMMARY.md）の先頭にまとまる。相手はNOWとモデルへ渡す資料には載せない
   promise [options] <project> <key>                  項目に「頼まれたこと」の印を付ける（人から頼まれて、自分が返すもの）。HOMEの「頼まれたこと」にまとまり、期日を過ぎたものが先頭に出る。登録した人を相手にすると、その人の画面（40_people/<id>/SUMMARY.md）の先頭にも載る。返すと言った日は期日（schedule）で付ける。頼まれて14日たっても期日のないものは週次レビューに出る。相手はNOWとモデルへ渡す資料には載せない。AIは付けない
   delegate [options] <project> <key>                 項目に「AIに任せる」の印を付ける（調査・下書き・コード修正など、AIエージェントに頼める作業）。HOMEの「次の一手」の「AIに任せた」にまとまり、エージェントはMCPのcontexthub_delegated（ctx item delegated）で一覧を受け取る。エージェントが作業要約で項目を名指しすると最後に動いた日が残り、14日動きがないと週次レビューに出る。自動で作業を始める仕組みではない。AIは付けない
@@ -671,13 +672,16 @@ Options:
   "ctx item exclude": "Usage: ctx item exclude [options] <project> <key>
 
 AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由:
-wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す
+wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い、out-of-scope=やらないと決めたこと。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す。out-of-scopeは--not-doingで、当たったプロジェクトの「やらないこと」の行を指定する
 
 Options:
-  --reason <reason>  外す理由 (choices: "wrong-project", "misread", "outdated")
-  --note <text>      一言（200文字以内・1行。次からの整理でAIへ渡す）
-  --confirm          項目を確認した本人による報告
-  -h, --help         display help for command
+  --reason <reason>   外す理由 (choices: "wrong-project", "misread", "outdated",
+                      "out-of-scope")
+  --note <text>       一言（200文字以内・1行。次からの整理でAIへ渡す）
+  --not-doing <line>  当たった「やらないこと」の行（--reason out-of-scopeのときだけ。project
+                      listで確認した行をそのまま）
+  --confirm           項目を確認した本人による報告
+  -h, --help          display help for command
 ",
   "ctx item list": "Usage: ctx item list [options] <project>
 
@@ -860,6 +864,35 @@ Options:
   --confirm       項目を確認した本人による操作
   -h, --help      display help for command
 ",
+  "ctx item wait-reply": "Usage: ctx item wait-reply [options] [command]
+
+連絡待ちの「返事が来たかも」: 相手の名前と項目の語が出てくる、頼んだ日より後のメモ（モデルを使わずに拾う。10件まで）。返事が来ていれば item wait
+--clear（印を外す）か item resolve（完了）、違えば dismiss
+
+Options:
+  -h, --help                         display help for command
+
+Commands:
+  list                               今の候補（HOMEの「連絡待ち」の先頭と同じ。項目キー・根拠のメモID・抜き書き）を表示する。記録は書かない
+  dismiss [options] <project> <key>  候補を「違う」として見送る（その項目とそのメモの組だけ。別のメモが来れば再び出す。印は変えない）
+  help [command]                     display help for command
+",
+  "ctx item wait-reply dismiss": "Usage: ctx item wait-reply dismiss [options] <project> <key>
+
+候補を「違う」として見送る（その項目とそのメモの組だけ。別のメモが来れば再び出す。印は変えない）
+
+Options:
+  --input <input-id>  根拠のメモのID（wait-reply listで確認）
+  --confirm           候補を確認した本人による操作
+  -h, --help          display help for command
+",
+  "ctx item wait-reply list": "Usage: ctx item wait-reply list [options]
+
+今の候補（HOMEの「連絡待ち」の先頭と同じ。項目キー・根拠のメモID・抜き書き）を表示する。記録は書かない
+
+Options:
+  -h, --help  display help for command
+",
   "ctx organize": "Usage: ctx organize [options]
 
 未処理入力を整理
@@ -994,7 +1027,7 @@ Commands:
                                 milestone）、HOMEに今の節目までの残りが出る。AIは節目を作らず、越えたことにもしない。指定がなければ今の節目を示す
   metric [options] <id>         プロジェクトで追っている数字（3つまで。原稿の枚数・通過率など）を見る・本人が置く・値を記録する。HOMEに今の値・目標・7日の変化・目標日に届く見込みが出る。AIは数字を作らず、メモから値を拾わない
   concern [options] <id>        プロジェクトの懸念（起きたら困ること。5件まで）を見る・本人が置く・見直す。見直す日が来るとHOMEと週次レビューに出る。AIは懸念を作らず、閉じない
-  edit [options] <id>           本人の確認でプロジェクトの名前・別名・キーワード・望む結果を書き換える（帰属未確定のメモは次のcycleで再関連付けの対象になる）
+  edit [options] <id>           本人の確認でプロジェクトの名前・別名・キーワード・望む結果・やらないことを書き換える（名前・別名・キーワード・望む結果を変えると、帰属未確定のメモは次のcycleで再関連付けの対象になる。やらないことは対象にしない）
   keyword-hints [options] <id>  キーワードの候補を見る・本人が「候補にしない」を選ぶ。本人がプロジェクトを決めたメモのうち名前・別名・キーワードが本文に出てこないもの（直近90日）に、3件以上出る語を、モデルを使わずに拾う。加えるときは
                                 project edit --add-keyword
                                 を使う。AIは候補を作らず、自動では加えない
@@ -1008,20 +1041,23 @@ Commands:
   "ctx project add": "Usage: ctx project add [options] <id>
 
 Options:
-  --title <text>    プロジェクト名
-  --aliases <csv>   別名、カンマ区切り
-  --keywords <csv>  検索語、カンマ区切り
-  --outcome <text>  望む結果（何をもって完了か。改行は\\nで書けます）
-  -h, --help        display help for command
+  --title <text>      プロジェクト名
+  --aliases <csv>     別名、カンマ区切り
+  --keywords <csv>    検索語、カンマ区切り
+  --outcome <text>    望む結果（何をもって完了か。改行は\\nで書けます）
+  --not-doing <text>  やらないこと（1件ずつ、5件まで・1件100文字まで。「— 理由」を添えられます。複数指定可） (default:
+                      [])
+  -h, --help          display help for command
 ",
   "ctx project approve": "Usage: ctx project approve [options] <id>
 
 Options:
-  --hash <sha256>   確認した候補のハッシュ
-  --token <token>   候補の確認トークン
-  --confirm         候補詳細を読んだ人の明示確認
-  --outcome <text>  作るプロジェクトの望む結果（改行は\\nで書けます）
-  -h, --help        display help for command
+  --hash <sha256>     確認した候補のハッシュ
+  --token <token>     候補の確認トークン
+  --confirm           候補詳細を読んだ人の明示確認
+  --outcome <text>    作るプロジェクトの望む結果（改行は\\nで書けます）
+  --not-doing <text>  作るプロジェクトのやらないこと（1件ずつ。複数指定可） (default: [])
+  -h, --help          display help for command
 ",
   "ctx project area": "Usage: ctx project area [options] <id>
 
@@ -1061,19 +1097,23 @@ Options:
 ",
   "ctx project edit": "Usage: ctx project edit [options] <id>
 
-本人の確認でプロジェクトの名前・別名・キーワード・望む結果を書き換える（帰属未確定のメモは次のcycleで再関連付けの対象になる）
+本人の確認でプロジェクトの名前・別名・キーワード・望む結果・やらないことを書き換える（名前・別名・キーワード・望む結果を変えると、帰属未確定のメモは次のcycleで再関連付けの対象になる。やらないことは対象にしない）
 
 Options:
-  --title <text>           新しい名前
-  --outcome <text>         新しい望む結果（何をもって完了か。改行は\\nで書けます）
-  --clear-outcome          望む結果を外す
-  --add-alias <text>       追加する別名（複数指定可） (default: [])
-  --remove-alias <text>    削除する別名（複数指定可） (default: [])
-  --add-keyword <text>     追加するキーワード（複数指定可） (default: [])
-  --remove-keyword <text>  削除するキーワード（複数指定可） (default: [])
-  --hash <sha256>          project listで確認したproject.mdのハッシュ
-  --confirm                定義を確認した本人による変更
-  -h, --help               display help for command
+  --title <text>             新しい名前
+  --outcome <text>           新しい望む結果（何をもって完了か。改行は\\nで書けます）
+  --clear-outcome            望む結果を外す
+  --add-not-doing <text>     追加するやらないこと（5件まで・1件100文字まで。「— 理由」を添えられます。複数指定可）
+                             (default: [])
+  --remove-not-doing <text>  削除するやらないこと（今の行をそのまま。複数指定可） (default: [])
+  --clear-not-doing          やらないことをすべて外す
+  --add-alias <text>         追加する別名（複数指定可） (default: [])
+  --remove-alias <text>      削除する別名（複数指定可） (default: [])
+  --add-keyword <text>       追加するキーワード（複数指定可） (default: [])
+  --remove-keyword <text>    削除するキーワード（複数指定可） (default: [])
+  --hash <sha256>            project listで確認したproject.mdのハッシュ
+  --confirm                  定義を確認した本人による変更
+  -h, --help                 display help for command
 ",
   "ctx project keyword-hints": "Usage: ctx project keyword-hints [options] <id>
 

@@ -54,7 +54,7 @@ test('望む結果を追加・変更・削除でき、ほかの行・コメン�
   saved = await read(vault);
   expect((await readProjects(config))[0]).toMatchObject({ aliases: ['菜園', '畑'], outcome: '夏にトマトを収穫する\n家族で食べる' });
   // 同じ文は変更なし。
-  await expect(setProjectDefinition(config, { ...base, aliases: ['菜園', '畑'], outcome: '夏にトマトを収穫する\n家族で食べる', expectedHash: hash(saved) })).rejects.toThrow('望む結果に変更がありません');
+  await expect(setProjectDefinition(config, { ...base, aliases: ['菜園', '畑'], outcome: '夏にトマトを収穫する\n家族で食べる', expectedHash: hash(saved) })).rejects.toThrow('望む結果・やらないことに変更がありません');
   // 変更（1行）。
   await setProjectDefinition(config, { ...base, aliases: ['菜園', '畑'], outcome: 'トマト: 10個', expectedHash: hash(saved) });
   saved = await read(vault);

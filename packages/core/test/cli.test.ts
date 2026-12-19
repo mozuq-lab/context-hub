@@ -394,3 +394,21 @@ test('CLIでキーワードの候補を見て、確認した本人だけが「�
  expect(JSON.parse((await cli(config,['project','keyword-hints','hub'])).out)).toEqual({project_id:'hub',title:'集約ツール',hints:[]});
  expect((await cli(config,['project','keyword-hints','nope'])).code).not.toBe(0);
 },20000);
+test('CLIでやらないことを足して外し、連絡待ちの「返事が来たかも」を見て、確認した本人だけが「違う」を選べる',async()=>{
+ const{config}=await setup();await cli(config,['init']);
+ expect((await cli(config,['project','add','hub','--title','集約ツール'])).code).toBe(0);
+ const project=async()=>JSON.parse((await cli(config,['project','list'])).out).find((p:{id:string})=>p.id==='hub') as {hash:string;not_doing?:string[]};
+ const added=await cli(config,['project','edit','hub','--add-not-doing','iOS版は作らない — 端末がない','--add-not-doing','・Windows版は作らない','--hash',(await project()).hash,'--confirm']);
+ expect(added.code).toBe(0);expect((await project()).not_doing).toEqual(['iOS版は作らない — 端末がない','Windows版は作らない']);
+ const missing=await cli(config,['project','edit','hub','--remove-not-doing','Linux版は作らない','--hash',(await project()).hash,'--confirm']);expect(missing.code).not.toBe(0);
+ expect((await cli(config,['project','edit','hub','--remove-not-doing','- Windows版は作らない','--hash',(await project()).hash,'--confirm'])).code).toBe(0);
+ expect((await project()).not_doing).toEqual(['iOS版は作らない — 端末がない']);
+ const item=JSON.parse((await cli(config,['item','add','hub','見積もりを田中さんに頼む','--confirm'])).out) as {itemKey:string};
+ expect((await cli(config,['item','wait','hub',item.itemKey,'--who','田中さん','--since','2026-01-05','--confirm'])).code).toBe(0);
+ const memo=JSON.parse((await cli(config,['add','--occurred-at','2026-01-10T00:00:00Z'],'田中さんから見積もりが届いた')).out).inputId as string;
+ expect(JSON.parse((await cli(config,['item','wait-reply','list'])).out)).toEqual([expect.objectContaining({project_id:'hub',item_key:item.itemKey,input_id:memo})]);
+ const refused=await cli(config,['item','wait-reply','dismiss','hub',item.itemKey,'--input',memo]);expect(refused.code).not.toBe(0);expect(refused.err).toContain('--confirm');
+ const first=await cli(config,['item','wait-reply','dismiss','hub',item.itemKey,'--input',memo,'--confirm']);expect(first.code).toBe(0);
+ expect(JSON.parse((await cli(config,['item','wait-reply','dismiss','hub',item.itemKey,'--input',memo,'--confirm'])).out)).toMatchObject({dismissalId:JSON.parse(first.out).dismissalId,deduped:true});
+ expect(JSON.parse((await cli(config,['item','wait-reply','list'])).out)).toEqual([]);
+},20000);

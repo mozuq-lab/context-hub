@@ -95,16 +95,17 @@ function resolveCommands(item: Command, config: LoadConfig): void {
 }
 
 function excludeCommand(item: Command, config: LoadConfig): void {
-  item.command('exclude <project> <key>').description(`AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: ${exclusionReasons.map(r => `${r}=${exclusionReasonLabels[r]}`).join('、')}。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す`)
+  item.command('exclude <project> <key>').description(`AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: ${exclusionReasons.map(r => `${r}=${exclusionReasonLabels[r]}`).join('、')}。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す。out-of-scopeは--not-doingで、当たったプロジェクトの「やらないこと」の行を指定する`)
     .addOption(new Option('--reason <reason>', '外す理由').choices([...exclusionReasons]).makeOptionMandatory())
     .option('--note <text>', '一言（200文字以内・1行。次からの整理でAIへ渡す）')
+    .option('--not-doing <line>', '当たった「やらないこと」の行（--reason out-of-scopeのときだけ。project listで確認した行をそのまま）')
     .requiredOption('--confirm', '項目を確認した本人による報告')
     .action(async (id, key, opts) => {
       const c = await config(), vault = new Vault(c);
       // 完了報告と同じく、直前の記録を含めて受付IDにする。直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する。
       const last = (await readItemResolutions(vault)).filter(r => r.project_id === id && r.item_key === key).at(-1);
-      const event = last && last.source === 'cli' && last.action === 'exclude' && last.reason === opts.reason && last.note === opts.note && last.source_event_id ? last.source_event_id : `cli:${key}:exclude:${last?.id ?? 'none'}`;
-      const result = await setItemResolution(c, { projectId: id, itemKey: key, action: 'exclude', reason: opts.reason, note: opts.note, source: 'cli', sourceEventId: event });
+      const event = last && last.source === 'cli' && last.action === 'exclude' && last.reason === opts.reason && last.note === opts.note && last.not_doing_line === opts.notDoing && last.source_event_id ? last.source_event_id : `cli:${key}:exclude:${last?.id ?? 'none'}`;
+      const result = await setItemResolution(c, { projectId: id, itemKey: key, action: 'exclude', reason: opts.reason, note: opts.note, ...(opts.notDoing !== undefined ? { notDoingLine: opts.notDoing } : {}), source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       output(result);
     });

@@ -61,6 +61,8 @@ async function classify(config: HubConfig, llm: LlmClient, input: Input, project
       if (error instanceof PromptTooLargeError && pendingProposals.length) return classify(config, llm, input, projects, chain, policyText, openItems, excluded, previous);
       // 「片付いたかも」・外した項目の例・前のメモも補助なので、それでも超えるときは補助なしで整理し直す。
       if (error instanceof PromptTooLargeError && (openItems.length || excluded.items.length || previous)) return classify(config, llm, input, projects, chain, policyText, [], { items: [], wrongProjects: excluded.wrongProjects });
+      // やらないことは望む結果より先に落とす補助データなので、それでも超えるときはやらないことを渡さずに整理し直す。
+      if (error instanceof PromptTooLargeError && offered.some(p => p.not_doing !== undefined)) return classify(config, llm, input, projects.map(({ not_doing: _notDoing, ...p }) => p), chain, policyText, [], { items: [], wrongProjects: excluded.wrongProjects });
       // 望む結果も手がかりなので、それでも超えるときは望む結果を渡さずに整理し直す。
       if (error instanceof PromptTooLargeError && offered.some(p => p.outcome !== undefined)) return classify(config, llm, input, projects.map(({ outcome: _outcome, ...p }) => p), chain, policyText, [], { items: [], wrongProjects: excluded.wrongProjects });
       throw error;
@@ -182,7 +184,7 @@ interface OrganizePlan { chain: CorrectionChain; input: Input; projects: Project
  */
 function exclusionContext(overlays: ExclusionOverlays | undefined, chain: CorrectionChain, projects: Project[]): ExclusionContext {
   if (!overlays?.exclusions.length) return noExclusions;
-  return { items: excludedRefsFor(overlays, chain.root, candidateProjects(projects, resolveProject(projects, chain.root.project)).map(p => p.id)), wrongProjects: new Set() };
+  return { items: excludedRefsFor(overlays, chain.root, candidateProjects(projects, resolveProject(projects, chain.root.project)).map(p => p.id), projects), wrongProjects: new Set() };
 }
 async function policyRevision(config: HubConfig, projectId: string | undefined): Promise<string | undefined> {
   try { return (await readPolicies(config, projectId)).revision; } catch { return undefined; }

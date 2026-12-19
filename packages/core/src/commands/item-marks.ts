@@ -11,6 +11,7 @@ import { setItemSchedule, readItemSchedules, activeSchedules, effectiveSchedules
 import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday } from '../item-somedays.js';
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
 import { setItemWait, readItemWaits, effectiveWaits, WAIT_WHO_CHARS, type ItemWaiting } from '../item-waits.js';
+import { WAIT_REPLIES_MAX, computeWaitReplies, dismissWaitReply } from '../item-wait-replies.js';
 import { setItemAgenda, readItemAgendas } from '../item-agendas.js';
 import { setItemPromise, readItemPromises, effectivePromises, PROMISE_UNDATED_DAYS, type ItemPromise } from '../item-promises.js';
 import { setItemDelegation, readItemDelegations, effectiveDelegations, DELEGATION_NOTE_CHARS, DELEGATION_STALE_DAYS, DELEGATION_TO_CHARS, type ItemDelegation } from '../item-delegations.js';
@@ -35,6 +36,7 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
   referencesCommand(item, config);
   stepsCommand(item, config);
   waitCommand(item, config);
+  waitReplyCommand(item, config);
   agendaCommand(item, config);
   promiseCommand(item, config);
   delegateCommand(item, config);
@@ -210,6 +212,25 @@ function waitCommand(item: Command, config: LoadConfig): void {
       const result = await setItemWait(c, { projectId: id, itemKey: key, waiting, source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);
       output({ ...result, waiting });
+    });
+}
+
+// 連絡待ちの「返事が来たかも」。印を外す・完了は item wait --clear・item resolve を使う。
+function waitReplyCommand(item: Command, config: LoadConfig): void {
+  const reply = item.command('wait-reply').description(`連絡待ちの「返事が来たかも」: 相手の名前と項目の語が出てくる、頼んだ日より後のメモ（モデルを使わずに拾う。${WAIT_REPLIES_MAX}件まで）。返事が来ていれば item wait --clear（印を外す）か item resolve（完了）、違えば dismiss`);
+  reply.command('list').description('今の候補（HOMEの「連絡待ち」の先頭と同じ。項目キー・根拠のメモID・抜き書き）を表示する。記録は書かない')
+    .action(async () => {
+      const c = await config();
+      output((await computeWaitReplies(c, new Vault(c))).replies.replies);
+    });
+  reply.command('dismiss <project> <key>').description('候補を「違う」として見送る（その項目とそのメモの組だけ。別のメモが来れば再び出す。印は変えない）')
+    .requiredOption('--input <input-id>', '根拠のメモのID（wait-reply listで確認）')
+    .requiredOption('--confirm', '候補を確認した本人による操作')
+    .action(async (id, key, opts) => {
+      const c = await config();
+      const result = await dismissWaitReply(c, { projectId: id, itemKey: key, inputId: opts.input, source: 'cli', sourceEventId: `cli:${key}:wait-reply:${opts.input}` });
+      await rebuildDashboard(c);
+      output(result);
     });
 }
 

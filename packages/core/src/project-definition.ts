@@ -5,13 +5,15 @@ import { Vault, hash, parseMarkdown } from './storage.js';
 import { frontmatterParts, withFrontmatterBody } from './frontmatter-lines.js';
 import { PROJECT_OUTCOME_CHARS, ProjectChangeError, assertNotMerged, cleanOutcome, normalizeOutcome, outcomeLines, projectIdSchema, projectSchema, readProjects } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
+import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, cleanNotDoingLine, normalizeNotDoing, notDoingLines } from './project-not-doing.js';
 import type { HubConfig } from './types.js';
 
 /**
  * 人が手入れするプロジェクト定義の項目。AIの帰属推定と検索に使われる。
  * outcomeは望む結果。無い（undefined）ときは今の値を変えない（望む結果に対応していない版のアプリ・CLIの依頼で消さない）。空文字は外す。
+ * notDoingはやらないこと（project-not-doing.ts）。outcomeと同じく、無いときは今の値を変えず、空の一覧は外す。
  */
-export interface ProjectDefinition { title: string; aliases: string[]; keywords: string[]; outcome?: string }
+export interface ProjectDefinition { title: string; aliases: string[]; keywords: string[]; outcome?: string; notDoing?: string[] }
 export const PROJECT_TERMS_MAX = 50;
 export const PROJECT_TERM_CHARS = 100;
 export const PROJECT_TITLE_CHARS = 200;
@@ -22,6 +24,7 @@ export const projectDefinitionSchema = z.object({
   aliases: z.array(termSchema).max(PROJECT_TERMS_MAX),
   keywords: z.array(termSchema).max(PROJECT_TERMS_MAX),
   outcome: z.string().max(PROJECT_OUTCOME_CHARS).optional(),
+  notDoing: z.array(z.string().min(1).max(PROJECT_NOT_DOING_CHARS)).max(PROJECT_NOT_DOING_MAX).optional(),
 }).strict();
 /** 変更前の定義。人が手で書いた値なので、project.mdの読取と同じ範囲（空の語・前後の空白を含む）を記録できる。 */
 const storedDefinitionSchema = z.object({
@@ -30,6 +33,8 @@ const storedDefinitionSchema = z.object({
   keywords: z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX),
   // 望む結果を書いていなかった定義では無い。手で書いた長い文もそのまま記録する。
   outcome: z.string().optional(),
+  // やらないことを書いていなかった定義では無い。手で書いた長い行もそのまま記録する。
+  notDoing: z.array(z.string()).optional(),
 }).strict();
 const changeIdSchema = z.string().regex(/^PDEF-[0-9A-HJKMNP-TV-Z]{26}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -41,7 +46,7 @@ export const projectDefinitionChangeSchema = z.object({
 }).strict();
 export type ProjectDefinitionChange = z.infer<typeof projectDefinitionChangeSchema>;
 export interface ProjectDefinitionRequest extends ProjectDefinition { projectId: string; expectedHash: string; source: string; sourceEventId?: string }
-export type ProjectDefinitionField = 'title' | 'aliases' | 'keywords' | 'outcome';
+export type ProjectDefinitionField = 'title' | 'aliases' | 'keywords' | 'outcome' | 'not_doing';
 export interface ProjectDefinitionResult { projectId: string; changeId: string; deduped: boolean; changed: ProjectDefinitionField[] }
 const changeDir = '90_system/project-definitions';
 
@@ -59,21 +64,26 @@ export function normalizeTerms(values: readonly string[]): string[] {
 export function normalizeDefinition(value: ProjectDefinition): ProjectDefinition {
   // 望む結果の上限は名前・別名・キーワードと別の文で示す。
   const outcome = value.outcome === undefined ? undefined : normalizeOutcome(value.outcome);
-  return projectDefinitionSchema.parse({ title: value.title.replace(/[\r\n\t]+/g, ' ').trim(), aliases: normalizeTerms(value.aliases), keywords: normalizeTerms(value.keywords), ...(outcome !== undefined ? { outcome } : {}) });
+  const notDoing = value.notDoing === undefined ? undefined : normalizeNotDoing(value.notDoing);
+  return projectDefinitionSchema.parse({ title: value.title.replace(/[\r\n\t]+/g, ' ').trim(), aliases: normalizeTerms(value.aliases), keywords: normalizeTerms(value.keywords), ...(outcome !== undefined ? { outcome } : {}), ...(notDoing !== undefined ? { notDoing } : {}) });
 }
 const same = (a: ProjectDefinition, b: ProjectDefinition) => JSON.stringify(a) === JSON.stringify(b);
 /**
- * 変わった項目名（title・aliases・keywords・outcome）。望む結果は、変更後に指定があり、書いていた文を整えたものと違うときだけ変わったとする
- * （手で書いた文の空白や書き方の違いだけでは書き換えない）。
+ * 変わった項目名（title・aliases・keywords・outcome・not_doing）。望む結果は、変更後に指定があり、書いていた文を整えたものと違うときだけ変わったとする
+ * （手で書いた文の空白や書き方の違いだけでは書き換えない）。やらないことも、指定があり、書いていた行を整えたものと違うときだけ変わったとする。
  */
 export function changedFields(before: ProjectDefinition, after: ProjectDefinition): ProjectDefinitionField[] {
-  return [...(['title', 'aliases', 'keywords'] as const).filter(k => JSON.stringify(before[k]) !== JSON.stringify(after[k])), ...(after.outcome !== undefined && cleanOutcome(before.outcome) !== after.outcome ? ['outcome' as const] : [])];
+  return [
+    ...(['title', 'aliases', 'keywords'] as const).filter(k => JSON.stringify(before[k]) !== JSON.stringify(after[k])),
+    ...(after.outcome !== undefined && cleanOutcome(before.outcome) !== after.outcome ? ['outcome' as const] : []),
+    ...(after.notDoing !== undefined && JSON.stringify(notDoingLines(before.notDoing)) !== JSON.stringify(after.notDoing) ? ['not_doing' as const] : []),
+  ];
 }
-/** 変わらない望む結果は送られなかったものとして扱う（project.mdの書き方とコメントを保ち、記録にも残さない）。 */
+/** 変わらない望む結果・やらないことは送られなかったものとして扱う（project.mdの書き方とコメントを保ち、記録にも残さない）。 */
 function withoutUnchangedOutcome(before: ProjectDefinition, after: ProjectDefinition): ProjectDefinition {
-  if (after.outcome === undefined || changedFields(before, after).includes('outcome')) return after;
-  const { outcome: _outcome, ...rest } = after;
-  return rest;
+  const changed = changedFields(before, after);
+  const { outcome, notDoing, ...rest } = after;
+  return { ...rest, ...(outcome !== undefined && changed.includes('outcome') ? { outcome } : {}), ...(notDoing !== undefined && changed.includes('not_doing') ? { notDoing } : {}) };
 }
 
 /** YAMLとして元の値に戻る、なるべく素の書き方。戻らなければJSON（YAMLの二重引用符）で書く。 */
@@ -142,10 +152,12 @@ export function withDefinition(raw: string, definition: ProjectDefinition): stri
   for (const e of edits.sort((x, y) => y.start - x.start)) next = next.slice(0, e.start) + e.text + next.slice(e.end);
   if (appended.length) next = `${next.replace(/\s*$/, '')}${eol}${appended.join(eol)}`;
   if (definition.outcome !== undefined) next = withOutcome(next, eol, definition.outcome);
+  if (definition.notDoing !== undefined) next = withNotDoing(next, eol, definition.notDoing);
   const result = withFrontmatterBody(parts, next);
   const parsed = projectSchema.parse(parseMarkdown(result).meta);
   if (!same({ title: parsed.title, aliases: parsed.aliases, keywords: parsed.keywords }, { title: definition.title, aliases: definition.aliases, keywords: definition.keywords })) throw new Error('プロジェクト定義を書き換えられません');
   if (definition.outcome !== undefined && (outcomeLines(parsed.outcome).length ? parsed.outcome : '') !== definition.outcome) throw new Error('プロジェクト定義を書き換えられません');
+  if (definition.notDoing !== undefined && JSON.stringify(notDoingLines(parsed.not_doing)) !== JSON.stringify(definition.notDoing)) throw new Error('プロジェクト定義を書き換えられません');
   return result;
 }
 
@@ -161,21 +173,31 @@ function outcomeText(value: string, eol: string): string {
  * 続きの行（字下げした行と、その間の空の行）も同じ項目として扱う。ほかのキーの行とコメントは動かさない。
  */
 function withOutcome(body: string, eol: string, outcome: string): string {
-  const lines = body.split(/\r?\n/), at = lines.findIndex(l => /^outcome\s*:/.test(l));
+  return withTopLevelKey(body, eol, 'outcome', outcome ? [`outcome: ${outcomeText(outcome, eol)}`] : []);
+}
+/**
+ * frontmatterの最上位のキーの行を置き換える（replacementが空なら行ごと外す、キーが無ければ末尾に足す）。
+ * 続きの行（字下げした行と、その間の空の行）も同じ項目として扱う。blockSeqなら、キーと同じ字下げで始まる`- `の行（YAMLのブロックの一覧）も含める。
+ */
+function withTopLevelKey(body: string, eol: string, key: string, replacement: string[], blockSeq = false): string {
+  const lines = body.split(/\r?\n/), at = lines.findIndex(l => new RegExp(`^${key}\\s*:`).test(l));
   let end = at + 1;
   if (at >= 0) {
     // 字下げした続きの行までを同じ項目とする。途中の空の行は、後ろに字下げした行が続くときだけ含める。
-    for (let i = at + 1; i < lines.length; i++) { if (/^[ \t]+\S/.test(lines[i]!)) end = i + 1; else if (lines[i]!.trim()) break; }
+    for (let i = at + 1; i < lines.length; i++) { if (/^[ \t]+\S/.test(lines[i]!) || (blockSeq && /^-(?:\s|$)/.test(lines[i]!))) end = i + 1; else if (lines[i]!.trim()) break; }
   }
-  const replacement = outcome ? [`outcome: ${outcomeText(outcome, eol)}`] : [];
   if (at >= 0) lines.splice(at, end - at, ...replacement);
   else if (replacement.length) { while (lines.length && !lines.at(-1)!.trim()) lines.pop(); lines.push(...replacement); }
   return lines.join(eol);
 }
+/** frontmatterの最上位のnot_doingを、字下げしたブロックの一覧で書き換える（空なら行ごと外す）。ほかのキーの行とコメントは動かさない。 */
+function withNotDoing(body: string, eol: string, notDoing: readonly string[]): string {
+  return withTopLevelKey(body, eol, 'not_doing', notDoing.length ? ['not_doing:', ...notDoing.map(l => `  - ${blockItem(l)}`)] : [], true);
+}
 
 export const definitionLimitMessage = `名前は1〜${PROJECT_TITLE_CHARS}文字、別名・キーワードはそれぞれ${PROJECT_TERMS_MAX}件まで・1件${PROJECT_TERM_CHARS}文字までにしてください`;
 /** 正規化で止まった理由。望む結果の上限・文字は、その文で示す。 */
-export const definitionErrorMessage = (error: unknown): string => error instanceof Error && error.message.startsWith('望む結果') ? error.message : definitionLimitMessage;
+export const definitionErrorMessage = (error: unknown): string => error instanceof Error && (error.message.startsWith('望む結果') || error.message.startsWith('やらないこと')) ? error.message : definitionLimitMessage;
 
 export async function readProjectDefinitionChanges(vault: Vault): Promise<ProjectDefinitionChange[]> {
   const result: ProjectDefinitionChange[] = [];
@@ -189,7 +211,7 @@ export async function readProjectDefinitionChanges(vault: Vault): Promise<Projec
 }
 
 const requestSchema = z.object({
-  projectId: projectIdSchema, expectedHash: digest, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: z.string().optional(),
+  projectId: projectIdSchema, expectedHash: digest, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: z.string().optional(), notDoing: z.array(z.string()).optional(),
   source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(),
 }).strict();
 
@@ -210,7 +232,8 @@ export async function setProjectDefinition(config: HubConfig, request: ProjectDe
     if (raw === undefined) throw new Error('プロジェクトが見つかりません');
     const project = projectSchema.parse(parseMarkdown(raw).meta);
     if (project.id !== r.projectId) throw new Error('プロジェクトIDとパスが一致しません');
-    const current = hash(raw), before: ProjectDefinition = { title: project.title, aliases: project.aliases, keywords: project.keywords, ...(typeof project.outcome === 'string' && outcomeLines(project.outcome).length ? { outcome: project.outcome } : {}) };
+    const notDoing = notDoingLines(project.not_doing);
+    const current = hash(raw), before: ProjectDefinition = { title: project.title, aliases: project.aliases, keywords: project.keywords, ...(typeof project.outcome === 'string' && outcomeLines(project.outcome).length ? { outcome: project.outcome } : {}), ...(notDoing.length ? { notDoing } : {}) };
     if (r.sourceEventId) {
       const previous = (await readProjectDefinitionChanges(vault)).find(c => c.source === r.source && c.source_event_id === r.sourceEventId);
       if (previous) {
@@ -220,7 +243,7 @@ export async function setProjectDefinition(config: HubConfig, request: ProjectDe
         if (current === previous.after_hash) return result;
         if (current !== previous.before_hash || hash(withDefinition(raw, after)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');
         await vault.write(path, withDefinition(raw, after)); await rebuildPoliciesLocked(config, vault);
-        if (result.changed.includes('outcome')) await rebuildOutcomeNowLocked(config, vault, r.projectId);
+        if (result.changed.includes('outcome') || result.changed.includes('not_doing')) await rebuildOutcomeNowLocked(config, vault, r.projectId);
         return result;
       }
     }
@@ -229,7 +252,7 @@ export async function setProjectDefinition(config: HubConfig, request: ProjectDe
     if (current !== r.expectedHash) throw new ProjectChangeError('changed', 'プロジェクト定義が変更されています。再確認してください');
     after = withoutUnchangedOutcome(before, after);
     const changed = changedFields(before, after);
-    if (!changed.length) throw new ProjectChangeError('unchanged', '名前・別名・キーワード・望む結果に変更がありません');
+    if (!changed.length) throw new ProjectChangeError('unchanged', '名前・別名・キーワード・望む結果・やらないことに変更がありません');
     const next = withDefinition(raw, after);
     const change: ProjectDefinitionChange = {
       schema_version: 1, id: `PDEF-${ulid()}`, project_id: r.projectId, before: storedDefinitionSchema.parse(before), after,
@@ -238,24 +261,25 @@ export async function setProjectDefinition(config: HubConfig, request: ProjectDe
     if (!await vault.create(`${changeDir}/${change.id}.json`, JSON.stringify(change, null, 2) + '\n')) throw new Error('定義変更の記録が競合しました');
     await vault.write(path, next);
     await rebuildPoliciesLocked(config, vault);
-    if (changed.includes('outcome')) await rebuildOutcomeNowLocked(config, vault, r.projectId);
+    if (changed.includes('outcome') || changed.includes('not_doing')) await rebuildOutcomeNowLocked(config, vault, r.projectId);
     return { projectId: r.projectId, changeId: change.id, deduped: false, changed };
   });
 }
-/** 望む結果はNOWの先頭に載せるので、変えたらNOWを作り直す（まだNOWの無いプロジェクトは、最初の整理で作る）。 */
+/** 望む結果・やらないことはNOWの先頭に載せるので、変えたらNOWを作り直す（まだNOWの無いプロジェクトは、最初の整理で作る）。 */
 async function rebuildOutcomeNowLocked(config: HubConfig, vault: Vault, projectId: string): Promise<void> {
   if (await vault.read(`10_projects/${projectId}/NOW.md`) === undefined) return;
   const { rebuildNowLocked, readReceipts } = await import('./views.js'), { readInputs } = await import('./capture.js');
   await rebuildNowLocked(vault, config, projectId, await readInputs(config), await readReceipts(config));
 }
 
-/** CLIの追加・削除の指定を、今の定義に当てはめた新しい定義。望む結果は指定したときだけ変える（空文字で外す）。 */
-export function editDefinition(current: ProjectDefinition, edit: { title?: string; addAliases?: string[]; removeAliases?: string[]; addKeywords?: string[]; removeKeywords?: string[]; outcome?: string }): ProjectDefinition {
+/** CLIの追加・削除の指定を、今の定義に当てはめた新しい定義。望む結果は指定したときだけ変える（空文字で外す）。やらないことは追加・削除・すべて外す（clearNotDoing）を指定したときだけ変える。 */
+export function editDefinition(current: ProjectDefinition, edit: { title?: string; addAliases?: string[]; removeAliases?: string[]; addKeywords?: string[]; removeKeywords?: string[]; outcome?: string; addNotDoing?: string[]; removeNotDoing?: string[]; clearNotDoing?: boolean }): ProjectDefinition {
   const key = (s: string) => s.normalize('NFKC').toLocaleLowerCase().trim();
   const apply = (list: string[], add: string[] = [], remove: string[] = []) => {
     const removing = new Set(remove.map(key)), missing = remove.filter(r => !list.some(v => key(v) === key(r)));
     if (missing.length) throw new Error(`削除する語が定義にありません: ${missing.join('、')}`);
     return [...list.filter(v => !removing.has(key(v))), ...add];
   };
-  return { title: edit.title ?? current.title, aliases: apply(current.aliases, edit.addAliases, edit.removeAliases), keywords: apply(current.keywords, edit.addKeywords, edit.removeKeywords), ...(edit.outcome !== undefined ? { outcome: edit.outcome } : {}) };
+  const notDoing = edit.clearNotDoing ? [] : edit.addNotDoing?.length || edit.removeNotDoing?.length ? apply(notDoingLines(current.notDoing), edit.addNotDoing, edit.removeNotDoing?.map(cleanNotDoingLine)) : undefined;
+  return { title: edit.title ?? current.title, aliases: apply(current.aliases, edit.addAliases, edit.removeAliases), keywords: apply(current.keywords, edit.addKeywords, edit.removeKeywords), ...(edit.outcome !== undefined ? { outcome: edit.outcome } : {}), ...(notDoing !== undefined ? { notDoing } : {}) };
 }

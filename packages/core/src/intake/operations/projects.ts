@@ -16,7 +16,7 @@ import { CONCERNS_MAX, concernIdSchema, concernOutcomes, concernPrepSchema, conc
 import { GOALS_MAX, GOAL_SPAN_DAYS_MAX, goalDoneWhenSchema, goalIdSchema, goalNoteSchema, goalOutcomes, goalProjectIdsSchema, goalSpanDays, goalTitleSchema, goalsRecordIdSchema, setGoals } from '../../goals.js';
 import { dismissKeywordHint, keywordHintDismissalIdSchema, keywordHintTermSchema } from '../../project-keyword-hints.js';
 import { defineOperation } from '../operation.js';
-import { digest, outcomeField, requestBase } from '../fields.js';
+import { digest, notDoingField, outcomeField, requestBase } from '../fields.js';
 
 // プロジェクトの状態・定義・作成・統合・領域・節目・数字・懸念。ハッシュは本人が確認した時点のproject.mdのもの。
 
@@ -32,11 +32,12 @@ export const projectStatus = defineOperation({
 
 // 名前・別名・キーワードは変更後の全体を送る。上限と重複の整理は本体が検証する。
 // 望む結果は任意。送らなければ今の望む結果を保ち（対応していない版のアプリの依頼で消さない）、空文字なら外す。
+// やらないこと（not_doing）も任意。送らなければ今の行を保ち、空の一覧なら外す。
 export const projectDefinition = defineOperation({
   operation: 'project-definition',
-  request: z.object({ ...requestBase, operation: z.literal('project-definition'), project_id: projectIdSchema, project_hash: digest, title: z.string().max(PROJECT_TITLE_CHARS), aliases: z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX), keywords: z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX), outcome: outcomeField.optional(), confirmed: z.literal(true), text: z.string() }).strict(),
-  result: z.object({ projectId: projectIdSchema, changeId: z.string().regex(/^PDEF-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean(), changed: z.array(z.enum(['title', 'aliases', 'keywords', 'outcome'])) }).strict(),
-  run: ({ config, id, packet }) => setProjectDefinition(config, { projectId: packet.project_id, expectedHash: packet.project_hash, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), source: packet.source, sourceEventId: id }),
+  request: z.object({ ...requestBase, operation: z.literal('project-definition'), project_id: projectIdSchema, project_hash: digest, title: z.string().max(PROJECT_TITLE_CHARS), aliases: z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX), keywords: z.array(z.string().max(PROJECT_TERM_CHARS)).max(PROJECT_TERMS_MAX), outcome: outcomeField.optional(), not_doing: notDoingField.optional(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, changeId: z.string().regex(/^PDEF-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean(), changed: z.array(z.enum(['title', 'aliases', 'keywords', 'outcome', 'not_doing'])) }).strict(),
+  run: ({ config, id, packet }) => setProjectDefinition(config, { projectId: packet.project_id, expectedHash: packet.project_hash, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), ...(packet.not_doing !== undefined ? { notDoing: packet.not_doing } : {}), source: packet.source, sourceEventId: id }),
 });
 
 // 本文は任意の最初のメモ。空なら作成だけを行う。areaは本人が選んだ領域（任意）。
@@ -44,12 +45,12 @@ export const projectDefinition = defineOperation({
 // action_from_input・action_from_text・任意のaction_from_keyは、引き取る元の行（プロジェクト未定などの行。captureの行動のmetaと同じ）で、action_textと一緒にだけ送る。
 export const projectCreate = defineOperation({
   operation: 'project-create',
-  request: z.object({ ...requestBase, operation: z.literal('project-create'), project_id: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: outcomeField.optional(), area: areaSchema.optional(), action_text: actionTextSchema.optional(), action_from_input: inputIdSchema.optional(), action_from_text: z.string().min(1).max(2000).optional(), action_from_key: itemKeySchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('project-create'), project_id: newProjectIdSchema, title: z.string(), aliases: z.array(z.string()), keywords: z.array(z.string()), outcome: outcomeField.optional(), not_doing: notDoingField.optional(), area: areaSchema.optional(), action_text: actionTextSchema.optional(), action_from_input: inputIdSchema.optional(), action_from_text: z.string().min(1).max(2000).optional(), action_from_key: itemKeySchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
     .superRefine((value, ctx) => { const result = projectCreateFieldsSchema.safeParse({ title: value.title, aliases: value.aliases, keywords: value.keywords }); if (!result.success) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'プロジェクトの名前・別名・キーワードが不正です' }); })
     .refine(v => (v.action_from_input === undefined) === (v.action_from_text === undefined) && (v.action_from_key === undefined || v.action_from_input !== undefined), '元の行は、入力IDと本文の組で指定します').refine(v => v.action_text !== undefined || v.action_from_input === undefined, '元の行は、最初の次の一手と一緒に指定します'),
   result: z.object({ projectId: newProjectIdSchema, creationId: projectCreationIdSchema, firstMemoInputId: inputIdSchema.optional(), firstActionInputId: inputIdSchema.optional(), deduped: z.boolean() }).strict(),
   checkText: (text, _packet, max) => { if (text.length > max) throw new Error('最初のメモが文字数上限を超えています'); },
-  run: ({ config, id, packet }) => createProject(config, { projectId: packet.project_id, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), ...(packet.area !== undefined ? { area: packet.area } : {}), firstMemo: packet.text, ...(packet.action_text !== undefined ? { firstAction: { text: packet.action_text, ...(packet.action_from_input !== undefined && packet.action_from_text !== undefined ? { from: { inputId: packet.action_from_input, text: packet.action_from_text, ...(packet.action_from_key !== undefined ? { key: packet.action_from_key } : {}) } } : {}) } } : {}), occurredAt: packet.occurred_at, source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => createProject(config, { projectId: packet.project_id, title: packet.title, aliases: packet.aliases, keywords: packet.keywords, ...(packet.outcome !== undefined ? { outcome: packet.outcome } : {}), ...(packet.not_doing !== undefined ? { notDoing: packet.not_doing } : {}), ...(packet.area !== undefined ? { area: packet.area } : {}), firstMemo: packet.text, ...(packet.action_text !== undefined ? { firstAction: { text: packet.action_text, ...(packet.action_from_input !== undefined && packet.action_from_text !== undefined ? { from: { inputId: packet.action_from_input, text: packet.action_from_text, ...(packet.action_from_key !== undefined ? { key: packet.action_from_key } : {}) } } : {}) } } : {}), occurredAt: packet.occurred_at, source: packet.source, sourceEventId: id }),
 });
 
 // 統合元（project_id）を統合先（into_id）へまとめる、またはその統合を取り消す。ハッシュは確認した時点の2つのproject.mdのもの。

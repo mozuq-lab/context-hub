@@ -57,7 +57,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-options",
     "goals",
     "keyword-hint-dismiss",
-    "item-unfold"
+    "item-unfold",
+    "item-wait-reply"
   ],
   "capture_fields": [
     "happened_on",
@@ -94,6 +95,15 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "project_outcome": {
     "max_chars": 500,
     "max_lines": 10
+  },
+  "project_not_doing": {
+    "max_items": 5,
+    "max_chars": 100,
+    "exclusion_reason": "out-of-scope"
+  },
+  "wait_replies": {
+    "max": 10,
+    "path": "90_system/wait-replies.json"
   },
   "item_scopes": [
     "_unassigned"

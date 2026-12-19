@@ -13,6 +13,7 @@ import { mergeTargets } from '../projects.js';
 import { dateLabel,projectActivity } from '../views.js';
 import { actionSource,movedActionIds } from '../actions.js';
 import { UNASSIGNED_TITLE } from '../unassigned-actions.js';
+import type { WaitReply } from '../item-wait-replies.js';
 import type { CalendarItem } from '../calendar.js';
 import type { EffectiveInput } from '../effective-inputs.js';
 import type { Vault } from '../storage.js';
@@ -57,7 +58,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  const routines:string[]=[];
  // 本人が連絡待ちの印を付けた項目。「次の一手」の一覧・期日の欄・休ませている件数から外し、「連絡待ち」の欄にまとめる。
  // 見直す日が来た連絡待ちは、「次の一手」の先頭に連絡待ちの確認として出す。相手の名前はHOMEとアプリにだけ示す（NOWには載せない）。
- const waiting:{since:string;id:string;place:string;text:string;who?:string;dates:string;check:boolean}[]=[];
+ const waiting:{since:string;id:string;key:string;place:string;text:string;who?:string;dates:string;check:boolean}[]=[];
  // 本人が「取りかかり中」の印を付けた次の一手。「次の一手」の一覧・期日の欄から外し、「次の一手」の先頭の「取りかかり中」にまとめる（期日は行に添える）。
  // ひとことはHOMEとアプリにだけ示す（NOWには載せない）。連絡待ち・いつかやる・先待ちの項目には付けられないが、付けた後にそうなった項目はそちらを優先する。
  const progressing:{updated:string;id:string;place:string;text:string;progress:NowItemProgress&{worked?:string};dates:string}[]=[];
@@ -140,7 +141,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
     if(block&&!working){front.add(i.key);(block.settled?ready:blocked).push({at,id:project.id,row:`- [${plain(project.title)}](${now}) ${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}（${block.text}${schedule?`・${scheduleLabel(schedule)}`:''}）`});}
     if(working&&i.progress){front.add(i.key);progressing.push({updated:i.progress.updated,id:project.id,place:`[${plain(project.title)}](${now})`,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
     // 頼まれたことにも連絡待ちにも印がある項目は、「頼まれたこと」にだけ寄せる（返すのは自分なので）。
-    if(i.resolution===null&&!handed&&!i.promise&&i.waiting){front.add(i.key);waiting.push({since:i.waiting.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:schedule?scheduleLabel(schedule):'',check:schedule?.review_after!=null&&schedule.review_after<=today});}
+    if(i.resolution===null&&!handed&&!i.promise&&i.waiting){front.add(i.key);waiting.push({since:i.waiting.since,id:project.id,key:i.key,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:schedule?scheduleLabel(schedule):'',check:schedule?.review_after!=null&&schedule.review_after<=today});}
     if(!schedule)continue;
     if(schedule.due&&!i.waiting)loadEntries.push({scope:project.id,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat:schedule.repeat??null,effort:i.effort,firm:schedule.firmness==='firm'});
     calendarItems.push({projectId:project.id,projectTitle:project.title,itemKey:i.key,section:i.section,text:i.label+i.text,due:schedule.due,reviewAfter:schedule.review_after,firmness:firmnessOf(schedule),scheduledAt:schedule.created_at});
@@ -174,7 +175,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   const handed=!!i.delegation;
   if(i.delegation)delegated.push({since:i.delegation.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),dates:[dates,i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
   if(i.progress&&!i.waiting&&!handed)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
-  if(i.waiting&&!handed&&!i.promise)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
+  if(i.waiting&&!handed&&!i.promise)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,key:i.key,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
   if(!i.schedule)continue;
   const schedule={due:i.schedule.due,review_after:i.schedule.review_after},repeat=repeatOfListed(i.schedule),firmness=i.schedule.firmness??null;
   if(schedule.due&&!i.waiting)loadEntries.push({scope:UNASSIGNED_SCOPE,key:i.key,section:i.section,text:clip(i.label+i.text),due:schedule.due,repeat,effort:i.effort,firm:firmness==='firm'});
@@ -189,5 +190,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // 頼んだ相手の名前（登録した人は登録した名前、読めない・外した人はID）。頼まれたことがあるときだけ人の定義を読む。
  const personNames=new Map<string,string>();
  if(promised.some(p=>p.promise.person!==undefined))try{for(const p of (await inspectPeople(vault)).people)personNames.set(p.id,p.name);}catch{/* 読めない定義はHOMEとdoctorで示す。 */}
- return{today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,delegated,promised,personNames,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
+ // 連絡待ちの「返事が来たかも」（item-wait-replies.ts）。HOMEと今日の見通しが計算して入れる（入れなければ出さない）。
+ const replies:WaitReply[]=[];
+ return{replies,today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,delegated,promised,personNames,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
 }

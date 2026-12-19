@@ -18,6 +18,7 @@ import { readNowItems } from '../item-resolutions.js';
 import { todayIn } from '../item-schedules.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
+import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX } from '../project-not-doing.js';
 import { cliEventId, collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** project: 人によるプロジェクト管理（作成・状態・領域・節目・数字・懸念・定義の編集・統合・候補の採否）。 */
@@ -43,6 +44,7 @@ function addCommand(project: Command, config: LoadConfig): void {
     .option('--aliases <csv>', '別名、カンマ区切り')
     .option('--keywords <csv>', '検索語、カンマ区切り')
     .option('--outcome <text>', '望む結果（何をもって完了か。改行は\\nで書けます）')
+    .option('--not-doing <text>', `やらないこと（1件ずつ、${PROJECT_NOT_DOING_MAX}件まで・1件${PROJECT_NOT_DOING_CHARS}文字まで。「— 理由」を添えられます。複数指定可）`, collect, [])
     .action(async (id, opts) => {
       const c = await config();
       const result = await addProject(c, {
@@ -51,6 +53,7 @@ function addCommand(project: Command, config: LoadConfig): void {
         aliases: opts.aliases?.split(',') ?? [],
         keywords: opts.keywords?.split(',') ?? [],
         ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
+        ...(opts.notDoing.length ? { not_doing: opts.notDoing } : {}),
       });
       // HOMEのプロジェクト一覧へすぐ反映する（次のcycleを待たない）。
       await rebuildDashboard(c);
@@ -287,10 +290,13 @@ function concernCommand(project: Command, config: LoadConfig): void {
 }
 
 function editCommand(project: Command, config: LoadConfig): void {
-  project.command('edit <id>').description('本人の確認でプロジェクトの名前・別名・キーワード・望む結果を書き換える（帰属未確定のメモは次のcycleで再関連付けの対象になる）')
+  project.command('edit <id>').description('本人の確認でプロジェクトの名前・別名・キーワード・望む結果・やらないことを書き換える（名前・別名・キーワード・望む結果を変えると、帰属未確定のメモは次のcycleで再関連付けの対象になる。やらないことは対象にしない）')
     .option('--title <text>', '新しい名前')
     .option('--outcome <text>', '新しい望む結果（何をもって完了か。改行は\\nで書けます）')
     .option('--clear-outcome', '望む結果を外す')
+    .option('--add-not-doing <text>', `追加するやらないこと（${PROJECT_NOT_DOING_MAX}件まで・1件${PROJECT_NOT_DOING_CHARS}文字まで。「— 理由」を添えられます。複数指定可）`, collect, [])
+    .option('--remove-not-doing <text>', '削除するやらないこと（今の行をそのまま。複数指定可）', collect, [])
+    .option('--clear-not-doing', 'やらないことをすべて外す')
     .option('--add-alias <text>', '追加する別名（複数指定可）', collect, [])
     .option('--remove-alias <text>', '削除する別名（複数指定可）', collect, [])
     .option('--add-keyword <text>', '追加するキーワード（複数指定可）', collect, [])
@@ -302,9 +308,10 @@ function editCommand(project: Command, config: LoadConfig): void {
       if (!current) throw new Error('プロジェクトが見つかりません');
       if (opts.outcome !== undefined && opts.clearOutcome) throw new Error('--outcomeと--clear-outcomeは同時に指定できません');
       const outcome = opts.clearOutcome ? '' : opts.outcome !== undefined ? outcomeArg(opts.outcome) : undefined;
+      if (opts.clearNotDoing && (opts.addNotDoing.length || opts.removeNotDoing.length)) throw new Error('--clear-not-doingと--add-not-doing・--remove-not-doingは同時に指定できません');
       const edited = editDefinition(
-        { title: current.title, aliases: current.aliases, keywords: current.keywords, ...(current.outcome !== undefined ? { outcome: current.outcome } : {}) },
-        { title: opts.title, addAliases: opts.addAlias, removeAliases: opts.removeAlias, addKeywords: opts.addKeyword, removeKeywords: opts.removeKeyword, ...(outcome !== undefined ? { outcome } : {}) },
+        { title: current.title, aliases: current.aliases, keywords: current.keywords, ...(current.outcome !== undefined ? { outcome: current.outcome } : {}), ...(current.not_doing ? { notDoing: current.not_doing } : {}) },
+        { title: opts.title, addAliases: opts.addAlias, removeAliases: opts.removeAlias, addKeywords: opts.addKeyword, removeKeywords: opts.removeKeyword, ...(outcome !== undefined ? { outcome } : {}), addNotDoing: opts.addNotDoing, removeNotDoing: opts.removeNotDoing, clearNotDoing: opts.clearNotDoing === true },
       );
       // 望む結果を指定しないときは送らない（手で書いた望む結果を正規化で書き換えない）。
       if (outcome === undefined) delete edited.outcome;
@@ -391,7 +398,8 @@ function candidatesCommands(project: Command, config: LoadConfig): void {
       .requiredOption('--token <token>', '候補の確認トークン')
       .requiredOption('--confirm', '候補詳細を読んだ人の明示確認');
     // 採用するときは、望む結果を本人が書き添えられる（AIの案には含めない）。
-    if (action === 'approve') command.option('--outcome <text>', '作るプロジェクトの望む結果（改行は\\nで書けます）');
+    if (action === 'approve') command.option('--outcome <text>', '作るプロジェクトの望む結果（改行は\\nで書けます）')
+      .option('--not-doing <text>', '作るプロジェクトのやらないこと（1件ずつ。複数指定可）', collect, []);
     command.action(async (id, opts) => {
       const c = await config();
       const result = await decideProject(c, {
@@ -403,6 +411,7 @@ function candidatesCommands(project: Command, config: LoadConfig): void {
         source: 'cli',
         sourceEventId: `cli:${id}:${action}`,
         ...(opts.outcome !== undefined ? { outcome: outcomeArg(opts.outcome) } : {}),
+        ...(opts.notDoing?.length ? { notDoing: opts.notDoing } : {}),
       });
       // HOMEの確認待ちの候補へすぐ反映する（次のcycleを待たない）。
       await rebuildDashboard(c);

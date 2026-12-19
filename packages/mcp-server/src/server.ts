@@ -136,7 +136,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_resume', {
     title: 'プロジェクトの現在地',
-    description: `プロジェクトの望む結果・現在地・次の一手・未解決を返す（ctx resumeと同じ）。作業を再開する前に読む。${dataNotice}`,
+    description: `プロジェクトの望む結果・やらないこと（本人が決めた範囲の外）・現在地・次の一手・未解決を返す（ctx resumeと同じ）。作業を再開する前に読む。${dataNotice}`,
     inputSchema: { project: projectArg },
     annotations: { title: 'プロジェクトの現在地', ...readOnly },
   }, async ({ project }) => guard(async () => {
@@ -201,7 +201,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_today', {
     title: '今日の見通し',
-    description: `本人がAIに任せた項目（相手と頼むときのひとことを含む。秘密情報らしい文字列は伏せる）、取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。1日の締めの明日へのひとことは、projectを省いたときだけ載せる。${personal ? '' : personalNotice}${dataNotice}`,
+    description: `本人がAIに任せた項目（相手と頼むときのひとことを含む。秘密情報らしい文字列は伏せる）、取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、返事が来たかもしれない連絡待ち（相手の名前と抜き書きはincludePersonalNotesのときだけ）、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。1日の締めの明日へのひとことは、projectを省いたときだけ載せる。${personal ? '' : personalNotice}${dataNotice}`,
     inputSchema: { project: itemScopeSchema.optional().describe(`このプロジェクトの項目だけにする（統合したプロジェクトは統合先）。プロジェクト未定の行動だけなら ${UNASSIGNED_SCOPE}`) },
     annotations: { title: '今日の見通し', ...readOnly },
   }, async ({ project }) => guard(async () => {

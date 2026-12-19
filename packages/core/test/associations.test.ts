@@ -91,3 +91,13 @@ test('無関係なプロジェクトの定義を変えても、次の関連付�
  expect(spy.mock.calls.some(([prompt])=>prompt.includes('"operation":"association"'))).toBe(true);
  await rebuildNow(config,'beta');expect(await ids()).toEqual([memo.inputId]);
 });
+test('関連付けのモデルには、やらないことを渡さない（帰属の判断に使わない）',async()=>{
+ const{config,vault}=await setup();const{setProjectDefinition}=await import('../src/project-definition.js'),{hash}=await import('../src/storage.js');
+ await capture(config,{source:'cli',occurredAt:'2026-10-01T00:00:00Z',text:'ベータの件はどうだろう？'});
+ await organize(config,new MockLlm());await addProject(config,{id:'beta',title:'ベータ'});
+ await setProjectDefinition(config,{projectId:'beta',expectedHash:hash((await vault.read('10_projects/beta/project.md'))!),title:'ベータ',aliases:[],keywords:[],notDoing:['ロボットは作らない'],source:'cli'});
+ const llm=new MockLlm();const spy=vi.spyOn(llm,'complete');await organize(config,llm);
+ const prompts=spy.mock.calls.map(([prompt])=>prompt).filter(p=>p.includes('"operation":"association"'));
+ expect(prompts.length).toBeGreaterThan(0);
+ for(const prompt of prompts){expect(prompt).toContain('"id":"beta"');expect(prompt).not.toContain('not_doing');expect(prompt).not.toContain('ロボットは作らない');}
+});

@@ -17,7 +17,10 @@
     "concern-text": "懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
     "goal-title": "目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
     "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
-    "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）"
+    "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
+    "not-doing-lines": "project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く",
+    "not-doing-normalize": "送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）",
+    "not-doing-line": "「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか"
   },
   "cases": [
     {
@@ -8170,6 +8173,345 @@
         "phase": "ended",
         "days_left": -41
       }
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "plain",
+      "input": {
+        "value": [
+          "iOS版は作らない",
+          "有料プランは扱わない"
+        ]
+      },
+      "expected": [
+        "iOS版は作らない",
+        "有料プランは扱わない"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "plain",
+      "input": {
+        "value": [
+          "iOS版は作らない",
+          "有料プランは扱わない"
+        ]
+      },
+      "expected": [
+        "iOS版は作らない",
+        "有料プランは扱わない"
+      ]
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "bullets",
+      "input": {
+        "value": [
+          "- iOS版は作らない",
+          "* 英語版",
+          "+ 有料",
+          "・ 紙の資料",
+          "-- 二重"
+        ]
+      },
+      "expected": [
+        "iOS版は作らない",
+        "英語版",
+        "有料",
+        "紙の資料",
+        "-- 二重"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "bullets",
+      "input": {
+        "value": [
+          "- iOS版は作らない",
+          "* 英語版",
+          "+ 有料",
+          "・ 紙の資料",
+          "-- 二重"
+        ]
+      },
+      "expected": [
+        "iOS版は作らない",
+        "英語版",
+        "有料",
+        "紙の資料",
+        "-- 二重"
+      ]
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "blank-and-dup",
+      "input": {
+        "value": [
+          "",
+          "  ",
+          "ＡＢＣ",
+          "abc",
+          "Abc "
+        ]
+      },
+      "expected": [
+        "ＡＢＣ"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "blank-and-dup",
+      "input": {
+        "value": [
+          "",
+          "  ",
+          "ＡＢＣ",
+          "abc",
+          "Abc "
+        ]
+      },
+      "expected": [
+        "ＡＢＣ"
+      ]
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "controls",
+      "input": {
+        "value": [
+          "iOS\t版\u0007は作らない",
+          "行 区切り"
+        ]
+      },
+      "expected": [
+        "iOS 版 は作らない",
+        "行 区切り"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "controls",
+      "input": {
+        "value": [
+          "iOS\t版\u0007は作らない",
+          "行 区切り"
+        ]
+      },
+      "expected": [
+        "iOS 版 は作らない",
+        "行 区切り"
+      ]
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "string",
+      "input": {
+        "value": "iOS版は作らない\r\n- 英語版\n\n有料プラン"
+      },
+      "expected": [
+        "iOS版は作らない",
+        "英語版",
+        "有料プラン"
+      ]
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "non-string",
+      "input": {
+        "value": [
+          1,
+          "ok",
+          null
+        ]
+      },
+      "expected": [
+        "ok"
+      ]
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "six",
+      "input": {
+        "value": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6"
+        ]
+      },
+      "expected": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "six",
+      "input": {
+        "value": [
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "emoji-100",
+      "input": {
+        "value": [
+          "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+        ]
+      },
+      "expected": [
+        "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "emoji-100",
+      "input": {
+        "value": [
+          "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+        ]
+      },
+      "expected": [
+        "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      ]
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "emoji-101",
+      "input": {
+        "value": [
+          "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+        ]
+      },
+      "expected": [
+        "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "emoji-101",
+      "input": {
+        "value": [
+          "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "kana-101",
+      "input": {
+        "value": [
+          "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+        ]
+      },
+      "expected": [
+        "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      ]
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "kana-101",
+      "input": {
+        "value": [
+          "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "rule": "not-doing-lines",
+      "name": "empty",
+      "input": {
+        "value": []
+      },
+      "expected": []
+    },
+    {
+      "rule": "not-doing-normalize",
+      "name": "empty",
+      "input": {
+        "value": []
+      },
+      "expected": []
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "ok",
+      "input": {
+        "text": "iOS版は作らない — 端末を持っていない"
+      },
+      "expected": true
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": false
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "leading-space",
+      "input": {
+        "text": " iOS"
+      },
+      "expected": false
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "tab",
+      "input": {
+        "text": "iOS\t版"
+      },
+      "expected": false
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "newline",
+      "input": {
+        "text": "iOS\n版"
+      },
+      "expected": false
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "emoji-100",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "emoji-101",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": false
+    },
+    {
+      "rule": "not-doing-line",
+      "name": "full-width-space",
+      "input": {
+        "text": "iOS　"
+      },
+      "expected": false
     },
     {
       "rule": "today-in",
