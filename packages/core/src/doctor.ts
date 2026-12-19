@@ -18,6 +18,7 @@ import { readMetricValues, readProjectMetrics } from './project-metrics.js';
 import { readProjectConcerns } from './project-concerns.js';
 import { readGoals } from './goals.js';
 import { readKeywordHintDismissals } from './project-keyword-hints.js';
+import { readWaitReplyDismissals } from './item-wait-replies.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { readOrganizeRetries } from './organize-retries.js';
 import { AREA_CHARS, invalidArea } from './areas.js';
@@ -95,6 +96,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readProjectConcerns(vault)).problems) issues.push(`懸念の記録が不正です: ${path}`); } catch { issues.push('懸念の記録を走査できません'); }
   try { for (const path of (await readGoals(vault)).problems) issues.push(`目標の記録が不正です: ${path}`); } catch { issues.push('目標の記録を走査できません'); }
+  try { for (const path of (await readWaitReplyDismissals(vault)).problems) issues.push(`連絡待ちの「返事が来たかも」の「違う」の記録が不正です: ${path}`); } catch { issues.push('連絡待ちの「返事が来たかも」の「違う」の記録を走査できません'); }
   try { for (const path of (await readKeywordHintDismissals(vault)).problems) issues.push(`キーワードの候補の「候補にしない」の記録が不正です: ${path}`); } catch { issues.push('キーワードの候補の「候補にしない」の記録を走査できません'); }
   try { for (const path of (await readDayCloses(vault)).problems) issues.push(`1日の締めの記録が不正です: ${path}`); } catch { issues.push('1日の締めの記録を走査できません'); }
   try { for (const path of (await readReferenceMarks(vault)).problems) issues.push(`資料の記録が不正です: ${path}`); } catch { issues.push('資料の記録を走査できません'); }

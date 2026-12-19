@@ -56,7 +56,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "research",
     "item-options",
     "goals",
-    "keyword-hint-dismiss"
+    "keyword-hint-dismiss",
+    "item-wait-reply"
   ],
   "capture_fields": [
     "happened_on",
@@ -98,6 +99,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "max_items": 5,
     "max_chars": 100,
     "exclusion_reason": "out-of-scope"
+  },
+  "wait_replies": {
+    "max": 10,
+    "path": "90_system/wait-replies.json"
   },
   "item_scopes": [
     "_unassigned"

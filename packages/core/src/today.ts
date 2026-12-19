@@ -6,7 +6,8 @@ import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import { Vault } from './storage.js';
 import type { HubConfig } from './types.js';
 import { collectNextItems } from './dashboard/next-items.js';
-import { todayParts } from './dashboard/next-section.js';
+import { todayParts, waitRepliesPart } from './dashboard/next-section.js';
+import { computeWaitReplies } from './item-wait-replies.js';
 import { plain } from './dashboard/shared.js';
 import { dueLoadSettings, dueLoadText, type DueLoad } from './item-load.js';
 
@@ -28,7 +29,7 @@ export interface TodayOptions {
 }
 
 /**
- * 今日の見通し: HOMEの「次の一手」の先頭と同じ規則で集めた、取りかかり中・動けるようになった項目・連絡待ちの確認と、
+ * 今日の見通し: HOMEの「次の一手」の先頭と同じ規則で集めた、返事が来たかもしれない連絡待ち・取りかかり中・動けるようになった項目・連絡待ちの確認と、
  * 期限切れ・今日・7日以内の期日。記録は書かない（プロジェクト未定の行動は、cycleが書いた一覧を読む）。
  */
 export async function todayOverview(config: HubConfig, options: TodayOptions): Promise<string> {
@@ -49,14 +50,17 @@ export async function todayOverview(config: HubConfig, options: TodayOptions): P
     return { items: { items } };
   };
   const all = await collectNextItems(config, vault, { clock, projects, effective, unassigned, ...(options.hide ? { hide: options.hide } : {}) });
+  // 連絡待ちの「返事が来たかも」（HOMEと同じ規則。ここでは一覧を書かない）。作れなくても見通しは返す。
+  try { all.replies.push(...(await computeWaitReplies(config, vault, clock, { projects, effective })).replies.replies); } catch { /* HOMEとdoctorで示す。 */ }
   const keep = <T extends { id: string }>(rows: T[]) => target === undefined ? rows : rows.filter(r => r.id === target);
-  const next = { ...all, dated: keep(all.dated), waiting: keep(all.waiting), progressing: keep(all.progressing), delegated: keep(all.delegated), promised: keep(all.promised), ready: keep(all.ready) };
+  const next = { ...all, dated: keep(all.dated), waiting: keep(all.waiting), progressing: keep(all.progressing), delegated: keep(all.delegated), promised: keep(all.promised), ready: keep(all.ready), replies: all.replies.filter(r => target === undefined || r.project_id === target) };
   // 期日が重なる日は本人の1日の量なので全体で数え、絞ったときはそのプロジェクトの項目がある日だけを示す。
-  const { check, dated } = todayParts(next, { personal: options.personal, ...(target === undefined ? {} : { scope: target }) });
+  const parts = todayParts(next, { personal: options.personal, ...(target === undefined ? {} : { scope: target }) }), replies = waitRepliesPart(next, options.personal);
+  const check = [replies, parts.check].filter(Boolean).join('\n'), dated = parts.dated;
   const name = target === UNASSIGNED_SCOPE ? UNASSIGNED_TITLE : plain(projects.find(p => p.id === target)?.title ?? target ?? '');
   const title = target === undefined ? '' : `対象: ${name}（${target}）${target !== options.projectId ? `。${options.projectId}は統合済みのため統合先を示します` : ''}\n`;
   const body = check || dated ? [check, dated ? `### 期日\n期日・見直す日は本人が付けたものです。${dated}` : ''].filter(Boolean).join('\n')
-    : '取りかかり中・AIに任せた項目・動けるようになった項目・見直す日が来た連絡待ち・期限切れ・今日・7日以内の期日はありません。\n';
+    : '取りかかり中・AIに任せた項目・動けるようになった項目・返事が来たかもしれない連絡待ち・見直す日が来た連絡待ち・期限切れ・今日・7日以内の期日はありません。\n';
   const unread = all.nextUnread.filter((_, i) => target === undefined || all.nextUnreadIds[i] === target);
   const unreadLine = (unread.length ? `\nNOW項目の記録を読めないプロジェクト: ${unread.map(plain).join('、')}（このプロジェクトの項目は含んでいません）\n` : '')
     + (unassignedProblem && (target === undefined || target === UNASSIGNED_SCOPE) ? `\n${UNASSIGNED_TITLE}の行動の一覧を読めません（プロジェクト未定の行動は含んでいません。cycleを実行するか、本人に\`ctx doctor\`で確かめてもらってください）\n` : '');

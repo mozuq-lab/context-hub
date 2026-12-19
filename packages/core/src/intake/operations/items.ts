@@ -8,6 +8,7 @@ import { effortIdSchema, itemEffortSchema, setItemEffort } from '../../item-effo
 import { contextIdSchema, contextTagsSchema, setItemContexts } from '../../item-contexts.js';
 import { itemReferenceIdSchema, itemReferencesSchema, setItemReferences } from '../../item-references.js';
 import { itemWaitingSchema, setItemWait, waitIdSchema } from '../../item-waits.js';
+import { dismissWaitReply, waitReplyDismissalIdSchema } from '../../item-wait-replies.js';
 import { agendaIdSchema, setItemAgenda } from '../../item-agendas.js';
 import { itemPromiseSchema, promiseIdSchema, setItemPromise } from '../../item-promises.js';
 import { delegationIdSchema, itemDelegationSchema, setItemDelegation } from '../../item-delegations.js';
@@ -87,6 +88,15 @@ export const itemWait = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-wait'), project_id: itemScopeSchema, item_key: itemKeySchema, waiting: itemWaitingSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, waitId: waitIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setItemWait(config, { projectId: packet.project_id, itemKey: packet.item_key, waiting: packet.waiting, source: packet.source, sourceEventId: id }),
+});
+
+// 連絡待ちの「返事が来たかも」（wait-replies.json）を「違う」として見送る。項目（project_id・item_key）と根拠のメモ（input_id）の組で、
+// 同じ項目に別のメモが来れば再び候補に出る。印を外す・完了は、今までの依頼（item-wait・item-resolution）を使う。
+export const itemWaitReply = defineOperation({
+  operation: 'item-wait-reply',
+  request: z.object({ ...requestBase, operation: z.literal('item-wait-reply'), action: z.literal('dismiss'), project_id: itemScopeSchema, item_key: itemKeySchema, input_id: inputIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, inputId: inputIdSchema, dismissalId: waitReplyDismissalIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => dismissWaitReply(config, { projectId: packet.project_id, itemKey: packet.item_key, inputId: packet.input_id, source: packet.source, sourceEventId: id }),
 });
 
 // 「いつかやる」。somedayは変更後の全体（移した日と、最後に見直した日）で、nullは元の欄へ戻す依頼。

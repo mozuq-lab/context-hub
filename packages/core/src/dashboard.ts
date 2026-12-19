@@ -29,6 +29,7 @@ import { revisitSection } from './dashboard/revisit-section.js';
 import { concernSection } from './dashboard/concern-section.js';
 import { goalSection } from './dashboard/goal-section.js';
 import { keywordHintSection } from './dashboard/keyword-hint-section.js';
+import { rebuildWaitRepliesLocked } from './item-wait-replies.js';
 import { lookingBackSection } from './dashboard/looking-back-section.js';
 import { backupSection,policyReviewSection,recordProblems,rereadProblems } from './dashboard/problems.js';
 export { daysSince } from './dashboard/shared.js';
@@ -57,6 +58,10 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   const {pending,attention,history,reviewRows}=candidateSections(review.items,projects);
   // 進行中のプロジェクトの項目と、プロジェクト未定の行動（アプリが読む一覧も同時に書く。内容が変わったときだけ）を読み、欄ごとに振り分ける。
   const next=await collectNextItems(config,vault,{clock,projects,effective,unassigned:()=>rebuildUnassignedActionsLocked(config,vault,effective,clock)});
+  // 連絡待ちの「返事が来たかも」（アプリが読む一覧も書く）。プロジェクト未定の一覧を作り直した後に読む。作れなくてもHOMEは作り、「失敗と競合」に示す。
+  const replyProblems:string[]=[];
+  try{const built=await rebuildWaitRepliesLocked(config,vault,clock,{projects,effective});next.replies.push(...built.replies.replies);for(const path of built.problems)replyProblems.push(`- 「返事が来たかも」の「違う」の記録を読めません: ${plain(path)}（そのメモが候補に出ることがあります。\`ctx doctor\`で確認してください）`);}
+  catch(error){replyProblems.push(`- 「返事が来たかも」を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
   const {today,schedules,nextUnread,nextProblems,calendarItems,somedayOrphans,unassignedFront}=next;
   const nextText=nextSection(next),projectText=projectSections(config,next);
   // 本人が設定したリポジトリのコミットから作った下書きのうち、未確認のもの。
@@ -88,7 +93,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   try{somedayText=somedaySection(await rebuildSomedayLocked(config,vault,clock,projects),today);}catch{/* 一覧を作れなくてもHOMEは作る。記録の不正は「失敗と競合」に示す。 */}
   if(somedayOrphans.length)somedayText=`${somedayText||'## いつかやる'}\n\n「いつかやる」から外れた項目（本文が変わったかNOWから外れたため、移したままにできませんでした。${somedayOrphans.length}件。新しい項目をアプリの「…」から移し直し、この記録は\`ctx item someday <project> <key> --clear --confirm\`で外してください）:\n${somedayOrphans.join('\n')}`;
   // 本人が「また読む日」を付けた記録のうち、その日が来たもの。記録の不正は「失敗と競合」に示す（errorsはこの後で作るので、ここでは一時的に集める。懸念も同じ）。
-  const sectionProblems:string[]=[],revisitText=await revisitSection(config,vault,sectionProblems,{clock,effective});
+  const sectionProblems:string[]=[...replyProblems],revisitText=await revisitSection(config,vault,sectionProblems,{clock,effective});
   // 本人が置いた懸念のうち、見直す日が来たもの。記録の不正は「失敗と競合」に示す。
   const concernText=await concernSection(config,vault,sectionProblems,{clock,projects});
   // 本人が置いた期間のある目標と、結んだプロジェクトの動き。記録の不正は「失敗と競合」に示す。

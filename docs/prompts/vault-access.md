@@ -53,7 +53,7 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 | `contexthub_find` | 読取 | 原文・アイデア・知識・NOW・片付けた項目（`kinds: done`）の検索（`ctx find`） |
 | `contexthub_policies` | 読取 | 有効方針（`ctx policies`） |
 | `contexthub_pending` | 読取 | 未整理・整理失敗の入力（`ctx pending`） |
-| `contexthub_today` | 読取 | 今日の見通し。取りかかり中・動けるようになった項目・見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。`project`で1つのプロジェクト（`_unassigned`ならプロジェクト未定の行動）に絞れる |
+| `contexthub_today` | 読取 | 今日の見通し。返事が来たかもしれない連絡待ち・取りかかり中・動けるようになった項目・見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。`project`で1つのプロジェクト（`_unassigned`ならプロジェクト未定の行動）に絞れる |
 | `contexthub_item` | 読取 | 1つの次の一手・未解決の詳細。手順の全体と今の1歩・添えた資料・先に済ませること・期日などの印・元のメモ・経緯（`ctx item show`）。`item`には項目キーか本文の一部を渡す |
 | `contexthub_day` | 読取 | ある1日に書いたメモ・完了と解決にした項目・片付けた定例の回・締めと週次レビュー（`ctx day show`）。`date`を省くと今日 |
 | `contexthub_delegated` | 読取 | 本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（`ctx item delegated`）。置き場・項目キー・本文・任せた日・相手・ひとこと・最後に動いた日・期日・手順・添えた資料。`project`で置き場、`to`で相手のAIを絞れる（相手を決めていない項目も含む） |

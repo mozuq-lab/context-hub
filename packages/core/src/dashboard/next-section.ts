@@ -28,12 +28,12 @@ export function datedBuckets(datedRows:Dated[]):string{
  * personalがfalseなら、取りかかり中のひとことと連絡待ちの相手の名前を出さない（AIに任せるときのひとことは、本人がAIへ書いたものなので出す）。
  */
 function parts(s:NextItems,personal:boolean){
- const {today,dated,waiting,ready,progressing,resting,routines,orphaned}=s;
+ const {today,dated,waiting,ready,progressing,resting,routines,orphaned}=s,replied=repliedKeys(s);
  // 日付を使っていない間は、これまでと同じ見出し・本文にする。
  const order={firm:0,overdue:1,today:2,week:3,'soft-late':4} as const,datedRows=dated.sort((a,b)=>order[a.bucket]-order[b.bucket]||a.due.localeCompare(b.due)||a.id.localeCompare(b.id));
  const usesDates=dated.length>0||resting>0||routines.length>0||orphaned.length>0||s.load.days.some(d=>d.crowded);
  // 頼んだ日の古い順（同じ日は置き場の順）。
- const waitingRows=waiting.sort((a,b)=>a.since.localeCompare(b.since)||a.id.localeCompare(b.id)),checks=waitingRows.filter(w=>w.check);
+ const waitingRows=waiting.sort((a,b)=>a.since.localeCompare(b.since)||a.id.localeCompare(b.id)),checks=waitingRows.filter(w=>w.check&&!replied.has(`${w.id}\n${w.key}`));
  const waitCheckPart=checks.length?`### 連絡待ちの確認（${checks.length}件）\n見直す日が来た連絡待ちです。返事が来ていれば印を外すか完了にし、まだなら催促して見直す日を付け直してください。\n${checks.map(w=>`- ${w.place} 連絡待ちの確認: ${w.text}（${waitLabel(w,w.dates,today,personal)}）`).join('\n')}\n`:'';
  // 先に済ませることがすべて片付いた項目。プロジェクトの最近動いた順。
  const readyRows=ready.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).map(x=>x.row);
@@ -79,13 +79,25 @@ export function nextSection(s:NextItems):string{
  const text=!listed.some(x=>x.group==='active'||x.group==='stale')&&!unassignedFront.size&&!checkPart?'':`## 次の一手（進行中のプロジェクト）\n${datedPart}${nextRows.length?`プロジェクトごとに${NEXT_PER_PROJECT}件まで載せます。終わった項目はアプリで完了を報告するか、\`ctx item list\`でキーを確認して\`ctx item resolve\`を使ってください。\n${nextRows.join('\n')}`:nextUnread.length?'':usesDates||checkPart?'ほかに期日のない次の一手はありません。':'進行中のプロジェクトに次の一手はありません。'}${nextUnread.length?`${nextRows.length?'\n':''}NOW項目の記録を読めないプロジェクト: ${nextUnread.map(plain).join('、')}（cycleを実行するか、失敗と競合を確認してください）`:''}${restingPart}`;
  return text;
 }
+/** 「返事が来たかも」の項目（置き場と項目キーの組）。 */
+const repliedKeys=(s:NextItems)=>new Set(s.replies.map(r=>`${r.project_id}\n${r.item_key}`));
+/**
+ * 連絡待ちの「返事が来たかも」の欄（「連絡待ち」の先頭と、今日の見通しに置く）。候補がなければ空文字。
+ * personalがfalseなら、相手の名前と抜き書き（名前を含む）を出さない（HOMEとアプリの外へ渡すとき）。
+ */
+export function waitRepliesPart(s:NextItems,personal=true):string{
+ const {today}=s,rows=new Map(s.waiting.map(w=>[`${w.id}\n${w.key}`,w]));
+ const lines=s.replies.flatMap(r=>{const w=rows.get(`${r.project_id}\n${r.item_key}`);return w?[`- ${w.place} ${w.text}（${waitLabel(w,'',today,personal)}）← ${r.on}のメモ${personal?`「${plain(r.excerpt)}」`:''} ${r.input_id}`]:[];});
+ return lines.length?`### 返事が来たかも（${lines.length}件）\n連絡待ちの${personal?'相手の名前':'相手'}と項目の語が出てくる、頼んだ日より後のメモです（モデルを使わずに拾っているので、外れることがあります）。返事が来ていれば、アプリで「返事が来た」（印を外す）か「返事が来て片付いた」（完了）を、違えば「違う」を選んでください。CLIでは\`ctx item wait --clear\`・\`ctx item resolve\`・\`ctx item wait-reply dismiss\`を使います。\n${lines.join('\n')}\n`:'';
+}
 /** HOMEの「連絡待ち」の欄。印を付けた項目がなければ空文字。 */
 export function waitingSection(s:NextItems):string{
- const {today}=s,{waitingRows}=parts(s,true);
+ const {today}=s,{waitingRows}=parts(s,true),replied=repliedKeys(s),isReplied=(w:{id:string;key:string})=>replied.has(`${w.id}\n${w.key}`);
  // 連絡待ちの欄。印を付けた項目がなければ出さない。
  // 見直す日が来たものは「次の一手」の先頭の「連絡待ちの確認」に示し、ここには重ねない（アプリと同じ）。
- const waitingListed=waitingRows.filter(w=>!w.check),waitingChecked=waitingRows.length-waitingListed.length;
- const text=waitingRows.length?`## 連絡待ち（${waitingRows.length}件）\n人に頼んだこと・返事を待っていることとして、本人が印を付けた項目です。「次の一手」の一覧には入れていません。頼んだ日の古い順に${waitingListed.length>WAITING_ROWS?`${WAITING_ROWS}件を`:''}並べます。返事が来たら、アプリで印を外して元の欄へ戻すか、完了にしてください。CLIでは\`ctx item wait\`を使います。${waitingListed.length?'\n':''}${waitingListed.slice(0,WAITING_ROWS).map(w=>`- ${w.place} ${w.text}（${waitLabel(w,w.dates,today)}）`).join('\n')}${waitingListed.length>WAITING_ROWS?`\n- ほか${waitingListed.length-WAITING_ROWS}件（アプリの「次の一手」の「連絡待ち」で確認）`:''}${waitingChecked?`\n- 見直す日が来た${waitingChecked}件は、「次の一手」の先頭の「連絡待ちの確認」に示します。`:''}`:'';
+ // 返事が来たかもしれない項目は、先頭の「返事が来たかも」にだけ示す（見直す日が来ていても、確認の欄には重ねない）。
+ const waitingListed=waitingRows.filter(w=>!w.check&&!isReplied(w)),waitingChecked=waitingRows.filter(w=>w.check&&!isReplied(w)).length,repliesPart=waitRepliesPart(s);
+ const text=waitingRows.length?`## 連絡待ち（${waitingRows.length}件）\n人に頼んだこと・返事を待っていることとして、本人が印を付けた項目です。「次の一手」の一覧には入れていません。頼んだ日の古い順に${waitingListed.length>WAITING_ROWS?`${WAITING_ROWS}件を`:''}並べます。返事が来たら、アプリで印を外して元の欄へ戻すか、完了にしてください。CLIでは\`ctx item wait\`を使います。${repliesPart?`\n\n${repliesPart}`:''}${waitingListed.length?(repliesPart?'\n### ほかの連絡待ち\n':'\n'):''}${waitingListed.slice(0,WAITING_ROWS).map(w=>`- ${w.place} ${w.text}（${waitLabel(w,w.dates,today)}）`).join('\n')}${waitingListed.length>WAITING_ROWS?`\n- ほか${waitingListed.length-WAITING_ROWS}件（アプリの「次の一手」の「連絡待ち」で確認）`:''}${waitingChecked?`\n- 見直す日が来た${waitingChecked}件は、「次の一手」の先頭の「連絡待ちの確認」に示します。`:''}`:'';
  return text;
 }
 /** HOMEの「先待ち」の欄。先に済ませることが残っている項目がなければ空文字。 */
