@@ -54,7 +54,7 @@ export const decisionCheckPath = (id: string) => `${decisionCheckDir}/${id}.json
 
 /**
  * 断った理由。target: 解決にする未解決ではない（次の一手の完了・プロジェクト未定・外す・戻す） / date: 答え合わせの日が今日以前か遠すぎる /
- * missing: 答え合わせの記録がない / answered: もう答えた / reopened: 解決を未解決に戻した / postpone: 「まだ分からない」に延ばす日がない（またはほかの答えに日を付けた）。
+ * missing: 答え合わせの記録がない / answered: もう答えた / reopened: 解決を未解決に戻した後に「まだ分からない」で延ばそうとした / postpone: 「まだ分からない」に延ばす日がない（またはほかの答えに日を付けた）。
  */
 export const decisionCheckRefusalCauses = ['target', 'date', 'missing', 'answered', 'reopened', 'postpone'] as const;
 export type DecisionCheckReason = { code: 'decision-check-refused'; cause: typeof decisionCheckRefusalCauses[number] };
@@ -64,7 +64,7 @@ export function decisionCheckMessage(reason: DecisionCheckReason): string {
     case 'date': return `答え合わせの日は、明日から${DECISION_CHECK_MAX_DAYS}日以内の日にしてください。`;
     case 'missing': return 'この解決には答え合わせの日が付いていません。同期して今の記録を確かめてください。';
     case 'answered': return 'この答え合わせはもう答えています。別の端末で答えた可能性があります。';
-    case 'reopened': return 'この項目は未解決に戻したため、答え合わせはもう出しません。';
+    case 'reopened': return 'この項目は未解決に戻したため、次に確かめる日へは延ばせません（よかった・まずかったは残せます）。';
     case 'postpone': return '「まだ分からない」には次に確かめる日を付け、ほかの答えには日を付けないでください。';
   }
 }
@@ -154,8 +154,10 @@ export const dueDecisionChecks = (pending: readonly DecisionCheckView[], today: 
 export async function readDueDecisionChecks(config: Pick<HubConfig, 'timezone'>, vault: Vault, clock: Date): Promise<{ due: DecisionCheckView[]; problems: string[] }> {
   const checks = await readDecisionChecks(vault);
   if (!checks.records.length) return { due: [], problems: checks.problems };
-  const options = await readItemOptions(vault);
-  const { pending } = decisionCheckViews(checks.records, await readItemResolutions(vault), decisionsByResolution(options.records), config.timezone);
+  let resolutions: ItemResolution[], options: Awaited<ReturnType<typeof readItemOptions>>;
+  try { resolutions = await readItemResolutions(vault); options = await readItemOptions(vault); }
+  catch (error) { throw new Error(`答え合わせに使う完了・解決の報告か選択肢の記録を読めません: ${error instanceof Error ? error.message : String(error)}`); }
+  const { pending } = decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records), config.timezone);
   return { due: dueDecisionChecks(pending, todayIn(config.timezone, clock)), problems: checks.problems };
 }
 
@@ -216,7 +218,7 @@ const answerSchema = z.object({
 
 /**
  * 答え合わせに答える。「よかった」「まずかった」で終わり、「まだ分からない」はcheckOn（明日から{@link DECISION_CHECK_MAX_DAYS}日以内）に延ばす。
- * 答え合わせの日が来る前にも答えられる。解決を未解決に戻した項目・もう答えた答え合わせは断る（同じ受付IDの再送は受け付ける）。
+ * 答え合わせの日が来る前にも答えられる。もう答えた答え合わせと、解決を未解決に戻した項目を「まだ分からない」で延ばす答えは断る（同じ受付IDの再送は受け付ける）。
  * 「まずかった」のとき、元の問いを未解決に戻すのは別の依頼（item-resolutionのreopen）で行う。
  */
 export async function answerDecisionCheck(config: HubConfig, request: DecisionCheckAnswerRequest): Promise<DecisionCheckAnswerResult> {
@@ -236,10 +238,16 @@ export async function answerDecisionCheck(config: HubConfig, request: DecisionCh
     const current = latestDecisionChecks(raw).get(r.resolutionId);
     if (!current) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'missing' });
     if (current.outcome === 'good' || current.outcome === 'bad') throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'answered' });
-    const resolutions = await readItemResolutions(vault, { raw: true });
+    // 統合後の記録（統合先のプロジェクトIDと項目キーに読み替えたもの）で、今も生きている解決かを確かめる。
+    // 統合先で未解決に戻した・別の報告をした項目も「戻した」として断る（HOME・週次レビューの表示と同じ）。
+    const resolutions = await readItemResolutions(vault);
     const resolution = resolutions.find(x => x.id === r.resolutionId);
     if (!resolution) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'missing' });
-    if (activeResolutions(resolutions, resolution.project_id).get(resolution.item_key)?.id !== resolution.id) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'reopened' });
+    // 依頼の項目は、記録したときの項目か、統合先へ読み替えた項目のどちらかであること（別の項目の答え合わせとして受け付けない）。
+    if (!((r.projectId === current.project_id && r.itemKey === current.item_key) || (r.projectId === resolution.project_id && r.itemKey === resolution.item_key))) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'target' });
+    // 未解決に戻した後は、日を延ばす答え（まだ分からない）だけを断る。よかった・まずかったは、その決めごとへの答えとして残す
+    // （端末が「まずかった」と元の問いを未解決に戻す依頼を続けて送り、戻す依頼が先に処理されても答えを失わない）。
+    if (r.outcome === 'unsure' && activeResolutions(resolutions, resolution.project_id).get(resolution.item_key)?.id !== resolution.id) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'reopened' });
     if (r.checkOn !== undefined && !decisionCheckDateAllowed(r.checkOn, todayIn(config.timezone, r.now))) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'date' });
     const record: DecisionCheckRecord = {
       schema_version: 1, id: `DCK-${ulid()}`, project_id: current.project_id, item_key: current.item_key, section: 'open', text: current.text, input_id: current.input_id,

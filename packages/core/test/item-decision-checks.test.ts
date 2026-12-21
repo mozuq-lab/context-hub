@@ -108,10 +108,12 @@ test('「まだ分からない」は日を延ばし、未解決に戻した項�
   const again = (await readDueDecisionChecks(config, vault, new Date(Date.parse(`${later}T03:00:00Z`)))).due;
   expect(again.find(v => v.resolution === a.resolutionId)).toMatchObject({ outcome: 'unsure', checkOn: later, text: '名前が決まっていない' });
   expect(await buildHistory(config, 'hub')).toContain(`答え合わせ: 「名前が決まっていない」を解決にした → 0日後: まだ分からない（まだ使っていない）。次は${later}に確かめる`);
-  // 未解決に戻すと出さず、答えも断る。
+  // 未解決に戻すと出さず、日を延ばす答えは断る。「まずかった」は戻した後でも残せる（端末が答えと戻す依頼を続けて送ったとき）。
   await setItemResolution(config, { projectId: 'hub', itemKey: third.key, action: 'reopen', source: 'cli' });
   expect((await readDueDecisionChecks(config, vault, on)).due).toEqual([]);
-  await expect(answerDecisionCheck(config, { projectId: 'hub', itemKey: third.key, resolutionId: b.resolutionId, outcome: 'bad', source: 'cli' })).rejects.toThrow('未解決に戻した');
+  await expect(answerDecisionCheck(config, { projectId: 'hub', itemKey: third.key, resolutionId: b.resolutionId, outcome: 'unsure', checkOn: later, source: 'cli' })).rejects.toThrow('未解決に戻した');
+  await answerDecisionCheck(config, { projectId: 'hub', itemKey: third.key, resolutionId: b.resolutionId, outcome: 'bad', note: '戻した', source: 'cli' });
+  expect(await buildHistory(config, 'hub')).toContain('まずかった（戻した）');
 });
 
 test('答え合わせの日は未解決を解決にするときだけ、明日から2年以内', async () => {
@@ -151,4 +153,26 @@ test('受付から答え合わせの日を付けて解決にし、答え、断�
   expect(JSON.stringify(await doctor(config))).toContain(`答え合わせの記録が不正です: ${broken}`);
   await rebuildDashboard(config);
   expect(await vault.read('HOME.md')).toContain(`[答え合わせの記録が不正です](${broken})`);
+});
+
+test('HOME・経緯・週次レビューの行は記号を1回だけ無効にし、別の項目を指す答えは断り、個人メモを出さない詳細には選んだ案を出さない', async () => {
+  const { config, vault, today, open, other } = await fixture();
+  await setItemOptions(config, { projectId: 'hub', itemKey: open.key, options: [{ label: 'a[b](c)|d' }, { label: '直接渡す' }], source: 'cli' });
+  const checkOn = addDays(today, 1);
+  const done = await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', decision: { chosen: 'a[b](c)|d' }, checkOn, source: 'cli', sourceEventId: 'e1' });
+  const on = new Date(Date.parse(`${checkOn}T12:00:00Z`));
+  await rebuildDashboard(config, { now: on });
+  const home = (await vault.read('HOME.md'))!;
+  expect(home).toContain('「a\\[b\\](c) d」にした');
+  expect(home).not.toContain('\\\\');
+  const review = weeklyReviewDigestLines(await buildWeeklyReview(config, vault, on), on, config.timezone).join('\n');
+  expect(review).toContain('「a\\[b\\](c) d」にした');
+  await expect(answerDecisionCheck(config, { projectId: 'hub', itemKey: other.key, resolutionId: done.resolutionId, outcome: 'good', source: 'cli' })).rejects.toThrow();
+  await answerDecisionCheck(config, { projectId: 'hub', itemKey: open.key, resolutionId: done.resolutionId, outcome: 'good', note: '早かった', source: 'cli', now: on });
+  const history = await buildHistory(config, 'hub');
+  expect(history).toContain('答え合わせ: 「a\\[b\\](c) d」にした');
+  // 選択肢を並べたほかの未解決の詳細には、同じプロジェクトの答え合わせが出る。個人メモを出さないときは選んだ案とひとことを出さない。
+  await setItemOptions(config, { projectId: 'hub', itemKey: other.key, options: choices, source: 'cli' });
+  expect((await itemDetail(config, 'hub', other.key)).past_checks).toEqual([expect.objectContaining({ decided: '「a[b](c)|d」にした', note: '早かった' })]);
+  expect((await itemDetail(config, 'hub', other.key, { personal: false })).past_checks).toEqual([expect.objectContaining({ decided: '「配布方法が決まっていない」を解決にした', note: null })]);
 });

@@ -242,7 +242,9 @@ function decisionCheckCommands(item: Command, config: LoadConfig): void {
       const current = (await readDecisionChecks(vault)).records.filter(r => r.resolution === resolution).at(-1);
       if (!current) throw new Error('この解決の記録には答え合わせの日が付いていません（`ctx item decision-check list`で確かめてください）');
       const checkOn = opts.unsure !== undefined ? checkOnArg(opts.unsure, todayIn(c.timezone)) : undefined;
-      const event = `cli:decision-check:${current.id}:${hash(JSON.stringify({ outcome, note: opts.note ?? null, checkOn: checkOn ?? null })).slice(0, 16)}`;
+      const params = hash(JSON.stringify({ outcome, note: opts.note ?? null, checkOn: checkOn ?? null })).slice(0, 16);
+      // 書いた後・HOMEを作り直す前に止まったコマンドを同じ指定でやり直したときは、先に書いた答えの受付IDを使う（二重に記録しない）。
+      const event = current.source === 'cli' && current.source_event_id?.endsWith(`:${params}`) ? current.source_event_id : `cli:decision-check:${current.id}:${params}`;
       output(await answerDecisionCheck(c, { projectId: current.project_id, itemKey: current.item_key, resolutionId: resolution, outcome, ...(opts.note !== undefined ? { note: opts.note } : {}), ...(checkOn ? { checkOn } : {}), source: 'cli', sourceEventId: event }));
       await rebuildDashboard(c);
     });

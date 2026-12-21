@@ -30,7 +30,7 @@ test('リンクを記録・プロジェクト・人へ解決して一覧に書�
   await addProject(config, { id: 'sato-project', title: '佐藤' });
   await setPerson(config, { personId: 'sato', action: 'add', name: '佐藤', aliases: ['佐藤さん'], source: 'cli' });
   const first = await capture(config, { source: 'cli', sourceEventId: 'm1', occurredAt: '2026-10-01T00:00:00Z', project: 'hub', text: '同期の設計を考えた' });
-  const second = await capture(config, { source: 'cli', sourceEventId: 'm2', occurredAt: '2026-10-02T00:00:00Z', text: `[[${first.inputId}]] の続き。[[ＨＵＢ]]と[[佐藤さん]]に話す。[[佐藤]]は重なる。[[未登録の人]] [[${first.inputId}|前のメモ]]` });
+  const second = await capture(config, { source: 'cli', sourceEventId: 'm2', occurredAt: '2026-10-02T00:00:00Z', text: `[[${first.inputId}]] の続き。[[ＨＵＢ]]と[[佐藤さん]]に話す。[[佐藤]]は重なる。[[未登録の人]] [[未登録の人#見出し]] [[${first.inputId}|前のメモ]]` });
   await rebuildDashboard(config);
   const list = recordLinksListSchema.parse(JSON.parse((await vault.read(recordLinksPath))!));
   expect(list.links).toEqual([
@@ -49,6 +49,9 @@ test('リンクを記録・プロジェクト・人へ解決して一覧に書�
   expect(report).toContain('この記録を [[ ]] で指しているメモ（1件）');
   expect(report).toContain(second.inputId);
   expect(await linksReport(config, 'person:sato')).toContain('この人を [[ ]] で指しているメモ（1件）');
+  // 登録のないプロジェクト・人のIDは、0件ではなく見つからないと示す。
+  expect(await linksReport(config, 'project:nothing')).toContain('見つかりません');
+  expect(await linksReport(config, 'person:nobody')).toContain('見つかりません');
   expect(await linksReport(config, '佐藤')).toContain('2つ以上の先に当たります');
   expect(await linksReport(config, undefined, { unresolved: true })).toContain('[[未登録の人]] — 見つからない');
   expect(JSON.stringify(await doctor(config))).toContain('メモの [[ ]] リンクで解決できないもの 2件（うち名前が2つ以上に当たるもの 1件）');

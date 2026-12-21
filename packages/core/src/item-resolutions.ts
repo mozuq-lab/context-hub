@@ -334,8 +334,9 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     let id = `RES-${ulid()}`;
     const superseded = (resolution: string) => records.some(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.id > resolution);
     // 答え合わせの日は、同じ受付IDで先に書いた記録がなければ確かめる（書いた後の停止からの再送は、日が過ぎても同じ記録を使う）。
+    // 先に書いた記録があっても、停止の後に項目が動いていて新しい解決の記録IDで書き直すなら、日を確かめ直す。
     const checkedId = check ? await check.writtenDecisionCheckResolution(vault, r.source, r.sourceEventId) : undefined;
-    if (check && checkedId === undefined) check.assertDecisionCheckTarget({ projectId: r.projectId, action: r.action, item, checkOn: r.checkOn!, timezone: config.timezone, ...(r.now ? { now: r.now } : {}), unassigned });
+    if (check && (checkedId === undefined || superseded(checkedId))) check.assertDecisionCheckTarget({ projectId: r.projectId, action: r.action, item, checkOn: r.checkOn!, timezone: config.timezone, ...(r.now ? { now: r.now } : {}), unassigned });
     else if (check && item.section !== 'open') throw new check.DecisionCheckError({ code: 'decision-check-refused', cause: 'target' });
     if (decide && decision) {
       // 決めた記録を先に書き、そこに解決の記録IDを残す（解決の記録を書く前に停止しても、同じ受付IDの再送で同じIDの解決の記録を書く）。

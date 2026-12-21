@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { decidedText, elapsedLabel, readDueDecisionChecks } from '../item-decision-checks.js';
 import { scheduleDateSchema } from '../item-schedules.js';
-import { clipText } from '../markdown-text.js';
+import { clipText, listText } from '../markdown-text.js';
 import { ROWS_MAX, defineStage, nestedRows, place, type DigestContext } from './shared.js';
 
 /**
@@ -25,5 +25,5 @@ export function decisionChecksDigest(list: { decision_checks?: DecisionCheckRow[
   if (!list.decision_checks?.length) return [];
   const total = list.decision_checks_total ?? list.decision_checks.length;
   return nestedRows(`   - 答え合わせ（解決にしたときに付けた答え合わせの日が来た決めごと ${total}件。よかった・まずかった・まだ分からないを選んでひとことを残す）:`,
-    list.decision_checks, total, r => `${place(r.scope, titles)} ${decidedText(r, t => clipText(t, 60))}（${r.resolved_on}・${elapsedLabel(r.resolved_on, today)}前）`);
+    list.decision_checks, total, r => `${place(r.scope, titles)} ${listText(decidedText(r, t => clipText(t, 60, x => x)))}（${r.resolved_on}・${elapsedLabel(r.resolved_on, today)}前）`);
 }

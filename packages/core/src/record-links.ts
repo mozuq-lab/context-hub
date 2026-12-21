@@ -106,10 +106,14 @@ export function buildRecordLinks(units: readonly EffectiveInput[], targets: Link
   const ordered = [...units].filter(u => u.chain.root.kind === 'memo' || u.chain.root.kind === 'work-summary')
     .sort((a, b) => Date.parse(a.chain.root.occurred_at) - Date.parse(b.chain.root.occurred_at) || a.chain.root.id.localeCompare(b.chain.root.id));
   for (const u of ordered) {
-    const from = u.chain.root.id, seen = new Set<string>();
+    const from = u.chain.root.id, seen = new Set<string>(), missed = new Set<string>();
     for (const link of parseLinks(u.chain.latest.text)) {
       const found = resolveLink(link.target, targets);
-      if ('reason' in found) { unresolved.push({ from, text: link.target, reason: found.reason }); continue; }
+      if ('reason' in found) {
+        // 同じメモの同じ名前（見出し・別の表示名で書き分けたもの）は1件に数える。
+        if (!missed.has(linkKey(link.target))) { missed.add(linkKey(link.target)); unresolved.push({ from, text: link.target, reason: found.reason }); }
+        continue;
+      }
       const key = `${found.kind}\n${found.id}`;
       if ((found.kind === 'input' && found.id === from) || seen.has(key)) continue;
       seen.add(key);
@@ -156,11 +160,15 @@ export async function linksReport(config: HubConfig, target: string | undefined,
   if (options.unresolved) {
     if (!list.unresolved_total) return '解決できない [[ ]] リンクはありません。';
     return [`解決できない [[ ]] リンク（${list.unresolved_total}件${list.unresolved_total > list.unresolved.length ? `。先頭の${list.unresolved.length}件` : ''}）:`,
-      ...list.unresolved.map(l => `- [[${l.text}]] — ${l.reason === 'ambiguous' ? '名前が2つ以上に当たる（IDで書くと決まります）' : '見つからない'} / ${title(l.from)}`)].join('\n');
+      ...list.unresolved.map(l => `- [[${l.text}]] — ${l.reason === 'ambiguous' ? '名前が2つ以上に当たる（ほかと重ならない名前・別名か、記録・アイデアならIDで書くと決まります）' : '見つからない'} / ${title(l.from)}`)].join('\n');
   }
   if (!target) throw new Error('記録ID・アイデアID・project:ID・person:ID か名前を指定してください（解決できないリンクは --unresolved）');
   const prefixed = /^(project|person):(.+)$/.exec(target);
-  const found = prefixed ? { kind: prefixed[1] as LinkKind, id: prefixed[2]! } : resolveLink(target, targets);
+  // 統合したプロジェクトのIDは統合先で引く（リンクは統合先に結んである）。登録のないプロジェクト・人は見つからないとする。
+  const merged = mergeTargets(projects);
+  const found = prefixed
+    ? (prefixed[1] === 'project' ? projects.some(p => p.id === prefixed[2]) : people.some(p => p.id === prefixed[2])) ? { kind: prefixed[1] as LinkKind, id: prefixed[1] === 'project' ? merged.get(prefixed[2]!) ?? prefixed[2]! : prefixed[2]! } : { reason: 'missing' as const }
+    : resolveLink(target, targets);
   if ('reason' in found) return found.reason === 'ambiguous' ? `「${target}」は2つ以上の先に当たります。project:ID か person:ID で指定してください。` : `「${target}」に当たる記録・アイデア・プロジェクト・人が見つかりません。`;
   const { outgoing, backlinks } = linksOf(list, found);
   return [label(found.kind, found.id),

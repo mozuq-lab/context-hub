@@ -139,7 +139,7 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     const at = resolvedAt.get(c.resolution);
     if (!at) continue;
     const decided = sources.decisions.get(c.resolution), elapsed = elapsedLabel(day(at), day(c.created_at));
-    events.push({ at: c.created_at, order: 2, line: `- ${day(c.created_at)} 答え合わせ: ${plain(decidedText({ text: c.text, ...(decided ? { chosen: decided.chosen.label } : {}) }, t => clip(t)))} → ${elapsed}後: ${decisionCheckOutcomeLabels[c.outcome!]}${c.note ? `（${plain(c.note)}）` : ''}${c.outcome === 'unsure' ? `。次は${c.check_on}に確かめる` : ''}（本人報告 ${c.id}）` });
+    events.push({ at: c.created_at, order: 2, line: `- ${day(c.created_at)} 答え合わせ: ${plain(decidedText({ text: c.text, ...(decided ? { chosen: decided.chosen.label } : {}) }, t => clipText(t, 120, x => x)))} → ${elapsed}後: ${decisionCheckOutcomeLabels[c.outcome!]}${c.note ? `（${plain(c.note)}）` : ''}${c.outcome === 'unsure' ? `。次は${c.check_on}に確かめる` : ''}（本人報告 ${c.id}）` });
   }
   // 定例の回。項目は欄に残るので、完了・解決とは分けて「今回を完了」「今回を見送り」として載せる。
   for (const o of sources.occurrences.filter(o => o.project_id === id))
