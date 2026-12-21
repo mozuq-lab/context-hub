@@ -11,7 +11,8 @@ import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { ingest, intakeOperationNames, intakeOperations, intakeReceiptSchema } from '../src/intake.js';
-import { readNowItems } from '../src/item-resolutions.js';
+import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
+import { addDays } from '../src/item-schedules.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
 import { propose } from '../src/approvals.js';
 import { listProjectCandidates } from '../src/project-proposals.js';
@@ -118,6 +119,9 @@ test('メモ・訂正・項目の記録・プロジェクト・好みなどの�
   receipts['project-concerns'] = await accept(config, { operation: 'project-concerns', project_id: 'hub', base: null, concerns: [{ text: '締切に間に合わない', sign: '週半ばで半分に届かない', prep: '範囲を削る', weight: 'high', review_on: '2026-12-20' }], confirmed: true });
   receipts.goals = await accept(config, { operation: 'goals', base: null, goals: [{ title: 'βを出す', done_when: '10人に使ってもらう', start: '2026-12-01', end: '2027-03-31', project_ids: ['hub'] }], confirmed: true });
   receipts['item-options'] = await accept(config, { operation: 'item-options', project_id: 'hub', item_key: key('配布方法が決まっていない'), options: [{ label: 'ストアで配る', pros: '更新が楽', cons: '審査に時間がかかる' }, { label: '直接渡す' }], confirmed: true });
+  // 答え合わせの日を付けて選択肢から決め、答える。
+  const decided = await setItemResolution(config, { projectId: 'hub', itemKey: key('配布方法が決まっていない'), action: 'resolve', decision: { chosen: '直接渡す' }, checkOn: addDays(today(config), 30), source: 'cli' });
+  receipts['item-decision-check'] = await accept(config, { operation: 'item-decision-check', project_id: 'hub', item_key: key('配布方法が決まっていない'), resolution_id: decided.resolutionId, outcome: 'good', note: '早く試せた', confirmed: true });
   receipts['keyword-hint-dismiss'] = await accept(config, { operation: 'keyword-hint-dismiss', project_id: 'hub', term: 'Syncthing', confirmed: true });
   receipts['item-unfold'] = await accept(config, { operation: 'item-unfold', project_id: 'hub', item_key: key('名前を決める'), confirmed: true });
   receipts['item-wait-reply'] = await accept(config, { operation: 'item-wait-reply', action: 'dismiss', project_id: 'hub', item_key: key('見積もりを取る'), input_id: hinted.inputId, confirmed: true });

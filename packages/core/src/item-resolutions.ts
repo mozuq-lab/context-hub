@@ -259,9 +259,11 @@ export interface ItemResolutionRequest {
   projectId: string; itemKey: string; action: ItemAction; source: string; sourceEventId?: string; /** 誤りとして外す理由（action: exclude のときだけ、必須）。 */ reason?: ExclusionReason; /** 本人の一言（任意）。 */ note?: string;
   /** やらないことに当たるとして外すときの、当たった行（reason: out-of-scope のときだけ、必須。今のproject.mdのnot_doingの行であること）。 */ notDoingLine?: string;
   /** 並べた選択肢から決めて解決にするときの、選んだ選択肢の名前と理由（action: resolve の未解決だけ。item-options.ts）。 */ decision?: { chosen: string; reason?: string };
+  /** 答え合わせの日（action: resolve のプロジェクトの未解決だけ。明日から2年以内。item-decision-checks.ts）。 */ checkOn?: string;
+  /** 今日（検証用）。 */ now?: Date;
 }
 export interface ItemResolutionResult { projectId: string; itemKey: string; action: ItemAction; resolutionId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), notDoingLine: notDoingLineSchema.optional(), decision: z.object({ chosen: z.string(), reason: z.string().optional() }).strict().optional() }).strict();
+const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), notDoingLine: notDoingLineSchema.optional(), decision: z.object({ chosen: z.string(), reason: z.string().optional() }).strict().optional(), checkOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), now: z.date().optional() }).strict();
 
 /**
  * 直近に生成したNOW項目の一覧にある項目だけを、完了・解決にする、誤りとして外す、または未解決へ戻す。
@@ -281,6 +283,9 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
   const decide = r.decision ? await import('./item-options.js') : undefined;
   if (decide && r.action !== 'resolve') throw new decide.ItemOptionsError({ code: 'options-refused', cause: 'not-resolve' });
   const decision = decide && r.decision ? decide.decisionRequestSchema.parse(r.decision) : undefined;
+  // 答え合わせの日を添えた報告は、答え合わせの記録（item-decision-checks）も解決の記録より先に書く。
+  const check = r.checkOn !== undefined ? await import('./item-decision-checks.js') : undefined;
+  if (check && (r.action !== 'resolve' || unassigned)) throw new check.DecisionCheckError({ code: 'decision-check-refused', cause: 'target' });
   return vault.withLock(async () => {
     const projects = await readProjects(config);
     if (!unassigned && !projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');
@@ -305,6 +310,10 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
           const { readItemOptions } = decide ?? await import('./item-options.js');
           const written = (await readItemOptions(vault, { raw: true })).records.find(x => x.decision?.resolution === previous.id);
           if ((written?.decision?.chosen ?? null) !== (decision?.chosen ?? null) || written?.decision?.reason !== decision?.reason) throw new Error('同じ受付IDで別の解決報告が記録されています');
+          // 答え合わせの日も解決の記録より先に書くので、同じ日かを確かめる。
+          const { readDecisionChecks } = check ?? await import('./item-decision-checks.js');
+          const checked = (await readDecisionChecks(vault, { raw: true })).records.find(x => x.resolution === previous.id && x.outcome === null);
+          if ((checked?.check_on ?? null) !== (r.checkOn ?? null)) throw new Error('同じ受付IDで別の解決報告が記録されています');
         }
         await rebuild(wide(previous, before(previous)));
         return { projectId: r.projectId, itemKey: r.itemKey, action: r.action, resolutionId: previous.id, deduped: true };
@@ -323,11 +332,21 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     // 「やらないと決めたこと」は、今の定義にある行に当たるときだけ（行を消した・書き換えた後の依頼は、定義を確かめ直してもらう）。
     if (r.notDoingLine !== undefined && !notDoingLines(projects.find(p => p.id === r.projectId)?.not_doing).includes(r.notDoingLine)) throw new ProjectChangeError('changed', 'やらないことの行が見つかりません。プロジェクトの定義を確かめ直してください');
     let id = `RES-${ulid()}`;
+    const superseded = (resolution: string) => records.some(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.id > resolution);
+    // 答え合わせの日は、同じ受付IDで先に書いた記録がなければ確かめる（書いた後の停止からの再送は、日が過ぎても同じ記録を使う）。
+    // 先に書いた記録があっても、停止の後に項目が動いていて新しい解決の記録IDで書き直すなら、日を確かめ直す。
+    const checkedId = check ? await check.writtenDecisionCheckResolution(vault, r.source, r.sourceEventId) : undefined;
+    if (check && (checkedId === undefined || superseded(checkedId))) check.assertDecisionCheckTarget({ projectId: r.projectId, action: r.action, item, checkOn: r.checkOn!, timezone: config.timezone, ...(r.now ? { now: r.now } : {}), unassigned });
+    else if (check && item.section !== 'open') throw new check.DecisionCheckError({ code: 'decision-check-refused', cause: 'target' });
     if (decide && decision) {
       // 決めた記録を先に書き、そこに解決の記録IDを残す（解決の記録を書く前に停止しても、同じ受付IDの再送で同じIDの解決の記録を書く）。
-      const prepared = await decide.prepareDecisionLocked(vault, { projectId: r.projectId, item, items: items!.items, resolvedKeys: activeResolutions(records, r.projectId), decision, resolutionId: id, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}), superseded: resolution => records.some(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.id > resolution) });
+      const prepared = await decide.prepareDecisionLocked(vault, { projectId: r.projectId, item, items: items!.items, resolvedKeys: activeResolutions(records, r.projectId), decision, resolutionId: id, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}), superseded });
       if ('written' in prepared) id = prepared.written.decision!.resolution;
       else await decide.writeDecisionLocked(vault, prepared.record);
+    } else if (checkedId !== undefined && !superseded(checkedId)) id = checkedId;
+    if (check) {
+      const prepared = await check.prepareDecisionCheckLocked(vault, { projectId: r.projectId, item, checkOn: r.checkOn!, resolutionId: id, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}) });
+      if (prepared) await check.writeDecisionCheckLocked(vault, prepared);
     }
     const record: ItemResolution = {
       schema_version: 1, id, project_id: r.projectId, item_key: r.itemKey, section: item.section, text: item.text, input_id: item.input_id,

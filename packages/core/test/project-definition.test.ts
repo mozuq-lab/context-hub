@@ -62,6 +62,16 @@ test('書き換えるのは名前・別名・キーワードの値だけで、�
   expect(withDefinition('---\r\nid: gg\r\ntitle: g\r\nstatus: active\r\n---\r\n', { title: 'g', aliases: ['b'], keywords: [] })).toBe('---\r\nid: gg\r\ntitle: g\r\nstatus: active\r\naliases: [b]\r\nkeywords: []\r\n---\r\n');
 });
 
+test('制御文字・行区切りを含む値は、素の書き方にせず\\uXXXXの引用符で書き、読み直すと同じ値になる', () => {
+  // 性質のテストで見つかった例。以前は「keywords: [\u0000]」のように制御文字をそのままproject.mdへ書いていた。
+  const raw = '---\nid: garden\ntitle: 家庭菜園\naliases: []\nkeywords: []\nstatus: active\n---\n本文\n';
+  const value = { title: '家庭\u0007菜園', aliases: ['a\u2028b'], keywords: ['\u0000', '\u009f'] };
+  const next = withDefinition(raw, value);
+  expect(next).toBe('---\nid: garden\ntitle: "家庭\\u0007菜園"\naliases: ["a\\u2028b"]\nkeywords: ["\\u0000", "\\u009f"]\nstatus: active\n---\n本文\n');
+  expect(next).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/);
+  expect(parseMarkdown(next).meta).toMatchObject(value);
+});
+
 test('手で書いた空の語を含む定義も変更前として記録し、ほかの定義が壊れているときは書き換えない', async () => {
   const { config, vault } = await workflowSetup(roots);
   await addProject(config, { id: 'garden', title: '家庭菜園' });

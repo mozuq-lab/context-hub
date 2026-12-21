@@ -446,6 +446,27 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item options <pro
 
 `--option`は「名前|良い点|気になる点」の形で、並べる順に繰り返します（良い点・気になる点は省けます）。指定するのは変更後の並びの全体です。アプリの対応版では、並べるのは`operation: item-options`の受付ファイル（`options`に変更後の並びの全体`[{label, pros?, cons?}]`、`null`で外す）、決めるのは`operation: item-resolution`の受付ファイルに`chosen`（選んだ名前）と`decision_reason`（理由、任意）を添えて依頼します。並べるたびに`90_system/item-options/OPT-*.json`を残し、項目ごとに最後の記録を有効とします。決めたときは、そのときの並びに`decision`（選んだ名前・理由・解決の記録ID）を足した記録を先に書いてから解決の記録を書きます（間で停止しても、同じ受付IDの再送で同じIDの解決の記録を書きます）。読めない記録はNOW・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。上限は`intake-features.json`の`item_options`（`min`・`max`・`label_max_chars`・`note_max_chars`・`reason_max_chars`・`undecided_days`）です。
 
+### 決めたことの答え合わせ
+
+選択肢から決めた（またはふつうに解決にした）未解決は、決め方が結果として良かったかを確かめる場がないと、決めっぱなしになります。プロジェクトの**未解決を解決にするとき**、本人が任意で**答え合わせの日**（1か月後・3か月後か、明日から2年以内の日付）を付けられます。AIは付けず、評価もしません。
+
+- その日が来ると、HOMEの「答え合わせ」の欄（答え合わせの日の古い順に5件まで）と、[週次レビュー](project-lifecycle.md#週次レビュー)の「3. 進行中のプロジェクト」の「答え合わせ」（点検の一覧では`decision_checks`）に「「直接渡す」にした（2026-09-21・3か月前）どうだった？」と出します。
+- 本人は「よかった」「まずかった」「まだ分からない」から選び、ひとこと（1行200文字まで、任意）を添えます。「まだ分からない」は次に確かめる日を付けて延ばし、その日にもう一度聞きます。「まずかった」で元の問いを考え直すときは、続けてその項目を未解決へ戻します（別の依頼です）。答え合わせの日が来る前にも答えられます。
+- 答えは経緯（HISTORY.md）に「答え合わせ: 「直接渡す」にした → 3か月後: よかった（審査待ちがなく早く試せた）」と、[項目の詳細](#now項目の完了解決)の経緯に「答え合わせ：よかった「…」」と残ります。
+- 同じプロジェクトで新しく選択肢を並べた未解決の詳細（`ctx item show`の`past_checks`、MCPの`contexthub_item`、アプリ）には、前に決めたことの答え合わせを、答えた日の新しい順に3件まで添えます。似た問いを決めるときの材料です。外へ渡すとき（MCPで`includePersonalNotes`を設定していないとき）はひとことを省きます。
+- 解決を未解決に戻した項目の、まだ答えていない答え合わせは出しません（答えた記録は経緯に残ります）。
+- **答え合わせの日とひとことはNOWに載せず、整理用のモデルへ渡す資料にも足しません。**
+- 付けられるのはプロジェクトの未解決を解決にするときだけです。次の一手の完了・プロジェクト未定の行の解決や、今日以前・2年より先の日は、理由付きで断ります（`decision-check-refused`の`target`・`date`）。外す・戻す報告に`check_on`を添えた依頼と、「よかった」「まずかった」に日を添えた・「まだ分からない」に日がない依頼は、依頼の形の誤りとして断ります。答えるときは、答え合わせの日がない（`missing`）・別の項目を指している（`target`）・もう答えた（`answered`）依頼と、未解決に戻した（統合先で戻した場合も含む）項目を「まだ分からない」で延ばす（`reopened`）依頼を断ります。「よかった」「まずかった」は戻した後でも残せるので、端末は「まずかった」と元の問いを未解決に戻す依頼を続けて送れます（どちらが先に処理されても答えは残ります）。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" item resolve <project-id> <key> --choose "直接渡す" --check-on 3m --confirm   # 3か月後。YYYY-MM-DDでも指定できる
+node packages/core/dist/cli.js --config "<設定ファイル>" item decision-check list                     # まだ答えていない答え合わせ（--answeredで答えたもの）
+node packages/core/dist/cli.js --config "<設定ファイル>" item decision-check answer <RES-…> --good --note "審査待ちがなく早く試せた" --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" item decision-check answer <RES-…> --unsure 1m --confirm   # まだ分からない。1か月後にもう一度
+```
+
+アプリの対応版では、答え合わせの日は`operation: item-resolution`の受付ファイルに`check_on`（YYYY-MM-DD）を添え、答えは`operation: item-decision-check`の受付ファイル（`resolution_id`・`outcome`（`good`・`bad`・`unsure`）・`note`（任意）・`check_on`（`unsure`のときだけ））で依頼します。記録は`90_system/decision-checks/DCK-*.json`に残し、解決の記録IDごとに最後の記録を有効とします。答え合わせの日の記録は、選択肢から決めた記録と同じく解決の記録より先に書きます（間で停止しても、同じ受付IDの再送で同じIDの解決の記録を書きます）。読めない記録はHOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。上限と既定の候補は`intake-features.json`の`item_decision_checks`（`outcomes`・`note_max_chars`・`preset_months`・`max_days`・`home_limit`・`recent`）です。月を足す規則（その月にない日は月末に丸める）と「3か月後」の数え方は、本体とアプリで同じ規則の例（`rule-cases.json`の`add-months-clamped`・`elapsed-label`・`decision-check-date`）で突き合わせます。
+
 ### 節目に振り分ける
 
 プロジェクトの次の一手・未解決は、本人が置いた[節目](project-lifecycle.md#節目)の1つに振り分けられます（`ctx item milestone <project> <key> --milestone <番号かID> --confirm`、アプリの対応版は`operation: item-milestone`）。HOMEの「次の一手」では今の節目に入れた項目を先に並べ、見出しに今の節目までの残りを示します。振り分けは項目一覧（`now-items`の`milestone`）・HOME・アプリにだけ示し、NOWと整理用のモデルへ渡す資料には載せません。プロジェクト未定の行動には付けられません。

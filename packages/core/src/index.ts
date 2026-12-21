@@ -35,6 +35,8 @@ export * from './item-agendas.js';
 export * from './item-promises.js';
 export * from './item-delegations.js';
 export * from './item-options.js';
+export * from './item-decision-checks.js';
+export * from './record-links.js';
 export * from './delegated-items.js';
 export * from './item-milestones.js';
 export * from './project-milestones.js';

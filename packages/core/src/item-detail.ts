@@ -7,13 +7,14 @@ import { readItemRoundKeeps } from './item-rounds.js';
 import { stepsLabel } from './item-steps.js';
 import { itemMarkKinds } from './item-mark-kinds.js';
 import { decisionLabel, decisionsByResolution, type ItemOptionsRecord } from './item-options.js';
+import { DECISION_CHECK_RECENT, decidedText, decisionCheckOutcomeLabels, decisionCheckViews, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { mergedSources, readProjects } from './projects.js';
 import { Vault } from './storage.js';
 import { workedStateLabels, type WorkedState } from './worked-items.js';
 import type { HubConfig } from './types.js';
 
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'options' | 'round-keep' | 'resolution';
+export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'options' | 'round-keep' | 'resolution' | 'decision-check';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -27,6 +28,11 @@ export interface ItemDetail {
   /** 本人が添えた資料。記録は原文の場所（見つからなければnull）を添える。 */
   references: ({ kind: 'input'; input_id: string; title: string | null; path: string | null } | { kind: 'url'; url: string; title: string | null })[];
   history: ItemHistoryEntry[];
+  /**
+   * 選択肢を並べた未解決に添える、同じプロジェクトで前に決めたことの答え合わせ（答えた日の新しい順に{@link DECISION_CHECK_RECENT}件まで）。
+   * 似た問いを決めるときの材料。選択肢のない項目では空。
+   */
+  past_checks: { resolution_id: string; decided: string; outcome: 'good' | 'bad'; note: string | null; resolved_on: string; answered_on: string }[];
   /** 読めなかった記録（経緯から外した）。 */
   problems: string[];
 }
@@ -59,15 +65,18 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     p.then(r => { problems.push(...r.problems); return r.records as unknown as AnyRecord[]; }, (e: unknown) => { problems.push(`${kind}: ${e instanceof Error ? e.message : String(e)}`); return [] as AnyRecord[]; });
   // 項目の印の記録（item-mark-kinds.tsの表のうち経緯に並べる種類）と、定例の「そのまま」・完了と解決の記録。
   const marks = itemMarkKinds.filter(k => k.detailHistory !== false);
-  const [markLists, roundKeeps, resolutions, occurrences] = await Promise.all([
+  const [markLists, roundKeeps, resolutions, occurrences, decisionChecks] = await Promise.all([
     Promise.all(marks.map(k => read(k.kind, k.read(vault)))),
     read('round-keep', readItemRoundKeeps(vault)),
     read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
     read('occurrence', readItemOccurrences(vault)) as unknown as Promise<ItemOccurrence[]>,
+    read('decision-check', readDecisionChecks(vault)),
   ]);
   const records = [
     ...marks.flatMap((k, i) => markLists[i]!.map(r => ({ kind: k.kind as ItemHistoryKind, r }))),
     ...roundKeeps.map(r => ({ kind: 'round-keep' as const, r })), ...resolutions.map(r => ({ kind: 'resolution' as const, r })),
+    // 答え合わせの日と答え（解決の記録を書けなかった依頼の記録は、解決の行がないので出さない）。
+    ...decisionChecks.filter(r => resolutions.some(x => x.id === r.resolution)).map(r => ({ kind: 'decision-check' as const, r })),
   ];
   records.sort((a, b) => ulidOf(a.r.id).localeCompare(ulidOf(b.r.id)));
   // 定例の回を片付けたときに書かれる次の期日の記録（IDは回の記録のschedule_id）。
@@ -146,7 +155,10 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     const found = locatePrerequisite(a, prerequisites.lists, prerequisites.targets);
     return { project_id: found.scope, key: found.key, text: found.item ? `${found.item.label}${found.item.text}` : a.text, state: prerequisiteState(a, prerequisites.lists, prerequisites.resolutions, prerequisites.targets) };
   });
-  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, references, history, problems };
+  const past_checks: ItemDetail['past_checks'] = item.options && !item.resolution ? decisionCheckViews(decisionChecks as unknown as DecisionCheckRecord[], resolutions as unknown as ItemResolution[], decisions, config.timezone).answered
+    .filter(v => v.projectId === projectId && v.answeredOn).sort((a, b) => b.answeredOn!.localeCompare(a.answeredOn!) || b.id.localeCompare(a.id)).slice(0, DECISION_CHECK_RECENT)
+    .map(v => ({ resolution_id: v.resolution, decided: decidedText(personal ? v : { text: v.text }), outcome: v.outcome as 'good' | 'bad', note: personal ? v.note ?? null : null, resolved_on: v.resolvedOn, answered_on: v.answeredOn! })) : [];
+  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, references, history, past_checks, problems };
 }
 
 /** 作業したAIの名指しの経緯の文。 */
@@ -248,6 +260,12 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
     }
     case 'round-keep':
       return '続いていない定例を、そのままにした';
+    case 'decision-check': {
+      const note = personal && typeof r.note === 'string' ? `「${r.note}」` : '';
+      if (r.outcome === null) return `答え合わせの日を付けた：${String(r.check_on)}`;
+      if (r.outcome === 'unsure') return `答え合わせ：まだ分からない（次は${String(r.check_on)}）${note}`;
+      return `答え合わせ：${decisionCheckOutcomeLabels[r.outcome as 'good' | 'bad']}${note}`;
+    }
     case 'resolution':
       if (r.action === 'resolve') {
         const decided = r.decision as Parameters<typeof decisionLabel>[0] | undefined;

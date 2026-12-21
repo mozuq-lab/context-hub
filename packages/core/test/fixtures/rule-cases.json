@@ -20,7 +20,13 @@
     "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
     "not-doing-lines": "project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く",
     "not-doing-normalize": "送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）",
-    "not-doing-line": "「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか"
+    "not-doing-line": "「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか",
+    "add-months-clamped": "答え合わせの日の候補（addMonthsClamped）。日付にNか月を足し、その月にない日は月末に丸める",
+    "elapsed-label": "解決してからの長さの表示（elapsedLabel）。暦の月の差（日が届かなければ1つ少なく）で、1か月に満たなければ日数",
+    "record-link-parse": "メモの [[ ]] リンクの拾い方（parseLinks）。表示名・見出し付きを含み、埋め込み・コードブロック・インラインコード・URL・空の先は拾わない",
+    "record-link-key": "[[ ]] の名前を比べる形（linkKey）。NFKC・小文字・前後の空白を除き、続く空白を1つに",
+    "record-link-id": "[[ ]] の先がIDの形か（linkIdOf）。IN-…・日付_IN-…・IDEA-…（末尾の .md と前のフォルダーは除く）",
+    "decision-check-date": "答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内"
   },
   "cases": [
     {
@@ -8512,6 +8518,554 @@
         "text": "iOS　"
       },
       "expected": false
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2026-01-31+1",
+      "input": {
+        "date": "2026-01-31",
+        "months": 1
+      },
+      "expected": "2026-02-28"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2028-01-31+1",
+      "input": {
+        "date": "2028-01-31",
+        "months": 1
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2026-11-30+3",
+      "input": {
+        "date": "2026-11-30",
+        "months": 3
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2026-12-21+1",
+      "input": {
+        "date": "2026-12-21",
+        "months": 1
+      },
+      "expected": "2027-01-21"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2026-12-21+3",
+      "input": {
+        "date": "2026-12-21",
+        "months": 3
+      },
+      "expected": "2027-03-21"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2026-08-31+6",
+      "input": {
+        "date": "2026-08-31",
+        "months": 6
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2027-12-15+1",
+      "input": {
+        "date": "2027-12-15",
+        "months": 1
+      },
+      "expected": "2028-01-15"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2026-03-31+11",
+      "input": {
+        "date": "2026-03-31",
+        "months": 11
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "add-months-clamped",
+      "name": "2026-05-31+12",
+      "input": {
+        "date": "2026-05-31",
+        "months": 12
+      },
+      "expected": "2027-05-31"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-09-21..2026-12-21",
+      "input": {
+        "from": "2026-09-21",
+        "to": "2026-12-21"
+      },
+      "expected": "3か月"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-09-21..2026-12-20",
+      "input": {
+        "from": "2026-09-21",
+        "to": "2026-12-20"
+      },
+      "expected": "2か月"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-01-31..2026-02-28",
+      "input": {
+        "from": "2026-01-31",
+        "to": "2026-02-28"
+      },
+      "expected": "1か月"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-01-31..2026-02-27",
+      "input": {
+        "from": "2026-01-31",
+        "to": "2026-02-27"
+      },
+      "expected": "27日"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-12-01..2026-12-21",
+      "input": {
+        "from": "2026-12-01",
+        "to": "2026-12-21"
+      },
+      "expected": "20日"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-12-21..2026-12-21",
+      "input": {
+        "from": "2026-12-21",
+        "to": "2026-12-21"
+      },
+      "expected": "0日"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-12-21..2026-12-20",
+      "input": {
+        "from": "2026-12-21",
+        "to": "2026-12-20"
+      },
+      "expected": "0日"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-12-21..2027-12-21",
+      "input": {
+        "from": "2026-12-21",
+        "to": "2027-12-21"
+      },
+      "expected": "12か月"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2026-11-30..2027-02-28",
+      "input": {
+        "from": "2026-11-30",
+        "to": "2027-02-28"
+      },
+      "expected": "3か月"
+    },
+    {
+      "rule": "elapsed-label",
+      "name": "2028-02-29..2029-02-28",
+      "input": {
+        "from": "2028-02-29",
+        "to": "2029-02-28"
+      },
+      "expected": "12か月"
+    },
+    {
+      "rule": "decision-check-date",
+      "name": "2026-12-21",
+      "input": {
+        "date": "2026-12-21",
+        "today": "2026-12-21"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decision-check-date",
+      "name": "2026-12-22",
+      "input": {
+        "date": "2026-12-22",
+        "today": "2026-12-21"
+      },
+      "expected": true
+    },
+    {
+      "rule": "decision-check-date",
+      "name": "2028-12-21",
+      "input": {
+        "date": "2028-12-21",
+        "today": "2026-12-21"
+      },
+      "expected": true
+    },
+    {
+      "rule": "decision-check-date",
+      "name": "2028-12-22",
+      "input": {
+        "date": "2028-12-22",
+        "today": "2026-12-21"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decision-check-date",
+      "name": "2026-12-20",
+      "input": {
+        "date": "2026-12-20",
+        "today": "2026-12-21"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decision-check-date",
+      "name": "2026-02-30",
+      "input": {
+        "date": "2026-02-30",
+        "today": "2026-12-21"
+      },
+      "expected": false
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "plain",
+      "input": {
+        "text": "[[集約ツール]]"
+      },
+      "expected": [
+        {
+          "target": "集約ツール"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "alias",
+      "input": {
+        "text": "[[集約ツール|ツール]]"
+      },
+      "expected": [
+        {
+          "target": "集約ツール",
+          "alias": "ツール"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "heading",
+      "input": {
+        "text": "[[佐藤さん#話したこと]]"
+      },
+      "expected": [
+        {
+          "target": "佐藤さん",
+          "heading": "話したこと"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "both",
+      "input": {
+        "text": "[[ 集約ツール #節 | 別名 ]]"
+      },
+      "expected": [
+        {
+          "target": "集約ツール",
+          "heading": "節",
+          "alias": "別名"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "embed",
+      "input": {
+        "text": "![[画像.png]] [[残る]]"
+      },
+      "expected": [
+        {
+          "target": "残る"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "inline-code",
+      "input": {
+        "text": "`[[コード]]` [[外]]"
+      },
+      "expected": [
+        {
+          "target": "外"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "fence",
+      "input": {
+        "text": "```\n[[中]]\n```\n[[外]]"
+      },
+      "expected": [
+        {
+          "target": "外"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "tilde-fence",
+      "input": {
+        "text": "~~~md\n[[中]]\n~~~"
+      },
+      "expected": []
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "empty",
+      "input": {
+        "text": "[[  ]] [[|表示]]"
+      },
+      "expected": []
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "newline",
+      "input": {
+        "text": "[[a\nb]]"
+      },
+      "expected": []
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "nested",
+      "input": {
+        "text": "[[[[入れ子]]]]"
+      },
+      "expected": [
+        {
+          "target": "入れ子"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "dup",
+      "input": {
+        "text": "[[A]] [[A]] [[A|別]]"
+      },
+      "expected": [
+        {
+          "target": "A"
+        },
+        {
+          "target": "A",
+          "alias": "別"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "url",
+      "input": {
+        "text": "https://example.com/[[x]] [[y]]"
+      },
+      "expected": [
+        {
+          "target": "y"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "crlf",
+      "input": {
+        "text": "[[一]]\r\n[[二]]"
+      },
+      "expected": [
+        {
+          "target": "一"
+        },
+        {
+          "target": "二"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "long",
+      "input": {
+        "text": "[[あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ]] [[いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい]]"
+      },
+      "expected": [
+        {
+          "target": "いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "emoji",
+      "input": {
+        "text": "[[🎯目標]]"
+      },
+      "expected": [
+        {
+          "target": "🎯目標"
+        }
+      ]
+    },
+    {
+      "rule": "record-link-parse",
+      "name": "hash-only",
+      "input": {
+        "text": "[[#見出しだけ]]"
+      },
+      "expected": []
+    },
+    {
+      "rule": "record-link-key",
+      "name": "ascii",
+      "input": {
+        "text": "Context Hub"
+      },
+      "expected": "context hub"
+    },
+    {
+      "rule": "record-link-key",
+      "name": "full-width",
+      "input": {
+        "text": "  ＡＢＣ　ツール "
+      },
+      "expected": "abc ツール"
+    },
+    {
+      "rule": "record-link-key",
+      "name": "tabs",
+      "input": {
+        "text": "a\t\tb"
+      },
+      "expected": "a b"
+    },
+    {
+      "rule": "record-link-key",
+      "name": "turkish",
+      "input": {
+        "text": "İstanbul"
+      },
+      "expected": "istanbul"
+    },
+    {
+      "rule": "record-link-key",
+      "name": "sigma",
+      "input": {
+        "text": "ΣΟΦΟΣ ς"
+      },
+      "expected": "σοφοσ σ"
+    },
+    {
+      "rule": "record-link-key",
+      "name": "kana",
+      "input": {
+        "text": "ｶﾀｶﾅ"
+      },
+      "expected": "カタカナ"
+    },
+    {
+      "rule": "record-link-key",
+      "name": "empty",
+      "input": {
+        "text": "   "
+      },
+      "expected": ""
+    },
+    {
+      "rule": "record-link-id",
+      "name": "input",
+      "input": {
+        "text": "IN-01JABCDEFGHJKMNPQRSTVWXYZ9"
+      },
+      "expected": {
+        "kind": "input",
+        "id": "IN-01JABCDEFGHJKMNPQRSTVWXYZ9"
+      }
+    },
+    {
+      "rule": "record-link-id",
+      "name": "file",
+      "input": {
+        "text": "2026-10-30_IN-01JABCDEFGHJKMNPQRSTVWXYZ9.md"
+      },
+      "expected": {
+        "kind": "input",
+        "id": "IN-01JABCDEFGHJKMNPQRSTVWXYZ9"
+      }
+    },
+    {
+      "rule": "record-link-id",
+      "name": "path",
+      "input": {
+        "text": "00_inbox/2026-10-30_IN-01JABCDEFGHJKMNPQRSTVWXYZ9"
+      },
+      "expected": {
+        "kind": "input",
+        "id": "IN-01JABCDEFGHJKMNPQRSTVWXYZ9"
+      }
+    },
+    {
+      "rule": "record-link-id",
+      "name": "idea",
+      "input": {
+        "text": "20_ideas/IDEA-01JABCDEFGHJKMNPQRSTVWXYZ9.md"
+      },
+      "expected": {
+        "kind": "idea",
+        "id": "IDEA-01JABCDEFGHJKMNPQRSTVWXYZ9"
+      }
+    },
+    {
+      "rule": "record-link-id",
+      "name": "short",
+      "input": {
+        "text": "IN-123"
+      },
+      "expected": null
+    },
+    {
+      "rule": "record-link-id",
+      "name": "lower",
+      "input": {
+        "text": "in-01jabcdefghjkmnpqrstvwxyz9"
+      },
+      "expected": null
+    },
+    {
+      "rule": "record-link-id",
+      "name": "name",
+      "input": {
+        "text": "集約ツール"
+      },
+      "expected": null
     },
     {
       "rule": "today-in",

@@ -8,7 +8,7 @@ import {
   DEFAULT_MAX_BACKDATE_DAYS, Vault, calendarDateSchema, context, find, findKinds, formatPolicies, happenedOnMessage, happenedOnProblem,
   lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects,
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
-  UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
+  UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, linksReport, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
   INTAKE_FEATURES_PATH, listDelegated, DELEGATION_STALE_DAYS, WORKED_ITEMS_MAX, WORKED_QUOTE_CHARS, workedStates, workedStateLabels, type WorkedItem,
 } from '@context-hub/core';
 
@@ -258,6 +258,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       dependents: detail.dependents,
       references: detail.references,
       history: detail.history,
+      past_checks: detail.past_checks,
       problems: detail.problems,
       ...(personal ? {} : { notice: personalNotice }),
     });
@@ -282,6 +283,19 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       ...list,
       ...(list.items.length ? {} : { notice: '任された項目はありません。本人がアプリかctx item delegateで「AIに任せる」の印を付けると載ります。' }),
     });
+  }));
+
+  server.registerTool('contexthub_links', {
+    title: 'メモの [[ ]] リンクをたどる',
+    description: `本人がメモ・作業要約に書いた [[ ]] リンクをたどる（ctx linksと同じ）。記録ID（IN-…）・アイデアID（IDEA-…）・project:ID・person:ID か名前を指定すると、その記録が指している先と、それを指しているメモ（逆リンク）を、記録のIDと1行目の題で返す。本人が書いたつながりで、AIの推定した関連ではない。本文は返さないので、必要なら contexthub_find で読む。${dataNotice}`,
+    inputSchema: {
+      target: z.string().min(1).max(200).optional().describe('記録ID・アイデアID・project:ID・person:ID か、[[ ]] に書く名前'),
+      unresolved: z.boolean().optional().describe('trueなら、解決できないリンクの一覧を返す'),
+    },
+    annotations: { title: 'メモの [[ ]] リンクをたどる', ...readOnly },
+  }, async ({ target, unresolved }) => guard(async () => {
+    if (!unresolved && target === undefined) return text('targetを指定するか、unresolved: true で解決できないリンクを確かめてください', true);
+    return text(hide(await linksReport(config, target, unresolved ? { unresolved: true } : {})));
   }));
 
   server.registerTool('contexthub_day', {

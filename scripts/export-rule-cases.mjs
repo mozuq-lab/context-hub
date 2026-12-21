@@ -33,6 +33,12 @@ const RULES = {
   'not-doing-lines': 'project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く',
   'not-doing-normalize': '送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）',
   'not-doing-line': '「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか',
+  'add-months-clamped': '答え合わせの日の候補（addMonthsClamped）。日付にNか月を足し、その月にない日は月末に丸める',
+  'elapsed-label': '解決してからの長さの表示（elapsedLabel）。暦の月の差（日が届かなければ1つ少なく）で、1か月に満たなければ日数',
+  'record-link-parse': 'メモの [[ ]] リンクの拾い方（parseLinks）。表示名・見出し付きを含み、埋め込み・コードブロック・インラインコード・URL・空の先は拾わない',
+  'record-link-key': '[[ ]] の名前を比べる形（linkKey）。NFKC・小文字・前後の空白を除き、続く空白を1つに',
+  'record-link-id': '[[ ]] の先がIDの形か（linkIdOf）。IN-…・日付_IN-…・IDEA-…（末尾の .md と前のフォルダーは除く）',
+  'decision-check-date': '答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内',
 };
 
 /** 本体のビルド（@context-hub/core）から、規則ごとの {rule, name, input, expected} を作る。 */
@@ -111,6 +117,20 @@ export function buildRuleCases(core) {
   }
   for (const [name, text] of [['ok', 'iOS版は作らない — 端末を持っていない'], ['empty', ''], ['leading-space', ' iOS'], ['tab', 'iOS\t版'], ['newline', 'iOS\n版'], ['emoji-100', '🎯'.repeat(100)], ['emoji-101', '🎯'.repeat(101)], ['full-width-space', 'iOS\u3000']])
     add('not-doing-line', name, { text }, core.notDoingLineSchema.safeParse(text).success);
+  for (const [date, months] of [['2026-01-31', 1], ['2028-01-31', 1], ['2026-11-30', 3], ['2026-12-21', 1], ['2026-12-21', 3], ['2026-08-31', 6], ['2027-12-15', 1], ['2026-03-31', 11], ['2026-05-31', 12]])
+    add('add-months-clamped', `${date}+${months}`, { date, months }, core.addMonthsClamped(date, months));
+  for (const [from, to] of [['2026-09-21', '2026-12-21'], ['2026-09-21', '2026-12-20'], ['2026-01-31', '2026-02-28'], ['2026-01-31', '2026-02-27'], ['2026-12-01', '2026-12-21'], ['2026-12-21', '2026-12-21'], ['2026-12-21', '2026-12-20'], ['2026-12-21', '2027-12-21'], ['2026-11-30', '2027-02-28'], ['2028-02-29', '2029-02-28']])
+    add('elapsed-label', `${from}..${to}`, { from, to }, core.elapsedLabel(from, to));
+  for (const date of ['2026-12-21', '2026-12-22', '2028-12-21', '2028-12-22', '2026-12-20', '2026-02-30'])
+    add('decision-check-date', date, { date, today: '2026-12-21' }, core.decisionCheckDateAllowed(date, '2026-12-21'));
+  const linkTexts = [['plain', '[[集約ツール]]'], ['alias', '[[集約ツール|ツール]]'], ['heading', '[[佐藤さん#話したこと]]'], ['both', '[[ 集約ツール #節 | 別名 ]]'], ['embed', '![[画像.png]] [[残る]]'],
+    ['inline-code', '`[[コード]]` [[外]]'], ['fence', '```\n[[中]]\n```\n[[外]]'], ['tilde-fence', '~~~md\n[[中]]\n~~~'], ['empty', '[[  ]] [[|表示]]'], ['newline', '[[a\nb]]'], ['nested', '[[[[入れ子]]]]'],
+    ['dup', '[[A]] [[A]] [[A|別]]'], ['url', 'https://example.com/[[x]] [[y]]'], ['crlf', '[[一]]\r\n[[二]]'], ['long', `[[${'あ'.repeat(201)}]] [[${'い'.repeat(200)}]]`], ['emoji', '[[🎯目標]]'], ['hash-only', '[[#見出しだけ]]']];
+  for (const [name, text] of linkTexts) add('record-link-parse', name, { text }, core.parseLinks(text));
+  for (const [name, text] of [['ascii', 'Context Hub'], ['full-width', '  ＡＢＣ　ツール '], ['tabs', 'a\t\tb'], ['turkish', 'İstanbul'], ['sigma', 'ΣΟΦΟΣ ς'], ['kana', 'ｶﾀｶﾅ'], ['empty', '   ']])
+    add('record-link-key', name, { text }, core.linkKey(text));
+  for (const [name, text] of [['input', 'IN-01JABCDEFGHJKMNPQRSTVWXYZ9'], ['file', '2026-10-30_IN-01JABCDEFGHJKMNPQRSTVWXYZ9.md'], ['path', '00_inbox/2026-10-30_IN-01JABCDEFGHJKMNPQRSTVWXYZ9'], ['idea', '20_ideas/IDEA-01JABCDEFGHJKMNPQRSTVWXYZ9.md'], ['short', 'IN-123'], ['lower', 'in-01jabcdefghjkmnpqrstvwxyz9'], ['name', '集約ツール']])
+    add('record-link-id', name, { text }, core.linkIdOf(text) ?? null);
   for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
     add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
   return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };

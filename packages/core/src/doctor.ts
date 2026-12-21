@@ -27,6 +27,8 @@ import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, invalidNotDoing, notDoi
 import { readProjectAreaChanges } from './project-areas.js';
 import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
+import { readDecisionChecks } from './item-decision-checks.js';
+import { computeRecordLinks } from './record-links.js';
 import { readDayCloses } from './day-closes.js';
 import { readWeeklyReviews } from './weekly-review.js';
 import { readAskRecords } from './ask.js';
@@ -93,6 +95,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readOrganizeRetries(vault)).problems) issues.push(`整理のやり直しの依頼の記録が不正です: ${path}`); } catch { issues.push('整理のやり直しの依頼の記録を走査できません'); }
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
+  try { for (const path of (await readDecisionChecks(vault, { raw: true })).problems) issues.push(`答え合わせの記録が不正です: ${path}`); } catch { issues.push('答え合わせの記録を走査できません'); }
   try { for (const path of (await readRecordExcerpts(vault)).problems) issues.push(`抜き書きの記録が不正です: ${path}`); } catch { issues.push('抜き書きの記録を走査できません'); }
   try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readProjectConcerns(vault)).problems) issues.push(`懸念の記録が不正です: ${path}`); } catch { issues.push('懸念の記録を走査できません'); }
@@ -185,7 +188,10 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   let usage:Awaited<ReturnType<typeof vaultUsage>>|undefined;
   try{usage=await vaultUsage(config);}catch{/* 数えられないときは見通しを出さない。 */}
   const usageNotices=usage&&usageNoticeable(usage)?[`${usageLine(usage)}。受け付けた古い依頼は\`ctx intake archive\`でまとめられます`]:[];
-  const notices=[...await policyRootProblems(config),...refusals,...transport,...usageNotices];
+  // メモの [[ ]] リンクで解決できないもの（先の名前の書き違い・まだ登録していない人など）。記録の異常ではないため注意に示す。
+  let linkNotices:string[]=[];
+  try{const links=await computeRecordLinks(config,vault);if(links.unresolved_total){const ambiguous=links.unresolved.filter(l=>l.reason==='ambiguous').length;linkNotices=[`メモの [[ ]] リンクで解決できないもの ${links.unresolved_total}件${ambiguous?`（うち名前が2つ以上に当たるもの ${ambiguous}件）`:''}。\`ctx links --unresolved\`で確かめられます`];}}catch{linkNotices=['メモの [[ ]] リンクを確かめられません'];}
+  const notices=[...await policyRootProblems(config),...refusals,...transport,...usageNotices,...linkNotices];
   try{await readPolicies(config);}catch{issues.push(definitionsBroken?afterDefinitions('方針の同期・集約を確認できません'):'方針manifest・正本・停止記録の同期または集約が未完了です');}
   try{await readIdeaLinks(vault);}catch(error){issues.push(error instanceof Error?error.message:'アイデアの束ねの記録が不正です');}
   try {const home=await vault.read('HOME.md');if(home!==undefined&&!isGeneratedIntact(home))issues.push('HOMEの手動変更・形式不正');}catch{issues.push('HOME読み取り失敗');}

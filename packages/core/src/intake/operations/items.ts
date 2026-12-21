@@ -21,6 +21,7 @@ import { keepItemRounds, roundKeepIdSchema } from '../../item-rounds.js';
 import { itemMilestoneIdSchema, setItemMilestone } from '../../item-milestones.js';
 import { milestoneIdSchema } from '../../project-milestones.js';
 import { decisionReasonSchema, decisionRequestSchema, itemOptionListSchema, optionsIdSchema, setItemOptions } from '../../item-options.js';
+import { answerDecisionCheck, decisionCheckIdSchema, decisionCheckNoteSchema, decisionCheckOutcomeSchema } from '../../item-decision-checks.js';
 import { foldKeySchema, foldScopeSchema, unfoldIdSchema, unfoldItem } from '../../item-folds.js';
 import { defineOperation } from '../operation.js';
 import { digest, requestBase } from '../fields.js';
@@ -32,13 +33,14 @@ import { digest, requestBase } from '../fields.js';
 export const itemResolution = defineOperation({
   operation: 'item-resolution',
   // chosenは、並べた選択肢から決めて解決にするときの選んだ選択肢の名前、decision_reasonはその理由（どちらも解決にするときだけ。item-options）。
-  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), not_doing_line: notDoingLineSchema.optional(), chosen: decisionRequestSchema.shape.chosen.optional(), decision_reason: decisionReasonSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), not_doing_line: notDoingLineSchema.optional(), chosen: decisionRequestSchema.shape.chosen.optional(), decision_reason: decisionReasonSchema.optional(), check_on: scheduleDateSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
     .refine(v => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined, '理由は誤りとして外すときだけ指定します')
     .refine(v => (v.not_doing_line === undefined) === (v.reason !== 'out-of-scope'), '「やらないと決めたこと」として外すときは、当たる行を1つ指定します（ほかの理由では指定しません）')
     .refine(v => v.chosen !== undefined ? v.action === 'resolve' : v.decision_reason === undefined, '選んだ選択肢と理由は、解決にするときだけ指定します')
+    .refine(v => v.check_on === undefined || v.action === 'resolve', '答え合わせの日は、解決にするときだけ指定します')
     .refine(v => v.project_id !== UNASSIGNED_SCOPE || v.action !== 'exclude' || v.reason === UNASSIGNED_EXCLUSION_REASON, 'プロジェクト未定の行は、「もう古い」としてだけ外せます'),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: itemActionSchema, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, ...(packet.not_doing_line !== undefined ? { notDoingLine: packet.not_doing_line } : {}), ...(packet.chosen !== undefined ? { decision: { chosen: packet.chosen, ...(packet.decision_reason !== undefined ? { reason: packet.decision_reason } : {}) } } : {}), source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, ...(packet.not_doing_line !== undefined ? { notDoingLine: packet.not_doing_line } : {}), ...(packet.chosen !== undefined ? { decision: { chosen: packet.chosen, ...(packet.decision_reason !== undefined ? { reason: packet.decision_reason } : {}) } } : {}), ...(packet.check_on !== undefined ? { checkOn: packet.check_on } : {}), source: packet.source, sourceEventId: id }),
 });
 
 export const itemHintDismiss = defineOperation({
@@ -197,4 +199,15 @@ export const itemUnfold = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('item-unfold'), project_id: foldScopeSchema, item_key: foldKeySchema, confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ scope: foldScopeSchema, key: foldKeySchema, unfoldId: unfoldIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => unfoldItem(config, { scope: packet.project_id, key: packet.item_key, text: packet.text.slice(0, 4000), source: packet.source, sourceEventId: id }),
+});
+
+// 決めたことの答え合わせに答える（item-decision-checks）。resolution_idは答え合わせの日を付けた解決の記録。
+// outcomeはgood（よかった）・bad（まずかった）・unsure（まだ分からない）。unsureのときだけcheck_on（次に確かめる日）を付ける。noteはひとこと（任意）。
+// 「まずかった」で元の問いを未解決へ戻すときは、別にitem-resolutionのreopenを送る。
+export const itemDecisionCheck = defineOperation({
+  operation: 'item-decision-check',
+  request: z.object({ ...requestBase, operation: z.literal('item-decision-check'), project_id: projectIdSchema, item_key: itemKeySchema, resolution_id: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), outcome: decisionCheckOutcomeSchema, note: decisionCheckNoteSchema.optional(), check_on: scheduleDateSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .refine(v => (v.outcome === 'unsure') === (v.check_on !== undefined), '「まだ分からない」のときだけ、次に確かめる日を指定します'),
+  result: z.object({ projectId: projectIdSchema, itemKey: digest, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), decisionCheckId: decisionCheckIdSchema, outcome: decisionCheckOutcomeSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => answerDecisionCheck(config, { projectId: packet.project_id, itemKey: packet.item_key, resolutionId: packet.resolution_id, outcome: packet.outcome, ...(packet.note !== undefined ? { note: packet.note } : {}), ...(packet.check_on !== undefined ? { checkOn: packet.check_on } : {}), source: packet.source, sourceEventId: id }),
 });
