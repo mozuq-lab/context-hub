@@ -11,7 +11,9 @@ import { dueFirmnessLabels, repeatLabel, repeatOfListed } from '../item-schedule
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { unfoldItem } from '../item-folds.js';
 import { Vault, hash } from '../storage.js';
-import { DECISION_REASON_CHARS } from '../item-options.js';
+import { DECISION_REASON_CHARS, decisionsByResolution, readItemOptions } from '../item-options.js';
+import { DECISION_CHECK_MAX_DAYS, DECISION_CHECK_NOTE_CHARS, addMonthsClamped, answerDecisionCheck, decisionCheckViews, readDecisionChecks, type DecisionCheckOutcome } from '../item-decision-checks.js';
+import { todayIn } from '../item-schedules.js';
 import { readDueLoad } from '../today.js';
 import { DUE_LOAD_DAYS_MAX } from '../item-load.js';
 import { output, positive, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
@@ -29,6 +31,7 @@ export const registerItem: RegisterCommand = (program, config) => {
   moveCommand(item, config);
   dismissHintCommand(item, config);
   unfoldCommand(item, config);
+  decisionCheckCommands(item, config);
   registerItemMarkCommands(item, config);
 };
 
@@ -54,6 +57,7 @@ function showCommand(item: Command, config: LoadConfig): void {
         dependents: detail.dependents,
         references: detail.references,
         history: detail.history,
+        past_checks: detail.past_checks,
         problems: detail.problems,
       });
     });
@@ -75,19 +79,21 @@ function resolveCommands(item: Command, config: LoadConfig): void {
     const command = item.command(`${action} <project> <key>`).description(action === 'resolve' ? `項目を完了・解決にする。未解決に並べた選択肢（item options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）` : '解決済み、または誤りとして外した項目を未解決へ戻す');
     if (action === 'resolve') command
       .option('--choose <label>', '並べた選択肢から選んだ選択肢の名前（選択肢を並べた未解決だけ）')
-      .option('--reason <text>', `選んだ理由（任意・1行${DECISION_REASON_CHARS}文字以内。--chooseと一緒に使う）`);
+      .option('--reason <text>', `選んだ理由（任意・1行${DECISION_REASON_CHARS}文字以内。--chooseと一緒に使う）`)
+      .option('--check-on <date>', `答え合わせの日（YYYY-MM-DD か 1m・3m のような月数。未解決を解決にするときだけ。その日にHOMEの「答え合わせ」に出る）`);
     command
       .requiredOption('--confirm', '項目を確認した本人による報告')
-      .action(async (id, key, opts: { choose?: string; reason?: string }) => {
+      .action(async (id, key, opts: { choose?: string; reason?: string; checkOn?: string }) => {
         if (opts.reason !== undefined && opts.choose === undefined) throw new Error('--reasonは--chooseと一緒に指定してください');
         const c = await config(), vault = new Vault(c);
+        const checkOn = opts.checkOn === undefined ? undefined : checkOnArg(opts.checkOn, todayIn(c.timezone));
         // 直前の記録を含めて受付IDにする。直前がCLIの同じ操作なら同じ受付IDで再送し、記録後の停止から回復する。
         // 選択肢から決めるときは、内容の短いハッシュも受付IDに入れる（決めた記録を書いた後の停止から、同じ内容の再送で回復する）。
         const decision = opts.choose !== undefined ? { chosen: opts.choose, ...(opts.reason !== undefined ? { reason: opts.reason } : {}) } : undefined;
-        const tag = decision ? `:${hash(JSON.stringify(decision)).slice(0, 16)}` : '';
+        const tag = decision || checkOn ? `:${hash(JSON.stringify({ ...decision, ...(checkOn ? { checkOn } : {}) })).slice(0, 16)}` : '';
         const last = (await readItemResolutions(vault)).filter(r => r.project_id === id && r.item_key === key).at(-1);
         const event = last && last.source === 'cli' && last.action === action && last.source_event_id && (/:[0-9a-f]{16}$/.exec(last.source_event_id)?.[0] ?? '') === tag ? last.source_event_id : `cli:${key}:${action}:${last?.id ?? 'none'}${tag}`;
-        const result = await setItemResolution(c, { projectId: id, itemKey: key, action, ...(decision ? { decision } : {}), source: 'cli', sourceEventId: event });
+        const result = await setItemResolution(c, { projectId: id, itemKey: key, action, ...(decision ? { decision } : {}), ...(checkOn ? { checkOn } : {}), source: 'cli', sourceEventId: event });
         await rebuildDashboard(c);
         output(result);
       });
@@ -202,5 +208,42 @@ function dismissHintCommand(item: Command, config: LoadConfig): void {
       const result = await dismissResolutionHint(c, { projectId: id, itemKey: key, inputId, source: 'cli', sourceEventId: `cli:${key}:${inputId}:dismiss-hint` });
       await rebuildDashboard(c);
       output(result);
+    });
+}
+
+/** 答え合わせの日の引数（YYYY-MM-DDか、今日からの月数「3m」）。 */
+function checkOnArg(value: string, today: string): string {
+  const months = /^(\d{1,2})m$/.exec(value);
+  if (months) return addMonthsClamped(today, Number(months[1]));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('答え合わせの日はYYYY-MM-DDか、1m・3mのような月数で指定してください');
+  return value;
+}
+
+function decisionCheckCommands(item: Command, config: LoadConfig): void {
+  const check = item.command('decision-check').description('決めたことの答え合わせ: 解決にしたときに付けた答え合わせの日が来た決めごとを確かめ、よかった・まずかった・まだ分からないを残す（AIは評価しない）');
+  check.command('list').description('まだ答えていない答え合わせ（答え合わせの日の古い順）。--answeredで答えたものを出す')
+    .option('--answered', '答えた答え合わせを出す')
+    .action(async (opts: { answered?: boolean }) => {
+      const c = await config(), vault = new Vault(c);
+      const views = decisionCheckViews((await readDecisionChecks(vault)).records, await readItemResolutions(vault), decisionsByResolution((await readItemOptions(vault)).records), c.timezone);
+      const today = todayIn(c.timezone);
+      output((opts.answered ? views.answered : views.pending).map(v => ({ ...v, due: v.outcome === 'good' || v.outcome === 'bad' ? false : v.checkOn <= today })));
+    });
+  check.command('answer <resolution>').description('答え合わせに答える（解決の記録ID RES-…）。「まずかった」で元の問いを未解決に戻すときは item reopen を続けて使う')
+    .addOption(new Option('--good', 'よかった').conflicts(['bad', 'unsure']))
+    .addOption(new Option('--bad', 'まずかった').conflicts(['good', 'unsure']))
+    .addOption(new Option('--unsure <date>', `まだ分からない。次に確かめる日（YYYY-MM-DDか1m・3m。明日から${DECISION_CHECK_MAX_DAYS}日以内）`).conflicts(['good', 'bad']))
+    .option('--note <text>', `ひとこと（任意・1行${DECISION_CHECK_NOTE_CHARS}文字以内）`)
+    .requiredOption('--confirm', '確かめた本人による答え')
+    .action(async (resolution: string, opts: { good?: boolean; bad?: boolean; unsure?: string; note?: string }) => {
+      const outcome: DecisionCheckOutcome | undefined = opts.good ? 'good' : opts.bad ? 'bad' : opts.unsure !== undefined ? 'unsure' : undefined;
+      if (!outcome) throw new Error('--good・--bad・--unsure のどれかを指定してください');
+      const c = await config(), vault = new Vault(c);
+      const current = (await readDecisionChecks(vault)).records.filter(r => r.resolution === resolution).at(-1);
+      if (!current) throw new Error('この解決の記録には答え合わせの日が付いていません（`ctx item decision-check list`で確かめてください）');
+      const checkOn = opts.unsure !== undefined ? checkOnArg(opts.unsure, todayIn(c.timezone)) : undefined;
+      const event = `cli:decision-check:${current.id}:${hash(JSON.stringify({ outcome, note: opts.note ?? null, checkOn: checkOn ?? null })).slice(0, 16)}`;
+      output(await answerDecisionCheck(c, { projectId: current.project_id, itemKey: current.item_key, resolutionId: resolution, outcome, ...(opts.note !== undefined ? { note: opts.note } : {}), ...(checkOn ? { checkOn } : {}), source: 'cli', sourceEventId: event }));
+      await rebuildDashboard(c);
     });
 }

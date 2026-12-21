@@ -28,6 +28,7 @@ import { promiseUndatedDigest, promiseUndatedStage } from './weekly-review/promi
 import { undecidedDigest, undecidedStage } from './weekly-review/undecided.js';
 import { goalsDigest, goalsStage } from './weekly-review/goals.js';
 import { concernsDigest, concernsStage } from './weekly-review/concerns.js';
+import { decisionChecksDigest, decisionChecksStage } from './weekly-review/decision-checks.js';
 export { lastWeeklyReview, readWeeklyReviews, weeklyReviewIdSchema, weeklyReviewRecordSchema, type WeeklyReviewRecord } from './weekly-review/records.js';
 export { WEEKLY_NEXT_STALE_DAYS, WEEKLY_OPEN_STALE_DAYS } from './weekly-review/lingering.js';
 export { WEEKLY_AREA_QUIET_DAYS } from './weekly-review/areas.js';
@@ -54,7 +55,7 @@ export const weeklyReviewPath = '90_system/weekly-review.json';
  */
 const stages = [
   inboxStage, unassignedStage, projectsStage, lingeringStage, waitingStage, datedStage, somedayStage, areasStage,
-  progressStaleStage, growingStage, laggingRepeatsStage, delegatedStaleStage, softLateStage, promiseUndatedStage, undecidedStage, goalsStage, concernsStage,
+  progressStaleStage, growingStage, laggingRepeatsStage, delegatedStaleStage, softLateStage, promiseUndatedStage, undecidedStage, goalsStage, concernsStage, decisionChecksStage,
 ] as const;
 type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
 type StageFields = UnionToIntersection<(typeof stages)[number]['fields']>;
@@ -157,7 +158,7 @@ export function weeklyReviewHomeLine(list: WeeklyReviewList, today: string, revi
 const digestOrder: ((list: WeeklyReviewList, d: DigestContext) => string[])[] = [
   inboxDigest, unassignedDigest,
   // 3. 進行中のプロジェクトの見出しと、その下に並べる段。
-  projectsDigest, lingeringDigest, progressStaleDigest, undecidedDigest, delegatedStaleDigest, milestonesDigest, goalsDigest, concernsDigest, growingDigest,
+  projectsDigest, lingeringDigest, progressStaleDigest, undecidedDigest, decisionChecksDigest, delegatedStaleDigest, milestonesDigest, goalsDigest, concernsDigest, growingDigest,
   staleProjectsDigest,
   waitingDigest, promiseUndatedDigest,
   datedDigest, softLateDigest, laggingRepeatsDigest,

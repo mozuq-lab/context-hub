@@ -33,6 +33,9 @@ const RULES = {
   'not-doing-lines': 'project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く',
   'not-doing-normalize': '送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）',
   'not-doing-line': '「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか',
+  'add-months-clamped': '答え合わせの日の候補（addMonthsClamped）。日付にNか月を足し、その月にない日は月末に丸める',
+  'elapsed-label': '解決してからの長さの表示（elapsedLabel）。暦の月の差（日が届かなければ1つ少なく）で、1か月に満たなければ日数',
+  'decision-check-date': '答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内',
 };
 
 /** 本体のビルド（@context-hub/core）から、規則ごとの {rule, name, input, expected} を作る。 */
@@ -111,6 +114,12 @@ export function buildRuleCases(core) {
   }
   for (const [name, text] of [['ok', 'iOS版は作らない — 端末を持っていない'], ['empty', ''], ['leading-space', ' iOS'], ['tab', 'iOS\t版'], ['newline', 'iOS\n版'], ['emoji-100', '🎯'.repeat(100)], ['emoji-101', '🎯'.repeat(101)], ['full-width-space', 'iOS\u3000']])
     add('not-doing-line', name, { text }, core.notDoingLineSchema.safeParse(text).success);
+  for (const [date, months] of [['2026-01-31', 1], ['2028-01-31', 1], ['2026-11-30', 3], ['2026-12-21', 1], ['2026-12-21', 3], ['2026-08-31', 6], ['2027-12-15', 1], ['2026-03-31', 11], ['2026-05-31', 12]])
+    add('add-months-clamped', `${date}+${months}`, { date, months }, core.addMonthsClamped(date, months));
+  for (const [from, to] of [['2026-09-21', '2026-12-21'], ['2026-09-21', '2026-12-20'], ['2026-01-31', '2026-02-28'], ['2026-01-31', '2026-02-27'], ['2026-12-01', '2026-12-21'], ['2026-12-21', '2026-12-21'], ['2026-12-21', '2026-12-20'], ['2026-12-21', '2027-12-21'], ['2026-11-30', '2027-02-28'], ['2028-02-29', '2029-02-28']])
+    add('elapsed-label', `${from}..${to}`, { from, to }, core.elapsedLabel(from, to));
+  for (const date of ['2026-12-21', '2026-12-22', '2028-12-21', '2028-12-22', '2026-12-20', '2026-02-30'])
+    add('decision-check-date', date, { date, today: '2026-12-21' }, core.decisionCheckDateAllowed(date, '2026-12-21'));
   for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
     add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
   return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };

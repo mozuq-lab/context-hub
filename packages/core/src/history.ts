@@ -12,6 +12,7 @@ import { notDoingLines, notDoingOneLine } from './project-not-doing.js';
 import { exclusionReasonText, readItemResolutions, readNowItems, type ItemResolution } from './item-resolutions.js';
 import { readItemOccurrences, repeatLabel, type ItemOccurrence } from './item-schedules.js';
 import { decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
+import { decidedText, decisionCheckOutcomeLabels, elapsedLabel, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { readProjectCreations } from './project-creations.js';
 import { readProjectDefinitionChanges } from './project-definition.js';
 import { readProjectMerges, type ProjectMerge } from './project-merges.js';
@@ -49,7 +50,7 @@ export const historyPath = (projectId: string) => `10_projects/${projectId}/HIST
 
 interface Event { at: string; order: number; line: string }
 interface HistorySources {
-  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[];
+  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
   milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[]; goals: GoalsRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
@@ -80,6 +81,8 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
     resolutions: await tolerant('完了・解決の報告', () => readItemResolutions(vault)),
     // 選択肢から決めた記録（解決の行に「◯◯にした」を添える）。読めない記録があっても、読めた記録の決め方は載せる（不正な記録はHOMEとdoctorで示す）。
     decisions: decisionsByResolution((await tolerant('選択肢', async () => (await readItemOptions(vault)).records))),
+    // 決めたことの答え合わせ（答えた記録だけを載せる）。読めない記録があっても、読めた記録は載せる（不正な記録はHOMEとdoctorで示す）。
+    decisionChecks: await tolerant('答え合わせ', async () => (await readDecisionChecks(vault)).records),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
     milestones: await tolerant('節目', async () => { const read = await readProjectMilestones(vault); if (read.problems.length) throw new Error(); return read.records; }),
     concerns: await tolerant('懸念', async () => { const read = await readProjectConcerns(vault); if (read.problems.length) throw new Error(); return read.records; }),
@@ -129,6 +132,14 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     // 並べた選択肢から決めた解決には、選んだ選択肢・理由・見送った案を添える。
     const decided = r.action === 'resolve' ? sources.decisions.get(r.id) : undefined;
     events.push({ at: r.created_at, order: 2, line: `- ${day(r.created_at)} ${r.action === 'resolve' ? (r.section === 'next' ? '完了' : '解決') : r.action === 'exclude' ? `誤りとして外した（${r.reason ? exclusionReasonText(r.reason, r.not_doing_line) : '理由なし'}）` : '未解決に戻した'}: ${clip(r.text)}（本人報告 ${r.id}）${decided ? `\n  - ${plain(decisionLabel(decided))}` : ''}` });
+  }
+  // 決めたことの答え合わせ。答えた（よかった・まずかった・まだ分からない）記録を、答えた日に載せる。
+  const resolvedAt = new Map(sources.resolutions.map(r => [r.id, r.created_at]));
+  for (const c of sources.decisionChecks.filter(c => c.project_id === id && c.outcome !== null)) {
+    const at = resolvedAt.get(c.resolution);
+    if (!at) continue;
+    const decided = sources.decisions.get(c.resolution), elapsed = elapsedLabel(day(at), day(c.created_at));
+    events.push({ at: c.created_at, order: 2, line: `- ${day(c.created_at)} 答え合わせ: ${plain(decidedText({ text: c.text, ...(decided ? { chosen: decided.chosen.label } : {}) }, t => clip(t)))} → ${elapsed}後: ${decisionCheckOutcomeLabels[c.outcome!]}${c.note ? `（${plain(c.note)}）` : ''}${c.outcome === 'unsure' ? `。次は${c.check_on}に確かめる` : ''}（本人報告 ${c.id}）` });
   }
   // 定例の回。項目は欄に残るので、完了・解決とは分けて「今回を完了」「今回を見送り」として載せる。
   for (const o of sources.occurrences.filter(o => o.project_id === id))

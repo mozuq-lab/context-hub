@@ -58,7 +58,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "goals",
     "keyword-hint-dismiss",
     "item-unfold",
-    "item-wait-reply"
+    "item-wait-reply",
+    "item-decision-check"
   ],
   "capture_fields": [
     "happened_on",
@@ -221,6 +222,21 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "note_max_chars": 80,
     "reason_max_chars": 200,
     "undecided_days": 14
+  },
+  "item_decision_checks": {
+    "outcomes": [
+      "good",
+      "bad",
+      "unsure"
+    ],
+    "note_max_chars": 200,
+    "preset_months": [
+      1,
+      3
+    ],
+    "max_days": 731,
+    "home_limit": 5,
+    "recent": 3
   },
   "record_excerpts": {
     "quote_max_chars": 600,

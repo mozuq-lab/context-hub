@@ -52,6 +52,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/item-options/        未解決に本人が並べた選択肢（名前・良い点・気になる点）と、そこから選んで決めた記録（選んだ名前・理由・解決の記録ID）
 90_system/project-milestones/  本人が置いたプロジェクトの節目の並び（変更ごとに並びの全体を1件）
 90_system/item-milestones/     次の一手・未解決を本人が節目に振り分けた記録
+90_system/decision-checks/     未解決を解決にしたときに本人が付けた答え合わせの日と、よかった・まずかった・まだ分からないの答え・ひとこと
 90_system/record-revisits/     メモ・作業要約に本人が付けた「また読む日」と、読んだ・取りやめた記録
 90_system/record-excerpts/     メモ・作業要約から本人が抜き出した抜き書きと、外した記録
 90_system/project-metrics/     本人が置いたプロジェクトの数字の並び（変更ごとに並びの全体を1件）

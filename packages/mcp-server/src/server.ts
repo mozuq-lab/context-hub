@@ -258,6 +258,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       dependents: detail.dependents,
       references: detail.references,
       history: detail.history,
+      past_checks: detail.past_checks,
       problems: detail.problems,
       ...(personal ? {} : { notice: personalNotice }),
     });

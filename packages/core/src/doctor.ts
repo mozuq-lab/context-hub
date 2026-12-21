@@ -27,6 +27,7 @@ import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, invalidNotDoing, notDoi
 import { readProjectAreaChanges } from './project-areas.js';
 import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
+import { readDecisionChecks } from './item-decision-checks.js';
 import { readDayCloses } from './day-closes.js';
 import { readWeeklyReviews } from './weekly-review.js';
 import { readAskRecords } from './ask.js';
@@ -93,6 +94,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readOrganizeRetries(vault)).problems) issues.push(`整理のやり直しの依頼の記録が不正です: ${path}`); } catch { issues.push('整理のやり直しの依頼の記録を走査できません'); }
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
+  try { for (const path of (await readDecisionChecks(vault, { raw: true })).problems) issues.push(`答え合わせの記録が不正です: ${path}`); } catch { issues.push('答え合わせの記録を走査できません'); }
   try { for (const path of (await readRecordExcerpts(vault)).problems) issues.push(`抜き書きの記録が不正です: ${path}`); } catch { issues.push('抜き書きの記録を走査できません'); }
   try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readProjectConcerns(vault)).problems) issues.push(`懸念の記録が不正です: ${path}`); } catch { issues.push('懸念の記録を走査できません'); }

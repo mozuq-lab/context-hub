@@ -549,6 +549,7 @@ Commands:
   move [options] <project> <key> <to>                本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。戻すときは、移した先の行動をもう一度移す
   dismiss-hint [options] <project> <key> <input-id>  「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
   unfold [options] <scope> <key>                     ほぼ同じ行としてまとめた行を分けて、元の欄へ戻す（scopeはプロジェクトID・_unassigned・_policies、keyは項目一覧のfoldsのkeyか方針の候補ID）
+  decision-check                                     決めたことの答え合わせ: 解決にしたときに付けた答え合わせの日が来た決めごとを確かめ、よかった・まずかった・まだ分からないを残す（AIは評価しない）
   schedule [options] <project> <key>                 項目に期日・次に見直す日・繰り返しを付ける（noneで外す。指定しなかったものは今のものを保つ）
   effort [options] <project> <key>                   項目に手間の目安を付ける（quick=15分ほど、hour=1時間ほど、half-day=半日以上。noneで外す）。空いた時間に合う項目を選ぶ手掛かりにする。AIは推測しない
   contexts [options] <project> <key> [tags...]       項目の場所・道具の札（例: 家・外出先・PC・電話）を、指定した札の全体に置き換える（8個まで・1つ20文字以内）。今いる場所や手元の道具でできる項目を選ぶ手掛かりにする。AIは付けない
@@ -617,6 +618,39 @@ Options:
 Options:
   --clear     札をすべて外す
   --confirm   項目を確認した本人による操作
+  -h, --help  display help for command
+",
+  "ctx item decision-check": "Usage: ctx item decision-check [options] [command]
+
+決めたことの答え合わせ: 解決にしたときに付けた答え合わせの日が来た決めごとを確かめ、よかった・まずかった・まだ分からないを残す（AIは評価しない）
+
+Options:
+  -h, --help                     display help for command
+
+Commands:
+  list [options]                 まだ答えていない答え合わせ（答え合わせの日の古い順）。--answeredで答えたものを出す
+  answer [options] <resolution>  答え合わせに答える（解決の記録ID RES-…）。「まずかった」で元の問いを未解決に戻すときは
+                                 item reopen を続けて使う
+  help [command]                 display help for command
+",
+  "ctx item decision-check answer": "Usage: ctx item decision-check answer [options] <resolution>
+
+答え合わせに答える（解決の記録ID RES-…）。「まずかった」で元の問いを未解決に戻すときは item reopen を続けて使う
+
+Options:
+  --good           よかった
+  --bad            まずかった
+  --unsure <date>  まだ分からない。次に確かめる日（YYYY-MM-DDか1m・3m。明日から731日以内）
+  --note <text>    ひとこと（任意・1行200文字以内）
+  --confirm        確かめた本人による答え
+  -h, --help       display help for command
+",
+  "ctx item decision-check list": "Usage: ctx item decision-check list [options]
+
+まだ答えていない答え合わせ（答え合わせの日の古い順）。--answeredで答えたものを出す
+
+Options:
+  --answered  答えた答え合わせを出す
   -h, --help  display help for command
 ",
   "ctx item delegate": "Usage: ctx item delegate [options] <project> <key>
@@ -779,10 +813,12 @@ Options:
 options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）
 
 Options:
-  --choose <label>  並べた選択肢から選んだ選択肢の名前（選択肢を並べた未解決だけ）
-  --reason <text>   選んだ理由（任意・1行200文字以内。--chooseと一緒に使う）
-  --confirm         項目を確認した本人による報告
-  -h, --help        display help for command
+  --choose <label>   並べた選択肢から選んだ選択肢の名前（選択肢を並べた未解決だけ）
+  --reason <text>    選んだ理由（任意・1行200文字以内。--chooseと一緒に使う）
+  --check-on <date>  答え合わせの日（YYYY-MM-DD か 1m・3m
+                     のような月数。未解決を解決にするときだけ。その日にHOMEの「答え合わせ」に出る）
+  --confirm          項目を確認した本人による報告
+  -h, --help         display help for command
 ",
   "ctx item round-keep": "Usage: ctx item round-keep [options] <project> <key>
 
