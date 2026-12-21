@@ -86,10 +86,17 @@ function withoutUnchangedOutcome(before: ProjectDefinition, after: ProjectDefini
   return { ...rest, ...(outcome !== undefined && changed.includes('outcome') ? { outcome } : {}), ...(notDoing !== undefined && changed.includes('not_doing') ? { notDoing } : {}) };
 }
 
-/** YAMLとして元の値に戻る、なるべく素の書き方。戻らなければJSON（YAMLの二重引用符）で書く。 */
+/**
+ * YAMLの二重引用符で書く。JSONのエスケープに加え、DEL・C1制御文字・行区切り（U+2028・U+2029）も\uXXXXにする
+ * （そのまま書くと、ほかのツールで読めなくなったり、行が分かれて見えたりする）。
+ */
+const quoted = (value: string) => JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/** 制御文字・行区切りを含む値は、素の書き方にしない。 */
+const unsafe = /[\p{Cc}\u2028\u2029]/u;
+/** YAMLとして元の値に戻る、なるべく素の書き方。戻らなければ（または制御文字を含めば）YAMLの二重引用符で書く。 */
 function scalar(value: string, wrap: (text: string) => string, read: (parsed: unknown) => unknown): string {
-  try { if (/^[^\s].*[^\s]$|^[^\s]$/.test(value) && read(parse(wrap(value))) === value) return value; } catch { /* 引用符で書く */ }
-  return JSON.stringify(value);
+  try { if (!unsafe.test(value) && /^[^\s].*[^\s]$|^[^\s]$/.test(value) && read(parse(wrap(value), { logLevel: 'error' })) === value) return value; } catch { /* 引用符で書く */ }
+  return quoted(value);
 }
 const flowItem = (v: string) => scalar(v, t => `[${t}]`, p => Array.isArray(p) && p.length === 1 ? p[0] : undefined);
 const blockItem = (v: string) => scalar(v, t => `- ${t}`, p => Array.isArray(p) && p.length === 1 ? p[0] : undefined);
@@ -165,8 +172,8 @@ export function withDefinition(raw: string, definition: ProjectDefinition): stri
 function outcomeText(value: string, eol: string): string {
   if (!value.includes('\n')) return titleText(value);
   const block = `|-${eol}${value.split('\n').map(l => `  ${l}`).join(eol)}`;
-  try { if ((parse(`k: ${block}`) as Record<string, unknown> | null)?.k === value) return block; } catch { /* 引用符で書く */ }
-  return JSON.stringify(value);
+  try { if (!unsafe.test(value.replaceAll('\n', '')) && (parse(`k: ${block}`, { logLevel: 'error' }) as Record<string, unknown> | null)?.k === value) return block; } catch { /* 引用符で書く */ }
+  return quoted(value);
 }
 /**
  * frontmatterの最上位のoutcomeを、行単位で置き換える（空なら行ごと外す、無ければ末尾に足す）。
