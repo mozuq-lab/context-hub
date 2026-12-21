@@ -42,6 +42,9 @@ Commands:
   tags [options]                       メモ・作業要約の本文に書いた #タグ
                                        の一覧（件数・最後に使った日時。モデルは使わない）。タグで引くには find
                                        --tag
+  links [options] [target]             メモ・作業要約に本人が書いた [[ ]]
+                                       リンクをたどる。記録ID（IN-…）・アイデアID（IDEA-…）・project:ID・person:ID
+                                       か名前を指定すると、指している先と、それを指しているメモ（逆リンク）を表示する（記録は書かない）
   ask [options] <question...>          記録だけを根拠に、問いへ引用付きで答える（AI生成・未検証。引用は記録と一致するものだけを残す）。整理と同じモデルを1回呼ぶ
   research [options] <question...>     エージェントにWebを調べさせて資料の下書きを書かせ、依頼に近い記録との関係を加える（AI生成・未検証。メモにはしない）。OpenClawのagent
                                        execを1回動かし、記録はエージェントへ渡さず道具のないモデルで突き合わせる。設定のresearch.enabledが必要
@@ -928,6 +931,15 @@ Options:
 
 Options:
   -h, --help  display help for command
+",
+  "ctx links": "Usage: ctx links [options] [target]
+
+メモ・作業要約に本人が書いた [[ ]] リンクをたどる。記録ID（IN-…）・アイデアID（IDEA-…）・project:ID・person:ID
+か名前を指定すると、指している先と、それを指しているメモ（逆リンク）を表示する（記録は書かない）
+
+Options:
+  --unresolved  解決できないリンク（見つからない・名前が2つ以上に当たる）を表示する
+  -h, --help    display help for command
 ",
   "ctx organize": "Usage: ctx organize [options]
 

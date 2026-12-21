@@ -238,7 +238,7 @@ test('読取ツールはVaultに何も書かない', async () => {
     for (const [name, args] of [['contexthub_resume', {}], ['contexthub_resume', { project: 'side-work' }], ['contexthub_context', {}], ['contexthub_context', { project: 'context-hub', max_chars: 900 }],
       ['contexthub_find', { query: '同期' }], ['contexthub_find', { kinds: ['now'] }], ['contexthub_find', { project: 'context-hub', limit: 1 }], ['contexthub_policies', {}],
       ['contexthub_policies', { project: 'context-hub' }], ['contexthub_pending', {}], ['contexthub_today', {}], ['contexthub_today', { project: 'context-hub' }],
-      ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }]] as const) await call(client, name, args);
+      ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }], ['contexthub_links', { target: 'project:context-hub' }], ['contexthub_links', { unresolved: true }]] as const) await call(client, name, args);
   }
   expect(await vaultHash(config)).toBe(before);
 });
@@ -349,6 +349,22 @@ test('項目の詳細は本文の一部かキーで引き、CLIのitem showと�
   expect(JSON.parse(shown.text)).toEqual(JSON.parse(await cli(configPath, ['item', 'show', 'context-hub', key('版を上げる')])));
 }, 30_000);
 
+test('メモの [[ ]] リンクはCLIのlinksと同じ内容を返し、秘密情報らしい文字列は伏せる', async () => {
+  const { config, configPath } = await setup();
+  const memo = await capture(config, { source: 'cli', sourceEventId: 'l1', occurredAt: '2026-09-16T00:00:00Z', project: 'context-hub', text: '[[Context Hub]] の同期を考える。[[見つからない先]]' });
+  await capture(config, { source: 'cli', sourceEventId: 'l2', occurredAt: '2026-09-17T00:00:00Z', text: `前のメモ [[${memo.inputId}]] の続き token=ghp_${'a'.repeat(36)}` });
+  const client = await connect(config);
+  const project = await call(client, 'contexthub_links', { target: 'project:context-hub' });
+  expect(project.isError).toBe(false);
+  expect(project.text).toContain('このプロジェクトを [[ ]] で指しているメモ（1件）');
+  expect(project.text).toBe((await cli(configPath, ['links', 'project:context-hub'])).trimEnd());
+  const record = await call(client, 'contexthub_links', { target: memo.inputId });
+  expect(record.text).toContain('この記録を [[ ]] で指しているメモ（1件）');
+  expect(record.text).not.toContain(`ghp_${'a'.repeat(36)}`);
+  expect((await call(client, 'contexthub_links', { unresolved: true })).text).toContain('[[見つからない先]] — 見つからない');
+  expect((await call(client, 'contexthub_links', {})).isError).toBe(true);
+}, 30_000);
+
 test('日付から振り返るはCLIのday showと同じ内容を返し、明日へのひとことは設定で有効にしたときだけ返す', async () => {
   const { config, configPath } = await setup(); const now = new Date();
   const { today } = await withMarks(config, now);
@@ -420,7 +436,7 @@ test('AIに任された項目はCLIのitem delegatedと同じ一覧を返し、�
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_context', 'contexthub_day', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_context', 'contexthub_day', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
   for (const tool of tools) {
     const write = tool.name === 'contexthub_save_work_summary';
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);

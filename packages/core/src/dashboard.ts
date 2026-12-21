@@ -31,6 +31,7 @@ import { decisionCheckSection } from './dashboard/decision-check-section.js';
 import { goalSection } from './dashboard/goal-section.js';
 import { keywordHintSection } from './dashboard/keyword-hint-section.js';
 import { rebuildWaitRepliesLocked } from './item-wait-replies.js';
+import { rebuildRecordLinksLocked } from './record-links.js';
 import { lookingBackSection } from './dashboard/looking-back-section.js';
 import { backupSection,policyReviewSection,recordProblems,rereadProblems } from './dashboard/problems.js';
 export { daysSince } from './dashboard/shared.js';
@@ -106,6 +107,8 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   try{lookingBackText=await lookingBackSection(config,{clock,effective,projects});}catch(error){sectionProblems.push(`- 前の今ごろを作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
   // プロジェクトのキーワードの候補（アプリが読む派生物も書く）。プロジェクトの一覧の後に置く。記録の不正は「失敗と競合」に示す。
   const keywordText=await keywordHintSection(config,vault,sectionProblems,{clock,projects,effective});
+  // メモの [[ ]] リンクの一覧（アプリが読む派生物。内容が変わったときだけ書く）。作れなくてもHOMEは作り、「失敗と競合」に示す。
+  try{await rebuildRecordLinksLocked(config,vault,{effective,projects});}catch(error){sectionProblems.push(`- メモの [[ ]] リンクの一覧を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
   const lead=[dayNote,insightsText,goalText,nextText,revisitText,concernText,decisionCheckText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));

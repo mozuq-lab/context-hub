@@ -36,7 +36,7 @@ const HIDDEN = '\uFFFC';
 const HASHES = /[#＃﹟]/;
 
 /** コードブロックの行を空にし、インラインコード・URLを{@link HIDDEN}に置き換える（位置はずれてよい）。 */
-function visibleText(text: string): string {
+export function visibleText(text: string): string {
   const lines = text.split(/\r?\n/), result: string[] = [];
   let fence: string | undefined;
   for (const line of lines) {

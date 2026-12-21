@@ -71,6 +71,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/weekly-review.json   週次レビューの点検の一覧（派生。アプリが読む）
 90_system/item-flow.json       増えた・片付けたの週ごとの推移と、積んだ週ごとの残り（派生。アプリが読む）
 90_system/tags.json            メモの本文に書いた #タグ ごとの件数と最後に使った日時（派生。アプリが読む）
+90_system/record-links.json    メモの本文に書いた [[ ]] リンクの、リンク元・解決した先（記録・アイデア・プロジェクト・人）と解決できないリンク（派生。アプリが読む）
 90_system/project-keyword-hints.json 手がかりのないメモに繰り返し出る語（プロジェクトのキーワードの候補。派生。アプリが読む。本文は置かない）
 90_system/keyword-hint-dismissals/ 本人がキーワードの候補から外した語（「候補にしない」）
 90_system/folds/               言い換えの似た行をAIが同じことと判定した記録（FLD-*.json）と、AIに見せた行の記録（checked.json）

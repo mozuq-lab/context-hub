@@ -28,6 +28,7 @@ import { readProjectAreaChanges } from './project-areas.js';
 import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
 import { readDecisionChecks } from './item-decision-checks.js';
+import { computeRecordLinks } from './record-links.js';
 import { readDayCloses } from './day-closes.js';
 import { readWeeklyReviews } from './weekly-review.js';
 import { readAskRecords } from './ask.js';
@@ -187,7 +188,10 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   let usage:Awaited<ReturnType<typeof vaultUsage>>|undefined;
   try{usage=await vaultUsage(config);}catch{/* 数えられないときは見通しを出さない。 */}
   const usageNotices=usage&&usageNoticeable(usage)?[`${usageLine(usage)}。受け付けた古い依頼は\`ctx intake archive\`でまとめられます`]:[];
-  const notices=[...await policyRootProblems(config),...refusals,...transport,...usageNotices];
+  // メモの [[ ]] リンクで解決できないもの（先の名前の書き違い・まだ登録していない人など）。記録の異常ではないため注意に示す。
+  let linkNotices:string[]=[];
+  try{const links=await computeRecordLinks(config,vault);if(links.unresolved_total){const ambiguous=links.unresolved.filter(l=>l.reason==='ambiguous').length;linkNotices=[`メモの [[ ]] リンクで解決できないもの ${links.unresolved_total}件${ambiguous?`（うち名前が2つ以上に当たるもの ${ambiguous}件）`:''}。\`ctx links --unresolved\`で確かめられます`];}}catch{linkNotices=['メモの [[ ]] リンクを確かめられません'];}
+  const notices=[...await policyRootProblems(config),...refusals,...transport,...usageNotices,...linkNotices];
   try{await readPolicies(config);}catch{issues.push(definitionsBroken?afterDefinitions('方針の同期・集約を確認できません'):'方針manifest・正本・停止記録の同期または集約が未完了です');}
   try{await readIdeaLinks(vault);}catch(error){issues.push(error instanceof Error?error.message:'アイデアの束ねの記録が不正です');}
   try {const home=await vault.read('HOME.md');if(home!==undefined&&!isGeneratedIntact(home))issues.push('HOMEの手動変更・形式不正');}catch{issues.push('HOME読み取り失敗');}
