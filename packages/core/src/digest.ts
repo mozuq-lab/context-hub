@@ -11,7 +11,7 @@ import { lastEvidenceAt } from './views.js';
 import { insightFeedbackSection, insightsSection, readInsights } from './insights.js';
 import { UNASSIGNED_SCOPE, activeResolutions, exclusionReasonLabels, itemKey, readItemResolutions, readNowItems } from './item-resolutions.js';
 import { WAITING_LONG_DAYS, waitingDays } from './item-waits.js';
-import { PROGRESS_STALE_DAYS, prerequisiteHold, progressBeforeResolution, progressDetail, progressStale, readItemProgress } from './item-progress.js';
+import { PROGRESS_STALE_DAYS, prerequisiteHold, progressBeforeResolution, progressDetail, progressStale, progressTouched, readItemProgress } from './item-progress.js';
 import { buildSomedayList, somedayDigestLines } from './someday.js';
 import { buildWeeklyReview, weeklyReviewDigestLines } from './weekly-review.js';
 import { buildItemFlow, itemFlowDigestLines } from './item-flow.js';
@@ -218,7 +218,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
       let list; try { list = await readNowItems(vault, id); } catch { continue; /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
       // 本人が追加した行動の入力（文面を直してキーが変わっても、同じ行動の印を探すため）。
       actions.set(id, new Map((list?.items ?? []).filter(i => i.action !== undefined).map(i => [i.key, i.input_id])));
-      for (const i of list?.items ?? []) if (i.resolution === null && i.progress && !i.waiting && !i.delegation && !i.someday && !held(i)) started.push({ updated: i.progress.updated, since: i.progress.since, place, text: clip(i.label + i.text), ...(i.worked ? { worked: i.worked.on } : {}), ...(i.progress.note !== undefined ? { note: i.progress.note } : {}) });
+      for (const i of list?.items ?? []) if (i.resolution === null && i.progress && !i.waiting && !i.delegation && !i.someday && !held(i)) started.push({ updated: i.progress.updated, since: i.progress.since, place, text: clip(i.label + i.text), ...(progressTouched(i) ? { worked: progressTouched(i)! } : {}), ...(i.progress.note !== undefined ? { note: i.progress.note } : {}) });
     }
     let records: Awaited<ReturnType<typeof readItemProgress>>['records'] = [];
     try { records = (await readItemProgress(vault)).records; } catch { /* 不正な記録はdoctorで示す。 */ }

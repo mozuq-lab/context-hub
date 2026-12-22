@@ -257,6 +257,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       prerequisites: detail.prerequisites,
       dependents: detail.dependents,
       references: detail.references,
+      item_notes: detail.notes,
       history: detail.history,
       past_checks: detail.past_checks,
       problems: detail.problems,

@@ -4,7 +4,7 @@ import { readPolicies } from '../policies.js';
 import { readItemResolutions,activeResolutions,readNowItems,UNASSIGNED_SCOPE,type NowItem } from '../item-resolutions.js';
 import { effortLabel,type ItemEffort } from '../item-efforts.js';
 import { stepsLabel,type ItemStepsValue } from '../item-steps.js';
-import { type NowItemProgress } from '../item-progress.js';
+import { progressTouched, type NowItemProgress } from '../item-progress.js';
 import { blockSettled,locatePrerequisite,prerequisiteLists,prerequisiteState,type NowItemAfter } from '../item-blocks.js';
 import { readItemSomedays,orphanedSomedays } from '../item-somedays.js';
 import { awaitingRound,dueNotes,duePlacement,effectiveSchedules,firmnessOf,readItemSchedules,repeatOfListed,scheduleBucket,scheduleLabel,todayIn,type DuePlacement } from '../item-schedules.js';
@@ -139,7 +139,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
     // 取りかかり中の項目は、先に済ませることが片付いていれば取りかかり中の欄に出す（先待ちの間は先待ちとして扱う）。
     const working=i.resolution===null&&!handed&&!!i.progress&&!i.waiting&&!(block&&!block.settled);
     if(block&&!working){front.add(i.key);(block.settled?ready:blocked).push({at,id:project.id,row:`- [${plain(project.title)}](${now}) ${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}（${block.text}${schedule?`・${scheduleLabel(schedule)}`:''}）`});}
-    if(working&&i.progress){front.add(i.key);progressing.push({updated:i.progress.updated,id:project.id,place:`[${plain(project.title)}](${now})`,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
+    if(working&&i.progress){front.add(i.key);progressing.push({updated:i.progress.updated,id:project.id,place:`[${plain(project.title)}](${now})`,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(progressTouched(i)?{worked:progressTouched(i)!}:{})},dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
     // 頼まれたことにも連絡待ちにも印がある項目は、「頼まれたこと」にだけ寄せる（返すのは自分なので）。
     if(i.resolution===null&&!handed&&!i.promise&&i.waiting){front.add(i.key);waiting.push({since:i.waiting.since,id:project.id,key:i.key,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:schedule?scheduleLabel(schedule):'',check:schedule?.review_after!=null&&schedule.review_after<=today});}
     if(!schedule)continue;
@@ -174,7 +174,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   if(i.promise)promised.push({since:i.promise.since,due:i.schedule?.due??null,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,promise:i.promise,dates:[dates,i.effort?effortLabel(i.effort):''].filter(Boolean).join('・')});
   const handed=!!i.delegation;
   if(i.delegation)delegated.push({since:i.delegation.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),dates:[dates,i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
-  if(i.progress&&!i.waiting&&!handed)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(i.worked?{worked:i.worked.on}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
+  if(i.progress&&!i.waiting&&!handed)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(progressTouched(i)?{worked:progressTouched(i)!}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
   if(i.waiting&&!handed&&!i.promise)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,key:i.key,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
   if(!i.schedule)continue;
   const schedule={due:i.schedule.due,review_after:i.schedule.review_after},repeat=repeatOfListed(i.schedule),firmness=i.schedule.firmness??null;

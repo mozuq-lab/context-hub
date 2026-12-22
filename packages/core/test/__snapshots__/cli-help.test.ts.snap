@@ -93,6 +93,8 @@ Options:
   --worked <item>           作業要約に添える、このセッションで取り組んだ項目（ctx item
                             listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」。項目ごとに繰り返す（--kind
                             work-summaryと--projectが必要。5件まで）
+  --about-item <key>        このメモを、次の一手・未解決の1つについてのメモとして残す（ctx item
+                            listのキー。プロジェクトの項目は--projectも指定する。--continuesとは一緒に使えない）
   --attach <path>           メモに添えるファイル（PDF・画像など）。Vaultの05_filesに複製し、資料として保存する。本文を省くとファイル名を本文にする
   -h, --help                display help for command
 ",

@@ -63,6 +63,8 @@ export * from './day-view.js';
 export * from './today.js';
 export * from './item-load.js';
 export * from './worked-items.js';
+export * from './about-item.js';
+export * from './item-notes.js';
 export * from './someday.js';
 export * from './weekly-review.js';
 export * from './ask.js';

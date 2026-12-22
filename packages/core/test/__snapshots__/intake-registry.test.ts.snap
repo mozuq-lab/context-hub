@@ -67,7 +67,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "reference",
     "reference_title",
     "attachment",
-    "worked_items"
+    "worked_items",
+    "about_item"
   ],
   "worked_items": {
     "max": 5,
