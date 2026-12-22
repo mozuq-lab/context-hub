@@ -8,7 +8,7 @@ import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { hash } from '../src/storage.js';
 import { readNowItems, setItemResolution, UNASSIGNED_SCOPE } from '../src/item-resolutions.js';
-import { completeOccurrence, setItemSchedule } from '../src/item-schedules.js';
+import { completeOccurrence, setItemSchedule, todayIn } from '../src/item-schedules.js';
 import { setItemOptions } from '../src/item-options.js';
 import { find } from '../src/retrieve.js';
 
@@ -89,7 +89,8 @@ test('定例は今回を完了した回では出さず、定例そのものを�
   const ended = await setItemResolution(config, { projectId: 'hub', itemKey: backup, action: 'resolve', source: 'cli' });
   expect(ids(await find(config, 'バックアップ', { kinds: ['done'] }))).toEqual([ended.resolutionId]);
   // 期間は片付けた日時で判断する（根拠のメモは10-30）。
-  const today = new Date().toISOString().slice(0, 10);
+  // findは期間のYYYY-MM-DDを日本時間（+09:00）で読むので、「今日」も設定のタイムゾーン（日本時間）で数える（UTCの日付だと日本時間の0〜9時に1日ずれる）。
+  const today = todayIn(config.timezone);
   expect(ids(await find(config, 'バックアップ', { kinds: ['done'], until: '2026-11-30' }))).toEqual([]);
   expect(ids(await find(config, 'バックアップ', { kinds: ['done'], since: '2026-12-01', until: today }))).toEqual([ended.resolutionId]);
 
