@@ -7,6 +7,7 @@ import { runCycle } from '../../src/cycle.js';
 import { MockLlm } from '../../src/llm.js';
 import { organize } from '../../src/organize.js';
 import { addProject } from '../../src/projects.js';
+import { parseMarkdown } from '../../src/storage.js';
 import type { HubConfig, LlmClient } from '../../src/types.js';
 
 /**
@@ -45,17 +46,26 @@ test.each<[string, Run, (config: HubConfig) => Promise<void>]>([
   const config = await hub(); await prepare(config);
   const base = await copyHub(config, roots), once = new CountingLlm(), finished = await runStopping(config, () => run(config, once));
   expect(once.calls.size).toBeGreaterThan(1);
-  let llm = new CountingLlm();
+  let llm = new CountingLlm(), answered = 0;
   await sweepStops({
     base, roots, label,
     action: work => { llm = new CountingLlm(); return run(work, llm); },
     resume: work => run(work, llm),
-    check: (_work, stopped) => {
+    check: (stop, stopped) => {
+      const again = [...llm.calls].filter(([text, count]) => count > (once.calls.get(text) ?? 0)).map(([text]) => text), where = `${label}: ${stop.at}の手前で止めた後`;
       // 答えを記録する前に止まった1件だけは、もう一度聞く。
-      const again = [...llm.calls].filter(([text, count]) => count > (once.calls.get(text) ?? 0));
-      expect(again.length, `${label}: ${stopped.at}の手前で止めた後、モデルを呼び直した件数`).toBeLessThanOrEqual(1);
-      for (const [text, count] of again) expect(count, `${label}: ${stopped.at}`).toBe((once.calls.get(text) ?? 0) + 1);
+      expect(again.length, `${where}、モデルを呼び直した件数`).toBeLessThanOrEqual(1);
+      for (const text of again) expect(llm.calls.get(text), where).toBe((once.calls.get(text) ?? 0) + 1);
+      // 止まる前に答えを記録したメモ（処理中の控えか、整理の記録がある）は、聞き直さない。
+      const recorded = [...stopped].flatMap(([path, body]) => {
+        const id = /^00_inbox\/.*_(IN-[0-9A-Z]{26})\.md$/.exec(path)?.[1];
+        return id && (stopped.has(`90_system/receipts/pending/${id}.json`) || stopped.has(`90_system/receipts/${id}.json`)) ? [parseMarkdown(body).text.trim()] : [];
+      });
+      answered = Math.max(answered, recorded.length);
+      expect(again.filter(text => recorded.includes(text)), `${where}、答えを記録したメモを聞き直しました`).toEqual([]);
     },
   }, { writes: finished.writes, config });
+  // 先に整理した作業要約のほかに、答えを記録した後で止まった回があること（上の確かめが素通りしていないこと）。
+  expect(answered).toBeGreaterThan(1);
   await dropHub(base);
 }, 300_000);

@@ -118,8 +118,8 @@ export interface Sweep<T> {
   label: string;
   /** 比べる前に手を加える（止めた方・止めない方の両方）。 */
   settle?: (config: HubConfig) => Promise<unknown>;
-  /** 続けた後に、比べるほかのことを確かめる。 */
-  check?: (resumed: HubConfig, run: WriteRun<T>) => Promise<void> | void;
+  /** 続けた後に、Vaultのほかに確かめること（stoppedは止まった直後の全ファイル）。 */
+  check?: (run: WriteRun<T>, stopped: ReadonlyMap<string, string>) => Promise<void> | void;
 }
 /** 止めずに終えたときの書き込みの回数と、その後のVault。 */
 export interface Finished { writes: number; config: HubConfig }
@@ -147,7 +147,7 @@ export async function sweepStops<T>(sweep: Sweep<T>, finished: Finished): Promis
     await resume(work);
     await sweep.settle?.(work);
     expect(difference(comparable(await vaultFiles(work), before), expected), where).toEqual([]);
-    await sweep.check?.(work, run);
+    await sweep.check?.(run, stopped);
     await dropHub(work);
   }
   return stops.length;

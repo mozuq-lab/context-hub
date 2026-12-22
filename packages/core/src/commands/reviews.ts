@@ -7,6 +7,7 @@ import { lookingBack, LOOKING_BACK_PER_DAY } from '../looking-back.js';
 import { calendarDateSchema } from '../happened.js';
 import { todayIn } from '../item-schedules.js';
 import { buildSomedayList, setSomedayReview, somedayStale, readSomedayReviews, SOMEDAY_REVIEW_DAYS, type SomedayReviewAction } from '../someday.js';
+import { readProjectStatusChanges } from '../project-status.js';
 import { Vault, hash } from '../storage.js';
 import { buildWeeklyReview, daysSinceWeeklyReview, setWeeklyReview, WEEKLY_REVIEW_INTERVAL_DAYS } from '../weekly-review.js';
 import { buildItemFlow, closedTotal, FLOW_GROWING_WEEKS, FLOW_WEEKS } from '../item-flow.js';
@@ -32,7 +33,9 @@ function somedayReviewCommands(someday: Command, config: LoadConfig): void {
   // 直前の記録を含めて受付IDにする。直前がCLIの同じ判断なら同じ受付IDで再送し、記録後の停止から回復する。
   const somedayReview = async (target: 'idea' | 'project', id: string, action: SomedayReviewAction, resume?: string | null) => {
     const c = await config(), vault = new Vault(c), on = todayIn(c.timezone), resumeOn = typeof resume === 'string' ? dateOrMonthsArg('再開を考える日', resume, on) : resume, tag = resumeOn === undefined ? '' : `:resume=${resumeOn ?? 'none'}`, last = (await readSomedayReviews(vault)).records.filter(r => r.target === target && r.target_id === id).at(-1);
-    const event = last && last.source === 'cli' && last.action === action && last.on === on && last.resume_on === resumeOn && last.source_event_id ? last.source_event_id : `cli:someday:${target}:${id}:${action}:${on}:${last?.id ?? 'none'}${tag}`;
+    // 休止し直した後の見直しは、前の休止の間の同じ判断の再送ではない（前の休止の日は読まないので、別の記録にする）。
+    const paused = target === 'project' ? (await readProjectStatusChanges(vault)).filter(c => c.project_id === id).at(-1) : undefined, again = last !== undefined && !(paused && Date.parse(paused.changed_at) > Date.parse(last.created_at));
+    const event = again && last.source === 'cli' && last.action === action && last.on === on && last.resume_on === resumeOn && last.source_event_id ? last.source_event_id : `cli:someday:${target}:${id}:${action}:${on}:${last?.id ?? 'none'}${tag}`;
     const result = await setSomedayReview(c, { target, targetId: id, action, on, ...(resumeOn !== undefined ? { resumeOn } : {}), source: 'cli', sourceEventId: event });
     await rebuildDashboard(c);
     output(result);

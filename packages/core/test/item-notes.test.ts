@@ -225,3 +225,60 @@ test('ほぼ同じ行へまとめられた項目のキーで書いたメモは�
   const lead = (await items(vault, 'hub')).find(i => i.key === folded.into.key)!;
   expect(lead.notes!.count).toBe(1);
 });
+
+test('作業要約で根拠が変わった後に片付けても、その項目にメモが残り、次の要約の同じ本文の項目へは移らない', async () => {
+  const { config, vault } = await setup(), first = await find(vault, 'hub', '見積もりを取る');
+  const memo = await capture(config, { source: 'cli', text: '2社に頼んだ', project: 'hub', aboutItem: first.key, occurredAt: at(2) });
+  await report(config, 3, 'hub', '見積もりを取る');
+  const second = await find(vault, 'hub', '見積もりを取る');
+  await setItemResolution(config, { projectId: 'hub', itemKey: second.key, action: 'resolve', source: 'cli' });
+  expect((await items(vault, 'hub')).find(i => i.key === second.key)!.notes).toMatchObject({ count: 1, input_ids: [memo.inputId] });
+  expect((await itemDetail(config, 'hub', second.key)).notes.map(n => n.input_id)).toEqual([memo.inputId]);
+  await report(config, 4, 'hub', '見積もりを取る');
+  const third = (await items(vault, 'hub')).find(i => i.text === '見積もりを取る' && !i.resolution)!;
+  expect(third.key).not.toBe(second.key);
+  expect(third.notes).toBeUndefined();
+  // 新しい項目に書いたメモは、その後の要約へ引き継ぐ。
+  const later = await capture(config, { source: 'cli', text: '今年も頼む', project: 'hub', aboutItem: third.key, occurredAt: at(5) });
+  await report(config, 6, 'hub', '見積もりを取る');
+  expect((await items(vault, 'hub')).find(i => i.text === '見積もりを取る' && !i.resolution)!.notes).toMatchObject({ count: 1, input_ids: [later.inputId] });
+});
+
+test('作業要約で根拠が変わった後に行動へ引き取っても、別の置き場へ引き取っても、それまでのメモが付く', async () => {
+  const { config, vault } = await setup(), first = await find(vault, 'hub', '見積もりを取る'), other = await find(vault, 'hub', '説明を書く');
+  await addProject(config, { id: 'garden', title: '庭' });
+  await capture(config, { source: 'cli', text: '2社に頼んだ', project: 'hub', aboutItem: first.key, occurredAt: at(2) });
+  await capture(config, { source: 'cli', text: '半分書けた', project: 'hub', aboutItem: other.key, occurredAt: at(2) });
+  await report(config, 3, 'hub', '見積もりを取る', '説明を書く');
+  const take = async (text: string, project: string) => {
+    const row = await find(vault, 'hub', text);
+    return capture(config, { source: 'cli', kind: 'action', text: `${text}（確定）`, project, occurredAt: at(4), meta: { action_from_input: row.input_id, action_from_text: row.text, action_from_key: row.key } });
+  };
+  await take('見積もりを取る', 'hub'); await take('説明を書く', 'garden');
+  expect((await find(vault, 'hub', '見積もりを取る（確定）')).notes!.count).toBe(1);
+  expect((await find(vault, 'garden', '説明を書く（確定）')).notes!.count).toBe(1);
+  // 引き取った後に出た同じ本文の行へは移らない。
+  await report(config, 5, 'hub', '見積もりを取る', '説明を書く');
+  expect((await items(vault, 'hub')).filter(i => i.notes).map(i => i.text)).toEqual(['見積もりを取る（確定）']);
+});
+
+test('端末の一覧が1つ前の作業要約のままでも、同じ本文の今の項目に結び付ける', async () => {
+  const { config, vault } = await setup(), before = await find(vault, 'hub', '見積もりを取る');
+  await report(config, 3, 'hub', '見積もりを取る');
+  await capture(config, { source: 'cli', text: '2社に頼んだ', project: 'hub', aboutItem: before.key, occurredAt: at(4) });
+  const now = await find(vault, 'hub', '見積もりを取る');
+  expect(now.key).not.toBe(before.key);
+  expect(now.notes!.count).toBe(1);
+});
+
+test('訂正したメモの整理と再関連付けでも、選んだ項目の記録の欄はモデルへ渡さない', async () => {
+  const { config, vault } = await setup(), item = await find(vault, 'hub', '見積もりを取る');
+  const memo = await capture(config, { source: 'cli', text: '2社に頼んだ', project: 'hub', aboutItem: item.key, occurredAt: at(2) });
+  await correctInput(config, memo.inputId, { source: 'cli', text: '3社に頼んだ', occurredAt: at(3) });
+  const prompts: string[] = [];
+  await organize(config, { complete: async prompt => { prompts.push(prompt); return { text: JSON.stringify(empty) }; } });
+  const data = JSON.parse(prompts[0]!.slice(prompts[0]!.lastIndexOf(marker) + marker.length));
+  expect(data.about_item).toEqual({ section: 'next', text: '見積もりを取る' });
+  expect(data.original_input).toMatchObject({ id: memo.inputId });
+  expect(prompts[0]).not.toContain(item.key);
+});

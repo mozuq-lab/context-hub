@@ -230,7 +230,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     // 項目についてのメモは、選んだ項目を今の項目一覧で確かめて残す。見当たらない（片付いて外れた・まだ同期されていない）ときは、ふつうのメモとして保存する。
     if (request.aboutItem !== undefined) {
       // item-notes.tsは項目の記録を通してこのファイルを読むため、循環を避けて遅延読込する。
-      const { resolveAboutItemLocked } = await import('./item-notes.js'), about = await resolveAboutItemLocked(vault, await readProjects(config), project, request.aboutItem);
+      const { resolveAboutItemLocked } = await import('./item-notes.js'), about = await resolveAboutItemLocked(vault, await readProjects(config), project, request.aboutItem, () => readInputs(config));
       if (about) meta.about_item = about;
     }
     const date = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(meta.occurred_at));
