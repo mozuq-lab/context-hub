@@ -183,11 +183,20 @@ export async function resolveConflict(config: HubConfig, request: ConflictResolv
     }
     // 退避を片付けた後に作り直す（HOMEが片付けた競合を載せないように）。記録時点の内容のまま、
     // または作り直しの途中で対象が消えた場合だけ作り直し、その後に手で書き換えた内容は上書きしない。
-    if (raw === undefined || hash(raw) === record.before_hash) await regenerateLocked(config, vault, record.target, record.replaced_text);
+    // NOWを書いた後・基準を書く前に止まったときも、手で変えられていなければ作り直して基準をそろえる。
+    if (raw === undefined || hash(raw) === record.before_hash || (projectId !== undefined && await baselineMissing(vault, projectId, raw))) await regenerateLocked(config, vault, record.target, record.replaced_text);
     return { target: record.target, conflictResolutionId: record.id, ...(record.memo_input_id ? { memoInputId: record.memo_input_id } : {}), archived, deduped };
   });
 }
 
+
+/** 自動領域は生成したままなのに、NOWと組の基準（どこを手で変えたかを示すのに使う）が別の版のものか。 */
+async function baselineMissing(vault: Vault, projectId: string, raw: string): Promise<boolean> {
+  let expected: unknown;
+  try { const { meta, text } = parseMarkdown(raw), region = autoRegion(text); expected = region && meta.generated_hash === `sha256:${hash(region.auto)}` ? meta.generated_hash : undefined; } catch { return false; }
+  if (expected === undefined) return false;
+  try { return (JSON.parse((await vault.read(nowBaselinePath(projectId))) ?? 'null') as { generated_hash?: unknown } | null)?.generated_hash !== expected; } catch { return true; }
+}
 async function regenerateLocked(config: HubConfig, vault: Vault, target: string, replaced: string): Promise<void> {
   const kind = kindOf(target);
   if (kind === 'now') {

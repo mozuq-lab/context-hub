@@ -34,6 +34,18 @@ checkはビルドと型検査、testのpretestもビルドを行います。テ�
 
 `npm test`に含まれ、1性質あたり既定で200件を試します。`CTX_PROPERTY_RUNS=5000 npx vitest run packages/core/test/properties`のように件数を増やせます（時間の上限も件数に合わせて延びます）。失敗すると fast-check が`seed`・`path`と最小の反例を示すので、`fc.assert(..., { seed, path })`で同じ反例を再現し、直したら反例を例のテストにも足してください。生成器の作り方による誤検知（本体の規則では起きない入力）は、本体を変えずに生成器のほうで除きます。
 
+## 書き込みの途中で止めるテスト
+
+`packages/core/test/interruptions/`は、処理が書き込みの途中で止まっても、もう一度動かせば止めなかったときと同じVaultになることを、書き込みの切れ目ごとに確かめます。
+
+- `intake-1.test.ts`・`intake-2.test.ts`: 受付の登録表の全種類の依頼（代表の依頼は`test/intake-scenarios.ts`、ほかの道筋は`intake-suite.ts`）。依頼を2組に分けて並行に回します。
+- `cycle.test.ts`: 整理（`organize`）と定期処理（`runCycle`）。整理し終えて記録したメモを、続きで再びモデルに渡さないことも確かめます。
+- `killed.test.ts`: 受付を別のプロセスで動かしてSIGKILLで止め、`ctx doctor --unlock`と同じ解除から続けます（代表の3種類）。
+
+止め方は`stop.ts`にあります。`Vault`の書き込み（`write`・`create`・`remove`・`copyFileIn`）を数え、決めた回の手前で一時ファイルを残して止め、その後の書き込みもすべて止めます。止まった直後には、本人の原文と依頼が残っていること、`doctor`が落ちないこと、HOMEの生成が落ちない（知識の採用の途中だけは決まった文で断る）ことを確かめ、続けた後のVaultを比べます。IDと時刻とハッシュは、始める前からある値だけを残し、新しい値は札に置き換えて比べます。
+
+`npm test`では、処理ごとに中ほどと末尾の切れ目だけを試します。すべてを試すには`CTX_INTERRUPTIONS=all npx vitest run packages/core/test/interruptions`を使います（CIでは`interruptions`ジョブがこれを回し、`check`ジョブからは除いています）。依頼の種類を登録表に足したら、`test/intake-scenarios.ts`に代表の依頼を1つ足してください。足りないと、このテストと受領記録のテストが失敗します。続きから処理した結果が違ったときは、比べ方をゆるめる前に、再送（`deduped`）の道筋で作り直しが抜けていないかを確かめてください。
+
 ## 本体とアプリで同じ規則の突き合わせ
 
 アプリは本体の規則の一部（定例の次の回・期日の回と区分・期日が重なる日・文字数の数え方など）をDartで書き直しています。`scripts/export-rule-cases.mjs`は、規則ごとの入力と本体の関数が返した答えを`packages/core/test/fixtures/rule-cases.json`に書き出します（月末・閏年・曜日の境目は自動で並べ、日付とタイムゾーンは入力に固定します）。`packages/core/test/rule-cases.test.ts`はこのファイルが今の本体の答えと同じかを確かめるので、規則を変えたら`npm run build && node scripts/export-rule-cases.mjs`で書き直し、差分を確かめてください。アプリは固定参照の本体のこのファイルを読み、`test/rule_cases_test.dart`でDartの同じ役目の関数に同じ入力を渡して一致を確かめます。`client-contract`ジョブはアプリのDartテストを本体のPRの版で走らせるため、本体だけ規則を変えるとそこで分かります。アプリに対応する関数がない規則は、失敗にせず「アプリにない規則」として一覧に出します。

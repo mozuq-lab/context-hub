@@ -90,8 +90,9 @@ export async function createProject(config: HubConfig, request: ProjectCreateReq
         const overlap = overlappingProject(fields, projects.filter(p => p.id !== r.projectId));
         if (overlap) throw new ProjectCreateError({ code: 'project-overlap', project_id: overlap.id });
         if (!await vault.create(path, content)) throw new Error('プロジェクト定義の作成が競合しました');
-        await rebuildPoliciesLocked(config, vault);
       }
+      // 定義を書いた後・方針の集約を作り直す前に止まっていることがあるため、定義があっても集約は作り直す。
+      await rebuildPoliciesLocked(config, vault);
     } else {
       if (projects.some(p => p.id === r.projectId) || creations.some(c => c.project_id === r.projectId) || await vault.read(path) !== undefined) throw new ProjectCreateError({ code: 'project-exists' });
       const overlap = overlappingProject(fields, projects);

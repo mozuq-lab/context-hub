@@ -29,12 +29,32 @@ jobs:
       - run: npm run check
       # 暗号化したバックアップの試験に使う。
       - run: sudo apt-get update && sudo apt-get install -y age
-      - run: npm test
+      # 書き込みの途中で止めるテストは、interruptionsジョブがすべての切れ目で回す。
+      - run: npm test -- --exclude '**/interruptions/**'
         env:
           CTX_REQUIRE_AGE: '1'
       - run: npm run build
       - run: npm run demo
       - run: npm audit --audit-level=moderate
+
+  # 書き込みの途中で止めるテストを、すべての切れ目で回す（手元のnpm testでは、切れ目を間引いて回す）。
+  interruptions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
+      - run: npx vitest run packages/core/test/interruptions
+        env:
+          CTX_INTERRUPTIONS: all
 
   # 本体の変更がFlutterクライアントの読取・書込protocolを壊さないかを、クライアントの既定ブランチで検査する。
   # クライアントの固定submoduleの代わりにこのcommitを置き、Dartテストを実行する。テストはDartが保存した依頼を本体が受理する検査を含む。

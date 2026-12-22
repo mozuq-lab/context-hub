@@ -107,9 +107,12 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
       const last = changes.filter(c => c.project_id === r.projectId).at(-1);
       if (previous && previous.id === last?.id) {
         if (previous.project_id !== r.projectId || previous.to !== r.status || previous.before_hash !== r.expectedHash || (previous.note ?? null) !== note || previous.resume_on !== r.resumeOn) throw new Error('同じ受付IDで別の状態変更が記録されています');
-        if (current === previous.after_hash) return { projectId: r.projectId, status: r.status, changeId: previous.id, deduped: true };
-        if (current !== previous.before_hash || hash(withStatus(raw, r.status)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');
-        await vault.write(path, withStatus(raw, r.status)); await rebuildPoliciesLocked(config, vault);
+        // 定義を書いた後・方針の集約を作り直す前に止まっていることがあるため、定義が書けていても集約は作り直す。
+        if (current !== previous.after_hash) {
+          if (current !== previous.before_hash || hash(withStatus(raw, r.status)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');
+          await vault.write(path, withStatus(raw, r.status));
+        }
+        await rebuildPoliciesLocked(config, vault);
         return { projectId: r.projectId, status: r.status, changeId: previous.id, deduped: true };
       }
     }
