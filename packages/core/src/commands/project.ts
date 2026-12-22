@@ -19,7 +19,7 @@ import { todayIn } from '../item-schedules.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
 import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX } from '../project-not-doing.js';
-import { cliEventId, collect, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { cliEventId, collect, dateOrMonthsArg, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** project: 人によるプロジェクト管理（作成・状態・領域・節目・数字・懸念・定義の編集・統合・候補の採否）。 */
 export const registerProject: RegisterCommand = (program, config) => {
@@ -75,11 +75,12 @@ function statusCommand(project: Command, config: LoadConfig): void {
     .addOption(new Option('--set <status>', '新しい状態').choices([...projectStatuses]).makeOptionMandatory())
     .requiredOption('--hash <sha256>', 'project listで確認したproject.mdのハッシュ')
     .option('--note <text>', `締めのひとこと（休止・完了にするときだけ。休止なら再開するときの手がかり、完了なら結果と次に活かすこと。${STATUS_NOTE_LINES}行・${STATUS_NOTE_CHARS}文字以内。経緯・resume・アプリに出し、整理用のモデルへは渡さない。改行は\\nではなく、実際の改行で書く）`)
+    .option('--resume-on <date>', `再開を考える日（休止にするときだけ。YYYY-MM-DD か 1m・3m のような月数。その日にHOMEと週次レビューに出る。自動では再開しない）`)
     .requiredOption('--confirm', '定義を確認した本人による変更')
     .action(async (id, opts) => {
       const c = await config();
       // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う（ひとことが違えば別の依頼として断る）。
-      const result = await setProjectStatus(c, { projectId: id, status: opts.set, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${opts.set}`, ...(opts.note !== undefined ? { note: opts.note } : {}) });
+      const result = await setProjectStatus(c, { projectId: id, status: opts.set, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${opts.set}`, ...(opts.note !== undefined ? { note: opts.note } : {}), ...(opts.resumeOn !== undefined ? { resumeOn: dateOrMonthsArg('再開を考える日', opts.resumeOn, todayIn(c.timezone)) } : {}) });
       await rebuildDashboard(c);
       output(result);
     });

@@ -28,6 +28,7 @@ import { receiptStatus } from './dashboard/status-section.js';
 import { revisitSection } from './dashboard/revisit-section.js';
 import { concernSection } from './dashboard/concern-section.js';
 import { decisionCheckSection } from './dashboard/decision-check-section.js';
+import { resumeSection } from './dashboard/resume-section.js';
 import { goalSection } from './dashboard/goal-section.js';
 import { keywordHintSection } from './dashboard/keyword-hint-section.js';
 import { rebuildWaitRepliesLocked } from './item-wait-replies.js';
@@ -91,8 +92,8 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   catch{if(config.synthesis.enabled)insightsLines=['- 週次の統合の記録を読めません（`ctx doctor`で確認してください）'];}
   // 今週の気づきと、行動につながる欄（次の一手）を、プロジェクトの一覧より前に置く。
   // 「いつかやる」の一覧（アプリが読む派生物）と欄。移した項目・休止中のプロジェクト・置いたアイデアを、最後に見直した日の古い順に並べる。
-  let somedayText='';
-  try{somedayText=somedaySection(await rebuildSomedayLocked(config,vault,clock,projects),today);}catch{/* 一覧を作れなくてもHOMEは作る。記録の不正は「失敗と競合」に示す。 */}
+  let somedayText='',resumeText='';
+  try{const list=await rebuildSomedayLocked(config,vault,clock,projects);somedayText=somedaySection(list,today);resumeText=await resumeSection(vault,list,{today,projects});}catch{/* 一覧を作れなくてもHOMEは作る。記録の不正は「失敗と競合」に示す。 */}
   if(somedayOrphans.length)somedayText=`${somedayText||'## いつかやる'}\n\n「いつかやる」から外れた項目（本文が変わったかNOWから外れたため、移したままにできませんでした。${somedayOrphans.length}件。新しい項目をアプリの「…」から移し直し、この記録は\`ctx item someday <project> <key> --clear --confirm\`で外してください）:\n${somedayOrphans.join('\n')}`;
   // 本人が「また読む日」を付けた記録のうち、その日が来たもの。記録の不正は「失敗と競合」に示す（errorsはこの後で作るので、ここでは一時的に集める。懸念も同じ）。
   const sectionProblems:string[]=[...replyProblems],revisitText=await revisitSection(config,vault,sectionProblems,{clock,effective});
@@ -109,7 +110,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   const keywordText=await keywordHintSection(config,vault,sectionProblems,{clock,projects,effective});
   // メモの [[ ]] リンクの一覧（アプリが読む派生物。内容が変わったときだけ書く）。作れなくてもHOMEは作り、「失敗と競合」に示す。
   try{await rebuildRecordLinksLocked(config,vault,{effective,projects});}catch(error){sectionProblems.push(`- メモの [[ ]] リンクの一覧を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
-  const lead=[dayNote,insightsText,goalText,nextText,revisitText,concernText,decisionCheckText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
+  const lead=[dayNote,insightsText,goalText,nextText,revisitText,concernText,decisionCheckText,resumeText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));
   // 似ているアイデアの索引。束ねの記録が壊れていてもHOMEは作り、壊れた記録を示す。

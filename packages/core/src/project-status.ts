@@ -5,6 +5,8 @@ import { Vault, hash, parseMarkdown } from './storage.js';
 import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, projectSchema } from './projects.js';
 import { rebuildPoliciesLocked } from './policies.js';
 import { normalizeShortNote } from './markdown-text.js';
+import { assertProjectResumeDate } from './project-resumes.js';
+import { scheduleDateSchema, todayIn } from './item-schedules.js';
 import type { HubConfig, Project } from './types.js';
 
 /** 人が切り替えるプロジェクトの状態。旧版の自由記述は進行中として扱う。 */
@@ -56,12 +58,16 @@ export const projectStatusChangeSchema = z.object({
   changed_at: z.string().datetime({ offset: true }),
   /** 締めのひとこと（休止・完了にしたときだけ。付けなかった記録と、対応前の本体の記録にはない）。 */
   note: statusNoteSchema.optional(),
+  /** 再開を考える日（休止にしたときだけ。project-resumes.ts。付けなかった記録と、対応前の本体の記録にはない）。 */
+  resume_on: scheduleDateSchema.optional(),
 }).strict().refine(c => c.note === undefined || c.to !== 'active', '進行中へ戻した記録に締めのひとことは付けられません')
+  .refine(c => c.resume_on === undefined || c.to === 'paused', '再開を考える日は、休止にした記録にだけ付けられます')
   .refine(c => c.note === undefined || normalizeStatusNote(c.note) === c.note, '締めのひとことが整えた形ではありません');
 export type ProjectStatusChange = z.infer<typeof projectStatusChangeSchema>;
-export interface ProjectStatusRequest { projectId: string; status: ProjectStatus; expectedHash: string; source: string; sourceEventId?: string; /** 締めのひとこと（任意。休止・完了のときだけ）。 */ note?: string | null }
+export interface ProjectStatusRequest { projectId: string; status: ProjectStatus; expectedHash: string; source: string; sourceEventId?: string; /** 締めのひとこと（任意。休止・完了のときだけ）。 */ note?: string | null; /** 再開を考える日（任意。休止のときだけ）。 */ resumeOn?: string; /** 本人が決めた日時（省くと今。再開を考える日の範囲を確かめるのに使う）。 */ decidedAt?: string }
 export interface ProjectStatusResult { projectId: string; status: ProjectStatus; changeId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: projectIdSchema, status: projectStatusSchema, expectedHash: digest, source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), note: z.string().nullable().optional() }).strict();
+const requestSchema = z.object({ projectId: projectIdSchema, status: projectStatusSchema, expectedHash: digest, source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), note: z.string().nullable().optional(), resumeOn: scheduleDateSchema.optional(), decidedAt: z.string().datetime({ offset: true }).optional() }).strict()
+  .refine(v => v.resumeOn === undefined || v.status === 'paused', '再開を考える日は、休止にするときだけ付けられます');
 const changeDir = '90_system/project-status';
 
 export async function readProjectStatusChanges(vault: Vault): Promise<ProjectStatusChange[]> {
@@ -100,7 +106,7 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
       const changes = await readProjectStatusChanges(vault), previous = changes.filter(c => c.source === r.source && c.source_event_id === r.sourceEventId).at(-1);
       const last = changes.filter(c => c.project_id === r.projectId).at(-1);
       if (previous && previous.id === last?.id) {
-        if (previous.project_id !== r.projectId || previous.to !== r.status || previous.before_hash !== r.expectedHash || (previous.note ?? null) !== note) throw new Error('同じ受付IDで別の状態変更が記録されています');
+        if (previous.project_id !== r.projectId || previous.to !== r.status || previous.before_hash !== r.expectedHash || (previous.note ?? null) !== note || previous.resume_on !== r.resumeOn) throw new Error('同じ受付IDで別の状態変更が記録されています');
         if (current === previous.after_hash) return { projectId: r.projectId, status: r.status, changeId: previous.id, deduped: true };
         if (current !== previous.before_hash || hash(withStatus(raw, r.status)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');
         await vault.write(path, withStatus(raw, r.status)); await rebuildPoliciesLocked(config, vault);
@@ -111,17 +117,18 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
     if (project.merged_into) assertNotMerged((await inspectProjects(config)).projects, r.projectId);
     if (current !== r.expectedHash && project.status === r.status && r.sourceEventId) {
       // 同じ定義を見ていた別の端末（や二度押し）が先に同じ状態へ切り替えていたら、望んだ状態になっているので受け付けて何も記録しない。
-      // 締めのひとことが先の切り替えと違う依頼は、ひとことを黙って捨てないよう、下で理由を付けて断る。
+      // 締めのひとこと・再開を考える日が先の切り替えと違う依頼は、黙って捨てないよう、下で理由を付けて断る。
       const last = (await readProjectStatusChanges(vault)).filter(c => c.project_id === r.projectId).at(-1);
-      if (last && last.to === r.status && last.before_hash === r.expectedHash && last.after_hash === current && (note === null || (last.note ?? null) === note)) return { projectId: r.projectId, status: r.status, changeId: last.id, deduped: true };
+      if (last && last.to === r.status && last.before_hash === r.expectedHash && last.after_hash === current && (note === null || (last.note ?? null) === note) && (r.resumeOn === undefined || last.resume_on === r.resumeOn)) return { projectId: r.projectId, status: r.status, changeId: last.id, deduped: true };
     }
     if (current !== r.expectedHash) throw new ProjectChangeError('changed', 'プロジェクト定義が変更されています。再確認してください');
     if (project.status === r.status) throw new ProjectChangeError('unchanged', `既に${projectStatusLabels[r.status]}です`);
+    if (r.resumeOn !== undefined) assertProjectResumeDate(r.resumeOn, todayIn(config.timezone, r.decidedAt !== undefined ? new Date(r.decidedAt) : new Date()));
     const next = withStatus(raw, r.status);
     const change: ProjectStatusChange = {
       schema_version: 1, id: `PST-${ulid()}`, project_id: r.projectId, from: project.status, to: r.status,
       before_hash: current, after_hash: hash(next), source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), changed_at: new Date().toISOString(),
-      ...(note !== null ? { note } : {}),
+      ...(note !== null ? { note } : {}), ...(r.resumeOn !== undefined ? { resume_on: r.resumeOn } : {}),
     };
     if (!await vault.create(`${changeDir}/${change.id}.json`, JSON.stringify(change, null, 2) + '\n')) throw new Error('状態変更の記録が競合しました');
     await vault.write(path, next);

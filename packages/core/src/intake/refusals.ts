@@ -7,6 +7,7 @@ import { SomedayError, somedayMessage, somedayRefusalCauses } from '../item-some
 import { OccurrenceError, occurrenceMessage, scheduleDateSchema } from '../item-schedules.js';
 import { ProjectCreateError } from '../project-creations.js';
 import { ConflictResolveError } from '../conflicts.js';
+import { PROJECT_RESUME_MAX_DAYS, ProjectResumeError, projectResumeMessage } from '../project-resumes.js';
 import { ProjectMergeError, projectMergeReasonMessage } from '../project-merges.js';
 import { IdeaLinkError } from '../idea-links.js';
 import { InsightReactionError } from '../insights.js';
@@ -82,6 +83,7 @@ export const intakeReasonSchema=z.discriminatedUnion('code',[
  z.object({code:z.literal('options-refused'),cause:z.enum(itemOptionsRefusalCauses)}).strict(),
  z.object({code:z.literal('decision-check-refused'),cause:z.enum(decisionCheckRefusalCauses)}).strict(),
  z.object({code:z.literal('attachment-refused'),cause:z.enum(attachmentRefusalCauses),max_bytes:z.number().int().min(1).optional()}).strict(),
+ z.object({code:z.literal('resume-date-refused'),max_days:z.number().int().min(1).default(PROJECT_RESUME_MAX_DAYS)}).strict(),
  // 次の5つは、断った文が操作ごとに違うので、記録のcodeの文をそのまま本人へ示す（intakeErrorMessageの末尾）。
  z.object({code:z.literal('item-unchanged')}).strict(),
  z.object({code:z.literal('correction-refused'),cause:z.enum(correctionRefusalCauses)}).strict(),
@@ -136,6 +138,7 @@ export function intakeErrorMessage(record:z.infer<typeof intakeErrorSchema>):str
  if(record.reason?.code==='research-refused')return researchMessage(record.reason);
  if(record.reason?.code==='options-refused')return itemOptionsMessage(record.reason);
  if(record.reason?.code==='decision-check-refused')return decisionCheckMessage(record.reason);
+ if(record.reason?.code==='resume-date-refused')return projectResumeMessage(record.reason);
  return record.code;
 }
 
@@ -144,7 +147,7 @@ export type IntakeReason=z.infer<typeof intakeReasonSchema>;
  * 理由付きで断る例外（同じ内容で送り直しても結果が同じ、本人の答えで済むもの）。受付は理由を記録に残し、停止回復を片付ける。
  * 処理が新しい理由で断るときは、ここに例外を足し、{@link intakeReasonSchema}と{@link intakeErrorMessage}にも理由を足す。
  */
-const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError] as const;
+const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,ProjectResumeError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError] as const;
 /** 例外が理由付きの拒否なら、その理由。 */
 export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason:undefined;}
 /**

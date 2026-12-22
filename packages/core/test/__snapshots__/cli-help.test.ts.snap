@@ -1249,11 +1249,13 @@ Options:
 本人の判断でプロジェクトを進行中・休止・完了に切り替える
 
 Options:
-  --set <status>   新しい状態 (choices: "active", "paused", "done")
-  --hash <sha256>  project listで確認したproject.mdのハッシュ
-  --note <text>    締めのひとこと（休止・完了にするときだけ。休止なら再開するときの手がかり、完了なら結果と次に活かすこと。3行・300文字以内。経緯・resume・アプリに出し、整理用のモデルへは渡さない。改行は\\nではなく、実際の改行で書く）
-  --confirm        定義を確認した本人による変更
-  -h, --help       display help for command
+  --set <status>      新しい状態 (choices: "active", "paused", "done")
+  --hash <sha256>     project listで確認したproject.mdのハッシュ
+  --note <text>       締めのひとこと（休止・完了にするときだけ。休止なら再開するときの手がかり、完了なら結果と次に活かすこと。3行・300文字以内。経緯・resume・アプリに出し、整理用のモデルへは渡さない。改行は\\nではなく、実際の改行で書く）
+  --resume-on <date>  再開を考える日（休止にするときだけ。YYYY-MM-DD か 1m・3m
+                      のような月数。その日にHOMEと週次レビューに出る。自動では再開しない）
+  --confirm           定義を確認した本人による変更
+  -h, --help          display help for command
 ",
   "ctx project unmerge": "Usage: ctx project unmerge [options] <from>
 
@@ -1424,7 +1426,7 @@ Commands:
   closed                             しまったアイデア（始めた・やめたアイデア）の一覧（しまった日の新しい順）。戻すときは
                                      someday idea <idea-id> reopen
   idea [options] <idea-id> <action>  アイデアを「いつかやる」に置く（add）・見直したが今は始めない（keep）・始めたのでしまう（start。プロジェクトか行動は別に作る）・やめたのでしまう（drop）・しまったものをアイデアの一覧へ戻す（reopen）。start・dropは「いつかやる」に置いていないアイデアにも使える。しまったアイデアはアプリのアイデアの一覧と似ているアイデアの候補から外れる（検索には出る）。アイデアのファイルは書き換えない
-  keep-project [options] <project>   休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。再開・完了はproject
+  keep-project [options] <project>   休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。--resume-onで次に再開を考える日を決められる（省くと、先の日付はそのまま残り、日が来ていれば外れる）。再開・完了はproject
                                      statusで切り替える
   help [command]                     display help for command
 ",
@@ -1445,11 +1447,14 @@ Options:
 ",
   "ctx someday keep-project": "Usage: ctx someday keep-project [options] <project>
 
-休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。再開・完了はproject statusで切り替える
+休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。--resume-onで次に再開を考える日を決められる（省くと、先の日付はそのまま残り、日が来ていれば外れる）。再開・完了はproject
+statusで切り替える
 
 Options:
-  --confirm   プロジェクトを確認した本人による判断
-  -h, --help  display help for command
+  --resume-on <date>  次に再開を考える日（YYYY-MM-DD か 1m・3m のような月数。その日にHOMEと週次レビューに出る）
+  --clear-resume      再開を考える日を外す
+  --confirm           プロジェクトを確認した本人による判断
+  -h, --help          display help for command
 ",
   "ctx someday list": "Usage: ctx someday list [options]
 

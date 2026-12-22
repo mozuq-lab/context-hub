@@ -21,6 +21,7 @@ export * from './intake.js';
 export * from './dashboard.js';
 export * from './cycle.js';
 export * from './project-status.js';
+export * from './project-resumes.js';
 export * from './areas.js';
 export * from './project-areas.js';
 export * from './project-definition.js';

@@ -8,6 +8,8 @@ import { concernOutcomeLabels, concernWeightLabels, readProjectConcerns, type Pr
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact, readReceipts } from './views.js';
 import { groundedResult, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { lifecycleOf, projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf, type ProjectStatusChange } from './project-status.js';
+import { projectResumeOn } from './project-resumes.js';
+import { readSomedayReviews, type SomedayReview } from './someday.js';
 import { notDoingLines, notDoingOneLine } from './project-not-doing.js';
 import { exclusionReasonText, readItemResolutions, readNowItems, type ItemResolution } from './item-resolutions.js';
 import { readItemOccurrences, repeatLabel, type ItemOccurrence } from './item-schedules.js';
@@ -50,7 +52,7 @@ export const historyPath = (projectId: string) => `10_projects/${projectId}/HIST
 
 interface Event { at: string; order: number; line: string }
 interface HistorySources {
-  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[];
+  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[]; /** 休止中の見直しのうち、再開を考える日を決めた・外したもの。 */ resumes: SomedayReview[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
   milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[]; goals: GoalsRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
@@ -84,6 +86,8 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
     // 決めたことの答え合わせ（答えた記録だけを載せる）。読めない記録があっても、読めた記録は載せる（不正な記録はHOMEとdoctorで示す）。
     decisionChecks: await tolerant('答え合わせ', async () => (await readDecisionChecks(vault)).records),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
+    // 読めない見直しの記録は、HOMEの「失敗と競合」とdoctorで示す。
+    resumes: (await readSomedayReviews(vault)).records.filter(r => r.target === 'project'),
     milestones: await tolerant('節目', async () => { const read = await readProjectMilestones(vault); if (read.problems.length) throw new Error(); return read.records; }),
     concerns: await tolerant('懸念', async () => { const read = await readProjectConcerns(vault); if (read.problems.length) throw new Error(); return read.records; }),
     goals: await tolerant('目標', async () => { const read = await readGoals(vault); if (read.problems.length) throw new Error(); return read.records; }),
@@ -148,8 +152,10 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     const from = (projectStatusLabels as Record<string, string>)[s.from] ?? (s.from ? s.from : '進行中');
     // 締めのひとことは全文を載せる（上限があるため切り詰めない）。行は「 / 」でつなぐ。
     const note = s.note !== undefined && s.to !== 'active' ? `\n  - ${statusNoteLabels[s.to]}: ${plain(s.note.split('\n').join(' / '))}` : '';
-    events.push({ at: s.changed_at, order: 3, line: `- ${day(s.changed_at)} 状態: ${plain(from)} → ${projectStatusLabels[s.to]}（${s.id}）${note}` });
+    events.push({ at: s.changed_at, order: 3, line: `- ${day(s.changed_at)} 状態: ${plain(from)} → ${projectStatusLabels[s.to]}${s.resume_on !== undefined ? `（再開を考える日 ${s.resume_on}）` : ''}（${s.id}）${note}` });
   }
+  for (const r of sources.resumes) if (r.target_id === id && r.resume_on !== undefined)
+    events.push({ at: r.created_at, order: 3, line: `- ${day(r.created_at)} 休止中の見直し: ${r.resume_on === null ? '再開を考える日を外した' : `まだ休む（再開を考える日 ${r.resume_on}）`}（${r.id}）` });
   // 節目を越えた報告。前の並び（base）で越えていなかった節目が、この記録で越えたものを載せる（越えた日は本人が報告した日）。
   const milestoneRecords = sources.milestones.filter(m => m.project_id === id), milestoneById = new Map(milestoneRecords.map(m => [m.id, m]));
   for (const record of milestoneRecords) {
@@ -240,6 +246,8 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     lines.push(`## いま残っているもの（${projectStatusLabels[lifecycle]}）`);
     const closing = statusNoteOf(project, sources.statuses);
     if (closing) lines.push(`- ${statusNoteLabels[closing.status]}（${day(closing.changedAt)}）: ${plain(closing.note.split('\n').join(' / '))}`);
+    const resumeOn = lifecycle === 'paused' ? projectResumeOn(id, sources.statuses, sources.resumes) : undefined;
+    if (resumeOn !== undefined) lines.push(`- 再開を考える日: ${resumeOn}`);
     lines.push(`- 最後の現在地${lastSummary ? `（${ref(lastSummary.chain.root)}）` : ''}: ${current.length ? current.map(t => clip(t, 80)).join(' / ') : '不明'}`);
     for (const [section, title] of [['next', '次の一手'], ['open', '未解決']] as const) {
       const rest = left(section);

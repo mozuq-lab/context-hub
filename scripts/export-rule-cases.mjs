@@ -39,6 +39,9 @@ const RULES = {
   'record-link-key': '[[ ]] の名前を比べる形（linkKey）。NFKC・小文字・前後の空白を除き、続く空白を1つに',
   'record-link-id': '[[ ]] の先がIDの形か（linkIdOf）。IN-…・日付_IN-…・IDEA-…（末尾の .md と前のフォルダーは除く）',
   'decision-check-date': '答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内',
+  'project-resume-date': '休止したプロジェクトの再開を考える日として受け付けるか（projectResumeDateAllowed）。決めた日の翌日から731日以内',
+  'someday-stale': '「いつかやる」の行を見直していないと数えるか（somedayStale）。見直してから30日以上か、見直した記録がない行。再開を考える日を決めたプロジェクトは数えない',
+  'progress-stale': '取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上',
 };
 
 /** 本体のビルド（@context-hub/core）から、規則ごとの {rule, name, input, expected} を作る。 */
@@ -123,6 +126,12 @@ export function buildRuleCases(core) {
     add('elapsed-label', `${from}..${to}`, { from, to }, core.elapsedLabel(from, to));
   for (const date of ['2026-12-21', '2026-12-22', '2028-12-21', '2028-12-22', '2026-12-20', '2026-02-30'])
     add('decision-check-date', date, { date, today: '2026-12-21' }, core.decisionCheckDateAllowed(date, '2026-12-21'));
+  for (const date of ['2026-12-22', '2026-12-23', '2028-12-22', '2028-12-23', '2026-12-21', '2027-02-29'])
+    add('project-resume-date', date, { date, decided_on: '2026-12-22' }, core.projectResumeDateAllowed(date, '2026-12-22'));
+  for (const [name, reviewed, resume_on] of [['29-days', '2026-11-23', null], ['30-days', '2026-11-22', null], ['never', null, null], ['resume-later', '2026-01-01', '2027-03-01'], ['resume-due', '2026-01-01', '2026-12-22'], ['never-with-resume', null, '2027-03-01']])
+    add('someday-stale', name, { reviewed, resume_on, today: '2026-12-22' }, core.somedayStale({ reviewed, ...(resume_on ? { resume_on } : {}) }, '2026-12-22'));
+  for (const [name, updated, worked, note] of [['13-days', '2026-12-09', null, null], ['14-days', '2026-12-08', null, null], ['worked', '2026-11-01', '2026-12-10', null], ['note', '2026-11-01', null, '2026-12-10'], ['worked-and-note', '2026-11-01', '2026-11-20', '2026-12-09'], ['old-note', '2026-11-20', null, '2026-11-01'], ['older-note', '2026-12-10', null, '2026-11-01']])
+    add('progress-stale', name, { updated, worked, note, today: '2026-12-22' }, core.progressStale({ updated, worked: core.progressTouched({ ...(worked ? { worked: { on: worked } } : {}), ...(note ? { notes: { on: note } } : {}) }) }, '2026-12-22'));
   const linkTexts = [['plain', '[[集約ツール]]'], ['alias', '[[集約ツール|ツール]]'], ['heading', '[[佐藤さん#話したこと]]'], ['both', '[[ 集約ツール #節 | 別名 ]]'], ['embed', '![[画像.png]] [[残る]]'],
     ['inline-code', '`[[コード]]` [[外]]'], ['fence', '```\n[[中]]\n```\n[[外]]'], ['tilde-fence', '~~~md\n[[中]]\n~~~'], ['empty', '[[  ]] [[|表示]]'], ['newline', '[[a\nb]]'], ['nested', '[[[[入れ子]]]]'],
     ['dup', '[[A]] [[A]] [[A|別]]'], ['url', 'https://example.com/[[x]] [[y]]'], ['crlf', '[[一]]\r\n[[二]]'], ['long', `[[${'あ'.repeat(201)}]] [[${'い'.repeat(200)}]]`], ['emoji', '[[🎯目標]]'], ['hash-only', '[[#見出しだけ]]']];
