@@ -13,12 +13,14 @@ import { digest, requestBase } from '../fields.js';
 // 見直し・振り返り（「いつかやる」・週次レビュー・1日の締め）と、アイデア・今週の気づきへの本人の判断。
 
 // アイデアを「いつかやる」に置く・見直す・始めた／やめたとして外す、休止中のプロジェクトを見直した（keepだけ）。onは本人が判断した日。
+// resume_onは、休止中のプロジェクトの次に再開を考える日（nullは外す。省くと日を決めない見直し）。端末はintake-features.jsonのproject_resumeを見て送る。
 export const somedayReview = defineOperation({
   operation: 'someday-review',
-  request: z.object({ ...requestBase, operation: z.literal('someday-review'), target: z.enum(somedayTargets), target_id: z.string(), action: z.enum(somedayReviewActions), on: scheduleDateSchema, confirmed: z.literal(true), text: z.string() }).strict()
-    .refine(v => (v.target === 'idea' ? ideaIdSchema : projectIdSchema).safeParse(v.target_id).success, '対象のIDが不正です').refine(v => v.target === 'idea' || v.action === 'keep', 'プロジェクトには「そのまま」だけを送ります'),
+  request: z.object({ ...requestBase, operation: z.literal('someday-review'), target: z.enum(somedayTargets), target_id: z.string(), action: z.enum(somedayReviewActions), on: scheduleDateSchema, resume_on: scheduleDateSchema.nullable().optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .refine(v => (v.target === 'idea' ? ideaIdSchema : projectIdSchema).safeParse(v.target_id).success, '対象のIDが不正です').refine(v => v.target === 'idea' || v.action === 'keep', 'プロジェクトには「そのまま」だけを送ります')
+    .refine(v => v.target === 'project' || v.resume_on === undefined, '再開を考える日は、休止中のプロジェクトにだけ付けられます'),
   result: z.object({ target: z.enum(somedayTargets), targetId: z.string(), action: z.enum(somedayReviewActions), reviewId: somedayReviewIdSchema, deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => setSomedayReview(config, { target: packet.target, targetId: packet.target_id, action: packet.action, on: packet.on, source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => setSomedayReview(config, { target: packet.target, targetId: packet.target_id, action: packet.action, on: packet.on, ...(packet.resume_on !== undefined ? { resumeOn: packet.resume_on } : {}), source: packet.source, sourceEventId: id }),
 });
 
 // 本人が週次レビューを終えた（見直した）ことの報告。onは見直した日。AIの出力からは送らない。

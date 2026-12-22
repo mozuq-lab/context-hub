@@ -14,6 +14,7 @@ import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedule
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
 import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
+import { effectiveNotes, readItemNotes } from './item-notes.js';
 import { effectiveProgress, progressLabel, readItemProgress } from './item-progress.js';
 import { contextsLabel, effectiveContexts, readItemContexts } from './item-contexts.js';
 import { effectiveReferences, readItemReferences, referencesLabel } from './item-references.js';
@@ -280,17 +281,20 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     const g = progress.get(item.key);
     if (g) item.progress = g;
   }
+  // 本人が項目について書いたメモ。片付いた項目にも残す（件数・最後の日・メモのIDだけで、本文は項目の詳細で読む）。
+  const notes = effectiveNotes(await readItemNotes(vault, inputs), projectId, [...items.values()], resolved, inputs, config.timezone);
+  for (const [key, n] of notes) items.get(key)!.notes = n;
   attachRounds(projectId, [...items.values()], roundRecords.occurrences, roundRecords.keeps, config.timezone, convertedKeys);
   // 同じメモの同じ文面が「提案」と「未解決」の両方にあるときは、1行にまとめる（mergeProposalCopies）。
   // ほかの項目の「先に済ませること」に指されている行も、本人が扱った行として外さない（外すと先の項目が見当たらず、待っている項目が動けるように見えるため）。
   const blockTargets = new Set<string>(), latestBlocks = new Map<string, ItemBlockRecord>();
   for (const r of blockRecords) latestBlocks.set(`${r.project_id}\n${r.item_key}`, r);
   for (const r of latestBlocks.values()) for (const a of r.after ?? []) blockTargets.add(a.item_key);
-  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, promises, delegations, choices, milestones, somedays, steps, blocks, progress].some(m => m.has(key)));
+  const copies = mergeProposalCopies(proposals, [...items.values()], converted, key => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, promises, delegations, choices, milestones, somedays, steps, blocks, progress, notes].some(m => m.has(key)));
   for (const key of copies.openKeys) items.delete(key);
   open.splice(0, open.length, ...open.filter(r => !copies.openKeys.has(r.slice(r.lastIndexOf(mark) + 1))));
   // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、欄から外す（item-folds.ts）。本人が扱った行はまとめない。
-  const markedKey = (key: string) => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, promises, delegations, choices, milestones, somedays, steps, blocks, progress].some(m => m.has(key));
+  const markedKey = (key: string) => blockTargets.has(key) || [scheduled, efforts, contexts, references, waits, agendas, promises, delegations, choices, milestones, somedays, steps, blocks, progress, notes].some(m => m.has(key));
   const keptProposals = proposals.filter((_, i) => !copies.proposalIndexes.has(i)), foldAt = (inputId: string) => Date.parse(occurredAt.get(inputId) ?? '') || 0;
   const foldRows = new Map<string, FoldRow>();
   for (const i of items.values()) foldRows.set(i.key, { key: i.key, section: i.section, text: i.text, input_id: i.input_id, at: foldAt(i.input_id), own: i.action !== undefined, locked: markedKey(i.key), resolution: i.resolution ? { at: i.resolution.at, ...(i.resolution.action === 'exclude' ? { action: 'exclude' as const } : {}) } : null });

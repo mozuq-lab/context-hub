@@ -7,6 +7,7 @@ import { synthesisLlmConfig } from './synthesis.js';
 import { askLlmConfig } from './ask.js';
 import { MockResearchAgent, OpenClawResearchAgent } from './research-agent.js';
 import { hash } from './storage.js';
+import { addMonthsClamped } from './item-decision-checks.js';
 import type { HubConfig } from './types.js';
 
 /** 全体のオプション（--config・--vault・--state）を反映した設定を読む。overridesはコマンドごとの上書き。 */
@@ -27,6 +28,14 @@ export function positive(value: string): number {
 
 /** CLIで書く望む結果。引数の中の「\\n」を改行として読み、「\\\\」は「\\」1つとして読む（「C:\\\\new」のように書ける）。 */
 export const outcomeArg = (value: string) => value.replace(/\\([\\n])/g, (_, c: string) => c === 'n' ? '\n' : '\\');
+
+/** 日の引数（YYYY-MM-DDか、今日からの月数「3m」）。nameは断るときの日の呼び名。 */
+export function dateOrMonthsArg(name: string, value: string, today: string): string {
+  const months = /^(\d{1,2})m$/.exec(value);
+  if (months) return addMonthsClamped(today, Number(months[1]));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(`${name}はYYYY-MM-DDか、1m・3mのような月数で指定してください`);
+  return value;
+}
 
 /** 繰り返し指定できるオプションの値を配列に集める。 */
 export const collect = (value: string, previous: string[]) => [...previous, value];

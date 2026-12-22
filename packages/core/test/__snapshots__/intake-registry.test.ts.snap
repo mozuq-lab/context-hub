@@ -67,7 +67,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "reference",
     "reference_title",
     "attachment",
-    "worked_items"
+    "worked_items",
+    "about_item"
   ],
   "worked_items": {
     "max": 5,
@@ -162,6 +163,14 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "project_status_note": {
     "max_chars": 300,
     "max_lines": 3
+  },
+  "project_resume": {
+    "max_days": 731,
+    "months": [
+      1,
+      3,
+      6
+    ]
   },
   "someday_review_days": 30,
   "idea_close": true,

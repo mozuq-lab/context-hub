@@ -10,6 +10,7 @@ import { AttachmentError, assertFileNameSafe, attachmentPath, attachmentSchema, 
 import { DEFAULT_MAX_BACKDATE_DAYS, HappenedOnError, calendarDateSchema, effectiveHappenedOn, happenedOnProblem, localNoon } from './happened.js';
 import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js';
 import { workedItemsProblem, workedItemsSchema } from './worked-items.js';
+import { aboutItemProblem, aboutItemSchema } from './about-item.js';
 export const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 const timestamp = z.string().refine(s => /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(s) && Number.isFinite(Date.parse(s)), 'タイムゾーン付き日時が必要です');
 export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdSchema, kind: z.enum(['memo', 'work-summary', 'action', 'correction']), corrects_input_id: inputIdSchema.optional(),
@@ -24,6 +25,8 @@ export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdS
   attachment: attachmentSchema.optional(),
   // 作業したAIが作業要約に添えた、進めた次の一手（worked-items.ts）。プロジェクトを指定した作業要約にだけ付く。
   worked_items: workedItemsSchema.optional(),
+  // 本人がこのメモを書くときに選んだ、次の一手・未解決の項目（about-item.ts）。メモにだけ付く。
+  about_item: aboutItemSchema.optional(),
 }).strict();
 export function parseInput(path: string, content: string): Input {
   const { meta, text } = parseMarkdown(content);
@@ -34,6 +37,8 @@ export function parseInput(path: string, content: string): Input {
   if (input.attachment !== undefined && input.kind !== 'memo') throw new Error('ファイルを添えられるのはメモだけです');
   const worked = workedItemsProblem(input);
   if (worked) throw new Error(worked);
+  const about = aboutItemProblem({ kind: input.kind, about: input.about_item, continues: input.continues_input_id });
+  if (about) throw new Error(about);
   if (!path.endsWith(`_${input.id}.md`)) throw new Error('入力IDとファイル名が一致しません');
   return input;
 }
@@ -168,6 +173,11 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     const problem = workedItemsProblem({ kind: request.kind ?? 'memo', project: request.project, text: request.text, worked_items: parsed.data });
     if (problem) throw new Error(problem);
   }
+  if (request.aboutItem !== undefined) {
+    if (!/^[a-f0-9]{64}$/.test(request.aboutItem)) throw new Error('項目キーの形が不正です');
+    const problem = aboutItemProblem({ kind: request.kind ?? 'memo', about: request.aboutItem, continues: request.continues });
+    if (problem) throw new Error(problem);
+  }
   const happenedOn = effectiveHappenedOn(request.happenedOn, request.occurredAt, config.timezone);
   const meta = inputSchema.omit({ text: true, path: true }).parse({ schema_version: 1, id: `IN-${ulid()}`,
     source: request.source, source_event_id: request.sourceEventId ?? ulid(), occurred_at: happenedOn !== undefined ? localNoon(happenedOn, config.timezone) : request.occurredAt,
@@ -217,6 +227,12 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     if (project && !(await readProjects(config)).some(p => p.id === project)) throw new Error('指定プロジェクトがありません。先にproject addを実行してください');
     // 統合済みのプロジェクトのNOWは統合先にあるため、行動は統合先へ追加してもらう（完了報告・期日の依頼と同じ）。
     if (meta.kind === 'action' && request.project) assertNotMerged(await readProjects(config), request.project);
+    // 項目についてのメモは、選んだ項目を今の項目一覧で確かめて残す。見当たらない（片付いて外れた・まだ同期されていない）ときは、ふつうのメモとして保存する。
+    if (request.aboutItem !== undefined) {
+      // item-notes.tsは項目の記録を通してこのファイルを読むため、循環を避けて遅延読込する。
+      const { resolveAboutItemLocked } = await import('./item-notes.js'), about = await resolveAboutItemLocked(vault, await readProjects(config), project, request.aboutItem, () => readInputs(config));
+      if (about) meta.about_item = about;
+    }
     const date = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(meta.occurred_at));
     const path = `00_inbox/${date}_${meta.id}.md`;
     if (request.attachment !== undefined) meta.attachment = await copyAttachmentLocked(config, vault, request.attachment, meta.source, meta.source_event_id, date.slice(0, 7));
@@ -237,6 +253,18 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
   if (request.reference === true) {
     const { writeReferenceMarkLocked } = await import('./reference-marks.js');
     await writeReferenceMarkLocked(vault, { inputId: saved.inputId, action: 'add', title: request.referenceTitle ?? null, source: request.source, sourceEventId: request.sourceEventId ?? `capture:${saved.inputId}`, decidedAt: request.occurredAt });
+  }
+  // 項目についてのメモは、モデルの整理を待たずに項目の一覧（件数・最後の日）へ載せる。再送では作り直しだけを行う。
+  if (request.aboutItem !== undefined) {
+    const inputs = await readInputs(config), about = inputs.find(i => i.id === saved.inputId)?.about_item;
+    if (about?.project_id === '_unassigned') {
+      const { rebuildUnassignedLocked } = await import('./unassigned-actions.js');
+      await rebuildUnassignedLocked(config, vault);
+    } else if (about) {
+      const { rebuildNowLocked, readReceipts } = await import('./views.js');
+      const projects = await readProjects(config), target = resolveProject(projects, about.project_id);
+      if (projects.some(p => p.id === target)) await rebuildNowLocked(vault, config, target, inputs, await readReceipts(config));
+    }
   }
   // 行動はモデルの整理を待たずにNOWへ載せる。保存の後、NOWの再生成前に停止しても、同じイベントの再送で再生成だけを行う。
   if (request.kind === 'action') {

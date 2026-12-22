@@ -7,10 +7,11 @@ import { lookingBack, LOOKING_BACK_PER_DAY } from '../looking-back.js';
 import { calendarDateSchema } from '../happened.js';
 import { todayIn } from '../item-schedules.js';
 import { buildSomedayList, setSomedayReview, somedayStale, readSomedayReviews, SOMEDAY_REVIEW_DAYS, type SomedayReviewAction } from '../someday.js';
+import { readProjectStatusChanges } from '../project-status.js';
 import { Vault, hash } from '../storage.js';
 import { buildWeeklyReview, daysSinceWeeklyReview, setWeeklyReview, WEEKLY_REVIEW_INTERVAL_DAYS } from '../weekly-review.js';
 import { buildItemFlow, closedTotal, FLOW_GROWING_WEEKS, FLOW_WEEKS } from '../item-flow.js';
-import { output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { dateOrMonthsArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** someday: 「いつかやる」の一覧を見直す。 */
 export const registerSomeday: RegisterCommand = (program, config) => {
@@ -30,10 +31,12 @@ export const registerSomeday: RegisterCommand = (program, config) => {
 
 function somedayReviewCommands(someday: Command, config: LoadConfig): void {
   // 直前の記録を含めて受付IDにする。直前がCLIの同じ判断なら同じ受付IDで再送し、記録後の停止から回復する。
-  const somedayReview = async (target: 'idea' | 'project', id: string, action: SomedayReviewAction) => {
-    const c = await config(), vault = new Vault(c), on = todayIn(c.timezone), last = (await readSomedayReviews(vault)).records.filter(r => r.target === target && r.target_id === id).at(-1);
-    const event = last && last.source === 'cli' && last.action === action && last.on === on && last.source_event_id ? last.source_event_id : `cli:someday:${target}:${id}:${action}:${on}:${last?.id ?? 'none'}`;
-    const result = await setSomedayReview(c, { target, targetId: id, action, on, source: 'cli', sourceEventId: event });
+  const somedayReview = async (target: 'idea' | 'project', id: string, action: SomedayReviewAction, resume?: string | null) => {
+    const c = await config(), vault = new Vault(c), on = todayIn(c.timezone), resumeOn = typeof resume === 'string' ? dateOrMonthsArg('再開を考える日', resume, on) : resume, tag = resumeOn === undefined ? '' : `:resume=${resumeOn ?? 'none'}`, last = (await readSomedayReviews(vault)).records.filter(r => r.target === target && r.target_id === id).at(-1);
+    // 休止し直した後の見直しは、前の休止の間の同じ判断の再送ではない（前の休止の日は読まないので、別の記録にする）。
+    const paused = target === 'project' ? (await readProjectStatusChanges(vault)).filter(c => c.project_id === id).at(-1) : undefined, again = last !== undefined && !(paused && Date.parse(paused.changed_at) > Date.parse(last.created_at));
+    const event = again && last.source === 'cli' && last.action === action && last.on === on && last.resume_on === resumeOn && last.source_event_id ? last.source_event_id : `cli:someday:${target}:${id}:${action}:${on}:${last?.id ?? 'none'}${tag}`;
+    const result = await setSomedayReview(c, { target, targetId: id, action, on, ...(resumeOn !== undefined ? { resumeOn } : {}), source: 'cli', sourceEventId: event });
     await rebuildDashboard(c);
     output(result);
   };
@@ -43,9 +46,14 @@ function somedayReviewCommands(someday: Command, config: LoadConfig): void {
       if (!['add', 'keep', 'start', 'drop', 'reopen'].includes(action)) throw new Error('actionはadd・keep・start・drop・reopenのどれかです');
       await somedayReview('idea', id, action);
     });
-  someday.command('keep-project <project>').description('休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。再開・完了はproject statusで切り替える')
+  someday.command('keep-project <project>').description('休止中のプロジェクトを見直し、今は再開しない（そのまま）と記録する。--resume-onで次に再開を考える日を決められる（省くと、先の日付はそのまま残り、日が来ていれば外れる）。再開・完了はproject statusで切り替える')
+    .option('--resume-on <date>', '次に再開を考える日（YYYY-MM-DD か 1m・3m のような月数。その日にHOMEと週次レビューに出る）')
+    .option('--clear-resume', '再開を考える日を外す')
     .requiredOption('--confirm', 'プロジェクトを確認した本人による判断')
-    .action(async id => somedayReview('project', id, 'keep'));
+    .action(async (id, opts: { resumeOn?: string; clearResume?: boolean }) => {
+      if (opts.resumeOn !== undefined && opts.clearResume) throw new Error('--resume-onと--clear-resumeは一緒に指定できません');
+      await somedayReview('project', id, 'keep', opts.clearResume ? null : opts.resumeOn);
+    });
 }
 
 /** flow: 増えた項目と片付けた項目の週ごとの推移。 */

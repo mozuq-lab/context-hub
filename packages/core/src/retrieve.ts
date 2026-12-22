@@ -341,6 +341,8 @@ export async function bundle(config: HubConfig, ids: string[], maxChars = config
         ...(unit.chain.revisions.length ? [correctionNotice(unit)] : []),
         // 続きとして書いたメモは、前のメモを示す（前のメモの本文は、そのIDも束ねたときにだけ載せる）。
         ...(root.continues_input_id ? [`前のメモの続き: ${continuationRef(root.continues_input_id, units)}`] : []),
+        // 項目についてのメモは、本人が選んだ項目を示す（書いたときの項目の文）。
+        ...(root.about_item ? [`項目についてのメモ: ${root.about_item.section === 'next' ? '次の一手' : '未解決'}「${oneLine(hideSecrets(root.about_item.text))}」`] : []),
         ...(unit.receipt?.result ? [`有効解釈（AI整理・未検証）: ${oneLine(hideSecrets(unit.receipt.result.summary))}`] : []),
         unit.chain.revisions.length ? `本文（最新の訂正 [${latest.id}](${latest.path})）:` : '本文:',
         fenced(hideSecrets(latest.text)),

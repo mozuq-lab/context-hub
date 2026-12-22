@@ -247,9 +247,12 @@ export async function setProjectDefinition(config: HubConfig, request: ProjectDe
         after = withoutUnchangedOutcome(previous.before, after);
         if (previous.project_id !== r.projectId || previous.before_hash !== r.expectedHash || !same(previous.after, after)) throw new Error('同じ受付IDで別の定義変更が記録されています');
         const result = { projectId: r.projectId, changeId: previous.id, deduped: true, changed: changedFields(previous.before, previous.after) };
-        if (current === previous.after_hash) return result;
-        if (current !== previous.before_hash || hash(withDefinition(raw, after)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');
-        await vault.write(path, withDefinition(raw, after)); await rebuildPoliciesLocked(config, vault);
+        // 定義を書いた後・派生物を作り直す前に止まっていることがあるため、定義が書けていても方針の集約とNOWは作り直す。
+        if (current !== previous.after_hash) {
+          if (current !== previous.before_hash || hash(withDefinition(raw, after)) !== previous.after_hash) throw new Error('プロジェクト定義が変更されています。再確認してください');
+          await vault.write(path, withDefinition(raw, after));
+        }
+        await rebuildPoliciesLocked(config, vault);
         if (result.changed.includes('outcome') || result.changed.includes('not_doing')) await rebuildOutcomeNowLocked(config, vault, r.projectId);
         return result;
       }

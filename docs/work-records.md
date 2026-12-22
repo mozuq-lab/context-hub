@@ -101,6 +101,25 @@ Codex・Claude CodeがMCPで作業要約を保存するとき（`contexthub_save
 - 名指しの付いた作業要約を読めるのは、この機能に対応した本体だけです。Mac mini以外の端末でも`ctx`を使っているときは、本体をそろえて更新してください（古い本体は受付ファイルの知らない欄を断ります）。
 - 受付ファイルでは`worked_items`（`key`・`state`・`quote`）として送り、原文の前書きにそのまま残ります。CLIでは`ctx add --kind work-summary --project <id> --worked <key> --worked <key>:done:<引用> "本文"`のように、項目ごとに`--worked`を繰り返して添えます。
 
+### 項目についてのメモを書く
+
+次の一手・未解決を1つ選んで、その項目についてのメモを書けます。調べたこと・途中の結果・考えを、完了や期日の操作とは別に、項目の経過としてためておくためのものです。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" add --project <project-id> --about-item <key> "2社に見積もりを頼んだ。来週までに返事が来る"
+node packages/core/dist/cli.js --config "<設定ファイル>" add --about-item <key> "上の段から片付ける"   # プロジェクト未定の行
+```
+
+- メモは今までどおり`00_inbox/`に原文のまま保存し、前書きの`about_item`に、選んだ項目の置き場・キー・欄・根拠の入力・本文を残します。項目の状態（完了・解決、期日、印）は変えません。付けられるのはメモだけで、[前のメモの続き](architecture.md#原文と生成物)とは一緒に使えません（出来事の日付・資料・ファイルの添付とは一緒に使えます）。
+- 保存した直後に、モデルの整理を待たずに項目一覧（`now-items`）の`notes`（件数・最後の日・メモのID。IDは新しい順に20件まで）へ載ります。項目の詳細（`ctx item show`の`item_notes`、MCPの`contexthub_item`、アプリ）に、最新の訂正の本文の頭200文字を新しい順に並べ、経緯にも「メモを書いた」と残します。NOWの本文には載せません。
+- 作業要約が届いて根拠が変わった項目、「やることに確定」した行、文面を直した行動、別の置き場へ移した行動、統合したプロジェクトの項目でも、同じ項目のメモとして読みます（統合を取り消せば元へ戻ります）。片付いた項目にもメモは残ります。完了・解決した後に同じ本文の項目が新しく出ても、前の項目のメモは移りません。端末の一覧が1つ前の作業要約のままでも、同じ本文の今の項目に結び付けます。
+- メモのある項目は、本人が扱った行として[ほぼ同じ行のまとめ](#ほぼ同じ行のまとめ)の対象にしません。まとめた行を選んで書いたメモは、代表の行に付きます。
+- [取りかかり中](#取りかかり中)の項目では、メモの日も「最後に動いた日」に数えます。[AIに任せた](#aiに任せる)項目の動きには数えません（作業したのはAIではないため）。
+- 整理のモデルへは、選んだ項目の文（秘密情報は伏せ字、200文字まで）を何の話かの前提として渡します。その項目と同じ文面の抽出・提案と、項目の根拠の入力を挙げた抽出はコードが落とし、同じ項目を二重に作りません。メモに新しく書いた別の行動や問いは、ふつうのメモと同じに読み取ります。
+- 選んだ項目が見当たらない（同期の間に片付いて外れたなど）ときは、本文を失わないよう、項目に結び付けないふつうのメモとして保存します（CLIは警告を出します）。
+
+受付ファイルでは、`operation: capture`のメモに`about_item`（項目キー）を添えます。置き場は`project`で決まり、省くとプロジェクト未定です。端末は`intake-features.json`の`capture_fields`に`about_item`があるときだけ送ります。`about_item`の付いた原文を読めるのは、この機能に対応した本体だけです。Mac mini以外の端末でも`ctx`を使っているときは、本体をそろえて更新してください。
+
 ### 本人が追加する次の一手（行動）
 
 NOWの「次の一手」に載るのは、ふだんは最新の作業要約から読み取った項目です。本人が「これをやる」と決めた行動は、AIの読み取りを介さずに直接載せられます。
@@ -522,12 +541,12 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item after <proje
 - **休止中のプロジェクト**（[プロジェクトの状態](project-lifecycle.md#プロジェクトの状態)）。休止に切り替えた日を置いた日とします。手で`project.md`を書き換えて休止にした場合は、見直した記録ができるまで「見直した記録なし」として先頭に並べます。
 - **本人が「いつかやる」に置いたアイデア**（`20_ideas/`）。アイデアは数が増えやすいため、全件は並べず、本人が置いたものだけを並べます。
 
-一覧は、最後に見直した日（置いた日を含む）の古い順に並びます。**30日**以上見直していないものを「見直していない」として数えます（日数は今は固定です）。各行で次のどれかを選びます。
+一覧は、最後に見直した日（置いた日を含む）の古い順に並びます。**30日**以上見直していないものを「見直していない」として数えます（日数は今は固定です）。[再開を考える日](project-lifecycle.md#再開を考える日)を決めた休止中のプロジェクトは、その日まで見直しを求めないので数えません。各行で次のどれかを選びます。
 
 | | 項目 | 休止中のプロジェクト | アイデア |
 |---|---|---|---|
 | 始める | 元の欄へ戻す | 進行中にする（`project-status`） | 新しいプロジェクトにする（`project-create`）か、「やることに確定」する（#26）。始めた記録を残して、しまう |
-| そのまま | 見直した日だけを記録する | 見直した日だけを記録する | 見直した日だけを記録する |
+| そのまま | 見直した日だけを記録する | 見直した日を記録する（次に[再開を考える日](project-lifecycle.md#再開を考える日)も決められる） | 見直した日だけを記録する |
 | やめる | 「もう古い」として外す（`item-resolution`の`exclude`） | 完了にする（`project-status`） | やめた記録を残して、しまう（アイデアのファイルは書き換えない） |
 
 - 連絡待ちの項目は「いつかやる」へ移せません（先に印を外します）。「いつかやる」の項目にも連絡待ちの印は付けられません（先に戻します）。自分では進められない理由が違うためです。
@@ -546,9 +565,10 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item someday <pro
 node packages/core/dist/cli.js --config "<設定ファイル>" someday list                                       # 一覧（最後に見直した日の古い順）
 node packages/core/dist/cli.js --config "<設定ファイル>" someday idea <IDEA-…> add|keep|start|drop|reopen --confirm   # start・dropはしまう、reopenは戻す
 node packages/core/dist/cli.js --config "<設定ファイル>" someday keep-project <project-id> --confirm
+node packages/core/dist/cli.js --config "<設定ファイル>" someday keep-project <project-id> --resume-on 3m --confirm   # まだ休む。3か月後に再開を考える
 ```
 
-アプリの対応版では、項目は`operation: item-someday`の受付ファイル（`someday`に変更後の全体`{since, reviewed?}`、`null`で戻す）、アイデアと休止中のプロジェクトは`operation: someday-review`の受付ファイル（`target`は`idea`か`project`、`action`は`add`・`keep`・`start`・`drop`・`reopen`、プロジェクトは`keep`だけ、`on`は判断した日）として依頼します。`start`・`drop`は「いつかやる」に置いていないアイデアにも送れ、`reopen`はしまったアイデアを戻します（対応する本体は`intake-features.json`の`idea_close`で分かります）。日付は今日まで（端末とのタイムゾーンの違いを見込み、翌日までは受け付けます）。項目は指定ごとに`90_system/item-somedays/SMD-*.json`を残して項目ごとに最後の記録を有効とし、項目一覧（`90_system/now-items/`）の各項目にも`someday`（`id`・`since`・`reviewed`）として書きます。アイデアとプロジェクトは`90_system/someday-reviews/SDR-*.json`に残します。一覧はHOMEを作るたびと依頼を受け付けるたびに`90_system/someday.json`へ派生物として書き、アプリはこれを読みます。しまったアイデアは、同じファイルの`closed_ideas`（`idea_id`・`action`は`start`か`drop`・`on`はしまった日）に載せます。受け付けられない依頼（連絡待ちの項目を移す、置いていないアイデアを見直す、しまったアイデアをもう一度しまう、しまっていないアイデアを戻す、休止中でないプロジェクトを見直すなど）は理由付きで断ります（`someday-refused`）。読めない記録は一覧・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。見直していないとみなす日数は`intake-features.json`の`someday_review_days`で端末に伝えます。
+アプリの対応版では、項目は`operation: item-someday`の受付ファイル（`someday`に変更後の全体`{since, reviewed?}`、`null`で戻す）、アイデアと休止中のプロジェクトは`operation: someday-review`の受付ファイル（`target`は`idea`か`project`、`action`は`add`・`keep`・`start`・`drop`・`reopen`、プロジェクトは`keep`だけ、`on`は判断した日、`resume_on`は休止中のプロジェクトの次に再開を考える日（任意。`null`で外す））として依頼します。`start`・`drop`は「いつかやる」に置いていないアイデアにも送れ、`reopen`はしまったアイデアを戻します（対応する本体は`intake-features.json`の`idea_close`で分かります）。日付は今日まで（端末とのタイムゾーンの違いを見込み、翌日までは受け付けます）。項目は指定ごとに`90_system/item-somedays/SMD-*.json`を残して項目ごとに最後の記録を有効とし、項目一覧（`90_system/now-items/`）の各項目にも`someday`（`id`・`since`・`reviewed`）として書きます。アイデアとプロジェクトは`90_system/someday-reviews/SDR-*.json`に残します。一覧はHOMEを作るたびと依頼を受け付けるたびに`90_system/someday.json`へ派生物として書き、アプリはこれを読みます。しまったアイデアは、同じファイルの`closed_ideas`（`idea_id`・`action`は`start`か`drop`・`on`はしまった日）に載せます。受け付けられない依頼（連絡待ちの項目を移す、置いていないアイデアを見直す、しまったアイデアをもう一度しまう、しまっていないアイデアを戻す、休止中でないプロジェクトを見直すなど）は理由付きで断ります（`someday-refused`）。読めない記録は一覧・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。プロジェクト未定の行動への依頼は、置き場`_unassigned`で送ります（`item_record_scopes`）。見直していないとみなす日数は`intake-features.json`の`someday_review_days`で端末に伝えます。
 
 ### 期日をカレンダーに出す
 

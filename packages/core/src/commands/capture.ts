@@ -1,7 +1,7 @@
 import { Option } from 'commander';
 import { basename, resolve as resolvePath } from 'node:path';
 import { sanitizeFileName } from '../attachments.js';
-import { capture } from '../capture.js';
+import { capture, readInputs } from '../capture.js';
 import { correctInput } from '../corrections.js';
 import { rebuildPoliciesLocked } from '../policies.js';
 import { writeIntakeFeaturesLocked } from '../intake.js';
@@ -41,6 +41,7 @@ export const registerAdd: RegisterCommand = (program, config) => {
     .option('--reference', '資料として保存する（AIの分類に関係なく資料棚に載せる）')
     .option('--reference-title <text>', '資料の名前（--referenceと一緒に指定。1行・100文字以内）')
     .option('--worked <item>', '作業要約に添える、このセッションで取り組んだ項目（ctx item listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」。項目ごとに繰り返す（--kind work-summaryと--projectが必要。5件まで）', (value: string, previous: string[] | undefined) => [...(previous ?? []), value])
+    .option('--about-item <key>', 'このメモを、次の一手・未解決の1つについてのメモとして残す（ctx item listのキー。プロジェクトの項目は--projectも指定する。--continuesとは一緒に使えない）')
     .option('--attach <path>', 'メモに添えるファイル（PDF・画像など）。Vaultの05_filesに複製し、資料として保存する。本文を省くとファイル名を本文にする')
     .action(async (text, opts) => {
       const c = await config();
@@ -48,7 +49,7 @@ export const registerAdd: RegisterCommand = (program, config) => {
       const attach = opts.attach === undefined ? undefined : { file: resolvePath(String(opts.attach)), name: sanitizeFileName(basename(String(opts.attach))) };
       if (attach && opts.kind !== 'memo') throw new Error('--attachはメモ（--kind memo）にだけ使えます');
       const body = attach && text === undefined && !opts.file ? attach.name : await inputText(text, opts.file, c.capture.maxInputChars);
-      output(await capture(c, {
+      const saved = await capture(c, {
         text: body,
         // 本文を省いてファイルだけを添えたときは標準入力を読まないので、CLIからの入力として記録する。
         source: opts.source ?? (opts.file ? 'file' : text !== undefined || attach ? 'cli' : 'stdin'),
@@ -64,7 +65,11 @@ export const registerAdd: RegisterCommand = (program, config) => {
         ...(opts.referenceTitle !== undefined ? { referenceTitle: opts.referenceTitle } : {}),
         ...(attach ? { attachment: attach } : {}),
         ...(opts.worked !== undefined ? { workedItems: parseWorked(opts.worked as string[]) } : {}),
-      }));
+        ...(opts.aboutItem !== undefined ? { aboutItem: String(opts.aboutItem).toLowerCase() } : {}),
+      });
+      output(saved);
+      // 項目が見当たらないときも本文は保存している。結び付かなかったことを黙って通さない。
+      if (opts.aboutItem !== undefined && (await readInputs(c)).find(i => i.id === saved.inputId)?.about_item === undefined) process.stderr.write('警告: 指定した項目が見当たらないため、項目に結び付けないふつうのメモとして保存しました。ctx item listでキーを確かめてください。\n');
     });
 };
 

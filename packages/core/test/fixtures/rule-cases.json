@@ -26,7 +26,10 @@
     "record-link-parse": "メモの [[ ]] リンクの拾い方（parseLinks）。表示名・見出し付きを含み、埋め込み・コードブロック・インラインコード・URL・空の先は拾わない",
     "record-link-key": "[[ ]] の名前を比べる形（linkKey）。NFKC・小文字・前後の空白を除き、続く空白を1つに",
     "record-link-id": "[[ ]] の先がIDの形か（linkIdOf）。IN-…・日付_IN-…・IDEA-…（末尾の .md と前のフォルダーは除く）",
-    "decision-check-date": "答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内"
+    "decision-check-date": "答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内",
+    "project-resume-date": "休止したプロジェクトの再開を考える日として受け付けるか（projectResumeDateAllowed）。決めた日の翌日から731日以内",
+    "someday-stale": "「いつかやる」の行を見直していないと数えるか（somedayStale）。見直してから30日以上か、見直した記録がない行。再開を考える日を決めたプロジェクトは数えない",
+    "progress-stale": "取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上"
   },
   "cases": [
     {
@@ -8741,6 +8744,197 @@
       "input": {
         "date": "2026-02-30",
         "today": "2026-12-21"
+      },
+      "expected": false
+    },
+    {
+      "rule": "project-resume-date",
+      "name": "2026-12-22",
+      "input": {
+        "date": "2026-12-22",
+        "decided_on": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "project-resume-date",
+      "name": "2026-12-23",
+      "input": {
+        "date": "2026-12-23",
+        "decided_on": "2026-12-22"
+      },
+      "expected": true
+    },
+    {
+      "rule": "project-resume-date",
+      "name": "2028-12-22",
+      "input": {
+        "date": "2028-12-22",
+        "decided_on": "2026-12-22"
+      },
+      "expected": true
+    },
+    {
+      "rule": "project-resume-date",
+      "name": "2028-12-23",
+      "input": {
+        "date": "2028-12-23",
+        "decided_on": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "project-resume-date",
+      "name": "2026-12-21",
+      "input": {
+        "date": "2026-12-21",
+        "decided_on": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "project-resume-date",
+      "name": "2027-02-29",
+      "input": {
+        "date": "2027-02-29",
+        "decided_on": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "someday-stale",
+      "name": "29-days",
+      "input": {
+        "reviewed": "2026-11-23",
+        "resume_on": null,
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "someday-stale",
+      "name": "30-days",
+      "input": {
+        "reviewed": "2026-11-22",
+        "resume_on": null,
+        "today": "2026-12-22"
+      },
+      "expected": true
+    },
+    {
+      "rule": "someday-stale",
+      "name": "never",
+      "input": {
+        "reviewed": null,
+        "resume_on": null,
+        "today": "2026-12-22"
+      },
+      "expected": true
+    },
+    {
+      "rule": "someday-stale",
+      "name": "resume-later",
+      "input": {
+        "reviewed": "2026-01-01",
+        "resume_on": "2027-03-01",
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "someday-stale",
+      "name": "resume-due",
+      "input": {
+        "reviewed": "2026-01-01",
+        "resume_on": "2026-12-22",
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "someday-stale",
+      "name": "never-with-resume",
+      "input": {
+        "reviewed": null,
+        "resume_on": "2027-03-01",
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "progress-stale",
+      "name": "13-days",
+      "input": {
+        "updated": "2026-12-09",
+        "worked": null,
+        "note": null,
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "progress-stale",
+      "name": "14-days",
+      "input": {
+        "updated": "2026-12-08",
+        "worked": null,
+        "note": null,
+        "today": "2026-12-22"
+      },
+      "expected": true
+    },
+    {
+      "rule": "progress-stale",
+      "name": "worked",
+      "input": {
+        "updated": "2026-11-01",
+        "worked": "2026-12-10",
+        "note": null,
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "progress-stale",
+      "name": "note",
+      "input": {
+        "updated": "2026-11-01",
+        "worked": null,
+        "note": "2026-12-10",
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "progress-stale",
+      "name": "worked-and-note",
+      "input": {
+        "updated": "2026-11-01",
+        "worked": "2026-11-20",
+        "note": "2026-12-09",
+        "today": "2026-12-22"
+      },
+      "expected": false
+    },
+    {
+      "rule": "progress-stale",
+      "name": "old-note",
+      "input": {
+        "updated": "2026-11-20",
+        "worked": null,
+        "note": "2026-11-01",
+        "today": "2026-12-22"
+      },
+      "expected": true
+    },
+    {
+      "rule": "progress-stale",
+      "name": "older-note",
+      "input": {
+        "updated": "2026-12-10",
+        "worked": null,
+        "note": "2026-11-01",
+        "today": "2026-12-22"
       },
       "expected": false
     },

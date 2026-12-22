@@ -12,11 +12,11 @@ import { dismissResolutionHint } from '../resolution-hints.js';
 import { unfoldItem } from '../item-folds.js';
 import { Vault, hash } from '../storage.js';
 import { DECISION_REASON_CHARS, decisionsByResolution, readItemOptions } from '../item-options.js';
-import { DECISION_CHECK_MAX_DAYS, DECISION_CHECK_NOTE_CHARS, addMonthsClamped, answerDecisionCheck, decisionCheckViews, readDecisionChecks, type DecisionCheckOutcome } from '../item-decision-checks.js';
+import { DECISION_CHECK_MAX_DAYS, DECISION_CHECK_NOTE_CHARS, answerDecisionCheck, decisionCheckViews, readDecisionChecks, type DecisionCheckOutcome } from '../item-decision-checks.js';
 import { todayIn } from '../item-schedules.js';
 import { readDueLoad } from '../today.js';
 import { DUE_LOAD_DAYS_MAX } from '../item-load.js';
-import { output, positive, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { dateOrMonthsArg, output, positive, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 import { parseRepeat, registerItemMarkCommands } from './item-marks.js';
 
 /** item: NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、未解決へ戻す。印（期日・手間の目安など）はitem-marks.ts。 */
@@ -56,6 +56,7 @@ function showCommand(item: Command, config: LoadConfig): void {
         prerequisites: detail.prerequisites,
         dependents: detail.dependents,
         references: detail.references,
+        item_notes: detail.notes,
         history: detail.history,
         past_checks: detail.past_checks,
         problems: detail.problems,
@@ -212,12 +213,7 @@ function dismissHintCommand(item: Command, config: LoadConfig): void {
 }
 
 /** 答え合わせの日の引数（YYYY-MM-DDか、今日からの月数「3m」）。 */
-function checkOnArg(value: string, today: string): string {
-  const months = /^(\d{1,2})m$/.exec(value);
-  if (months) return addMonthsClamped(today, Number(months[1]));
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('答え合わせの日はYYYY-MM-DDか、1m・3mのような月数で指定してください');
-  return value;
-}
+const checkOnArg = (value: string, today: string): string => dateOrMonthsArg('答え合わせの日', value, today);
 
 function decisionCheckCommands(item: Command, config: LoadConfig): void {
   const check = item.command('decision-check').description('決めたことの答え合わせ: 解決にしたときに付けた答え合わせの日が来た決めごとを確かめ、よかった・まずかった・まだ分からないを残す（AIは評価しない）');

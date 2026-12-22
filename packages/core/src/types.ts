@@ -86,6 +86,11 @@ export interface CaptureRequest {
   attachment?: { file: string; name: string; bytes?: number; sha256?: string };
   /** 作業要約に添える、作業したAIが進めた次の一手（worked-items.ts）。プロジェクトを指定した作業要約にだけ付けられる。 */
   workedItems?: { key: string; state: 'progressed' | 'maybe-done'; quote?: string }[];
+  /**
+   * 項目についてのメモとして書くときの、次の一手・未解決の項目キー（about-item.ts）。置き場はproject（省くとプロジェクト未定）で決める。
+   * メモにだけ付けられる。項目が見当たらないときは、結び付けのないふつうのメモとして保存する（本文を失わない）。
+   */
+  aboutItem?: string;
 }
 export interface CaptureResult { inputId: string; deduped: boolean; path: string; receivedAt: string }
 export interface Input {
@@ -100,6 +105,8 @@ export interface Input {
   attachment?: { path: string; name: string; bytes: number; sha256: string };
   /** 作業したAIが作業要約に添えた、進めた次の一手（項目キー・進めた／終えたかも・根拠の引用）。 */
   worked_items?: { key: string; state: 'progressed' | 'maybe-done'; quote?: string | undefined }[];
+  /** 本人がこのメモを書くときに選んだ、次の一手・未解決の項目（置き場・キー・欄・根拠の入力・本文）。 */
+  about_item?: { project_id: string; item_key: string; section: 'next' | 'open'; input_id: string; text: string };
 }
 export interface Project {
   id: string; title: string; aliases: string[]; keywords: string[]; status: string;

@@ -10,11 +10,16 @@ import { decisionLabel, decisionsByResolution, type ItemOptionsRecord } from './
 import { DECISION_CHECK_RECENT, decidedText, decisionCheckOutcomeLabels, decisionCheckViews, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { mergedSources, readProjects } from './projects.js';
 import { Vault } from './storage.js';
+import { readCorrectionChains } from './corrections.js';
+import { clipText } from './markdown-text.js';
+import { redactText, secretSettings } from './secrets.js';
 import { workedStateLabels, type WorkedState } from './worked-items.js';
 import type { HubConfig } from './types.js';
 
+/** 項目の詳細に添える、項目についてのメモの抜粋の文字数。 */
+export const ITEM_NOTE_EXCERPT_CHARS = 200;
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'options' | 'round-keep' | 'resolution' | 'decision-check';
+export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'options' | 'round-keep' | 'resolution' | 'decision-check' | 'note';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -27,6 +32,8 @@ export interface ItemDetail {
   dependents: { project_id: string; key: string; text: string }[];
   /** 本人が添えた資料。記録は原文の場所（見つからなければnull）を添える。 */
   references: ({ kind: 'input'; input_id: string; title: string | null; path: string | null } | { kind: 'url'; url: string; title: string | null })[];
+  /** 本人がこの項目について書いたメモ（新しい順に20件まで。全部の件数はitem.notes.count）。excerptは最新の訂正の本文の頭（秘密情報は伏せ字）。 */
+  notes: { input_id: string; at: string; path: string; excerpt: string }[];
   history: ItemHistoryEntry[];
   /**
    * 選択肢を並べた未解決に添える、同じプロジェクトで前に決めたことの答え合わせ（答えた日の新しい順に{@link DECISION_CHECK_RECENT}件まで）。
@@ -137,6 +144,17 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     const named = (w.worked_items ?? []).filter(n => workKeys.has(n.key)).sort((a, b) => Number(a.key !== item.key) - Number(b.key !== item.key))[0];
     if (named) history.push({ at: w.occurred_at, kind: 'work', label: workLabel(named.state, w.tool), id: w.id, former: named.key !== item.key });
   }
+  // 本人がこの項目について書いたメモ。どの項目のメモかは項目一覧（item-notes.ts）が決める。
+  const notes: ItemDetail['notes'] = [];
+  if (item.notes) {
+    const settings = secretSettings(config), chains = new Map((await readCorrectionChains(config)).map(c => [c.root.id, c]));
+    for (const id of item.notes.input_ids) {
+      const chain = chains.get(id);
+      if (!chain) continue;
+      notes.push({ input_id: id, at: chain.root.occurred_at, path: chain.root.path, excerpt: clipText(redactText(chain.latest.text, settings).text, ITEM_NOTE_EXCERPT_CHARS) });
+      history.push({ at: chain.root.occurred_at, kind: 'note', label: 'メモを書いた', id, former: false });
+    }
+  }
   if (input) history.unshift({ at: input.occurred_at, kind: 'origin', label: item.action ? '次の一手として足した' : 'メモから読み取った', id: input.id, former: false });
   // 同じ時刻なら元のメモを先に、記録は作った順に並べる（Array.prototype.sortは安定）。
   history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -158,7 +176,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const past_checks: ItemDetail['past_checks'] = item.options && !item.resolution ? decisionCheckViews(decisionChecks as unknown as DecisionCheckRecord[], resolutions as unknown as ItemResolution[], decisions, config.timezone).answered
     .filter(v => v.projectId === projectId && v.answeredOn).sort((a, b) => b.answeredOn!.localeCompare(a.answeredOn!) || b.id.localeCompare(a.id)).slice(0, DECISION_CHECK_RECENT)
     .map(v => ({ resolution_id: v.resolution, decided: decidedText(personal ? v : { text: v.text }), outcome: v.outcome as 'good' | 'bad', note: personal ? v.note ?? null : null, resolved_on: v.resolvedOn, answered_on: v.answeredOn! })) : [];
-  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, references, history, past_checks, problems };
+  return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, references, notes, history, past_checks, problems };
 }
 
 /** 作業したAIの名指しの経緯の文。 */
@@ -281,6 +299,7 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       return null;
     case 'origin':
     case 'work':
+    case 'note':
       return null;
   }
 }
@@ -317,6 +336,8 @@ export function itemSummary(i: NowItem, personal = true) {
     progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: personal ? i.progress.note ?? null : null } : null,
     someday: i.someday ? { since: i.someday.since, reviewed: i.someday.reviewed } : null,
     ...(i.worked ? { worked: { on: i.worked.on, state: i.worked.state, tool: i.worked.tool ?? null, input_id: i.worked.input_id } } : {}),
+    // 本人がこの項目について書いたメモは、あるときだけ件数と最後の日を載せる（中身は項目の詳細で示す）。
+    ...(i.notes ? { notes: { count: i.notes.count, on: i.notes.on } } : {}),
     ...(i.hints?.length ? { maybe_done: i.hints.map(h => ({ input_id: h.input_id, quote: h.quote })) } : {}),
     ...(i.action ? { added_by_person: true, ...(i.action.from ? { from: i.action.from } : {}) } : {}),
   };

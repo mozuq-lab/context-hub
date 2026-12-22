@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { scheduleDateSchema } from '../item-schedules.js';
 import { waitingDays } from '../item-waits.js';
-import { PROGRESS_STALE_DAYS, prerequisiteHold, progressStale } from '../item-progress.js';
+import { PROGRESS_STALE_DAYS, prerequisiteHold, progressStale, progressTouched } from '../item-progress.js';
 import { UNASSIGNED_SCOPE } from '../item-resolutions.js';
 import { listText } from '../markdown-text.js';
 import { ROWS_MAX, byPlace, defineStage, itemRef, itemRow, nestedRows, place, rowText, type DigestContext } from './shared.js';
@@ -24,7 +24,7 @@ export const progressStaleStage = defineStage({
       item({ scope, item: i, waitingRow }) {
         // AIに任せた項目は「動きのないAIに任せた項目」で見るので重ねない。
         if (waitingRow || i.delegation || !i.progress) return;
-        if (!held(i) && progressStale({ ...i.progress, worked: i.worked?.on }, today)) rows.push({ ...itemRow(scope, i), since: i.progress.since, updated: i.progress.updated, ...(i.progress.note !== undefined ? { note: i.progress.note } : {}) });
+        if (!held(i) && progressStale({ ...i.progress, worked: progressTouched(i) }, today)) rows.push({ ...itemRow(scope, i), since: i.progress.since, updated: i.progress.updated, ...(i.progress.note !== undefined ? { note: i.progress.note } : {}) });
       },
       finish() {
         rows.sort((a, b) => a.updated.localeCompare(b.updated) || byPlace(a, b));

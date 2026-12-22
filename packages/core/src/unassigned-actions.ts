@@ -12,6 +12,7 @@ import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rou
 import { effectiveEfforts, effortLabel, readItemEfforts, type ItemEffortRecord } from './item-efforts.js';
 import { effectiveSteps, readItemSteps, stepsLabel, type ItemStepsRecord } from './item-steps.js';
 import { effectiveProgress, progressLabel, readItemProgress, type ItemProgressRecord } from './item-progress.js';
+import { effectiveNotes, readItemNotes, type ItemNote } from './item-notes.js';
 import { effectiveContexts, readItemContexts, type ItemContextRecord } from './item-contexts.js';
 import { effectiveReferences, readItemReferences, type ItemReferenceRecord } from './item-references.js';
 import { effectiveWaits, readItemWaits, waitingLabel, type ItemWaitRecord } from './item-waits.js';
@@ -88,7 +89,7 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords }
+export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords; /** 項目についてのメモ（item-notes.ts）。 */ notes?: ItemNote[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
@@ -173,11 +174,14 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     if (rows.length) found.push({ memo, rows });
   }
   found.sort((a, b) => Date.parse(b.memo.occurred_at) - Date.parse(a.memo.occurred_at) || b.memo.input_id.localeCompare(a.memo.input_id));
-  // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、一覧から外す（item-folds.ts）。本人の行動はまとめない。
+  // 本人が項目について書いたメモ。行動だけでなく、AIが挙げた行にも付く（片付けた行にも残す）。
+  const listed = [...ownItems, ...found.flatMap(f => f.rows)], notes = effectiveNotes(records.notes ?? [], UNASSIGNED_SCOPE, listed, closed, units.map(u => u.chain.root), config.timezone);
+  for (const item of listed) { const n = notes.get(item.key); if (n) item.notes = n; }
+  // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、一覧から外す（item-folds.ts）。本人の行動と、項目についてのメモのある行はまとめない。
   const foldRows = new Map<string, FoldRow>(), ownAt = new Map(own.map(u => [u.chain.root.id, Date.parse(u.chain.root.occurred_at)]));
   const foldResolution = (r: NowItem['resolution']) => r ? { at: r.at, ...(r.action === 'exclude' ? { action: 'exclude' as const } : {}) } : null;
   for (const i of ownItems) foldRows.set(i.key, { key: i.key, section: 'next', text: i.text, input_id: i.input_id, at: ownAt.get(i.input_id) ?? 0, own: true, resolution: foldResolution(i.resolution) });
-  for (const { memo, rows } of found) for (const r of rows) if (!foldRows.has(r.key)) foldRows.set(r.key, { key: r.key, section: 'next', text: r.text, input_id: memo.input_id, at: Date.parse(memo.occurred_at), resolution: foldResolution(r.resolution) });
+  for (const { memo, rows } of found) for (const r of rows) if (!foldRows.has(r.key)) foldRows.set(r.key, { key: r.key, section: 'next', text: r.text, input_id: memo.input_id, at: Date.parse(memo.occurred_at), ...(r.notes ? { locked: true } : {}), resolution: foldResolution(r.resolution) });
   const folded = computeScopeFolds([...foldRows.values()], foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE));
   for (const entry of found) entry.rows = entry.rows.filter(r => !folded.into.has(r.key));
   for (const { memo, rows } of found) {
@@ -233,6 +237,7 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.occurrences = (await readItemOccurrences(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.roundKeeps = (await readItemRoundKeeps(vault)).records; } catch { /* 上のとおり。 */ }
   records.folds = await readFoldRecords(vault);
+  records.notes = await readItemNotes(vault, units.map(u => u.chain.root));
   const built = buildUnassigned(config, units, now, resolutions, records);
   const items = await writeIfChanged(vault, unassignedItemsPath, built.items, raw => nowItemsSchema.parse(JSON.parse(raw)));
   return { actions: await writeIfChanged(vault, unassignedActionsPath, built.actions, raw => unassignedActionsSchema.parse(JSON.parse(raw))), items };

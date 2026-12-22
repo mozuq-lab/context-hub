@@ -82,11 +82,16 @@ function updatedOn(record: Pick<ItemProgressRecord, 'created_at' | 'progress'>, 
 /** NOWの行末に付ける表示。ひとことは載せない（NOWは別AI向けの資料の元になるため）。 */
 export const progressLabel = (progress: Pick<NowItemProgress, 'since'>): string => `取りかかり中 ${progress.since}から`;
 /**
- * 最後に動いた日: 印・ひとことを更新した日と、作業したAIが作業要約でこの項目を名指しした日（項目一覧のworked.on）の新しいほう。
- * 本人の更新ではないが、作業が続いていることを示すので、止まった取りかかり中の判断に使う。
+ * 最後に動いた日: 印・ひとことを更新した日と、作業したAIが作業要約でこの項目を名指しした日（項目一覧のworked.on）・本人がこの項目について書いた最後のメモの日（notes.on）の新しいほう。
+ * 印の更新ではないが、作業が続いていることを示すので、止まった取りかかり中の判断に使う（workedにはprogressTouchedの値を渡す）。
  */
 export const progressMoved = (progress: Pick<NowItemProgress, 'updated'>, worked?: string): string => worked !== undefined && worked > progress.updated ? worked : progress.updated;
-/** 印もひとことも、作業要約での名指しも、PROGRESS_STALE_DAYS日以上ないか。 */
+/** 取りかかり中の項目を、印の更新のほかに動かした日（作業したAIの名指しと、本人が項目について書いたメモの新しいほう）。progressMovedなどのworkedに渡す。 */
+export function progressTouched(item: Pick<NowItem, 'worked' | 'notes'>): string | undefined {
+  const days = [item.worked?.on, item.notes?.on].filter((d): d is string => d !== undefined).sort();
+  return days.at(-1);
+}
+/** 印もひとことも、作業要約での名指しも、項目についてのメモも、PROGRESS_STALE_DAYS日以上ないか。 */
 export const progressStale = (progress: Pick<NowItemProgress, 'updated'> & { worked?: string | undefined }, today: string): boolean => waitingDays(progressMoved(progress, progress.worked), today) >= PROGRESS_STALE_DAYS;
 /** HOME・ふりかえり・CLIでの表示（始めてからの日数と、ひとこと）。 */
 export function progressDetail(progress: Pick<NowItemProgress, 'since' | 'updated' | 'note'> & { worked?: string | undefined }, today: string): string {

@@ -323,10 +323,20 @@ test('CLIで項目を「いつかやる」へ移すとHOMEの次の一手から�
  const listed=JSON.parse((await cli(config,['someday','list'])).out) as {kind:string;stale:boolean}[];
  expect(listed.map(e=>e.kind)).toEqual(['item','project']);
  expect(listed.every(e=>e.stale===false)).toBe(true);
+ // 再開を考える日。同じ日に再開・休止し直した後の同じ指定は、前の休止の間の見直しの再送にしない。
+ const resumeOn=async()=>(JSON.parse((await cli(config,['someday','list'])).out) as {kind:string;resume_on?:string}[]).find(e=>e.kind==='project')!.resume_on;
+ const setStatus=async(status:string)=>{const h=JSON.parse((await cli(config,['project','list'])).out).find((p:{id:string})=>p.id==='old').hash;expect((await cli(config,['project','status','old','--set',status,'--hash',h,'--confirm'])).code).toBe(0);};
+ expect(JSON.parse((await cli(config,['someday','keep-project','old','--resume-on','3m','--confirm'])).out)).toMatchObject({deduped:false});
+ expect(JSON.parse((await cli(config,['someday','keep-project','old','--resume-on','3m','--confirm'])).out)).toMatchObject({deduped:true});
+ const resume=await resumeOn();expect(resume).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+ await setStatus('active');await setStatus('paused');
+ expect(await resumeOn()).toBeUndefined();
+ expect(JSON.parse((await cli(config,['someday','keep-project','old','--resume-on','3m','--confirm'])).out)).toMatchObject({deduped:false});
+ expect(await resumeOn()).toBe(resume);
  expect((await cli(config,['someday','idea','IDEA-00000000000000000000000000','bogus','--confirm'])).code).not.toBe(0);
  expect(JSON.parse((await cli(config,['item','someday','hub',key,'--clear','--confirm'])).out)).toMatchObject({someday:null});
  expect(await home()).toContain('  - 利用者に見せる');
-},30000);
+},60000);
 test('CLIで週次レビューの点検の一覧を確かめ、本人の確認付きで見直したと記録するとHOMEとふりかえりに日付が出る',async()=>{
  const{root,config}=await setup();await cli(config,['init']);
  await cli(config,['project','add','hub','--title','集約ツール']);
