@@ -459,11 +459,13 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item delegate <pr
 - 質問も答えも項目の詳細の経緯に残ります。項目の状態・期日・ほかの印は変わりません。
 - **質問と答えはNOWに載せません。** 整理用のモデルへ渡す資料にも足しません。答えは本人がエージェントへ書いたものなので、MCPでは返します（秘密情報らしい文字列は伏せ字にします）。秘密情報らしい文字列を含む質問は、MCPが保存前に断ります。
 - 印を外した項目の質問は「AIからの質問」に出しません。項目を行動にしたとき（引き取り）は、質問も行動へ引き継ぎます。
+- 休止中のプロジェクトの質問も「AIからの質問」に出します（エージェントは休止中のプロジェクトの項目も受け取れるため）。
+- 定例の項目では、今回の分を完了・見送りにしても質問と答えは残ります。前の回の質問が答えを待ったままだと次の質問を残せないので、要らなければ取り下げてください。
 
 ```sh
 node packages/core/dist/cli.js --config "<設定ファイル>" item answer <project-id> <key> "税込みで比べる" --confirm
 node packages/core/dist/cli.js --config "<設定ファイル>" item answer <project-id> <key> --dismiss --confirm   # 答えずに取り下げる
-node packages/core/dist/cli.js --config "<設定ファイル>" item question <project-id> <key> "価格は税込みで比べますか" --choice 税込み 税抜き --tool codex   # エージェントが質問を残す（MCPが使えないとき）
+node packages/core/dist/cli.js --config "<設定ファイル>" item question <project-id> <key> "価格は税込みで比べますか" --choice 税込み 税抜き --tool codex   # 本人が、AIに聞かれたことを質問として残す
 ```
 
 質問はMCPの`contexthub_ask_owner`が`operation: item-question`の受付ファイル（`question`・`choices`・`tool`。本人の確認を経ないので`confirmed`は付けない）として、答えはアプリの対応版が`operation: item-answer`の受付ファイル（`question_id`と`action`。`answer`は答えを本文に、`dismiss`は本文を空に）として依頼します。`question_id`は項目一覧の`question`の`ask_id`です。別の質問に変わっていた答えなどは`question-refused`で断ります（`not-delegated`・`open`・`missing`・`changed`・`answered`）。聞く・答える・直す・取り下げるたびに`90_system/item-questions/QST-*.json`を残し、項目ごとに最後の記録を有効とします。項目一覧の各項目には、最後の質問の今の状態を`question`（`id`・`ask_id`・`state`・`text`・`choices`・`by`・`asked_on`・`answer`・`answered_on`）として書きます。読めない記録はNOW・HOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。上限は`intake-features.json`の`item_questions`です。

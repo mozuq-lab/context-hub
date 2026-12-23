@@ -27,6 +27,7 @@ import { inspectPeople } from '../people.js';
 import type { NowItemPromise } from '../item-promises.js';
 import type { NowItemDelegation } from '../item-delegations.js';
 import type { NowItemQuestion } from '../item-question-fields.js';
+import { questionWaiting } from '../item-questions.js';
 
 /** 「プロジェクト未定」の項目一覧を返す関数の結果。HOMEは作り直した結果を、読み取りだけの呼び出し元は書いてある一覧を渡す。 */
 export interface UnassignedSource { items: { items: NowItem[] } }
@@ -66,6 +67,8 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // 本人が「AIに任せる」の印を付けた項目。「次の一手」の一覧・期日の欄・連絡待ち・取りかかり中・先待ちから外し、「次の一手」の先頭の「AIに任せた」にまとめる（期日は行に添える）。
  // 相手とひとことはHOME・アプリ・MCPのcontexthub_delegatedにだけ示す（NOWには載せない）。workedは作業したAIが作業要約で最後に名指しした日、questionは任されたAIからの質問（答えを待っているものは「AIからの質問」にも出す）。
  const delegated:{since:string;id:string;place:string;text:string;delegation:NowItemDelegation;worked?:string;question?:NowItemQuestion;dates:string}[]=[];
+ // 休止中のプロジェクトの、答えを待っているAIからの質問。休止中でもAIは任された項目を受け取れるので、質問だけは示す（ほかの欄には出さない）。
+ const pausedQuestions:typeof delegated=[];
  // 本人が「頼まれたこと」の印を付けた項目。「次の一手」の一覧からは外し、「頼まれたこと」の欄にまとめる（期日の欄・取りかかり中などには今までどおり出す）。
  // 相手はHOMEとアプリにだけ示す（NOWには載せない）。dueは返すと言った日（項目の期日）。
  const promised:{since:string;due:string|null;id:string;place:string;text:string;promise:NowItemPromise;dates:string}[]=[];
@@ -119,6 +122,10 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   if(lifecycle==='active'){const metrics=projectMetricSummaries(metricRecords,metricValues,project.id,today,config.timezone);if(metrics.length)listed.at(-1)!.row+=` / 数字: ${metrics.map(m=>plain(metricSummaryLabel(m))).join('・')}`;
    // 本人が見張っている懸念の件数（重さ「大」の数）。中身はプロジェクトの画面と`ctx project concern`で見る。
    const concerns=concernCountLabel(latestConcerns(concernRecords,project.id)?.concerns??[]);if(concerns)listed.at(-1)!.row+=` / ${concerns}`;}
+  if(lifecycle==='paused'&&target===now)try{
+   for(const i of (await readNowItems(vault,project.id))?.items??[])if(i.resolution===null&&!i.someday&&i.delegation&&questionWaiting(i))
+    pausedQuestions.push({since:i.delegation.since,id:project.id,place:`[${plain(project.title)}](${now})（休止中）`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,delegation:i.delegation,question:i.question,dates:''});
+  }catch{nextProblems.push(`- [NOW項目の記録が不正です](90_system/now-items/${project.id}.json)`);}
   // 進行中のプロジェクトの、本人が完了と報告していない次の一手。NOWと同時に書かれる項目一覧から読む。
   if(lifecycle==='active'&&target===now)try{
    const list=await readNowItems(vault,project.id);
@@ -193,5 +200,5 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  if(promised.some(p=>p.promise.person!==undefined))try{for(const p of (await inspectPeople(vault)).people)personNames.set(p.id,p.name);}catch{/* 読めない定義はHOMEとdoctorで示す。 */}
  // 連絡待ちの「返事が来たかも」（item-wait-replies.ts）。HOMEと今日の見通しが計算して入れる（入れなければ出さない）。
  const replies:WaitReply[]=[];
- return{replies,today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,delegated,promised,personNames,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
+ return{replies,today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,delegated,pausedQuestions,promised,personNames,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
 }

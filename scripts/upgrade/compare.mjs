@@ -37,15 +37,15 @@ export async function snapshot(vaultPath) {
       files[path] = createHash('sha256').update(isGenerated(path) ? withoutTimes(raw.toString('utf8')) : raw).digest('hex');
       const scope = /^90_system\/now-items\/([^/]+)\.json$/.exec(path)?.[1];
       if (scope) lists[scope] = JSON.parse(raw.toString('utf8'));
-      if (/^(HOME|10_projects\/[^/]+\/NOW)\.md$/.test(path)) texts[path] = withoutTimes(raw.toString('utf8'));
+      if (isGenerated(path) && path.endsWith('.md')) texts[path] = withoutTimes(raw.toString('utf8'));
     }
   };
   await walk('');
   return { files, lists, texts };
 }
 export const isGenerated = path => generated.some(p => p.test(path));
-/** 生成した時刻の欄と、それを含む内容のハッシュだけを伏せる（ほかの日時は内容として比べる）。 */
-export const withoutTimes = text => text.replace(/("generated_at":\s*)"[^"]*"/g, '$1"-"').replace(/^(generated_(?:at|hash): |生成時点: ).*$/gm, '$1-');
+/** 生成した時刻の欄（ふりかえりの分単位の期間を含む）と、それを含む内容のハッシュだけを伏せる（ほかの日時は内容として比べる）。 */
+export const withoutTimes = text => text.replace(/("generated_at":\s*)"[^"]*"/g, '$1"-"').replace(/^(generated_(?:at|hash): |生成時点: ).*$/gm, '$1-').replace(/^(期間: ).*\d{2}:\d{2} 〜 .*$/gm, '$1-');
 
 const marksOf = item => Object.entries(item).filter(([k, v]) => !NOT_MARKS.has(k) && v !== null && v !== undefined);
 const name = (scope, item) => `${scope}「${item.label ?? ''}${item.text}」`;
@@ -96,7 +96,19 @@ export function newIssues(before, after, rules = intended) {
   return after.filter(i => !before.includes(i) && !allowed(rules, 'issue', i)).map(i => `doctorに新しい指摘が出ました: ${i}`);
 }
 
-/** HOME・NOWの行の違い（参考）。 */
+/**
+ * 見本の記録の名前（節目・数字・資料など）が、前は載っていた生成物から消えていないか。項目一覧に出ない記録を、新しい版が読まなくなったことに気付くため。
+ * 最近の記録だけを並べるREVIEW・DIGESTは、新しい記録が届くと入れ替わるので見ない。どの生成物にも載らない名前は見本の誤りなので、それも知らせる。
+ */
+export function compareNames(before, after, names) {
+  return names.flatMap(word => {
+    const paths = Object.keys(before.texts).filter(p => p !== 'REVIEW.md' && p !== 'DIGEST.md' && before.texts[p].includes(word)).sort();
+    if (!paths.length) return [`見本の記録がどの生成物にも載っていません（scripts/upgrade/sample.mjsを確かめてください）: ${word}`];
+    return paths.filter(p => !(after.texts[p] ?? '').includes(word)).map(p => `生成物から記録がなくなりました: ${p}の「${word}」`);
+  });
+}
+
+/** 生成物（.md）の行の違い（参考）。 */
 export function changedLines(before, after) {
   return Object.keys(before.texts).sort().flatMap(path => {
     const a = before.texts[path].split('\n'), b = (after.texts[path] ?? '').split('\n');

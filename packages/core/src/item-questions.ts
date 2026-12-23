@@ -91,23 +91,27 @@ const answerSchema = z.object({ ...base, questionId: questionIdSchema, answer: z
 
 const sameChoices = (a: readonly string[] | undefined, b: readonly string[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 
-/** 片付いていない今の項目と、そこに効いている質問を読む（Writerロック内）。 */
-async function target(vault: Vault, scope: Awaited<ReturnType<typeof itemRecordScope>>, projectId: string, itemKey: string) {
+/**
+ * 片付いていない今の項目と、そこに効いている質問を読む（Writerロック内）。
+ * askIdを指定すると、項目のキーが見つからないとき、その質問が付いている今の項目を使う。任されたAIの作業要約が届くたびに
+ * 同じ文面の項目のキーが変わるので、変わる前の端末から送った答えを失わないため（質問のIDは変わらない）。
+ */
+async function target(vault: Vault, scope: Awaited<ReturnType<typeof itemRecordScope>>, projectId: string, itemKey: string, askId?: string) {
   // 統合済みのプロジェクトの項目は統合先のNOWにある（キーも統合先のものになる）。
   scope.assertOpen();
   const list = (await readNowItems(vault, projectId))?.items ?? [], resolved = activeResolutions(await readItemResolutions(vault), projectId);
-  const item = list.find(i => i.key === itemKey);
+  const { byKey } = effectiveItemRecords((await readItemQuestions(vault)).records, projectId, list, resolved, questionCleared);
+  const item = list.find(i => i.key === itemKey) ?? (askId === undefined ? undefined : list.find(i => byKey.get(i.key)?.question.ask_id === askId));
   if (!item) throw new ItemTargetError({ code: 'item-missing' }, 'NOWに該当する項目がありません。最新のNOWで確認してください');
   assertRecordTarget(scope.unassigned, item);
-  const closed = resolved.get(itemKey);
+  const closed = resolved.get(item.key);
   if (closed) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, 'この項目は既に解決済みか、誤りとして外しています');
-  const current = effectiveItemRecords((await readItemQuestions(vault)).records, projectId, list, resolved, questionCleared).byKey.get(itemKey);
-  return { list, resolved, item, current };
+  return { list, resolved, item, current: byKey.get(item.key) };
 }
 /** 記録を書く（Writerロック内）。 */
-async function write(vault: Vault, r: Base, item: { section: string; text: string; input_id: string }, id: string, question: ItemQuestion): Promise<void> {
+async function write(vault: Vault, r: Base, item: { key: string; section: string; text: string; input_id: string }, id: string, question: ItemQuestion): Promise<void> {
   const record: ItemQuestionRecord = {
-    schema_version: 1, id, project_id: r.projectId, item_key: r.itemKey, section: item.section as ItemSection, text: item.text, input_id: item.input_id, question,
+    schema_version: 1, id, project_id: r.projectId, item_key: item.key, section: item.section as ItemSection, text: item.text, input_id: item.input_id, question,
     source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
   };
   if (!await vault.create(questionPath(id), JSON.stringify(itemQuestionRecordSchema.parse(record), null, 2) + '\n')) throw new Error('AIからの質問の記録が競合しました');
@@ -158,12 +162,13 @@ export async function answerItemQuestion(config: HubConfig, request: AnswerQuest
       const previous = (await readItemQuestions(vault, { raw: true })).records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
         const q = previous.question;
-        if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey || q.ask_id !== r.questionId || q.state !== state || (q.answer ?? null) !== answer) throw new Error('同じ受付IDで別の答えが記録されています');
+        // 項目のキーは、受け付けたときに今の項目のものに読み替えていることがある（質問のIDで同じ依頼と分かる）。
+        if (previous.project_id !== r.projectId || q.ask_id !== r.questionId || q.state !== state || (q.answer ?? null) !== answer) throw new Error('同じ受付IDで別の答えが記録されています');
         await scope.rebuild();
         return done(true);
       }
     }
-    const { item, current } = await target(vault, scope, r.projectId, r.itemKey);
+    const { item, current } = await target(vault, scope, r.projectId, r.itemKey, r.questionId);
     if (!current) throw refuse('missing');
     const q = current.question;
     if (q.ask_id !== r.questionId) throw refuse('changed');

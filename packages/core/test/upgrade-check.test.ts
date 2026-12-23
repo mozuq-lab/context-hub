@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { changedLines, compareSettled, compareUpgrade, intended, isGenerated, newIssues, withoutTimes, type UpgradeItem, type UpgradeSnapshot } from '../../../scripts/upgrade/compare.mjs';
+import { changedLines, compareNames, compareSettled, compareUpgrade, intended, isGenerated, newIssues, withoutTimes, type UpgradeItem, type UpgradeSnapshot } from '../../../scripts/upgrade/compare.mjs';
 
 // 前の版のVaultを新しい版で動かす確かめ（npm run upgrade-check）の、比べ方の規則。実際に2つの版を動かすのはCIのupgradeジョブ。
 const item = (key: string, text: string, extra: Partial<UpgradeItem> = {}): UpgradeItem => ({ key, section: 'next', text, label: '', input_id: 'IN-1', resolution: null, schedule: null, ...extra });
@@ -31,6 +31,12 @@ test('項目の印がなくなる・値が変わると失敗し、新しい版�
   expect(compareUpgrade(before, vault([item('k1', '書く', { waiting: { id: 'WAIT-1', since: '2026-11-02' } })]))).toEqual(['項目の印が変わりました: hub「書く」のwaiting', '項目の印がなくなりました: hub「書く」のcontexts']);
 });
 
+test('項目一覧に出ない記録の名前が生成物から消えると失敗し、見本がどこにも載っていないことも知らせる', () => {
+  const texts = (home: string): UpgradeSnapshot => ({ files: {}, lists: {}, texts: { 'HOME.md': home, 'REVIEW.md': 'x' } });
+  expect(compareNames(texts('数字: 原稿 120枚'), texts('数字: 原稿 121枚'), ['原稿'])).toEqual([]);
+  expect(compareNames(texts('数字: 原稿 120枚'), texts('数字なし'), ['原稿', '節目'])).toEqual(['生成物から記録がなくなりました: HOME.mdの「原稿」', '見本の記録がどの生成物にも載っていません（scripts/upgrade/sample.mjsを確かめてください）: 節目']);
+});
+
 test('意図した変更は理由とPRを添えたものだけ認める', () => {
   const before = vault([item('k1', '書く')], { '90_system/old/a.json': '1' }), after = vault([]);
   expect(compareUpgrade(before, after, [{ file: /^90_system\/old\//, item: /^書く$/, reason: '置き場をやめた', since: '#1' }])).toEqual([]);
@@ -42,6 +48,6 @@ test('意図した変更は理由とPRを添えたものだけ認める', () => 
 test('2回目の書き換えは、生成した時刻だけの違いを除いて知らせる', () => {
   const first = vault([]), second = vault([], { 'HOME.md': '1', '10_projects/hub/NOW.md': '2' });
   expect(compareSettled(first, second)).toEqual(['2回目の実行で書き換わりました: 10_projects/hub/NOW.md', '2回目の実行で増えました: HOME.md']);
-  expect(withoutTimes('generated_at: 2026-12-23T00:00:00Z\ngenerated_hash: sha256:aa\n生成時点: 2026-12-23\n期日 2026-12-24\n{"generated_at":"2026"}')).toBe('generated_at: -\ngenerated_hash: -\n生成時点: -\n期日 2026-12-24\n{"generated_at":"-"}');
+  expect(withoutTimes('generated_at: 2026-12-23T00:00:00Z\ngenerated_hash: sha256:aa\n生成時点: 2026-12-23\n期間: 2026-12-16 19:00 〜 2026-12-23 19:00\n期日 2026-12-24\n{"generated_at":"2026"}')).toBe('generated_at: -\ngenerated_hash: -\n生成時点: -\n期間: -\n期日 2026-12-24\n{"generated_at":"-"}');
   expect(changedLines({ files: {}, lists: {}, texts: { 'HOME.md': 'a\nb' } }, { files: {}, lists: {}, texts: { 'HOME.md': 'b\nc' } })).toEqual(['--- HOME.md', '-a', '+c']);
 });

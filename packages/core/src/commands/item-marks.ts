@@ -23,6 +23,7 @@ import { setItemMilestone, readItemMilestones } from '../item-milestones.js';
 import { latestMilestones, readProjectMilestones } from '../project-milestones.js';
 import { keepItemRounds } from '../item-rounds.js';
 import { rebuildPeople } from '../people.js';
+import { findSecrets, secretSettings } from '../secrets.js';
 import { SOMEDAY_REVIEW_DAYS } from '../someday.js';
 import { Vault, hash } from '../storage.js';
 import { output, type LoadConfig } from '../cli-shared.js';
@@ -304,11 +305,12 @@ function questionCommands(item: Command, config: LoadConfig): void {
     const last = (await readItemQuestions(vault)).records.filter(r => r.project_id === id && r.item_key === key).at(-1);
     return last && last.source === 'cli' && last.source_event_id?.startsWith(`cli:${key}:${tag}:`) ? last.source_event_id : `cli:${key}:${tag}:${last?.id ?? 'none'}`;
   };
-  item.command('question <project> <key> <text>').description(`「AIに任せる」の印を付けた項目に、任されたAIの質問を1つ残す（MCPのcontexthub_ask_ownerと同じ。1行${QUESTION_TEXT_CHARS}文字以内）。HOMEの「AIからの質問」とアプリに出て、本人の答えはctx item delegatedで受け取る。答えが付くまで次の質問は残せない`)
+  item.command('question <project> <key> <text>').description(`「AIに任せる」の印を付けた項目に、任されたAIの質問を本人が代わりに1つ残す（AIはMCPのcontexthub_ask_ownerを使う。1行${QUESTION_TEXT_CHARS}文字以内。秘密情報らしい文字列は断る）。HOMEの「AIからの質問」とアプリに出て、本人の答えはctx item delegatedで受け取る。答えが付くまで次の質問は残せない`)
     .option('--choice <text...>', `答えの候補（任意・${QUESTION_CHOICES_MAX}つまで、1つ${QUESTION_CHOICE_CHARS}文字以内）`)
     .option('--tool <name>', '質問するAIのツール名（codex・claude-codeなど）')
     .action(async (id, key, text, opts) => {
       const c = await config(), choices = opts.choice as string[] | undefined;
+      if ([text, ...(choices ?? [])].some(v => findSecrets(String(v), secretSettings(c)).length)) throw new Error('秘密情報らしい文字列が含まれています。除いてから指定してください');
       const event = await eventFor(new Vault(c), id, key, `question:${hash(JSON.stringify([text, choices ?? []])).slice(0, 16)}`);
       const result = await askItemQuestion(c, { projectId: id, itemKey: key, question: text, ...(choices ? { choices } : {}), ...(opts.tool !== undefined ? { by: String(opts.tool) } : {}), source: 'cli', sourceEventId: event });
       await rebuildDashboard(c);

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { rm } from 'node:fs/promises';
 import { workflowSetup, packet } from './workflow-fixtures.js';
 import { addProject } from '../src/projects.js';
+import { setProjectStatus } from '../src/project-status.js';
 import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
@@ -114,6 +115,44 @@ test('プロジェクト未定の行動でも聞け、AIの行を行動にして
   expect(action.question).toMatchObject({ ask_id: mine.questionId, state: 'open' });
   await answerItemQuestion(config, { projectId: 'hub', itemKey: action.key, questionId: mine.questionId, answer: '3社', source: 'cli' });
   expect((await itemDetail(config, 'hub', action.key)).history.filter(h => h.kind === 'question').map(h => h.label)).toEqual(['AIからの質問: 何社ですか', '質問に答えた: 3社']);
+});
+
+test('引き取った質問は、同じ文面の行が出直しても元の行に戻らない', async () => {
+  const { config, vault, key, item } = await fixture();
+  await askItemQuestion(config, { projectId: 'hub', itemKey: key, question: '何社ですか', source: 'cli' });
+  const row = await item();
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: row.text, meta: { action_from_input: row.input_id, action_from_text: row.text, action_from_key: row.key } });
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', receivedAt: '2026-11-03T00:00:00Z', text: summary });
+  await organize(config, new MockLlm());
+  const same = (await readNowItems(vault, 'hub'))!.items.filter(i => i.text === row.text);
+  expect(same.filter(i => i.question).map(i => !!i.action)).toEqual([true]);
+});
+
+test('作業要約が届いて項目のキーが変わった後に、前のキーで送った答えも受け付ける', async () => {
+  const { config, vault, key } = await fixture();
+  const q = await askItemQuestion(config, { projectId: 'hub', itemKey: key, question: '何社ですか', source: 'cli' });
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', receivedAt: '2026-11-03T00:00:00Z', text: summary });
+  await organize(config, new MockLlm());
+  const now = async () => (await readNowItems(vault, 'hub'))!.items.find(i => i.text === '競合の調査をまとめる')!;
+  expect((await now()).key).not.toBe(key);
+  const answer = { projectId: 'hub', itemKey: key, questionId: q.questionId, answer: '3社', source: 'flutter', sourceEventId: 'REQ-1' };
+  expect(await answerItemQuestion(config, answer)).toEqual({ projectId: 'hub', itemKey: key, questionId: q.questionId, state: 'answered', deduped: false });
+  expect(await answerItemQuestion(config, answer)).toMatchObject({ itemKey: key, deduped: true });
+  expect((await now()).question).toMatchObject({ ask_id: q.questionId, state: 'answered', answer: '3社' });
+  expect((await readItemQuestions(vault)).records).toHaveLength(2);
+  // 別の質問のIDでは、前のキーの項目は見つからない。
+  await expect(answerItemQuestion(config, { ...answer, questionId: 'QST-01JZ0000000000000000000000', sourceEventId: 'REQ-2' })).rejects.toMatchObject({ reason: { code: 'item-missing' } });
+});
+
+test('休止中のプロジェクトの質問も、HOMEの「AIからの質問」に出す', async () => {
+  const { config, vault, key } = await fixture();
+  await askItemQuestion(config, { projectId: 'hub', itemKey: key, question: '何社ですか', source: 'cli' });
+  await setProjectStatus(config, { projectId: 'hub', status: 'paused', expectedHash: hash((await vault.read('10_projects/hub/project.md'))!), source: 'cli' });
+  await rebuildDashboard(config);
+  const home = (await vault.read('HOME.md'))!;
+  expect(home).toContain('### AIからの質問（1件）');
+  expect(home).toMatch(/集約ツール\]\([^)]+\)（休止中） 次の一手: 競合の調査をまとめる/);
+  expect(home).not.toContain('### AIに任せた');
 });
 
 test('受付ファイルの質問と答えを反映し、同じ受付IDは重複させず、断った理由を残す', async () => {

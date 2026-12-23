@@ -5,6 +5,7 @@
 // （前の版の依存の取得にnpmを使うほかは）。確かめること:
 //   1. 前からある原文・本人の記録・受領記録・定義が1バイトも変わらない
 //   2. 片付いていない項目と、項目に付けた印（期日・連絡待ちなど）が1件も減らない。更新の前に届いていた依頼も受け付ける
+//      項目一覧に出ない記録（節目・数字・懸念・資料など）の名前が、載っていた生成物に残る
 //   3. doctorに新しい指摘が出ない（動かす前と後）
 //   4. 続けて2回目を動かしても、何も書き換わらない
 // 意図した変更は scripts/upgrade/compare.mjs の intended に、理由とPRを添えて足す。
@@ -14,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { changedLines, compareSettled, compareUpgrade, newIssues, snapshot } from './upgrade/compare.mjs';
+import { changedLines, compareNames, compareSettled, compareUpgrade, newIssues, snapshot } from './upgrade/compare.mjs';
 
 const run = promisify(execFile), repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** 決めた古い版（2026-11-23。項目の印がまだ少なく、似た行のまとめ・手順・節目などがない版）。数か月ごとに新しくする。 */
@@ -43,13 +44,15 @@ async function check(commit, work) {
     const first = await node('apply.mjs', current, root, 'cycle'), after = await snapshot(vault), doctorAfter = await node('apply.mjs', current, root, 'doctor');
     // 日付が変わった瞬間に当たると、期日の表示などが変わるので、2回とも同じ日になるまで動かす。
     let settledFrom = after, settled, on;
-    do { on = today(); if (settled) settledFrom = settled; await node('apply.mjs', current, root, 'cycle'); settled = await snapshot(vault); } while (on !== today());
+    const later = [];
+    do { on = today(); if (settled) settledFrom = settled; later.push(await node('apply.mjs', current, root, 'cycle')); settled = await snapshot(vault); } while (on !== today());
     const problems = [
       ...newIssues(issuesBefore, doctorFirst), ...newIssues([...issuesBefore, ...doctorFirst], doctorAfter),
-      ...first.errors.map(e => `新しい版の処理が失敗しました: ${e}`),
+      ...[first, ...later].flatMap(r => r.errors).map(e => `新しい版の処理が失敗しました: ${e}`),
       ...(first.rejected || first.failed ? [`更新の前に届いた依頼を処理できませんでした（受付の拒否 ${first.rejected}件・整理の失敗 ${first.failed}件）`] : []),
       ...(first.accepted === sample.pending ? [] : [`更新の前に届いた依頼 ${sample.pending}件のうち、受け付けたのは${first.accepted}件です`]),
-      ...compareUpgrade(before, after), ...compareSettled(settledFrom, settled),
+      ...(later.some(r => r.rejected || r.failed) ? ['続けて動かした2回目で、受付の拒否か整理の失敗が出ました'] : []),
+      ...compareUpgrade(before, after), ...compareNames(before, after, sample.names), ...compareSettled(settledFrom, settled),
     ];
     const open = Object.values(before.lists).flatMap(l => l.items ?? []).filter(i => !i.resolution).length;
     return { problems, sample, open, files: Object.keys(before.files).length, lines: changedLines(before, after) };
@@ -58,7 +61,12 @@ async function check(commit, work) {
   }
 }
 
-const refs = values.from ?? [BASELINE, await git('merge-base', 'HEAD', 'origin/main')];
+/** mainの分岐元。mainへ取り込んだ後（HEADがmainそのもの）は、取り込む前の版（最初の親）と比べる。 */
+async function branchPoint() {
+  const [base, head] = [await git('merge-base', 'HEAD', 'origin/main'), await git('rev-parse', 'HEAD')];
+  return base === head ? git('rev-parse', 'HEAD^1') : base;
+}
+const refs = values.from ?? [BASELINE, await branchPoint()];
 const commits = [...new Set(await Promise.all(refs.map(r => git('rev-parse', '--verify', `${r}^{commit}`))))];
 const work = await mkdtemp(join(tmpdir(), 'ctx-upgrade-'));
 let failed = false;
@@ -72,9 +80,9 @@ try {
     if (sample.skipped.length) process.stdout.write(`  この版にない依頼: ${sample.skipped.join('・')}\n`);
     if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, [
       `### ${problems.length ? '失敗' : '成功'}: ${label} のVaultを今の版で動かす`, '', ...problems.map(p => `- ${p}`), '',
-      `<details><summary>HOME・NOWの行の違い（参考。${lines.length}行）</summary>`, '', '~~~~~~~~~~diff', ...lines.slice(0, 400), '~~~~~~~~~~', '</details>', '',
+      `<details><summary>生成物の行の違い（参考。${lines.length}行）</summary>`, '', '~~~~~~~~~~diff', ...lines.slice(0, 400), '~~~~~~~~~~', '</details>', '',
     ].join('\n'));
-    else if (lines.length) process.stdout.write(`  HOME・NOWの行の違い: ${lines.length}行（参考。--keepで残した作業フォルダーで確かめられます）\n`);
+    else if (lines.length) process.stdout.write(`  生成物の行の違い: ${lines.length}行（参考。--keepで残した作業フォルダーで確かめられます）\n`);
   }
 } finally {
   if (values.keep) process.stdout.write(`作業フォルダー: ${work}（使い終わったら git worktree remove で消してください）\n`);
