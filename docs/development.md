@@ -46,6 +46,17 @@ checkはビルドと型検査、testのpretestもビルドを行います。テ�
 
 `npm test`では、処理ごとに中ほどと末尾の切れ目だけを試します。すべてを試すには`CTX_INTERRUPTIONS=all npx vitest run packages/core/test/interruptions`を使います（CIでは`interruptions`ジョブがこれを回し、`check`ジョブからは除いています）。依頼の種類を登録表に足したら、`test/intake-scenarios.ts`に代表の依頼を1つ足してください。足りないと、このテストと受領記録のテストが失敗します。続きから処理した結果が違ったときは、比べ方をゆるめる前に、再送（`deduped`）の道筋で作り直しが抜けていないかを確かめてください。
 
+## 前の版のVaultを新しい版で動かすテスト
+
+`npm run upgrade-check`は、前の版で作った見本のVaultを、今の作業ツリーの版で動かし、更新で記録が失われないことを確かめます（CIでは`upgrade`ジョブ。手元では1分ほど）。前の版は2つで、決めた古い版（`scripts/upgrade-check.mjs`の`BASELINE`）と、`origin/main`との分岐元です。`-- --from <commit>`でほかの版からも試せ、`--keep`で作業フォルダーを残せます。
+
+- 前の版は`git worktree`で一時フォルダーに取り出して別にビルドし、別のプロセスで動かします。見本（`scripts/upgrade/sample.mjs`）は架空の依頼を受付ファイルとして置いてcycleに受け付けさせるだけで、その版の`intake-features.json`にある種類だけを使います。モデルは`MockLlm`だけです。
+- 最後に、受け付けていない依頼を`Input/`に残したまま、新しい版の`doctor`・`cycle`・`doctor`・`cycle`を動かします。
+- 確かめること: 前からある原文・本人の記録・受領記録・定義が1バイトも変わらない／片付いていない項目と項目の印が1件も減らず、更新の前に届いた依頼も受け付ける／`doctor`に新しい指摘が出ない／続けて2回目の`cycle`を動かしても何も書き換わらない（生成した時刻を除く）。
+- HOME・NOWの行の違いは、失敗にせず実行サマリーに参考として出します。
+
+比べ方は`scripts/upgrade/compare.mjs`にあります。作り直してよい生成物を足したら`generated`に、版をまたいで意図して変えたものは`intended`に理由とPRを添えて足してください（理由のない行は失敗します）。失敗したときは、除外に足す前に、前の版の記録を読めなくなっていないかを確かめてください。項目の印や記録の種類を足したら、`sample.mjs`にも代表の依頼を足します（その種類のない前の版では自動で飛ばします）。`BASELINE`は、使っている端末がそれより古い版から更新することがなくなったら新しくします。
+
 ## 本体とアプリで同じ規則の突き合わせ
 
 アプリは本体の規則の一部（定例の次の回・期日の回と区分・期日が重なる日・文字数の数え方など）をDartで書き直しています。`scripts/export-rule-cases.mjs`は、規則ごとの入力と本体の関数が返した答えを`packages/core/test/fixtures/rule-cases.json`に書き出します（月末・閏年・曜日の境目は自動で並べ、日付とタイムゾーンは入力に固定します）。`packages/core/test/rule-cases.test.ts`はこのファイルが今の本体の答えと同じかを確かめるので、規則を変えたら`npm run build && node scripts/export-rule-cases.mjs`で書き直し、差分を確かめてください。アプリは固定参照の本体のこのファイルを読み、`test/rule_cases_test.dart`でDartの同じ役目の関数に同じ入力を渡して一致を確かめます。`client-contract`ジョブはアプリのDartテストを本体のPRの版で走らせるため、本体だけ規則を変えるとそこで分かります。アプリに対応する関数がない規則は、失敗にせず「アプリにない規則」として一覧に出します。
@@ -66,6 +77,6 @@ OpenClaw 2026.12.13では導入版の公開型とpluginの互換性を確認し�
 
 GitHub ActionsはNode 24でcheck/test/build/demoと監査を行います。キーや個人設定は不要です。
 
-`client-contract`ジョブは[Flutterクライアント](https://github.com/mozuq-lab/context-hub-flutter-client)の既定ブランチを取得し、固定submoduleの代わりにこのcommitを置いて、fixtureの形式比較とDartテスト（クライアントが保存した依頼を本体で受理する検査を含む）を実行します。fixtureの形式比較は、HOME.mdなど本体の出力を変えるPRでは意図した変更でも必ず差分になり、merge前にはクライアント側で直せません。そのため差分はジョブの失敗にせず、警告と実行サマリーに示します（Dartテストからは`test/fixture_drift_test.dart`を除きます）。Dartの読取テストはコミット済みのfixtureを使うため、警告はDart側の読取の更新が必要になる合図でもあります。差分が出た場合は意図した変更かを確認し、merge後にクライアントのsubmoduleを更新してfixtureの再生成と読取の更新を行います。fixtureの生成スクリプト自体が本体で失敗した場合は、形式差分ではなくジョブの失敗にします。Dartテストが失敗した場合は、クライアントの読取・書込との互換性が壊れている可能性があります。このジョブは`continue-on-error`で、失敗しても本体のPRは止めません。ホストのSDK検査と実機のDiscord・同期・モデル接続はCIとは別に確認します。
+`client-contract`ジョブは[Flutterクライアント](https://github.com/mozuq-lab/context-hub-flutter-client)の既定ブランチを取得し、固定submoduleの代わりにこのcommitを置いて、fixtureの形式比較とDartテスト（クライアントが保存した依頼を本体で受理する検査を含む）を実行します。fixtureの形式比較は、HOME.mdなど本体の出力を変えるPRでは意図した変更でも必ず差分になり、merge前にはクライアント側で直せません。そのため差分はジョブの失敗にせず、警告と実行サマリーに示します（Dartテストからは`test/fixture_drift_test.dart`を除きます）。Dartの読取テストはコミット済みのfixtureを使うため、警告はDart側の読取の更新が必要になる合図でもあります。差分が出た場合は意図した変更かを確認し、merge後にクライアントのsubmoduleを更新してfixtureの再生成と読取の更新を行います。fixtureの生成スクリプト自体が本体で失敗した場合は、形式差分ではなくジョブの失敗にします。Dartテストが失敗した場合は、クライアントの読取・書込との互換性が壊れている可能性があります。同じジョブを、公開中の版のアプリ（`ci.yml`の`matrix.client`のタグ）でも動かします。端末のアプリを更新しないままMac miniの本体だけを更新したときに、読取・書込が壊れないかの参考です（fixtureの比較はしません）。アプリを公開したら、このタグを新しくします。このジョブは`continue-on-error`で、失敗しても本体のPRは止めません。ホストのSDK検査と実機のDiscord・同期・モデル接続はCIとは別に確認します。
 
 公開するソースと例には架空のIDを使います。実Vault、個人設定、依存ディレクトリ、生成デモ、ログ、バックアップ、個人の運用記録をコミットしません。初期公開ではライセンス、著作権表示、公開先、コミットの名前とメールも確認します。

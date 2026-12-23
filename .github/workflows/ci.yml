@@ -56,7 +56,26 @@ jobs:
         env:
           CTX_INTERRUPTIONS: all
 
-  # 本体の変更がFlutterクライアントの読取・書込protocolを壊さないかを、クライアントの既定ブランチで検査する。
+  # 前の版（決めた古い版と、分岐元のmain）で作ったVaultを、この版で動かして、記録・項目・印が失われないことを確かめる。
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # 前の版をworktreeで取り出すため、履歴ごと取得する。
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run upgrade-check
+
+  # 本体の変更がFlutterクライアントの読取・書込protocolを壊さないかを、クライアントの既定ブランチと、公開中の版（matrixのclient）で検査する。
+  # 公開中の版は、端末のアプリを更新しないままMac miniの本体だけを更新したときの確かめ（参考）。アプリを公開したら新しいタグにする。
   # クライアントの固定submoduleの代わりにこのcommitを置き、Dartテストを実行する。テストはDartが保存した依頼を本体が受理する検査を含む。
   # fixtureと本体出力の比較は、本体の出力を変えるPRでは意図した変更でも必ず差分になり、本体のmerge後までクライアント側で直せない。
   # そのため比較は失敗にせず警告と実行サマリーで示し、Dartテストからは除く。差分は本体のmerge後にクライアント側でfixtureを再生成して解消する。
@@ -65,12 +84,19 @@ jobs:
     # Dartテストの失敗は互換性の注意としてPR上に示し、本体のmergeは止めない。
     continue-on-error: true
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 空は既定ブランチ、v0.7.0は公開中の版。
+        client: ['', 'v0.7.0']
+    name: client-contract${{ matrix.client && format('（公開版 {0}）', matrix.client) }}
     env:
       FLUTTER_VERSION: '3.47.9'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mozuq-lab/context-hub-flutter-client
+          ref: ${{ matrix.client }}
           path: client
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +117,9 @@ jobs:
         run: |
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      # 公開中の版のfixtureは、その版の固定参照の本体のものなので、差分があって当たり前。比べない。
       - name: fixture形式の比較（参考）
+        if: matrix.client == ''
         working-directory: client
         run: |
           log="$RUNNER_TEMP/fixture-drift.log"

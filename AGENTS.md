@@ -19,5 +19,5 @@
 - 本体とアプリ（Flutterクライアント）の両方に持つ規則（定例の次の回・期日の回と区分・期日が重なる日・文字数の数え方など）を足す・変えるときは、`scripts/export-rule-cases.mjs`に例を足し、`npm run build && node scripts/export-rule-cases.mjs`で`packages/core/test/fixtures/rule-cases.json`を書き直します（`packages/core/test/rule-cases.test.ts`が古いままのファイルを見つけます）。アプリの`test/rule_cases_test.dart`が同じ例でDartの規則を確かめます。
 - Vaultの構成（フォルダー・生成物）や本人の操作（受付の`operations`）を足す・変える変更では、Vault向けの指示（`examples/vault-instructions/AGENTS.md`と`docs/prompts/`）も見直します。
 
-基本検証はnpm ci、npm run check、npm test、npm run build、npm run demoです。OpenClaw導入環境でのcheck:sdkは追加の互換検査として行います。VaultをAIから使うルールはexamples/vault-instructionsにあります。
+基本検証はnpm ci、npm run check、npm test、npm run build、npm run demoです。記録の読み書き・項目の一覧・引き継ぎを変えたときは、前の版のVaultから失われるものがないかを`npm run upgrade-check`でも確かめます（CIの`upgrade`ジョブ。見本は`scripts/upgrade/sample.mjs`、意図した変更の一覧は`scripts/upgrade/compare.mjs`）。OpenClaw導入環境でのcheck:sdkは追加の互換検査として行います。VaultをAIから使うルールはexamples/vault-instructionsにあります。
 - ツールが生成する設計・実装計画・途中レビュー・進捗ログなどの中間成果物は `.agent-work/` などのGit対象外領域へ保存し、コミットしません。`docs/superpowers/`・`docs/reviews/`・作業用の計画/判断ログも公開対象外です。README・利用手順・構成説明・現在の制限・最終的な検証状況は公開資料として整え、途中経過を残しません。
