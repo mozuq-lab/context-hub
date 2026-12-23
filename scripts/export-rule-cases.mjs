@@ -42,6 +42,8 @@ const RULES = {
   'project-resume-date': '休止したプロジェクトの再開を考える日として受け付けるか（projectResumeDateAllowed）。決めた日の翌日から731日以内',
   'someday-stale': '「いつかやる」の行を見直していないと数えるか（somedayStale）。見直してから30日以上か、見直した記録がない行。再開を考える日を決めたプロジェクトは数えない',
   'progress-stale': '取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上',
+  'delegation-stale': 'AIに任せた項目の最後に動いた日（delegationMoved）と、止まっているか（delegationStale）。任せた日・作業したAIの名指し・質問した日・答えた日の最後の日から14日以上。答えを待っている間は止まっていると数えない',
+  'question-answer': 'AIからの質問への答えの整え方（parseQuestionAnswer）。改行をそろえ、前後の空行と行末の空白を除く。空・500文字（コードポイント）超・20行超・改行以外の制御文字はnull（断る）',
 };
 
 /** 本体のビルド（@context-hub/core）から、規則ごとの {rule, name, input, expected} を作る。 */
@@ -132,6 +134,17 @@ export function buildRuleCases(core) {
     add('someday-stale', name, { reviewed, resume_on, today: '2026-12-22' }, core.somedayStale({ reviewed, ...(resume_on ? { resume_on } : {}) }, '2026-12-22'));
   for (const [name, updated, worked, note] of [['13-days', '2026-12-09', null, null], ['14-days', '2026-12-08', null, null], ['worked', '2026-11-01', '2026-12-10', null], ['note', '2026-11-01', null, '2026-12-10'], ['worked-and-note', '2026-11-01', '2026-11-20', '2026-12-09'], ['old-note', '2026-11-20', null, '2026-11-01'], ['older-note', '2026-12-10', null, '2026-11-01']])
     add('progress-stale', name, { updated, worked, note, today: '2026-12-22' }, core.progressStale({ updated, worked: core.progressTouched({ ...(worked ? { worked: { on: worked } } : {}), ...(note ? { notes: { on: note } } : {}) }) }, '2026-12-22'));
+  for (const [name, since, worked, question] of [
+    ['13-days', '2026-12-09', null, null], ['14-days', '2026-12-08', null, null], ['worked', '2026-11-01', '2026-12-10', null], ['worked-before', '2026-12-10', '2026-11-01', null],
+    ['open', '2026-11-01', null, { state: 'open', asked_on: '2026-11-05' }], ['answered', '2026-11-01', null, { state: 'answered', asked_on: '2026-11-05', answered_on: '2026-12-10' }],
+    ['answered-old', '2026-11-01', '2026-11-07', { state: 'answered', asked_on: '2026-11-05', answered_on: '2026-11-06' }], ['dismissed-old', '2026-11-01', null, { state: 'dismissed', asked_on: '2026-11-05', answered_on: '2026-11-06' }]]) {
+    const activity = { ...(worked ? { worked } : {}), ...(question ? { question } : {}) };
+    add('delegation-stale', name, { since, worked, question, today: '2026-12-22' }, { moved: core.delegationMoved({ since }, activity), stale: core.delegationStale({ since }, activity, '2026-12-22') });
+  }
+  for (const [name, text] of [['plain', '税込みで'], ['trim', '\r\n\n 税込みで  \r\n送料は別\t\n\n'], ['empty', ' \n　\n'], ['max', 'あ'.repeat(500)], ['over', 'あ'.repeat(501)], ['emoji', '🎯'.repeat(500)], ['lines-20', Array(20).fill('a').join('\n')], ['lines-21', Array(21).fill('a').join('\n')], ['control', 'ベル\u0007'], ['separator', '区切り\u2028です'], ['tab-inside', 'a\tb']]) {
+    let out = null; try { out = core.parseQuestionAnswer(text); } catch { /* 受け付けない */ }
+    add('question-answer', name, { text }, out);
+  }
   const linkTexts = [['plain', '[[集約ツール]]'], ['alias', '[[集約ツール|ツール]]'], ['heading', '[[佐藤さん#話したこと]]'], ['both', '[[ 集約ツール #節 | 別名 ]]'], ['embed', '![[画像.png]] [[残る]]'],
     ['inline-code', '`[[コード]]` [[外]]'], ['fence', '```\n[[中]]\n```\n[[外]]'], ['tilde-fence', '~~~md\n[[中]]\n~~~'], ['empty', '[[  ]] [[|表示]]'], ['newline', '[[a\nb]]'], ['nested', '[[[[入れ子]]]]'],
     ['dup', '[[A]] [[A]] [[A|別]]'], ['url', 'https://example.com/[[x]] [[y]]'], ['crlf', '[[一]]\r\n[[二]]'], ['long', `[[${'あ'.repeat(201)}]] [[${'い'.repeat(200)}]]`], ['emoji', '[[🎯目標]]'], ['hash-only', '[[#見出しだけ]]']];

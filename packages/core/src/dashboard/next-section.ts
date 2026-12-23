@@ -5,7 +5,8 @@ import { scheduleBucketLabels } from '../item-schedules.js';
 import { crowdedSection } from '../item-load.js';
 import type { HubConfig } from '../types.js';
 import { BLOCKED_ROWS,DELEGATED_ROWS,NEXT_PER_PROJECT,PROMISE_ROWS,WAITING_ROWS,plain } from './shared.js';
-import { DELEGATION_STALE_DAYS,delegationMoved } from '../item-delegations.js';
+import { delegationMoved,delegationStale } from '../item-delegations.js';
+import { questionWaiting } from '../item-questions.js';
 import { PROMISE_UNDATED_DAYS } from '../item-promises.js';
 import type { NextItems } from './next-items.js';
 
@@ -24,7 +25,7 @@ export function datedBuckets(datedRows:Dated[]):string{
  return firmPart+(['overdue','today','week'] as const).map(b=>{const r=datedRows.filter(x=>x.bucket===b);return r.length?`\n### ${scheduleBucketLabels[b]}（${r.length}件）\n${r.map(x=>x.row).join('\n')}\n`:'';}).join('')+softPart;
 }
 /**
- * 「次の一手」の先頭に置く確認の欄（取りかかり中・AIに任せた・動けるようになった項目・連絡待ちの確認）と、期日の並び。
+ * 「次の一手」の先頭に置く確認の欄（AIからの質問・取りかかり中・AIに任せた・動けるようになった項目・連絡待ちの確認）と、期日の並び。
  * personalがfalseなら、取りかかり中のひとことと連絡待ちの相手の名前を出さない（AIに任せるときのひとことは、本人がAIへ書いたものなので出す）。
  */
 function parts(s:NextItems,personal:boolean){
@@ -42,9 +43,12 @@ function parts(s:NextItems,personal:boolean){
  const progressRows=progressing.sort((a,b)=>b.updated.localeCompare(a.updated)||a.id.localeCompare(b.id)).map(p=>`- ${p.place} ${p.text}（${progressDetail({...p.progress,note:!personal||p.progress.note===undefined?undefined:plain(p.progress.note)},today)}${p.dates?`・${p.dates}`:''}）`);
  const progressPart=progressRows.length?`### 取りかかり中（${progressRows.length}件）\n本人が取りかかり中の印を付けた次の一手です。どこまで進んだかはアプリで書き直せます。済んだら完了にしてください。${progressRows.length>PROGRESS_LIMIT?`\n取りかかり中が${PROGRESS_LIMIT}件を超えています。手を止めている項目は印を外すと、今進めている項目が見つけやすくなります。`:''}\n${progressRows.join('\n')}\n`:'';
  // AIに任せた項目は、任せた日の古い順（同じ日は置き場の順）。最後に動いた日は、任せた日と作業したAIが作業要約で名指しした日の新しいほう。
- const delegatedRows=delegated(s).map(d=>{const moved=delegationMoved(d.delegation,d.worked),quiet=waitingDays(moved,today);return`- ${d.place} ${d.text}（${[d.delegation.to?`相手: ${plain(d.delegation.to)}`:'',`${d.delegation.since}から`,d.worked&&d.worked>=d.delegation.since?`最後に動いた日 ${d.worked}`:'',quiet>=DELEGATION_STALE_DAYS?`${quiet}日動きなし`:'',d.dates,d.delegation.note?`ひとこと: ${plain(d.delegation.note)}`:''].filter(Boolean).join('・')}）`;});
+ const delegatedRows=delegated(s).map(d=>{const moved=delegationMoved(d.delegation,d),stale=delegationStale(d.delegation,d,today);return`- ${d.place} ${d.text}（${[d.delegation.to?`相手: ${plain(d.delegation.to)}`:'',`${d.delegation.since}から`,d.worked&&d.worked>=d.delegation.since?`最後に動いた日 ${d.worked}`:'',questionWaiting(d)?'あなたの答え待ち':'',stale?`${waitingDays(moved,today)}日動きなし`:'',d.dates,d.delegation.note?`ひとこと: ${plain(d.delegation.note)}`:''].filter(Boolean).join('・')}）`;});
  const delegatedPart=delegatedRows.length?`### AIに任せた（${delegatedRows.length}件）\n本人がAIエージェントに任せた項目です。エージェントはMCPの\`contexthub_delegated\`（\`ctx item delegated\`）で一覧を受け取り、作業要約で項目を名指しすると最後に動いた日が残ります。自分でやるときは印を外してください。\n${delegatedRows.slice(0,DELEGATED_ROWS).join('\n')}${delegatedRows.length>DELEGATED_ROWS?`\n- ほか${delegatedRows.length-DELEGATED_ROWS}件はアプリか\`ctx item delegated\`で確認`:''}\n`:'';
- const checkPart=[progressPart,delegatedPart,readyPart,waitCheckPart].filter(Boolean).join('\n');
+ // 任されたAIからの質問は、答えるまでAIが進めないので先頭に置く（聞いた日の古い順）。
+ const questionRows=delegated(s).filter(questionWaiting).sort((a,b)=>a.question.asked_on.localeCompare(b.question.asked_on)).map(d=>`- ${d.place} ${d.text}（${[d.question.by??(d.delegation.to?plain(d.delegation.to):''),`${d.question.asked_on}に質問`].filter(Boolean).join('・')}）\n  - 質問: ${plain(d.question.text)}${d.question.choices?`（候補: ${d.question.choices.map(plain).join(' / ')}）`:''}`);
+ const questionPart=questionRows.length?`### AIからの質問（${questionRows.length}件）\n任せた項目について、AIがあなたに聞いています。アプリか\`ctx item answer\`で答えると、AIが次に一覧を読んだときに受け取ります。答えなくてよければ取り下げてください。\n${questionRows.slice(0,DELEGATED_ROWS).join('\n')}${questionRows.length>DELEGATED_ROWS?`\n- ほか${questionRows.length-DELEGATED_ROWS}件はアプリか\`ctx item delegated\`で確認`:''}\n`:'';
+ const checkPart=[questionPart,progressPart,delegatedPart,readyPart,waitCheckPart].filter(Boolean).join('\n');
  return{datedRows,usesDates,waitingRows,checkPart};
 }
 /** AIに任せた項目を、任せた日の古い順（同じ日は置き場の順）に並べる。 */

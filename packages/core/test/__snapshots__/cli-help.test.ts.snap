@@ -566,6 +566,8 @@ Commands:
   promise [options] <project> <key>                  項目に「頼まれたこと」の印を付ける（人から頼まれて、自分が返すもの）。HOMEの「頼まれたこと」にまとまり、期日を過ぎたものが先頭に出る。登録した人を相手にすると、その人の画面（40_people/<id>/SUMMARY.md）の先頭にも載る。返すと言った日は期日（schedule）で付ける。頼まれて14日たっても期日のないものは週次レビューに出る。相手はNOWとモデルへ渡す資料には載せない。AIは付けない
   delegate [options] <project> <key>                 項目に「AIに任せる」の印を付ける（調査・下書き・コード修正など、AIエージェントに頼める作業）。HOMEの「次の一手」の「AIに任せた」にまとまり、エージェントはMCPのcontexthub_delegated（ctx item delegated）で一覧を受け取る。エージェントが作業要約で項目を名指しすると最後に動いた日が残り、14日動きがないと週次レビューに出る。自動で作業を始める仕組みではない。AIは付けない
   delegated [options]                                本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（MCPのcontexthub_delegatedと同じ。任せた日の古い順）
+  question [options] <project> <key> <text>          「AIに任せる」の印を付けた項目に、任されたAIの質問を1つ残す（MCPのcontexthub_ask_ownerと同じ。1行200文字以内）。HOMEの「AIからの質問」とアプリに出て、本人の答えはctx item delegatedで受け取る。答えが付くまで次の質問は残せない
+  answer [options] <project> <key> [text]            AIからの質問に答える（500文字以内）。答えは任されたAIが次に一覧を読んだときに渡り、項目の詳細の経緯に残る。もう一度実行すると答えを書き直せる。項目の状態・期日・印は変わらない
   options [options] <project> <key>                  未解決に選択肢を並べる（「AとBのどちらにするか」を比べて決めるため。2〜4個）。決めるときは item resolve --choose で選んだ選択肢の名前を添えると、経緯に「◯◯にした」と見送った案が残る。並べて14日たっても決めていないものは週次レビューに出る。選択肢はNOWとモデルへ渡す資料には載せない（NOWには件数だけ）。AIは並べない
   milestone [options] <project> <key>                次の一手・未解決をプロジェクトの節目（ctx project milestone）に振り分ける。HOMEに今の節目までの残りが出る。プロジェクト未定の行には付けられない。AIは振り分けない
   progress [options] <project> <key>                 次の一手に「取りかかり中」の印を付ける（数日かけて進めている項目）。印を付けた項目はHOMEの「次の一手」の先頭の「取りかかり中」にまとまり、14日更新がないと週次レビューとふりかえりに出る。--noteでどこまで進んだかを書き直せる。AIは付けない
@@ -614,6 +616,16 @@ Options:
   --clear        印を外す（話し終えたとき）
   --confirm      項目を確認した本人による操作
   -h, --help     display help for command
+",
+  "ctx item answer": "Usage: ctx item answer [options] <project> <key> [text]
+
+AIからの質問に答える（500文字以内）。答えは任されたAIが次に一覧を読んだときに渡り、項目の詳細の経緯に残る。もう一度実行すると答えを書き直せる。項目の状態・期日・印は変わらない
+
+Options:
+  --dismiss           答えずに質問を取り下げる
+  --question-id <id>  答える質問のID（item delegatedのask_id。既定は今の質問）
+  --confirm           質問を確認した本人による操作
+  -h, --help          display help for command
 ",
   "ctx item contexts": "Usage: ctx item contexts [options] <project> <key> [tags...]
 
@@ -792,6 +804,16 @@ Options:
   --clear         印を外す（断った・ほかの人に渡したとき。返したら完了にする）
   --confirm       項目を確認した本人による操作
   -h, --help      display help for command
+",
+  "ctx item question": "Usage: ctx item question [options] <project> <key> <text>
+
+「AIに任せる」の印を付けた項目に、任されたAIの質問を1つ残す（MCPのcontexthub_ask_ownerと同じ。1行200文字以内）。HOMEの「AIからの質問」とアプリに出て、本人の答えはctx
+item delegatedで受け取る。答えが付くまで次の質問は残せない
+
+Options:
+  --choice <text...>  答えの候補（任意・4つまで、1つ60文字以内）
+  --tool <name>       質問するAIのツール名（codex・claude-codeなど）
+  -h, --help          display help for command
 ",
   "ctx item refs": "Usage: ctx item refs [options] <project> <key>
 

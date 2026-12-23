@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { MockLlm, Vault, addProject, approve, capture, defaultConfig, ingest, listDelegated, propose, readInputs, readNowItems, runCycle, setDayClose, setItemDelegation, setItemProgress, setItemSchedule, setItemSteps, setItemWait, todayIn, type HubConfig } from '@context-hub/core';
+import { MockLlm, Vault, addProject, answerItemQuestion, approve, capture, defaultConfig, ingest, listDelegated, propose, readInputs, readNowItems, rebuildDashboard, runCycle, setDayClose, setItemDelegation, setItemProgress, setItemSchedule, setItemSteps, setItemWait, todayIn, type HubConfig } from '@context-hub/core';
 import { clientTool, createServer, type ServerOptions } from '../src/server.js';
 
 const roots: string[] = [];
@@ -433,12 +433,46 @@ test('AIに任された項目はCLIのitem delegatedと同じ一覧を返し、�
   expect(tools.find(t => t.name === 'contexthub_delegated')?.description).toContain('本人に頼まれたときだけ');
 }, 30_000);
 
+test('任された項目について本人に聞くと受付ファイルを作り、答えは任された項目の一覧に返る', async () => {
+  const { config } = await setup(); const now = new Date();
+  const { today, key } = await withMarks(config, now);
+  const item = key('受付の検証を書く'), ask = { item, question: 'どの版で確かめますか', choices: ['最新版', '前の版も'] };
+  let n = 0;
+  const client = await connect(config, { name: 'codex-mcp-client', server: { requestToken: () => String(++n).padStart(32, '0') } });
+  // 本体が対応を示すまでは書かない。
+  await new Vault(config).write('90_system/intake-features.json', JSON.stringify({ operations: ['capture'] }));
+  expect((await call(client, 'contexthub_ask_owner', ask)).text).toContain('本体が対応していません');
+  await rebuildDashboard(config); // 機能一覧を書き直す。
+  const refused = async (args: Record<string, unknown>, reason: string) => { const r = await call(client, 'contexthub_ask_owner', { ...ask, ...args }); expect(r.isError).toBe(true); expect(r.text).toContain(reason); };
+  await refused({}, 'の任された項目はありません');
+  await setItemDelegation(config, { projectId: 'context-hub', itemKey: item, delegation: { since: today, to: 'codex' }, source: 'cli', now });
+  await refused({ question: 'トークンは ghp_abcdefghijklmnopqrstuvwxyz0123456789 ですか' }, '秘密情報らしい文字列');
+  await refused({ question: '1行目\n2行目' }, '1行で書いてください');
+  await refused({ choices: ['同じ', '同じ'] }, '同じ答えの候補');
+  expect(await new Vault(config).files('Input')).toEqual([]);
+
+  const saved = await call(client, 'contexthub_ask_owner', ask);
+  expect(saved.isError).toBe(false); expect(saved.text).toContain('質問を残しました'); expect(saved.text).toContain('受付の検証を書く');
+  await refused({ question: '別の質問' }, '残したばかりです');
+  await settle(config);
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  type Listed = { items: { question: { ask_id: string; state: string; text: string; by: string; answer: string | null } }[] };
+  const question = async () => (JSON.parse((await call(client, 'contexthub_delegated')).text) as Listed).items[0]!.question;
+  expect(await question()).toMatchObject({ state: 'open', text: 'どの版で確かめますか', by: 'codex', choices: ['最新版', '前の版も'], answer: null });
+  await refused({ question: '別の質問' }, 'まだ答えていない質問があります');
+  await answerItemQuestion(config, { projectId: 'context-hub', itemKey: item, questionId: (await question()).ask_id, answer: '前の版も。鍵は ghp_abcdefghijklmnopqrstuvwxyz0123456789', source: 'cli' });
+  const answered = await question();
+  expect(answered).toMatchObject({ state: 'answered' }); expect(answered.answer).toContain('前の版も。'); expect(answered.answer).not.toContain('ghp_');
+  expect((await call(client, 'contexthub_item', { project: 'context-hub', item })).text).toContain('質問に答えた: 前の版も。');
+  expect((await call(client, 'contexthub_ask_owner', { ...ask, question: '次の質問' })).isError).toBe(false);
+});
+
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_context', 'contexthub_day', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
   for (const tool of tools) {
-    const write = tool.name === 'contexthub_save_work_summary';
+    const write = ['contexthub_save_work_summary', 'contexthub_ask_owner'].includes(tool.name);
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);
     expect(tool.annotations?.destructiveHint, tool.name).toBe(false);
   }

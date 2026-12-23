@@ -43,7 +43,7 @@ export interface DedupeRow { scope: string; key: string; section: FoldSection; t
 export interface DedupeOutcome { ran: boolean; status?: 'done' | 'failed'; scopes: number; rows: number; folded: number; error?: string }
 
 /** 項目に本人が付けた印があるか（日付・手間・札・資料・連絡待ち・話す相手・頼まれた・任せた・節目・いつか・手順・先に済ませること・取りかかり中・選択肢）。 */
-const marked = (i: NowItem) => !!(i.schedule || i.effort || i.contexts || i.references || i.waiting || i.agenda || i.promise || i.delegation || i.milestone || i.someday || i.steps || i.after || i.progress || i.options);
+const marked = (i: NowItem) => !!(i.schedule || i.effort || i.contexts || i.references || i.waiting || i.agenda || i.promise || i.delegation || i.question || i.milestone || i.someday || i.steps || i.after || i.progress || i.options);
 /** 置き場ごとの、今欄に並んでいる行（まとめた行を除く）。プロジェクトと未定は項目一覧、方針は確認待ちの候補から読む。 */
 export async function collectDedupeRows(config: HubConfig, vault: Vault, records?: FoldRecords): Promise<Map<string, DedupeRow[]>> {
   const scopes = new Map<string, DedupeRow[]>();

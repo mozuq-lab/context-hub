@@ -12,6 +12,8 @@ import { dismissWaitReply, waitReplyDismissalIdSchema } from '../../item-wait-re
 import { agendaIdSchema, setItemAgenda } from '../../item-agendas.js';
 import { itemPromiseSchema, promiseIdSchema, setItemPromise } from '../../item-promises.js';
 import { delegationIdSchema, itemDelegationSchema, setItemDelegation } from '../../item-delegations.js';
+import { answerItemQuestion, askItemQuestion } from '../../item-questions.js';
+import { parseQuestionAnswer, questionBySchema, questionChoicesSchema, questionIdSchema, questionTextSchema } from '../../item-question-fields.js';
 import { personIdSchema } from '../../people.js';
 import { itemSomedaySchema, setItemSomeday, somedayIdSchema } from '../../item-somedays.js';
 import { itemStepsValueSchema, setItemSteps, stepsIdSchema } from '../../item-steps.js';
@@ -210,4 +212,26 @@ export const itemDecisionCheck = defineOperation({
     .refine(v => (v.outcome === 'unsure') === (v.check_on !== undefined), '「まだ分からない」のときだけ、次に確かめる日を指定します'),
   result: z.object({ projectId: projectIdSchema, itemKey: digest, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), decisionCheckId: decisionCheckIdSchema, outcome: decisionCheckOutcomeSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => answerDecisionCheck(config, { projectId: packet.project_id, itemKey: packet.item_key, resolutionId: packet.resolution_id, outcome: packet.outcome, ...(packet.note !== undefined ? { note: packet.note } : {}), ...(packet.check_on !== undefined ? { checkOn: packet.check_on } : {}), source: packet.source, sourceEventId: id }),
+});
+
+// 任されたAIからの質問（item-questions）。MCPのcontexthub_ask_ownerが書く。本人の確認を経ない依頼なので、confirmedは持たない。
+// 受け付けるのは「AIに任せる」の印のある項目だけで、項目の状態・期日・印は変えない。
+export const itemQuestion = defineOperation({
+  operation: 'item-question',
+  request: z.object({ ...requestBase, operation: z.literal('item-question'), project_id: itemScopeSchema, item_key: itemKeySchema, question: questionTextSchema, choices: questionChoicesSchema.optional(), tool: questionBySchema.optional(), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, questionId: questionIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => askItemQuestion(config, { projectId: packet.project_id, itemKey: packet.item_key, question: packet.question, ...(packet.choices ? { choices: packet.choices } : {}), ...(packet.tool !== undefined ? { by: packet.tool } : {}), source: packet.source, sourceEventId: id }),
+});
+
+// AIからの質問に本人が答える（answer。答えは本文）か、質問を取り下げる（dismiss。本文は空）。question_idは項目一覧のquestionのask_id。
+export const itemAnswer = defineOperation({
+  operation: 'item-answer',
+  request: z.object({ ...requestBase, operation: z.literal('item-answer'), project_id: itemScopeSchema, item_key: itemKeySchema, question_id: questionIdSchema, action: z.enum(['answer', 'dismiss']), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: itemScopeSchema, itemKey: digest, questionId: questionIdSchema, state: z.enum(['answered', 'dismissed']), deduped: z.boolean() }).strict(),
+  checkText(text, packet) {
+    // 答えの上限・使えない文字は、受け付ける前にここで断る（記録の段階で断ると、理由のない失敗として再試行し続けるため）。
+    if (packet.action === 'answer') parseQuestionAnswer(text);
+    else if (text.trim() !== '') throw new Error('質問を取り下げる依頼に本文は指定できません');
+  },
+  run: ({ config, id, packet }) => answerItemQuestion(config, { projectId: packet.project_id, itemKey: packet.item_key, questionId: packet.question_id, answer: packet.action === 'answer' ? packet.text : null, source: packet.source, sourceEventId: id }),
 });

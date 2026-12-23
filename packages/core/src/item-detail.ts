@@ -5,6 +5,8 @@ import { activeResolutions, exclusionReasonLabels, exclusionReasonText, itemKey,
 import { dueFirmnessLabels, effectiveItemRecords, readItemOccurrences, repeatLabel, repeatOfListed, type ItemOccurrence, type ScheduleRepeat } from './item-schedules.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { stepsLabel } from './item-steps.js';
+import { questionSummary } from './item-questions.js';
+import type { ItemQuestion } from './item-question-fields.js';
 import { itemMarkKinds } from './item-mark-kinds.js';
 import { decisionLabel, decisionsByResolution, type ItemOptionsRecord } from './item-options.js';
 import { DECISION_CHECK_RECENT, decidedText, decisionCheckOutcomeLabels, decisionCheckViews, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
@@ -19,7 +21,7 @@ import type { HubConfig } from './types.js';
 /** 項目の詳細に添える、項目についてのメモの抜粋の文字数。 */
 export const ITEM_NOTE_EXCERPT_CHARS = 200;
 /** 経緯に並べる記録の種類。originは項目が出てきた元のメモ（本人が足した行動はその依頼）。 */
-export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'progress' | 'someday' | 'options' | 'round-keep' | 'resolution' | 'decision-check' | 'note';
+export type ItemHistoryKind = 'origin' | 'work' | 'schedule' | 'effort' | 'contexts' | 'steps' | 'blocks' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'question' | 'milestone' | 'progress' | 'someday' | 'options' | 'round-keep' | 'resolution' | 'decision-check' | 'note';
 /** 経緯の1件。formerは、行動にする前の行・文面を直す前の行動など、別のキーに付いていた記録を引き継いだもの（統合したプロジェクトの記録は統合先のキーに読み替えるので含まない）。 */
 export interface ItemHistoryEntry { at: string; kind: ItemHistoryKind; label: string; id: string; former: boolean }
 /** 1つの項目の詳細（ctx item showとアプリの詳細画面が同じ内容を出す）。 */
@@ -92,7 +94,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   const optionsIndex = marks.findIndex(k => k.kind === 'options');
   const decisions = decisionsByResolution(optionsIndex < 0 ? [] : markLists[optionsIndex]! as unknown as ItemOptionsRecord[]);
 
-  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.options?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
+  const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.question?.id, item.options?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   // 手間の目安と札は一覧に記録IDを載せないので、一覧と同じ規則で今効いている記録を探す（キーが変わった項目も前のキーの記録をたどる）。
   const resolvedKeys = activeResolutions(resolutions as unknown as ItemResolution[], projectId), items = list.items as unknown as Parameters<typeof effectiveItemRecords>[2];
   for (const kind of ['effort', 'contexts'] as const) {
@@ -251,6 +253,12 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       const to = l.to ? `・相手 ${l.to}` : '';
       return previous?.delegation ? `AIへの任せ方を変えた（${l.since}${to}）` : `AIに任せた（${l.since}${to}）`;
     }
+    case 'question': {
+      // 質問はAIが本人へ、答えは本人がAIへ書いたものなので、任せるときのひとことと同じくHOMEとアプリの外（MCP）にも返す。
+      const q = r.question as ItemQuestion, before = previous?.question as ItemQuestion | undefined, again = before?.ask_id === q.ask_id && before.state === 'answered';
+      if (q.state === 'open') return `AIからの質問: ${q.text}${q.by ? `（${q.by}）` : ''}`;
+      return q.state === 'dismissed' ? '質問を取り下げた' : `${again ? '質問への答えを直した' : '質問に答えた'}: ${q.answer!.replace(/\n+/g, ' ')}`;
+    }
     case 'milestone':
       // 節目は名前を変えられるので、経緯には付けた・移した・外したことだけを書く（今の節目は項目の詳細で示す）。
       if (!r.milestone) return '節目から外した';
@@ -331,6 +339,8 @@ export function itemSummary(i: NowItem, personal = true) {
     // 頼まれたこと・AIに任せるは、印のある項目にだけ載せる（印のない項目の形は今までと同じ）。任せるときのひとことは、本人がAIへ書いたものなので返す。
     ...(i.promise ? { promise: { since: i.promise.since, person: personal ? i.promise.person ?? null : null, who: personal ? i.promise.who ?? null : null } } : {}),
     ...(i.delegation ? { delegation: { since: i.delegation.since, to: i.delegation.to ?? null, note: i.delegation.note ?? null } } : {}),
+    // AIからの質問と答えは、あるときだけ載せる（答えは本人がAIへ書いたものなので返す）。
+    ...(i.question ? { question: questionSummary(i.question) } : {}),
     // 選択肢は、並べた項目にだけ載せる（中身は本人のもの。personalがfalseなら件数と並べた日だけ）。
     ...(i.options ? { options: personal ? { since: i.options.since, list: i.options.list } : { since: i.options.since, count: i.options.list.length } } : {}),
     progress: i.progress ? { since: i.progress.since, updated: i.progress.updated, note: personal ? i.progress.note ?? null : null } : null,

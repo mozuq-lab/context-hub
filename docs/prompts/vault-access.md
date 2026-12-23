@@ -57,7 +57,8 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 | `contexthub_item` | 読取 | 1つの次の一手・未解決の詳細。手順の全体と今の1歩・添えた資料・先に済ませること・期日などの印・元のメモ・経緯（`ctx item show`）。`item`には項目キーか本文の一部を渡す |
 | `contexthub_day` | 読取 | ある1日に書いたメモ・完了と解決にした項目・片付けた定例の回・締めと週次レビュー（`ctx day show`）。`date`を省くと今日 |
 | `contexthub_links` | 読取 | 本人がメモに書いた`[[ ]]`リンクの、指している先とそれを指しているメモ（`ctx links`）。`target`に記録ID・`project:ID`・`person:ID`か名前、`unresolved: true`で解決できないリンク |
-| `contexthub_delegated` | 読取 | 本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（`ctx item delegated`）。置き場・項目キー・本文・任せた日・相手・ひとこと・最後に動いた日・期日・手順・添えた資料。`project`で置き場、`to`で相手のAIを絞れる（相手を決めていない項目も含む） |
+| `contexthub_delegated` | 読取 | 本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（`ctx item delegated`）。置き場・項目キー・本文・任せた日・相手・ひとこと・最後に動いた日・期日・手順・添えた資料・最後の質問と本人の答え。`project`で置き場、`to`で相手のAIを絞れる（相手を決めていない項目も含む） |
+| `contexthub_ask_owner` | 書込 | 任された項目について、本人に聞かないと進められないことを質問として1つ残す（`Input/`へREQとして新規作成）。`choices`で答えの候補を4つまで添えられる。答えは`contexthub_delegated`の`question`に返る |
 | `contexthub_save_work_summary` | 書込 | 作業要約を`Input/`へREQとして新規作成（`submit-input.mjs --kind work-summary`と同じ形式）。`items`でこのセッションで取り組んだ項目（キーと、進めた／終えたと思う）を添えられる |
 
 - 取りかかり中のひとこと・連絡待ちの相手・話す相手・1日の締めの明日へのひとことは、HOMEとアプリにだけ示す本人のメモなので、`contexthub_today`・`contexthub_item`・`contexthub_day`は既定では返さない（項目の欄は`null`にし、経緯の文からも外す）。別のAIに読ませてよい場合だけ、設定ファイルに`"mcp": { "includePersonalNotes": true }`を書いてサーバーを起動し直す。このときの`contexthub_item`・`contexthub_day`の結果は`ctx item show`・`ctx day show`と同じになる。
@@ -67,8 +68,9 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 - 秘密情報らしい文字列は、項目の本文や日ごとのメモを抜粋する前と、JSONにする前の値ごとに伏せる（切った境目や引用符の中の値も残さない）。
 - 読取の結果は同名のCLIと同じ。別のAIへ渡るため、秘密情報らしい文字列は`[伏せ字:種類]`に置き換える（`context`は元から伏せている）。読取ツールはVaultに書き込まない。
 - `resume`・`context`・`policies`でプロジェクトを省くと、クライアントが渡す作業フォルダー（MCPのroots。渡さないクライアントではサーバーを起動したフォルダー）を設定の`policy.projectRoots`に照らして決める。対応がない、複数のプロジェクトに分かれる、または対応付けたプロジェクトが未登録のときは、`resume`・`context`は登録済みプロジェクトの一覧を返して指定を求め、勝手に選ばない。`policies`は共通の方針だけを返す。`find`は作業フォルダーで絞らない。
-- 書込は作業要約の保存だけ。整理・承認・却下・訂正・状態変更・完了報告などの本人操作は出さず、モデルも呼ばない。保存前に、この端末の設定で受付と同じ検証（本文1〜`capture.maxInputChars`文字、作業日の範囲、指定したプロジェクトが登録済みか）を通し、通らなければREQを作らない。Miniの設定（上限など）がこの端末と違うと、ここで通ってもMiniで断られることがある。作業フォルダーから決めたプロジェクトが未登録（未作成・未同期）なら、未指定で保存する。結果はREQ IDと「端末保存済み（Mini未受領）」で、同期後にMiniが受け付けて整理する。受け付けた後の整理待ちは`contexthub_pending`に出るが、REQ IDは出ず、受付で断られたものも出ない。断られたかどうかは本人がHOMEで確かめる。
-- **書込ツールは、本人が「ContextHubへ保存して」と頼んだときだけ使う。** ツールの説明にも同じことを書いているが、自動許可にはしない（下の設定例）。
+- 書込は作業要約の保存と、任された項目についての質問だけ。整理・承認・却下・訂正・状態変更・完了報告などの本人操作は出さず、モデルも呼ばない。保存前に、この端末の設定で受付と同じ検証（本文1〜`capture.maxInputChars`文字、作業日の範囲、指定したプロジェクトが登録済みか）を通し、通らなければREQを作らない。Miniの設定（上限など）がこの端末と違うと、ここで通ってもMiniで断られることがある。作業フォルダーから決めたプロジェクトが未登録（未作成・未同期）なら、未指定で保存する。結果はREQ IDと「端末保存済み（Mini未受領）」で、同期後にMiniが受け付けて整理する。受け付けた後の整理待ちは`contexthub_pending`に出るが、REQ IDは出ず、受付で断られたものも出ない。断られたかどうかは本人がHOMEで確かめる。
+- **作業要約の保存は、本人が「ContextHubへ保存して」と頼んだときだけ使う。** ツールの説明にも同じことを書いているが、自動許可にはしない（下の設定例）。
+- **質問（`contexthub_ask_owner`）は、任された項目で本人に聞かないと進められないときだけ使う。** その場で本人に聞けるとき、調べれば分かること、確認のためだけの質問には使わない。1つの項目に答えていない質問は1つまで。答えを待つ間は、聞かなくても進められるところまで進める。取り下げられた質問は繰り返さない。[AIからの質問](../work-records.md#aiからの質問)
 
 ### 準備
 
@@ -121,6 +123,9 @@ args = ["<リポジトリの絶対パス>/packages/mcp-server/dist/index.js", "-
 default_tools_approval_mode = "writes"
 
 [mcp_servers.context-hub.tools.contexthub_save_work_summary]
+approval_mode = "prompt"
+
+[mcp_servers.context-hub.tools.contexthub_ask_owner]
 approval_mode = "prompt"
 ```
 
