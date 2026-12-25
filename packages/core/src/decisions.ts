@@ -380,7 +380,10 @@ export async function setDecisionMark(config: HubConfig, request: DecisionMarkRe
       item = (await readNowItems(vault, r.projectId))?.items.find(i => i.key === r.itemKey);
       if (!item || item.section !== 'open') throw new ItemTargetError({ code: 'item-missing' }, 'NOWに該当する未解決がありません。最新のNOWで確認してください');
       const closed = activeResolutions(resolutions, r.projectId).get(r.itemKey);
-      if (closed) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, 'この項目は既に解決済みか、誤りとして外しています');
+      // 「前の結論のまま」は、keepと解決の報告を続けて送る。受付はパス順なので、解決が先でもkeepを受け付け、決め直しとして残さない
+      // （選択肢から決めた解決は、本人が新しい結論を選んでいるので取り消さない）。
+      const kept = r.action === 'keep' && closed?.action === 'resolve' && !decisionsByResolution((await readItemOptions(vault)).records).has(closed.id);
+      if (closed && !kept) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, 'この項目は既に解決済みか、誤りとして外しています');
     } else if (r.action === 'include' && activeResolutions(resolutions, r.projectId).get(resolution.item_key)?.id !== resolution.id) throw new DecisionMarkError({ code: 'decision-mark-refused', cause: 'reopened' });
     // 別の端末や二度押しで同じ操作が重なったら、望んだ状態になっているので記録を増やさずに受け付ける。
     const latest = item ? latestReplies(records, questionOf(resolutions)).get(pairKey(resolution.text, item.text)) : records.filter(x => x.resolution === r.resolutionId && x.text === undefined).at(-1);

@@ -143,10 +143,19 @@ test('「考え直す」は次の決め直し1回だけに効き、取り消す�
   expect((await read()).repeats.map(r => r.state)).toEqual(['new']);
   await resolve(again);
   expect(await read()).toMatchObject({ current: [{ resolution_id: first }], redecided: [] });
+  // 受付はパス順なので、解決の報告が先に処理されても、続けて届いたkeepで前の結論のままにする。
+  await appear();
+  await reply('revisit', first);
+  const key = (await item(again)).key;
+  await resolve(again);
+  await setDecisionMark(config, { projectId: 'hub', resolutionId: first, action: 'keep', itemKey: key, source: 'cli' });
+  expect(await read()).toMatchObject({ current: [{ resolution_id: first }], redecided: [] });
   // 決め直した後に同じ問いがまた出て、ふつうに解決にしても、決め直しとして扱わない。
   await appear();
   await reply('revisit', first);
-  const second = await decide(again, 'ストアで配る');
+  const decidedKey = (await item(again)).key, second = await decide(again, 'ストアで配る');
+  // 選択肢から新しい結論に決めた後のkeepは、その結論を消すことになるので断る。
+  await expect(setDecisionMark(config, { projectId: 'hub', resolutionId: first, action: 'keep', itemKey: decidedKey, source: 'cli' })).rejects.toMatchObject({ reason: { code: 'item-closed' } });
   await appear();
   expect((await read()).repeats).toMatchObject([{ state: 'new', decision: { resolution_id: second } }]);
   await resolve(again);
