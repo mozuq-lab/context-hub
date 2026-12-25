@@ -9,6 +9,7 @@
 - テストとデモには一時Vault、架空サンプル、MockLlmを使います。実Vault・Gateway・実モデルに接続しません。
 - 識別子とコード以外の報告・文書・コメントは日本語で書きます。
 - 修正時は該当テストを先に失敗させ、実装後に全テストを確認します。文書だけの変更には実装をなぞるテストを追加しません。
+- テストの「今日」は`todayIn(config.timezone)`と`addDays`（`packages/core/src/item-schedules.ts`）で作り、先の日付で落ちる決め打ちを書きません。日付で変わるテストを足したら`npm run test:clock -- new-year <テストのファイル>`でも確かめます（[時計を進めて動かすテスト](docs/development.md#時計を進めて動かすテスト)）。
 - 既存の認証・サービス・自動化・実Vaultを変える操作は、利用者の具体的な依頼に基づいて行います。設定例を実設定へ自動適用しません。
 - CIと導入例へ個人のID・絶対パス・トークンを埋め込みません。公開前に履歴と著者情報を含む公開対象を確認します。
 - CLIのコマンドは`packages/core/src/commands/`の群ごとのファイルに足し、`ctx --help`での並び順は`packages/core/src/cli-program.ts`で決めます。共通の確認・出力は`packages/core/src/cli-shared.ts`を使います。説明やオプションを変えたときは`packages/core/test/cli-help.test.ts`のスナップショットの差分を確かめて更新します。

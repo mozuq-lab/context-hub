@@ -10,7 +10,7 @@ import { rebuildDashboard } from '../src/dashboard.js';
 import { rebuildDigest } from '../src/digest.js';
 import { doctor } from '../src/doctor.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
-import { setItemSchedule } from '../src/item-schedules.js';
+import { setItemSchedule, todayIn } from '../src/item-schedules.js';
 import { setItemWait } from '../src/item-waits.js';
 import { setItemSomeday } from '../src/item-somedays.js';
 import { WEEKLY_NEXT_STALE_DAYS, WEEKLY_OPEN_STALE_DAYS, WEEKLY_REVIEW_INTERVAL_DAYS, buildWeeklyReview, readWeeklyReviews, setWeeklyReview, weeklyReviewListSchema, weeklyReviewPath } from '../src/weekly-review.js';
@@ -149,7 +149,7 @@ test('見直した記録は本人の報告だけで作り、HOMEとふりかえ�
 test('受付ファイルで見直しを報告でき、本文付き・日付なしの依頼は受け付けない', async () => {
   const { config, vault } = await fixture();
   expect(intakeFeatures(config).operations).toContain('weekly-review');
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone }).format(new Date());
+  const today = todayIn(config.timezone);
   const fields = { operation: 'weekly-review', source: 'flutter', on: today, confirmed: true };
   await packet(config, fields, '本文は不可'); expect((await ingest(config)).rejected).toBe(1);
   await packet(config, { operation: 'weekly-review', source: 'flutter', confirmed: true }, ''); expect((await ingest(config)).rejected).toBe(1);

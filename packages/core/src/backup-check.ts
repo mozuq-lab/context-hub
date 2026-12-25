@@ -228,53 +228,59 @@ export async function extractArchive(archive: string, dest: string, limits: Extr
       pipeline(child.stdout!, gunzip, () => undefined);
     } else pipeline(createReadStream(archive), gunzip, () => undefined);
     for await (const chunk of gunzip) {
-      pending = pending.length ? Buffer.concat([pending, chunk as Buffer]) : chunk as Buffer;
-      for (;;) {
-        if (ended) { pending = Buffer.alloc(0); break; }
-        if (current) {
-          if (current.remaining > 0) {
-            if (!pending.length) break;
-            const part = pending.subarray(0, Math.min(current.remaining, pending.length));
-            if (current.handle) { await current.handle.write(part); outcome.bytes += part.length; if (outcome.bytes > limits.maxBytes) throw new BackupArchiveError('展開後の大きさが上限を超えました'); }
-            else if (current.collect) current.collect.push(Buffer.from(part));
-            current.remaining -= part.length; pending = pending.subarray(part.length);
-            if (current.remaining > 0) break;
+      try {
+        pending = pending.length ? Buffer.concat([pending, chunk as Buffer]) : chunk as Buffer;
+        for (;;) {
+          if (ended) { pending = Buffer.alloc(0); break; }
+          if (current) {
+            if (current.remaining > 0) {
+              if (!pending.length) break;
+              const part = pending.subarray(0, Math.min(current.remaining, pending.length));
+              if (current.handle) { await current.handle.write(part); outcome.bytes += part.length; if (outcome.bytes > limits.maxBytes) throw new BackupArchiveError('展開後の大きさが上限を超えました'); }
+              else if (current.collect) current.collect.push(Buffer.from(part));
+              current.remaining -= part.length; pending = pending.subarray(part.length);
+              if (current.remaining > 0) break;
+            }
+            if (pending.length < current.padding) break;
+            pending = pending.subarray(current.padding);
+            await finish();
+            continue;
           }
-          if (pending.length < current.padding) break;
-          pending = pending.subarray(current.padding);
-          await finish();
-          continue;
-        }
-        if (pending.length < 512) break;
-        const block = pending.subarray(0, 512); pending = pending.subarray(512);
-        if (block.every(b => b === 0)) { if (++zeroBlocks >= 2) ended = true; continue; }
-        zeroBlocks = 0;
-        const header = parseHeader(block), size = nextSize ?? header.size, padding = (512 - (size % 512)) % 512;
-        if (!Number.isSafeInteger(size) || size < 0) throw new BackupArchiveError('アーカイブの見出しを読めません');
-        // 拡張見出しは次のエントリーの名前・大きさを上書きする。全体への拡張見出しは使わない。
-        if (header.type === 'x' || header.type === 'g' || header.type === 'L' || header.type === 'K') {
-          if (size > SPECIAL_MAX) throw new BackupArchiveError('アーカイブの拡張見出しが大きすぎます');
-          current = { remaining: size, padding, collect: [], kind: header.type === 'x' ? 'pax' : header.type === 'L' ? 'longname' : 'skip' };
-          if (!size) { if (pending.length < padding) break; await finish(); }
-          continue;
-        }
-        const path = nextPath ?? header.path; nextPath = undefined; nextSize = undefined;
-        if (++entries > limits.maxFiles) throw new BackupArchiveError('アーカイブのエントリー数が上限を超えました');
-        const where = target(path), name = path.split('/').filter(Boolean).at(-1) ?? '';
-        if (header.type === '5') { if (!where) reject(path, '展開先の外を指すパス'); else await ensureDir(where).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error; reject(path, 'ファイルと同じ名前のフォルダー'); }); current = { remaining: size, padding, kind: 'skip' }; }
-        else if (header.type === '0' || header.type === '7') {
-          if (!where || where === dest) { reject(path, '展開先の外を指すパス'); current = { remaining: size, padding, kind: 'skip' }; }
-          else if (name.startsWith('._')) { outcome.appleDouble++; current = { remaining: size, padding, kind: 'skip' }; }
-          else {
-            // 同じパスが2回入っているアーカイブは、後のエントリーで上書きせずに報告する。ファイルと同じ名前のフォルダーの中身も書かない。
-            let handle: Awaited<ReturnType<typeof open>> | undefined;
-            try { await ensureDir(dirname(where)); handle = await open(where, 'wx', 0o600); }
-            catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code === 'EEXIST' || code === 'EISDIR') reject(path, '同じパスが重複'); else if (code === 'ENOTDIR') reject(path, 'ファイルと同じ名前のフォルダー'); else throw error; }
-            if (handle) outcome.files++;
-            current = { remaining: size, padding, kind: handle ? 'file' : 'skip', ...(handle ? { handle } : {}) };
+          if (pending.length < 512) break;
+          const block = pending.subarray(0, 512); pending = pending.subarray(512);
+          if (block.every(b => b === 0)) { if (++zeroBlocks >= 2) ended = true; continue; }
+          zeroBlocks = 0;
+          const header = parseHeader(block), size = nextSize ?? header.size, padding = (512 - (size % 512)) % 512;
+          if (!Number.isSafeInteger(size) || size < 0) throw new BackupArchiveError('アーカイブの見出しを読めません');
+          // 拡張見出しは次のエントリーの名前・大きさを上書きする。全体への拡張見出しは使わない。
+          if (header.type === 'x' || header.type === 'g' || header.type === 'L' || header.type === 'K') {
+            if (size > SPECIAL_MAX) throw new BackupArchiveError('アーカイブの拡張見出しが大きすぎます');
+            current = { remaining: size, padding, collect: [], kind: header.type === 'x' ? 'pax' : header.type === 'L' ? 'longname' : 'skip' };
+            if (!size) { if (pending.length < padding) break; await finish(); }
+            continue;
           }
-        } else { reject(path, header.type === '1' || header.type === '2' ? 'リンク' : '特殊ファイル'); current = { remaining: size, padding, kind: 'skip' }; }
-        if (!size && !padding) await finish();
+          const path = nextPath ?? header.path; nextPath = undefined; nextSize = undefined;
+          if (++entries > limits.maxFiles) throw new BackupArchiveError('アーカイブのエントリー数が上限を超えました');
+          const where = target(path), name = path.split('/').filter(Boolean).at(-1) ?? '';
+          if (header.type === '5') { if (!where) reject(path, '展開先の外を指すパス'); else await ensureDir(where).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error; reject(path, 'ファイルと同じ名前のフォルダー'); }); current = { remaining: size, padding, kind: 'skip' }; }
+          else if (header.type === '0' || header.type === '7') {
+            if (!where || where === dest) { reject(path, '展開先の外を指すパス'); current = { remaining: size, padding, kind: 'skip' }; }
+            else if (name.startsWith('._')) { outcome.appleDouble++; current = { remaining: size, padding, kind: 'skip' }; }
+            else {
+              // 同じパスが2回入っているアーカイブは、後のエントリーで上書きせずに報告する。ファイルと同じ名前のフォルダーの中身も書かない。
+              let handle: Awaited<ReturnType<typeof open>> | undefined;
+              try { await ensureDir(dirname(where)); handle = await open(where, 'wx', 0o600); }
+              catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code === 'EEXIST' || code === 'EISDIR') reject(path, '同じパスが重複'); else if (code === 'ENOTDIR') reject(path, 'ファイルと同じ名前のフォルダー'); else throw error; }
+              if (handle) outcome.files++;
+              current = { remaining: size, padding, kind: handle ? 'file' : 'skip', ...(handle ? { handle } : {}) };
+            }
+          } else { reject(path, header.type === '1' || header.type === '2' ? 'リンク' : '特殊ファイル'); current = { remaining: size, padding, kind: 'skip' }; }
+          if (!size && !padding) await finish();
+        }
+      } catch (error) {
+        // 反復を抜けると読み込み側が閉じ、ageが書き込めずに失敗で終わることがある。抜ける前に、こちらが止めたことを残す。
+        if (age && !ageOutputClosed) ageStopped = true;
+        throw error;
       }
     }
     // 解凍し終えた後に残る出力があっても、ageが書き込めずに失敗しないよう読み捨てる。

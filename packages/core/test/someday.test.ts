@@ -12,7 +12,7 @@ import { doctor } from '../src/doctor.js';
 import { context, find as findRecords } from '../src/retrieve.js';
 import { ideaIndexPath, ideaIndexSchema } from '../src/idea-links.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
-import { readItemSchedules, setItemSchedule } from '../src/item-schedules.js';
+import { readItemSchedules, setItemSchedule, todayIn } from '../src/item-schedules.js';
 import { setItemWait } from '../src/item-waits.js';
 import { effectiveSomedays, readItemSomedays, setItemSomeday } from '../src/item-somedays.js';
 import { SOMEDAY_REVIEW_DAYS, buildSomedayList, readSomedayReviews, setSomedayReview, somedayListPath, somedayListSchema } from '../src/someday.js';
@@ -143,7 +143,7 @@ test('休止中のプロジェクトと、置いたアイデアが並び、そ�
 
   const hash = (await readProjectCatalog(vault)).find(p => p.id === 'old')!.hash;
   await setProjectStatus(config, { projectId: 'old', status: 'paused', expectedHash: hash, source: 'cli' });
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone }).format(new Date());
+  const today = todayIn(config.timezone);
   await setSomedayReview(config, { target: 'idea', targetId: idea, action: 'add', on: '2026-11-05', source: 'cli', now: clock });
   let entries = (await list(vault)).entries;
   // 置いた日の古い順。休止した日は状態の記録から読む。

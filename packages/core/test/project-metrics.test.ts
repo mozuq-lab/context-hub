@@ -8,6 +8,7 @@ import { rebuildDashboard } from '../src/dashboard.js';
 import { buildWeeklyReview } from '../src/weekly-review.js';
 import { hash } from '../src/storage.js';
 import { latestMetrics, metricNumber, metricSeries, metricSummary, metricSummaryLabel, readMetricValues, readProjectMetrics, setMetricValue, setProjectMetrics, type Metric } from '../src/project-metrics.js';
+import { addDays, todayIn } from '../src/item-schedules.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 
@@ -17,7 +18,7 @@ async function fixture() {
   return { config, vault };
 }
 const metric = (extra: Partial<Metric> = {}): Metric => ({ id: 'MT-01JZ0000000000000000000000', name: '原稿', unit: '枚', direction: 'up', target: 300, ...extra });
-const tomorrow = (tz: string) => new Date(Date.parse(`${new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date())}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+const tomorrow = (tz: string) => addDays(todayIn(tz), 1);
 const points = (...pairs: [string, number][]) => pairs.map(([on, value]) => ({ on, value, note: null }));
 
 test('今の値・7日の変化・目標日に届く見込みを、モデルを使わずに直近28日の進み方から計算する', () => {
@@ -60,8 +61,8 @@ test('数字を置いて値を記録すると、HOMEのプロジェクトの行�
   await expect(setProjectMetrics(config, { projectId: 'hub', base: null, metrics: [], source: 'cli' })).rejects.toMatchObject({ reason: { code: 'project-change-refused', cause: 'changed' } });
   await expect(setProjectMetrics(config, { projectId: 'hub', base: placed.metricsId, metrics: [{ id, name: '原稿', direction: 'up', unit: '枚', target: 300 }, { name: ' 原稿', direction: 'up' }], source: 'cli' })).rejects.toThrow();
   await expect(setProjectMetrics(config, { projectId: 'hub', base: placed.metricsId, metrics: [{ id, name: '原稿', direction: 'up', unit: '枚', target: 300 }], source: 'cli' })).rejects.toMatchObject({ reason: { code: 'project-change-refused', cause: 'unchanged' } });
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone }).format(new Date());
-  const weekAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 8 * 86_400_000).toISOString().slice(0, 10);
+  const today = todayIn(config.timezone);
+  const weekAgo = addDays(today, -8);
   await setMetricValue(config, { projectId: 'hub', metric: id, on: weekAgo, value: 100, source: 'cli' });
   await setMetricValue(config, { projectId: 'hub', metric: id, on: today, value: 110, source: 'cli' });
   await setMetricValue(config, { projectId: 'hub', metric: id, on: today, value: 120, note: '2章を書いた', source: 'cli' });
