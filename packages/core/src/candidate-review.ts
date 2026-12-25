@@ -1,3 +1,4 @@
+import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import {readProjectCatalog,type AdoptionTarget,type ReviewProject} from './knowledge-scope.js';
 import type { HubConfig } from './types.js';
 import {unlink} from 'node:fs/promises';
@@ -80,13 +81,17 @@ async function projectReview(config:HubConfig,id:string,coverage:ProjectCoverage
   return item;
  }catch{item.status='unavailable';item.warnings.push('候補・根拠・承認記録を確認できません。');return item;}
 }
+async function splitHiddenIds(config:HubConfig,vault:Vault):Promise<Set<string>>{
+ const state=await readMemoSplitState(vault);if(!state.splits.size&&!state.withdrawn.size)return new Set();
+ return new Set((await readCorrectionChains(config)).filter(c=>hiddenBySplit(state,c.root)).flatMap(c=>[c.root,...c.revisions].map(i=>i.id)));
+}
 export async function readReviewCandidates(config:HubConfig,options:{now?:Date}={}):Promise<ReviewCandidate[]>{
  const vault=new Vault(config),ids=new Map<string,'knowledge'|'project'>(),coverage=await readProjectCoverage(vault);
  for(const path of await vault.files('90_system/candidates')){const m=/^90_system\/candidates\/(CAN-[0-9A-HJKMNP-TV-Z]{26})\.md$/.exec(path);if(m)ids.set(m[1]!,'knowledge');}
  for(const path of await vault.files('90_system/approvals')){const m=/^90_system\/approvals\/APR-([0-9A-HJKMNP-TV-Z]{26})\.json$/.exec(path);if(m)ids.set(`CAN-${m[1]}`,'knowledge');}
  for(const path of await vault.files('90_system/project-candidates')){const m=/^90_system\/project-candidates\/(PCAN-[0-9A-HJKMNP-TV-Z]{26})\.md$/.exec(path);if(m)ids.set(m[1]!,'project');}
  for(const path of await vault.files('90_system/project-approvals')){const m=/^90_system\/project-approvals\/PAPR-([0-9A-HJKMNP-TV-Z]{26})\.json$/.exec(path);if(m)ids.set(`PCAN-${m[1]}`,'project');}
- const items:ReviewCandidate[]=[];
+ const items:ReviewCandidate[]=[],hidden=await splitHiddenIds(config,vault);
  for(const[id,kind]of ids)items.push(kind==='project'?await projectReview(config,id,coverage):await readKnowledgeCandidate(config,id));
  // 読取途中の別版を混ぜた一覧を操作可能としない。indexの依存は取得値と再照合する。
  for(const item of items){
@@ -97,6 +102,8 @@ export async function readReviewCandidates(config:HubConfig,options:{now?:Date}=
    }
   }catch{item.status='unavailable';item.reflected=false;item.warnings.push('一覧の取得中に根拠が変更されました。再読込してください。');}
  }
+ // 話ごとに分けている元のメモ・分けるのをやめたメモから出た確認待ちの候補は出さない（分けたメモ・元のメモの方から出る。判断済みのものは残す）。
+ if(hidden.size)items.splice(0,items.length,...items.filter(i=>i.status!=='pending'||!hidden.has(i.id.replace(/^P?CAN-/,'IN-'))));
  // 同じ対象を指す確認待ちのプロジェクト案をまとめる。まとめられた案も一覧に残し（まとめを知らない版の端末は個別に表示する）、代表の案を示す。
  const byId=new Map(items.map(i=>[i.id,i]));
  for(const group of groupProposals(items.filter(i=>i.kind==='project'&&i.status==='pending').map(i=>({id:i.id,proposal:{title:i.title,aliases:i.aliases??[],keywords:i.keywords??[]},generatedAt:i.generatedAt??''})))){

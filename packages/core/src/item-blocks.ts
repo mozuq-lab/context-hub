@@ -4,6 +4,7 @@ import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemMergeTargets, itemScopeSchema, itemSections, readItemResolutions, readNowItems, retargetItemRecord, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
 import { effectiveItemRecords, itemRecordScope, lastItemRecord } from './item-schedules.js';
 import { inspectProjects, projectIdSchema } from './projects.js';
+import { splitRetargeter } from './memo-splits.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -58,7 +59,8 @@ export async function readItemBlocks(vault: Vault, options: { raw?: boolean } = 
   records.sort((a, b) => a.id.localeCompare(b.id));
   if (options.raw) return { records, problems };
   const targets = await itemMergeTargets(vault), settled = await settleItemRecords(vault, records);
-  return { records: targets.size ? settled.map(r => r.after ? { ...r, after: r.after.map(ref => retargetItemRecord(ref, targets)) } : r) : settled, problems };
+  const split = await splitRetargeter(vault, records.flatMap(r => r.after ?? []));
+  return { records: targets.size || split ? settled.map(r => r.after ? { ...r, after: r.after.map(ref => retargetItemRecord(split ? split(ref) : ref, targets)) } : r) : settled, problems };
 }
 
 /**

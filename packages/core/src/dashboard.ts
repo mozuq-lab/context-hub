@@ -33,6 +33,7 @@ import { goalSection } from './dashboard/goal-section.js';
 import { keywordHintSection } from './dashboard/keyword-hint-section.js';
 import { rebuildWaitRepliesLocked } from './item-wait-replies.js';
 import { rebuildDecisionsLocked } from './decisions.js';
+import { rebuildMixedMemosLocked } from './memo-split-actions.js';
 import { periodHomeLine,rebuildPeriodsLocked } from './period-review.js';
 import { rebuildRecordLinksLocked } from './record-links.js';
 import { lookingBackSection } from './dashboard/looking-back-section.js';
@@ -115,6 +116,8 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   // 決めたことの一覧（アプリが読む）。HOMEには並べず、作れなかったときと読めない記録だけを「失敗と競合」に示す。
   try{for(const path of (await rebuildDecisionsLocked(config,vault,clock,{projects})).problems)sectionProblems.push(`- 決めたことの一覧への操作の記録を読めません: ${plain(path)}（その操作は一覧に反映していません。\`ctx doctor\`で確認してください）`);}
   catch(error){sectionProblems.push(`- 決めたことの一覧を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
+  // 複数の話が混ざっているかもしれないメモ（アプリが読む派生物）。HOMEには並べない（週次レビューの最初の段に出す）。
+  try{await rebuildMixedMemosLocked(config,vault,effective);}catch(error){sectionProblems.push(`- 混ざっているかもしれないメモの一覧を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
   // 月と年のふりかえり（月ごとのまとめはアプリが読む）。HOMEには、月替わりと年末年始だけ入口を1行出す。元の記録の不正は、それぞれの記録の欄で示す。
   let periodLine='';
   try{const line=periodHomeLine((await rebuildPeriodsLocked(config,vault,clock,{projects,effective})).months,today);if(line)periodLine=`\n${line}`;}

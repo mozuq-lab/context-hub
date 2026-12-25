@@ -4,6 +4,7 @@ import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage
 import { readProjects } from './projects.js';
 import { actionTextSchema } from './actions.js';
 import { readReceipts,rebuildNowLocked } from './views.js';
+import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js';
 
 export type CorrectionRequest = Omit<CaptureRequest, 'kind' | 'project' | 'tool'>;
@@ -16,7 +17,7 @@ export class CorrectionTargetError extends Error {
   }
 }
 /** 送り直しても通らない訂正（行動の文面の決まりに合わない・訂正履歴の上限）。理由付きで断り、受付で試し直さない。 */
-export const correctionRefusalCauses = ['action-text', 'history-limit'] as const;
+export const correctionRefusalCauses = ['action-text', 'history-limit', 'memo-split'] as const;
 export class CorrectionRefusedError extends Error {
   readonly reason: { code: 'correction-refused'; cause: typeof correctionRefusalCauses[number] };
   constructor(cause: typeof correctionRefusalCauses[number], message: string) {
@@ -84,6 +85,8 @@ export async function correctInput(config: HubConfig, targetId: string, request:
     const chain = chains.find(c => [c.root,...c.revisions].some(i => i.id === targetId));
     if (!chain) throw new CorrectionTargetError({code:'missing-correction-target'});
     if (chain.latest.id !== targetId) throw new CorrectionTargetError({code:'stale-correction-target',latest_input_id:chain.latest.id});
+    // 話ごとに分けている間は、元のメモを直しても分けたメモに反映されないので断る（分けるのをやめたメモも同じ）。
+    if (hiddenBySplit(await readMemoSplitState(vault), chain.root)) throw new CorrectionRefusedError('memo-split', 'このメモは話ごとに分けています。分けたメモの方を直すか、分けるのをやめてから直してください');
     // 行動の文面を直すときも、行動と同じく1行・200文字以内にする（元の文面は元の入力に残る）。
     if (chain.root.kind === 'action') { const text = actionTextSchema.safeParse(request.text); if (!text.success) throw new CorrectionRefusedError('action-text', text.error.issues[0]?.message ?? '行動の文面が不正です'); }
     if (chain.revisions.length >= 32 || [chain.root,...chain.revisions].reduce((n,i) => n+i.text.length,request.text.length) > config.capture.maxInputChars*4) throw new CorrectionRefusedError('history-limit', '訂正履歴の上限を超えています');

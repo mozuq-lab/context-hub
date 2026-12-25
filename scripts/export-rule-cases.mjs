@@ -43,6 +43,7 @@ const RULES = {
   'someday-stale': '「いつかやる」の行を見直していないと数えるか（somedayStale）。見直してから30日以上か、見直した記録がない行。再開を考える日を決めたプロジェクトは数えない',
   'progress-stale': '取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上',
   'delegation-stale': 'AIに任せた項目の最後に動いた日（delegationMoved）と、止まっているか（delegationStale）。任せた日・作業したAIの名指し・質問した日・答えた日の最後の日から14日以上。答えを待っている間は止まっていると数えない',
+  'memo-blocks': 'メモを話ごとに分けるときのまとまり（memoBlocks）。空行・見出し・いちばん外側の箇条書きで切り、コードブロックの中では切らない。位置はUTF-16の文字数。joinedは前のまとまりとの間に空行がないもの',
   'question-answer': 'AIからの質問への答えの整え方（parseQuestionAnswer）。改行をそろえ、前後の空行と行末の空白を除く。空・500文字（コードポイント）超・20行超・改行以外の制御文字はnull（断る）',
 };
 
@@ -153,6 +154,8 @@ export function buildRuleCases(core) {
     add('record-link-key', name, { text }, core.linkKey(text));
   for (const [name, text] of [['input', 'IN-01JABCDEFGHJKMNPQRSTVWXYZ9'], ['file', '2026-10-30_IN-01JABCDEFGHJKMNPQRSTVWXYZ9.md'], ['path', '00_inbox/2026-10-30_IN-01JABCDEFGHJKMNPQRSTVWXYZ9'], ['idea', '20_ideas/IDEA-01JABCDEFGHJKMNPQRSTVWXYZ9.md'], ['short', 'IN-123'], ['lower', 'in-01jabcdefghjkmnpqrstvwxyz9'], ['name', '集約ツール']])
     add('record-link-id', name, { text }, core.linkIdOf(text) ?? null);
+  for (const [name, text] of [['paragraphs', '一つめの話\n続き\n\n二つめの話'], ['bullets', '予定\n- 見積もり\n  - 山田さん\n  続き\n- 写真\n\n雑談'], ['numbers', '1. 一\n2) 二\n３．全角の数字\n3．全角の点\n1.5倍'], ['dots', '・全角の点\r\n・もう1つ\r\n\r\n'], ['headings', '# 見出し\n本文\n## 次\n本文'], ['fence', '前\n```\n- 中\n\n中\n```\n後\n\n次'], ['indent', '  - 字下げ\n- 浅い\n\t- タブ'], ['wide-indent', '・親\n　・子\n・次'], ['minus', '-5度\n- 箇条'], ['emoji', '🎯目標\n\n👩‍👩‍👧の話 '], ['blank', ' \n　\n'], ['empty', '']])
+    add('memo-blocks', name, { text }, core.memoBlocks(text));
   for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
     add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
   return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };

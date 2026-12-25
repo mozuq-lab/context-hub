@@ -8,6 +8,7 @@ import { readCorrectionChains } from './corrections.js';
 import { OUTCOME_HEADING, outcomeSection, readProjects, projectIdSchema, resolveProject } from './projects.js';
 import { NOT_DOING_HEADING, notDoingSection } from './project-not-doing.js';
 import { Vault, parseMarkdown, hash } from './storage.js';
+import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input } from './types.js';
 import { redactText, secretSettings } from './secrets.js';
 import { readIdeaGroupMap } from './idea-links.js';
@@ -43,16 +44,25 @@ async function receiptStatus(vault: Vault, input: Input, root?: Input): Promise<
   if (!raw) return '未整理';
   try { const receipt = receiptSchema.parse(JSON.parse(raw)); if (receipt.input_id !== input.id) return '処理記録不正'; return receipt.status === 'organized' ? '整理済み' : '失敗'; } catch { return '処理記録不正'; }
 }
+/** 入力から元の入力をたどる。訂正は元の入力、それ以外は入力そのもの。 */
+function rootOf(inputs: readonly Input[]): (input: Input) => Input {
+  const byId = new Map(inputs.map(i => [i.id, i]));
+  return input => { let at = input; for (let n = 0; at.corrects_input_id !== undefined && n < inputs.length; n++) { const up = byId.get(at.corrects_input_id); if (!up) break; at = up; } return at; };
+}
 /** 別のAIへ渡す一覧の抜粋にかける処理（秘密情報の伏せ字）。抜粋を切る前の本文全体にかける。 */
 export interface ExcerptOptions { hide?: (text: string) => string }
 export async function recent(config: HubConfig, n = 10, options: ExcerptOptions = {}): Promise<string> {
   if (!Number.isSafeInteger(n) || n < 1 || n > 1000) throw new Error('件数は1〜1000にしてください');
-  const inputs = (await readInputs(config)).sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at) || b.id.localeCompare(a.id));
+  const splits = await readMemoSplitState(new Vault(config)), all = await readInputs(config), root = rootOf(all);
+  // 話ごとに分けた元のメモ（分けたメモの方を示す）と、分けるのをやめたメモは示さない。
+  const inputs = all.filter(i => !hiddenBySplit(splits, root(i))).sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at) || b.id.localeCompare(a.id));
   return inputs.length ? inputs.slice(0,n).map(x=>inputLine(x,200,options.hide)).join('\n\n') : '見つかりません';
 }
 export async function pending(config: HubConfig, options: ExcerptOptions = {}): Promise<string> {
   const vault = new Vault(config), lines: string[] = [];
+  const splits = await readMemoSplitState(vault);
   for (const chain of await readCorrectionChains(config)) {
+    if (hiddenBySplit(splits, chain.root)) continue;
     // 本人が直接追加した行動は整理しないため、未整理として挙げない。
     if (chain.root.kind === 'action') continue;
     const input=chain.latest;
@@ -95,7 +105,7 @@ export function parseFindTime(value: string, endOfDay = false): number {
   if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error('期間はYYYY-MM-DDまたはタイムゾーン付き日時で指定してください');
   return Date.parse(value);
 }
-type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string; /** 一覧で本文の前に示す1行（片付けた項目の詳細の開き方）。 */ detail?:string };
+type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 話ごとに分けた元のメモなら、分けたメモのID。 */ split?:string[]; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string; /** 一覧で本文の前に示す1行（片付けた項目の詳細の開き方）。 */ detail?:string };
 /** 片付けた項目の本文。欄と片付け方の見出し、項目の本文、選択肢から決めた未解決なら選んだ案と理由（personalがfalseなら決めたことだけ）。 */
 export function doneItemText(r: { project_id: string; section: 'next' | 'open'; text: string }, decision: Pick<ResolvedDecision, 'chosen' | 'reason' | 'others'> | undefined, personal = true): string {
   const head = r.project_id === UNASSIGNED_SCOPE ? '完了にした行動' : r.section === 'next' ? '完了にした次の一手' : '解決にした未解決';
@@ -104,6 +114,8 @@ export function doneItemText(r: { project_id: string; section: 'next' | 'open'; 
 /** 検索と束ねた文脈で共有する記録の一覧。原文・アイデア・知識・NOW・片付けた項目と、入力ごとのプロジェクトの帰属を読む。 */
 async function collectDocs(config: HubConfig, options: { personal?: boolean } = {}) {
   const vault = new Vault(config), inputs = await readInputs(config);
+  // 話ごとに分けた元のメモは、帰属には数えないが、IDでの読み出しと、分けたメモに含まれない部分の検索のために一覧に残す。分けるのをやめたメモは載せない。
+  const splits = await readMemoSplitState(vault), root = rootOf(inputs), listed = inputs.filter(i => { const r = root(i); return splits.splits.has(r.id) || !hiddenBySplit(splits, r); });
   const effective=await readEffectiveInputs(config);
   // 入力IDごとの帰属。本人が指定したプロジェクトは確定、整理結果の関連候補はAI推定として区別する。
   const assigned = new Map<string,{ owned:Set<string>; estimated:Set<string> }>(), references = new Set<string>();
@@ -119,7 +131,7 @@ async function collectDocs(config: HubConfig, options: { personal?: boolean } = 
   }
   // atは表示用、whenは期間と新しい順の判定用。NOWは最終根拠、アイデアは元のメモの発生日時で判断し、再生成や整理の遅れに左右されないようにする。
   // 添えたファイルの名前でも見つけられるよう、本文の後ろに名前を足して探す。
-  const docs: Doc[] = inputs.map(i=>({path:i.path,text:i.attachment?`${i.text}\nファイル: ${i.attachment.name}`:i.text,id:i.id,at:i.occurred_at,when:i.occurred_at,display:inputWhen(i, displayTime),source:`${i.source} / ${i.origin}`,ids:[i.id],kind:i.kind,...(references.has(i.id)?{reference:true}:{})}));
+  const docs: Doc[] = listed.map(i=>({...(splits.splits.has(root(i).id)?{split:splits.splits.get(root(i).id)!.parts.map(p=>p.input_id)}:{}),path:i.path,text:i.attachment?`${i.text}\nファイル: ${i.attachment.name}`:i.text,id:i.id,at:i.occurred_at,when:i.occurred_at,display:inputWhen(i, displayTime),source:`${i.source} / ${i.origin}`,ids:[i.id],kind:i.kind,...(references.has(i.id)?{reference:true}:{})}));
   // frontmatterを読めないファイル（手で壊したNOWやアイデアなど）は飛ばし、結果に件数とパスを示す。
   const unreadable: string[] = [];
   for (const dir of ['20_ideas','30_knowledge','10_projects']) for(const path of await vault.files(dir)) {
@@ -196,6 +208,9 @@ export async function find(config: HubConfig, query: string, options: FindOption
     && (since === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) >= since))
     && (until === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) <= until)))
     .sort((a,b)=>(sort === 'relevance' ? b.score-a.score : 0) || time(b)-time(a) || a.path.localeCompare(b.path));
+  // 話ごとに分けた元のメモは、分けたメモのどれかが一致していれば出さない（同じ話を二重に数えない）。分けなかった部分だけが一致したときは元のメモを出す。
+  const matched = new Set(hits.map(h => h.id)), whole = hits.filter(h => !h.split || !(h.split.some(id => matched.has(id)) || !tokens.length));
+  hits.splice(0, hits.length, ...whole);
   // 束ねたアイデアは、一致した中で最も上位の1件にまとめる。
   const groups = await readIdeaGroupMap(new Vault(config)), seenGroups = new Set<string>();
   const collapsed = hits.filter(doc => { const g = doc.kind === 'idea' ? groups.get(doc.id) : undefined; if (!g) return true; if (seenGroups.has(g.representative)) return false; seenGroups.add(g.representative); return true; });

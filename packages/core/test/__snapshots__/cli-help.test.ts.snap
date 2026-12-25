@@ -19,6 +19,7 @@ Commands:
   project                              人によるプロジェクト管理
   goal [options]                       期間のある目標（3件まで。期間は183日以内）を見る・本人が置く・閉じる。進行中のプロジェクトを結び、HOMEと週次レビューに結んだプロジェクトの動きと残りの日数を出す。AIは目標を作らず、閉じない
   correct [options] <id> [text]        元原文を保持して最新入力を訂正
+  memo                                 1つのメモに混ざった話を、話ごとに分ける。分けた話は独立したメモとして整理し、元のメモは原文のまま残す（分けている間は件数・検索・NOWでは数えない）
   item                                 NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、または未解決へ戻す
   decisions                            決めたことの一覧:
                                        選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決を、選んだ案・理由・見送った案・答え合わせの結果と一緒に新しい順に示す
@@ -1001,6 +1002,63 @@ Options:
 Options:
   --unresolved  解決できないリンク（見つからない・名前が2つ以上に当たる）を表示する
   -h, --help    display help for command
+",
+  "ctx memo": "Usage: ctx memo [options] [command]
+
+1つのメモに混ざった話を、話ごとに分ける。分けた話は独立したメモとして整理し、元のメモは原文のまま残す（分けている間は件数・検索・NOWでは数えない）
+
+Options:
+  -h, --help                    display help for command
+
+Commands:
+  mixed [options]               複数の話が混ざっているかもしれないメモ（2つ以上のプロジェクトに結び付いたもの）を新しい順に表示する。モデルは使わない
+  show <input-id>               メモの本文を、分けるときのまとまり（段落・箇条書き）に番号を付けて表示する。分けてあれば、分けたメモのIDと行き先も表示する
+  split [options] <input-id>    メモを話ごとに分ける（1つのメモから6つまで）。番号はmemo
+                                showで確かめる。選ばなかったまとまりは元のメモにだけ残り、次の一手・未解決には載らない
+  unsplit [options] <input-id>  分けるのをやめる。元のメモを元どおりに数え、分けたメモは数えない（ファイルは残る）
+  keep [options] <input-id>     「混ざっているかも」に、このままでいいと答える（memo mixedと週次レビューに出さない）
+  help [command]                display help for command
+",
+  "ctx memo keep": "Usage: ctx memo keep [options] <input-id>
+
+「混ざっているかも」に、このままでいいと答える（memo mixedと週次レビューに出さない）
+
+Options:
+  --confirm   確認済みとして記録する
+  -h, --help  display help for command
+",
+  "ctx memo mixed": "Usage: ctx memo mixed [options]
+
+複数の話が混ざっているかもしれないメモ（2つ以上のプロジェクトに結び付いたもの）を新しい順に表示する。モデルは使わない
+
+Options:
+  --json      JSONで表示する
+  -h, --help  display help for command
+",
+  "ctx memo show": "Usage: ctx memo show [options] <input-id>
+
+メモの本文を、分けるときのまとまり（段落・箇条書き）に番号を付けて表示する。分けてあれば、分けたメモのIDと行き先も表示する
+
+Options:
+  -h, --help  display help for command
+",
+  "ctx memo split": "Usage: ctx memo split [options] <input-id>
+
+メモを話ごとに分ける（1つのメモから6つまで）。番号はmemo showで確かめる。選ばなかったまとまりは元のメモにだけ残り、次の一手・未解決には載らない
+
+Options:
+  --part <番号[:プロジェクトID]>  分ける話。「1-2:プロジェクトID」のように、まとまりの番号と行き先を書く（行き先を省くと未定）。話の数だけ繰り返す
+                          (default: [])
+  --confirm               確認済みとして記録する
+  -h, --help              display help for command
+",
+  "ctx memo unsplit": "Usage: ctx memo unsplit [options] <input-id>
+
+分けるのをやめる。元のメモを元どおりに数え、分けたメモは数えない（ファイルは残る）
+
+Options:
+  --confirm   確認済みとして記録する
+  -h, --help  display help for command
 ",
   "ctx organize": "Usage: ctx organize [options]
 

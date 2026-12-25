@@ -387,7 +387,7 @@ export async function verifyBackup(config: HubConfig, options: BackupVerifyOptio
       let projects = 0, receipts = 0;
       try { projects = (await readProjects(copy)).length; } catch { issue('プロジェクト定義を読めません'); }
       try { receipts = (await readReceipts(copy)).length; } catch { issue('処理記録を読めません'); }
-      try { await readEffectiveInputs(copy); } catch { issue('訂正履歴・処理記録と原文の対応を確かめられません'); }
+      try { await readEffectiveInputs(copy, { split: 'all' }); } catch { issue('訂正履歴・処理記録と原文の対応を確かめられません'); }
       restored = { files: extracted.files, inputs: inputs.length, projects, receipts };
       // 原文は不変なので、バックアップの原文は現在のVaultに同じ内容で残っているはず。
       let changed = 0, missing = 0;

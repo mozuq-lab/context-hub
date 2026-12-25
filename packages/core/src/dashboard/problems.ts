@@ -3,6 +3,7 @@ import { readGitDraftRecords } from '../git-drafts.js';
 import { readProjectMilestones } from '../project-milestones.js';
 import { readDayCloses } from '../day-closes.js';
 import { readPeriodNotes } from '../period-review.js';
+import { readMemoSplits } from '../memo-splits.js';
 import { itemMarkKinds,itemMarkProblems } from '../item-mark-kinds.js';
 import { readRecordExcerpts } from '../record-excerpts.js';
 import { readMetricValues,readProjectMetrics } from '../project-metrics.js';
@@ -57,6 +58,7 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  for(const path of (await readProjectMilestones(vault)).problems)errors.push(`- [節目の記録が不正です](${path})`);
  for(const path of (await readPeriodNotes(vault)).problems)errors.push(`- [月・年のひとことの記録が不正です](${path})`);
  for(const path of (await readDayCloses(vault)).problems)errors.push(`- [1日の締めの記録が不正です](${path})`);
+ for(const path of (await readMemoSplits(vault)).problems)errors.push(`- [話ごとに分けた記録が不正です](${path})`);
  for(const path of (await readRecordExcerpts(vault)).problems)errors.push(`- [抜き書きの記録が不正です](${path})`);
  for(const path of [...(await readProjectMetrics(vault)).problems,...(await readMetricValues(vault)).problems])errors.push(`- [数字の記録が不正です](${path})`);
  // ほぼ同じ行のまとめ（item-folds.ts）。分けた記録を読めないときは、分けた行をまとめ直さないよう、どの置き場もまとめない。

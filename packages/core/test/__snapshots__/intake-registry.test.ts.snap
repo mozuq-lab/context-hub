@@ -63,7 +63,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-question",
     "item-answer",
     "item-decision-mark",
-    "period-note"
+    "period-note",
+    "memo-split"
   ],
   "capture_fields": [
     "happened_on",
@@ -279,6 +280,11 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "from": "12-28",
       "until": "01-07"
     }
+  },
+  "memo_split": {
+    "path": "90_system/memo-splits",
+    "mixed_path": "90_system/mixed-memos.json",
+    "parts_max": 6
   },
   "record_excerpts": {
     "quote_max_chars": 600,

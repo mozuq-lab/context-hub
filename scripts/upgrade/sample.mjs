@@ -75,13 +75,14 @@ const summary = (...next) => `## 現在地\n- [確認済み] 試作が動いた\
 const NEXT = ['利用者に見せる', '請求書を出す', '見積もりを取る', '配布先を探す', '説明を書く', '競合を調べる', '写真を選ぶ', '印刷所に聞く'];
 await put({ kind: 'work-summary', source: 'mac-agent', tool: 'codex', project: HUB, occurred_at: at(-20) }, summary(...NEXT));
 const memo = await put({ project: HUB, occurred_at: at(-15) }, '鈴木さんと話した。画面は1枚にまとめたい。\n2行目は細かい話。');
+const mixedText = '配布の話\n\n写真の話\n\n雑談', mixed = await put({ occurred_at: at(-14) }, mixedText);
 await put({ occurred_at: at(-14) }, '開発を再開しやすくする仕組みがあると面白そう');
 await put({ project: SIDE, happened_on: day(-10) }, '前回の会は5人だった', 'happened_on');
 await put({ kind: 'action', project: HUB, occurred_at: at(-12) }, '動画を撮る');
 await put({ kind: 'action', occurred_at: at(-11) }, '旅行の候補を調べる');
 await put({ kind: 'action', occurred_at: at(-11) }, '靴を直す');
 await cycle();
-const memoId = (await receipt(memo)).inputId;
+const memoId = (await receipt(memo)).inputId, mixedId = (await receipt(mixed)).inputId;
 
 // 項目の印（1つの項目に1種類ずつ。重ねて付く組も入れる）と、訂正・見直しなどの記録。
 await mark(HUB, '請求書を出す', { operation: 'item-schedule', due: day(10), review_after: null, repeat: { unit: 'month', every: 1 } });
@@ -104,6 +105,7 @@ await mark(LOOSE, '靴を直す', { operation: 'item-delegation', delegation: { 
 await put({ operation: 'correct', target_id: memoId }, '鈴木さんと話した。画面は2枚に分けたい。');
 await put({ operation: 'weekly-review', on: day(-2), confirmed: true });
 await put({ operation: 'day-close', action: 'close', on: day(-1), confirmed: true }, '請求書から始める');
+await put({ operation: 'memo-split', action: 'split', input_id: mixedId, text_input_id: mixedId, text_hash: digest(mixedText), parts: [{ start: 0, end: 4, project: HUB }, { start: 6, end: 10 }], confirmed: true });
 await put({ operation: 'period-note', period: day(-1).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');
 await put({ operation: 'project-milestones', project_id: HUB, base: null, milestones: [{ title: 'β版を配る', target: day(30) }, { title: '正式版' }], confirmed: true });
 await put({ operation: 'project-metrics', project_id: HUB, base: null, metrics: [{ name: '原稿', unit: '枚', direction: 'up', target: 300 }], confirmed: true });

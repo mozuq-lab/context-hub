@@ -11,6 +11,7 @@ import { DEFAULT_MAX_BACKDATE_DAYS, HappenedOnError, calendarDateSchema, effecti
 import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js';
 import { workedItemsProblem, workedItemsSchema } from './worked-items.js';
 import { aboutItemProblem, aboutItemSchema } from './about-item.js';
+import { splitFromSchema } from './split-from.js';
 export const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 const timestamp = z.string().refine(s => /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(s) && Number.isFinite(Date.parse(s)), 'タイムゾーン付き日時が必要です');
 export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdSchema, kind: z.enum(['memo', 'work-summary', 'action', 'correction']), corrects_input_id: inputIdSchema.optional(),
@@ -27,6 +28,8 @@ export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdS
   worked_items: workedItemsSchema.optional(),
   // 本人がこのメモを書くときに選んだ、次の一手・未解決の項目（about-item.ts）。メモにだけ付く。
   about_item: aboutItemSchema.optional(),
+  // 1つのメモを話ごとに分けてできたメモの、元のメモと本文の範囲（memo-splits.ts）。本体だけが書き、メモにだけ付く。
+  split_from: splitFromSchema.optional(),
 }).strict();
 export function parseInput(path: string, content: string): Input {
   const { meta, text } = parseMarkdown(content);
@@ -39,6 +42,7 @@ export function parseInput(path: string, content: string): Input {
   if (worked) throw new Error(worked);
   const about = aboutItemProblem({ kind: input.kind, about: input.about_item, continues: input.continues_input_id });
   if (about) throw new Error(about);
+  if (input.split_from !== undefined && (input.kind !== 'memo' || input.split_from.input_id === input.id || input.attachment !== undefined || input.about_item !== undefined || input.continues_input_id !== undefined)) throw new Error('分けたメモの参照と種別が一致しません');
   if (!path.endsWith(`_${input.id}.md`)) throw new Error('入力IDとファイル名が一致しません');
   return input;
 }

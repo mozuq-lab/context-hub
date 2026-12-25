@@ -6,6 +6,7 @@ import { Vault, hash, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
 import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { PROJECT_NOT_DOING_CHARS, notDoingLines } from './project-not-doing.js';
+import { splitRetargeter } from './memo-splits.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -204,6 +205,9 @@ export const withinMergeWindow = (windows: Map<string, MergeWindow[]>, into: str
  *   統合元の項目の記録として読む（根拠の入力が統合元へ戻るため）。統合の前や取り消しの後に統合先で付けた記録は移さない。
  */
 export async function settleItemRecords<T extends { project_id: string; item_key: string; section: ItemSection; input_id: string; text: string; created_at: string }>(vault: Vault, records: T[]): Promise<T[]> {
+  // 話ごとに分けたメモ・分けるのをやめたメモの項目の記録を、今の項目の記録として読む（memo-splits.ts）。統合の読み替えより先に行う。
+  const split = await splitRetargeter(vault, records);
+  if (split) records = records.map(split);
   const targets = await itemMergeTargets(vault), forward = targets.size ? records.map(r => retargetItemRecord(r, targets)) : records;
   const windows = await closedMergeWindows(vault, targets);
   if (!forward.some(r => windows.has(r.project_id))) return forward;

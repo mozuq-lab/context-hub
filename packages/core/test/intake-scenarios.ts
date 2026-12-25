@@ -96,6 +96,8 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
     await accept(config, { operation: 'day-close', action: 'close', on: today(config), confirmed: true }, '請求書を出す');
     await accept(config, { operation: 'period-note', period: today(config).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');
+    const mixed = '配布の話\n\n写真の話\n\n雑談', whole = await capture(config, { source: 'file', kind: 'memo', occurredAt: '2026-11-18T09:00:00+09:00', text: mixed });
+    await accept(config, { operation: 'memo-split', action: 'split', input_id: whole.inputId, text_input_id: whole.inputId, text_hash: hash(mixed), parts: [{ start: 0, end: 4, project: 'hub' }, { start: 6, end: 10 }], confirmed: true });
     await accept(config, { operation: 'project-status', project_id: 'hub', project_hash: await projectHash('hub'), status: 'paused', confirmed: true });
     await accept(config, { operation: 'someday-review', target: 'project', target_id: 'hub', action: 'keep', on: '2026-11-19', confirmed: true });
   } },

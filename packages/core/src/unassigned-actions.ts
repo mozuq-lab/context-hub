@@ -22,7 +22,9 @@ import { delegationLabel, effectiveDelegations, readItemDelegations, type ItemDe
 import { effectiveQuestions, readItemQuestions, type ItemQuestionRecord } from './item-questions.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
 import { computeScopeFolds, foldRecordsFor, noFoldRecords, readFoldRecords, type FoldRecords, type FoldRow } from './item-folds.js';
-import type { HubConfig } from './types.js';
+import { convertedAliases, readMemoSplitState, type MemoSplitState } from './memo-splits.js';
+import { readInputs } from './capture.js';
+import type { HubConfig, Input } from './types.js';
 
 /**
  * プロジェクト未定の次の一手（90_system/unassigned-actions.json）。
@@ -90,7 +92,7 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; questions?: ItemQuestionRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords; /** 項目についてのメモ（item-notes.ts）。 */ notes?: ItemNote[] }
+export interface UnassignedRecords { splits?: MemoSplitState; noteInputs?: Input[]; schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; questions?: ItemQuestionRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords; /** 項目についてのメモ（item-notes.ts）。 */ notes?: ItemNote[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
@@ -102,7 +104,14 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   };
   // 行動にしたAIの読み取り。どのプロジェクトで（またはプロジェクト未定で）行動にしても、元の行は本人が引き取ったものとして扱う。
   const converted = new Set<string>(), convertedKeys = new Set<string>();
-  for (const unit of units) { const from = actionSource(unit.chain.root); if (from) { converted.add(sourceRef(from.input_id, from.text)); if (from.key) convertedKeys.add(from.key); } }
+  for (const unit of units) {
+    const from = actionSource(unit.chain.root);
+    if (!from) continue;
+    // 話ごとに分けたメモでは、元のメモで行動にした行と同じ行も、引き取ったものとして扱う。行はsourceRefで見分けるので、項目キーは要らない。
+    const alias = records.splits ? convertedAliases(records.splits, { input_id: from.input_id, text: from.text }, [], UNASSIGNED_SCOPE) : { refs: [] };
+    for (const ref of [sourceRef(from.input_id, from.text), ...alias.refs]) converted.add(ref);
+    if (from.key) convertedKeys.add(from.key);
+  }
   // プロジェクトを指定せずに本人が追加した行動。最新の文面（訂正があれば訂正）を本人の言葉のまま、追加した順に載せる。
   // プロジェクトへ移した行動は、移した先の行動が引き継ぐので載せない（片付けた行としても残さない）。
   const moved = movedActionIds(units.map(u => u.chain.root));
@@ -179,7 +188,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   }
   found.sort((a, b) => Date.parse(b.memo.occurred_at) - Date.parse(a.memo.occurred_at) || b.memo.input_id.localeCompare(a.memo.input_id));
   // 本人が項目について書いたメモ。行動だけでなく、AIが挙げた行にも付く（片付けた行にも残す）。
-  const listed = [...ownItems, ...found.flatMap(f => f.rows)], notes = effectiveNotes(records.notes ?? [], UNASSIGNED_SCOPE, listed, closed, units.map(u => u.chain.root), config.timezone);
+  const listed = [...ownItems, ...found.flatMap(f => f.rows)], notes = effectiveNotes(records.notes ?? [], UNASSIGNED_SCOPE, listed, closed, records.noteInputs ?? units.map(u => u.chain.root), config.timezone);
   for (const item of listed) { const n = notes.get(item.key); if (n) item.notes = n; }
   // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、一覧から外す（item-folds.ts）。本人の行動と、項目についてのメモのある行はまとめない。
   const foldRows = new Map<string, FoldRow>(), ownAt = new Map(own.map(u => [u.chain.root.id, Date.parse(u.chain.root.occurred_at)]));
@@ -242,7 +251,10 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.occurrences = (await readItemOccurrences(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.roundKeeps = (await readItemRoundKeeps(vault)).records; } catch { /* 上のとおり。 */ }
   records.folds = await readFoldRecords(vault);
-  records.notes = await readItemNotes(vault, units.map(u => u.chain.root));
+  records.splits = await readMemoSplitState(vault);
+  // 項目についてのメモは、話ごとに分けた元のメモでも項目のメモとして残す。
+  records.noteInputs = await readInputs(config);
+  records.notes = await readItemNotes(vault, records.noteInputs);
   const built = buildUnassigned(config, units, now, resolutions, records);
   const items = await writeIfChanged(vault, unassignedItemsPath, built.items, raw => nowItemsSchema.parse(JSON.parse(raw)));
   return { actions: await writeIfChanged(vault, unassignedActionsPath, built.actions, raw => unassignedActionsSchema.parse(JSON.parse(raw))), items };
