@@ -41,11 +41,12 @@ function mark(decisions: Command, config: Parameters<RegisterCommand>[1]): void 
     .option('--include', 'ふつうに解決にした未解決を、決めたことに入れる')
     .option('--exclude', '決めたことの一覧から外す（解決の記録は変えない）')
     .option('--revisit <key>', 'この未解決で考え直す（決め直すと、前の結論に決め直した日が付く）')
+    .option('--keep <key>', '考え直すのをやめる（前の結論のまま。この後、未解決を item resolve で解決にする）')
     .option('--different <key>', 'この未解決は別の問い（「前に決めています」を出さない）')
     .option('--confirm', '確認済みとして記録する')
-    .action(async (project: string, resolution: string, opts: { include?: boolean; exclude?: boolean; revisit?: string; different?: string; confirm?: boolean }) => {
-      const chosen = ([['include', opts.include], ['exclude', opts.exclude], ['revisit', opts.revisit], ['different', opts.different]] as [DecisionMarkAction, string | boolean | undefined][]).filter(([, value]) => value !== undefined);
-      if (chosen.length !== 1) throw new Error('--include・--exclude・--revisit・--different のどれか1つを指定してください');
+    .action(async (project: string, resolution: string, opts: { include?: boolean; exclude?: boolean; revisit?: string; different?: string; keep?: string; confirm?: boolean }) => {
+      const chosen = ([['include', opts.include], ['exclude', opts.exclude], ['revisit', opts.revisit], ['different', opts.different], ['keep', opts.keep]] as [DecisionMarkAction, string | boolean | undefined][]).filter(([, value]) => value !== undefined);
+      if (chosen.length !== 1) throw new Error('--include・--exclude・--revisit・--different・--keep のどれか1つを指定してください');
       if (!opts.confirm) throw new Error('内容を確認し、--confirm を付けて実行してください');
       const [action, value] = chosen[0]!;
       output(await setDecisionMark(await config(), { projectId: project, resolutionId: resolution, action, ...(decisionMarkNeedsItem(action) ? { itemKey: value as string } : {}), source: 'cli' }));

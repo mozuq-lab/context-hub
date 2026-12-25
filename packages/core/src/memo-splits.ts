@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { type Vault, readOncePerLock } from './storage.js';
 import { position, splitInputId as inputId } from './split-from.js';
-import { itemKey, type ItemSection } from './item-resolutions.js';
-import { actionSource, sourceRef } from './actions.js';
-import type { Input, OrganizeResult, Receipt } from './types.js';
+import { UNASSIGNED_SCOPE, itemKey } from './item-resolutions.js';
+import { sourceRef } from './actions.js';
+import type { Input } from './types.js';
 
 /**
  * 1つのメモに混ざった話を、話ごとに分ける（受付のmemo-split・`ctx memo split`）。
@@ -12,7 +12,7 @@ import type { Input, OrganizeResult, Receipt } from './types.js';
  * - 「分けるのをやめる」と、分けたメモを数えなくなり、元のメモがそのまま戻る。どちらもファイルは消さない。
  * 記録は90_system/memo-splits/MSP-*.jsonに追記し、元のメモごとに最後の記録を有効とする。
  * 分けたメモは、有効な記録に名前がある間だけ数える（分けたメモを保存した後・記録を書く前に止まっても、二重に数えない）。
- * このファイルは読み取りと読み替えだけを持つ（分ける・やめる操作と「混ざっているかも」の一覧はmemo-split-actions.ts）。
+ * このファイルは記録の読み取りだけを持つ（分ける・やめる操作と「混ざっているかも」の一覧はmemo-split-actions.ts、項目の印の引き継ぎはmemo-split-carry.ts）。
  */
 /** 1つのメモから作れるメモの上限。 */
 export const MEMO_SPLIT_PARTS_MAX = 6;
@@ -68,61 +68,13 @@ export async function readMemoSplitState(vault: Vault): Promise<MemoSplitState> 
 /** 数えない入力（元の入力で判断する）か。分けている元のメモと、有効な記録に名前のない分けたメモ（やめたもの・記録を書く前に止まったもの）。 */
 export const hiddenBySplit = (state: MemoSplitState, root: Pick<Input, 'id' | 'split_from'>): boolean => state.splits.has(root.id) || (root.split_from !== undefined && !state.parts.has(root.id));
 
-type ItemRecordRef = { project_id: string; item_key: string; section: ItemSection; input_id: string; text: string };
-/** 整理の結果にある、欄ごとの項目の文。NOWとプロジェクト未定の一覧が行にする文を集める（多めに数えても、一覧にない項目の記録は効かない）。 */
-function itemTexts(result: OrganizeResult): Record<ItemSection, Set<string>> {
-  const { current, next, open } = result.extracted;
-  return {
-    next: new Set([...next.map(i => i.text), result.summary, ...result.next_action_suggestions]),
-    open: new Set([...current, ...next, ...open].map(i => i.text).concat(result.summary)),
-  };
-}
-const UNASSIGNED = '_unassigned';
 /**
- * 項目の記録（期日・完了・印など）を、分けたメモ・元のメモの今の項目の記録として読み替える。ファイルは書き換えない。
- * - 分けている間は、元のメモの項目の記録を、同じ文の項目ができた分けたメモの項目の記録として読む。
- * - 分けるのをやめたら、分けたメモの項目の記録を、同じ文の項目がある元のメモの項目の記録として読む。
- * 同じ文の項目がなければ読み替えない（元の項目は一覧に出ないので、その記録は効かない）。
- * 「やることに確定」した行の記録は、引き取った行動が元の行をたどって使うので読み替えない。
- * 読み替える記録がなければundefined（全原文を読まずに済ませる）。
+ * 元のメモ・分けたメモの行が、今どのメモの行として読まれるか（今の行き先だけを返す。変わっていなければ空）。
+ * 分けている元のメモ→分けたメモ、やめたメモ→元のメモ（また分けていれば、そのとき分けたメモ）。
  */
-export async function splitRetargeter(vault: Vault, refs: readonly { input_id: string }[]): Promise<(<T extends ItemRecordRef>(record: T) => T) | undefined> {
-  const { records } = await readMemoSplits(vault);
-  if (!records.length) return undefined;
-  const state = memoSplitState(records);
-  if (!refs.some(r => state.splits.has(r.input_id) || state.withdrawn.has(r.input_id))) return undefined;
-  // capture.ts・views.tsは項目の記録を通してこのファイルを読むため、循環を避けて遅延読込する。
-  const { readInputs } = await import('./capture.js'), { readReceipts, receiptSchema } = await import('./views.js');
-  const config = vault.config, inputs = await readInputs(config), byId = new Map(inputs.map(i => [i.id, i])), receipts = new Map((await readReceipts(config)).map(r => [r.input_id, r]));
-  const corrected = new Map(inputs.filter(i => i.kind === 'correction').map(i => [i.corrects_input_id!, i.id]));
-  // 整理を確定する途中のNOWは、処理記録より先に書かれる。確定を待つ結果（journal）も読み、その回のNOWから印が効くようにする。
-  for (const id of [...state.parts.keys(), ...state.splits.keys(), ...state.withdrawn.values()]) for (let at: string | undefined = id, n = 0; at !== undefined && n < 1000; at = corrected.get(at), n++) {
-    if (receipts.get(at)?.status === 'organized') continue;
-    const raw = await vault.read(`90_system/receipts/pending/${at}.json`);
-    if (raw !== undefined) try { receipts.set(at, receiptSchema.parse(JSON.parse(raw))); } catch { /* 壊れたjournalは整理が止めて示す。 */ }
-  }
-  const taken = new Set(inputs.flatMap(i => { const from = actionSource(i); return from ? [sourceRef(from.input_id, from.text)] : []; }));
-  const known = new Map<string, { texts: Record<ItemSection, Set<string>>; scopes: string[] } | undefined>();
-  const view = (id: string) => {
-    if (known.has(id)) return known.get(id);
-    const root = byId.get(id); let receipt: Receipt | undefined;
-    const seen = new Set<string>();
-    for (let at: string | undefined = id; at !== undefined && !seen.has(at); at = corrected.get(at)) { seen.add(at); const r = receipts.get(at); if (r?.status === 'organized' && r.result) receipt = r; }
-    const value = root && receipt?.result ? { texts: itemTexts(receipt.result), scopes: [...new Set([...(root.project ? [root.project] : []), ...receipt.result.project_candidates.filter(c => c.confidence >= config.organize.projectThreshold).map(c => c.id)])] } : undefined;
-    known.set(id, value);
-    return value;
-  };
-  return record => {
-    const targets = state.splits.get(record.input_id)?.parts.map(p => p.input_id) ?? (state.withdrawn.has(record.input_id) ? [state.withdrawn.get(record.input_id)!] : []);
-    if (!targets.length || taken.has(sourceRef(record.input_id, record.text))) return record;
-    for (const id of targets) {
-      const found = view(id);
-      if (!found?.texts[record.section].has(record.text)) continue;
-      const scope = found.scopes.includes(record.project_id) ? record.project_id : found.scopes[0] ?? UNASSIGNED;
-      return { ...record, project_id: scope, input_id: id, item_key: itemKey(scope, record.section, id, record.text) };
-    }
-    return record;
-  };
+export function splitSuccessors(state: Pick<MemoSplitState, 'splits' | 'withdrawn'>, inputId: string): string[] {
+  const root = state.withdrawn.get(inputId) ?? inputId, split = state.splits.get(root);
+  return split ? split.parts.map(p => p.input_id) : root === inputId ? [] : [root];
 }
 
 /**
@@ -130,8 +82,15 @@ export async function splitRetargeter(vault: Vault, refs: readonly { input_id: s
  * sourceRef（入力と文）と、項目キーで指した行なら、そのプロジェクトでの項目キーを返す。
  */
 export function convertedAliases(state: MemoSplitState, from: { input_id: string; text: string; key?: string }, scopes: readonly string[], target: string): { refs: string[]; keys: string[] } {
-  const ids = state.splits.get(from.input_id)?.parts.map(p => p.input_id) ?? (state.withdrawn.has(from.input_id) ? [state.withdrawn.get(from.input_id)!] : []);
+  const ids = splitSuccessors(state, from.input_id);
   if (!ids.length) return { refs: [], keys: [] };
-  const section = from.key === undefined ? undefined : (['next', 'open'] as const).find(s => [...scopes, UNASSIGNED].some(scope => itemKey(scope, s, from.input_id, from.text) === from.key));
+  const section = from.key === undefined ? undefined : (['next', 'open'] as const).find(s => [...scopes, UNASSIGNED_SCOPE].some(scope => itemKey(scope, s, from.input_id, from.text) === from.key));
   return { refs: ids.map(id => sourceRef(id, from.text)), keys: section ? ids.map(id => itemKey(target, section, id, from.text)) : [] };
+}
+
+/** 記録はあるのに、分けたメモか元のメモの原文がない分け方（同期の遅れ・一部だけの復元）。その話はどこにも出ないので、HOMEとdoctorで示す。 */
+export async function splitsMissingInputs(vault: Vault, records: readonly MemoSplitRecord[]): Promise<MemoSplit[]> {
+  if (!records.length) return [];
+  const known = new Set((await vault.files('00_inbox')).map(path => /(IN-[0-9A-HJKMNP-TV-Z]{26})\.md$/.exec(path)?.[1]));
+  return [...memoSplitState(records).splits.values()].filter(s => [s.input_id, s.text_input_id, ...s.parts.map(p => p.input_id)].some(id => !known.has(id)));
 }

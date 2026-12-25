@@ -98,7 +98,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" period show 2026-
 node packages/core/dist/cli.js --config "<設定ファイル>" period note 2026-12 --text "人に話すと決まりやすかった" --confirm
 ```
 
-`cycle`のたびに、月ごとのまとめを`90_system/periods/YYYY-MM.json`（アプリが読む派生物。伏せ字を通し、片付けた項目と決めたことは200件まで）へ、中身が変わった月だけ書きます。過ぎた月は、後から過去の出来事の日付でメモを書くか、完了・解決を取り消したときだけ変わります。今月のまとめは`complete`が`false`です。アプリの対応版では、ひとことを`operation: period-note`の受付ファイル（`period`と本文。空の本文は消す）で依頼します。まだ始まっていない月・年には残せません（`period-note-refused`の`future`）。記録は`90_system/period-notes/PN-*.json`に残し、期間ごとに最後の記録を有効とします。読めない記録はHOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。本体の対応は`intake-features.json`の`period_review`で分かります。MCPでは`contexthub_period`が同じ内容を返し、`includePersonalNotes`を設定しない限り、ひとことと決めた結論・理由を省きます。
+`cycle`のたびに、月ごとのまとめを`90_system/periods/YYYY-MM.json`（アプリが読む派生物。伏せ字を通し、片付けた項目は200件まで）へ、中身が変わった月だけ書きます。過ぎた月は、後から過去の出来事の日付でメモを書くか、完了・解決を取り消すか、プロジェクトを統合したときだけ変わります。並びから外した節目と、「まずかった」と答えて未解決に戻した答え合わせは残ります。今月のまとめは`complete`が`false`です。アプリの対応版では、ひとことを`operation: period-note`の受付ファイル（`period`と本文。空の本文は消す）で依頼します。まだ始まっていない月・年には残せません（`period-note-refused`の`future`）。記録は`90_system/period-notes/PN-*.json`に残し、期間ごとに最後の記録を有効とします。読めない記録はHOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。本体の対応は`intake-features.json`の`period_review`で分かります。MCPでは`contexthub_period`が同じ内容を返し、`includePersonalNotes`を設定しない限り、ひとことと決めた結論・理由を省きます。
 
 ## 前の今ごろ
 

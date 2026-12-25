@@ -6,11 +6,11 @@ import { collectDecisions, readDecisionMarks } from './decisions.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { goalOutcomeLabels, goalOutcomes, readGoals } from './goals.js';
 import { calendarDateSchema, localDate } from './happened.js';
-import { decisionCheckOutcomeLabels, readDecisionChecks } from './item-decision-checks.js';
-import { readItemOptions } from './item-options.js';
+import { decisionCheckOutcomeLabels, decisionCheckViews, readDecisionChecks } from './item-decision-checks.js';
+import { decisionsByResolution, readItemOptions } from './item-options.js';
 import { waitingDays } from './item-waits.js';
-import { progressBeforeResolution, readItemProgress } from './item-progress.js';
-import { UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions } from './item-resolutions.js';
+import { progressBeforeResolution, readItemProgress, type ItemProgressRecord } from './item-progress.js';
+import { UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, type ItemResolution } from './item-resolutions.js';
 import { readItemOccurrences, todayIn } from './item-schedules.js';
 import { clipText, normalizeShortNote } from './markdown-text.js';
 import { metricNumber, metricSeries, readMetricValues, readProjectMetrics, type Metric } from './project-metrics.js';
@@ -35,7 +35,7 @@ export const periodsDir = '90_system/periods';
 export const periodPath = (month: string) => `${periodsDir}/${month}.json`;
 export const PERIOD_NOTE_CHARS = 300;
 export const PERIOD_NOTE_LINES = 3;
-/** 月ごとに並べる片付けた項目・決めたことの上限（多い月は、残りを件数だけ示す）。 */
+/** 月ごとに並べる片付けた項目の上限（多い月は、残りを件数だけ示す）。 */
 export const PERIOD_ITEMS_MAX = 200;
 /** この日数以上取りかかり中だった項目を、片付けた項目の先に並べる。 */
 export const PERIOD_LONG_PROGRESS_DAYS = 7;
@@ -190,27 +190,30 @@ export async function collectPeriods(config: HubConfig, vault: Vault, now = new 
     const chosen = d.chosen === undefined ? {} : { chosen: hide(d.chosen) }, shared = { project_id: projectId, project: name(projectId), resolution_id: d.resolution_id, question: hide(d.question) };
     at(d.decided_on).decisions.push({ ...shared, on: d.decided_on, ...chosen, ...(d.reason !== undefined ? { reason: hide(d.reason) } : {}), ...(d.redecided ? { redecided_on: d.redecided.on } : {}) });
     if (d.reason !== undefined) reasons.set(d.resolution_id, hide(d.reason));
-    if (d.check && d.check.state !== 'waiting' && d.check.answered_on) at(d.check.answered_on).checks.push({ ...shared, ...chosen, decided_on: d.decided_on, outcome: d.check.state, on: d.check.answered_on, ...note(d.check.note) });
   }
+  // 答え合わせ。「まずかった」と答えて未解決に戻したもの・一覧から外したものも、答えたことは変わらないので載せる。
+  for (const c of decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records), tz).answered) if (c.answeredOn && (c.outcome === 'good' || c.outcome === 'bad'))
+    at(c.answeredOn).checks.push({ project_id: c.projectId, project: name(c.projectId), resolution_id: c.resolution, question: hide(c.text), ...(c.chosen !== undefined ? { chosen: hide(c.chosen) } : {}), decided_on: c.resolvedOn, outcome: c.outcome, on: c.answeredOn, ...note(c.note) });
+  const began = progressIndex(progress.records, resolutions);
   for (const r of activeResolutions(resolutions).values()) {
     if (r.action !== 'resolve') continue;
-    const on = day(r.created_at), began = progressBeforeResolution(progress.records, { projectId: r.project_id, itemKey: r.item_key, section: r.section, text: r.text }, r.created_at, resolutions)?.since, reason = reasons.get(r.id);
+    const on = day(r.created_at), since = began(r), reason = reasons.get(r.id);
     count(on, 'resolved', [r.project_id]);
-    at(on).resolved.push({ project_id: r.project_id, project: name(r.project_id), section: r.section, text: hide(r.text), on, ...(began !== undefined ? { progress_days: Math.max(0, waitingDays(began, on)) } : {}), ...(reason !== undefined ? { reason } : {}) });
+    at(on).resolved.push({ project_id: r.project_id, project: name(r.project_id), section: r.section, text: hide(r.text), on, ...(since !== undefined ? { progress_days: Math.max(0, waitingDays(since, on)) } : {}), ...(reason !== undefined ? { reason } : {}) });
   }
   for (const o of occurrences.records) if (o.action === 'done') count(day(o.created_at), 'occurrences', [target(o.project_id)]);
 
-  // 終えたプロジェクト。その月の終わりに完了のままだったもの（同じ月のうちに戻したものは数えない）。
+  // 終えたプロジェクト。その月の終わりに完了のままだったもの（同じ月のうちに戻したものは数えない）。後で統合したものは、終えたときの名前で示し、統合先を指す。
   try {
     const last = new Map<string, Awaited<ReturnType<typeof readProjectStatusChanges>>[number]>();
     for (const c of await readProjectStatusChanges(vault)) last.set(`${day(c.changed_at).slice(0, 7)}\n${c.project_id}`, c);
-    for (const c of last.values()) if (c.to === 'done' && c.from !== 'done' && titles.has(c.project_id) && !merged.has(c.project_id)) { const on = day(c.changed_at); at(on).finished.push({ project_id: c.project_id, project: name(c.project_id), on, ...note(c.note) }); }
+    for (const c of last.values()) if (c.to === 'done' && c.from !== 'done' && titles.has(c.project_id)) { const on = day(c.changed_at); at(on).finished.push({ project_id: target(c.project_id), project: name(c.project_id), on, ...note(c.note) }); }
   } catch (e) { problems.push(`状態の変更: ${e instanceof Error ? e.message : String(e)}`); }
 
-  const milestones = await readProjectMilestones(vault);
+  // 後で並びから外した節目も、越えた月には残す（節目ごとに、最後に並べたときの記録で見る。越えたことを取り消していれば示さない）。
+  const milestones = await readProjectMilestones(vault), placed = new Map(milestones.records.flatMap(r => r.milestones.map(m => [m.id, { project: target(r.project_id), milestone: m }] as const)));
   problems.push(...milestones.problems);
-  const placed = new Map(milestones.records.map(r => [r.project_id, r]));
-  for (const r of placed.values()) if (titles.has(r.project_id) && !merged.has(r.project_id)) for (const m of r.milestones) if (m.passed_on) at(m.passed_on).milestones.push({ project_id: r.project_id, project: name(r.project_id), title: hide(m.title), on: m.passed_on, ...note(m.note) });
+  for (const { project, milestone: m } of placed.values()) if (titles.has(project) && m.passed_on) at(m.passed_on).milestones.push({ project_id: project, project: name(project), title: hide(m.title), on: m.passed_on, ...note(m.note) });
   const goals = await readGoals(vault);
   problems.push(...goals.problems);
   for (const r of goals.records) for (const g of r.closed) at(g.on).goals.push({ title: hide(g.title), outcome: g.outcome, on: g.on, ...note(g.note) });
@@ -218,9 +221,9 @@ export async function collectPeriods(config: HubConfig, vault: Vault, now = new 
   const definitions = await readProjectMetrics(vault), values = await readMetricValues(vault), metrics = new Map<string, { metric: Metric; project: string }>();
   problems.push(...definitions.problems, ...values.problems);
   // 今は外した数字も、記録した月には示す（名前は最後の定義のもの）。
-  for (const r of definitions.records) for (const m of r.metrics) metrics.set(m.id, { metric: m, project: r.project_id });
+  for (const r of definitions.records) for (const m of r.metrics) metrics.set(m.id, { metric: m, project: target(r.project_id) });
   for (const { metric, project } of metrics.values()) {
-    if (!titles.has(project) || merged.has(project)) continue;
+    if (!titles.has(project)) continue;
     const series = metricSeries(values.records, metric.id).map(({ on, value }) => ({ on, value }));
     for (const month of new Set(series.map(p => p.on.slice(0, 7)))) {
       const inside = series.filter(p => p.on.startsWith(month)), start = series.filter(p => p.on < `${month}-01`).at(-1) ?? inside[0]!;
@@ -232,23 +235,36 @@ export async function collectPeriods(config: HubConfig, vault: Vault, now = new 
     if (!monthSchema.safeParse(month).success) continue;
     const { byProject, counts, ...lists } = m;
     result.set(month, {
-      schema_version: 1, month, timezone: tz, complete: month < today.slice(0, 7), generated_at: now.toISOString(), counts, ...sortLists(lists),
+      schema_version: 1, month, timezone: tz, complete: month < today.slice(0, 7), generated_at: now.toISOString(), counts, ...sortLists(lists, PERIOD_ITEMS_MAX),
       projects: [...byProject].map(([id, c]) => ({ project_id: id, project: name(id), ...c })).sort(byActivity),
     });
   }
   return { months: result, problems };
+}
+/** 解決した項目を、いつから取りかかり中にしていたか。progressBeforeResolutionへ、同じ項目・同じ文の記録だけを渡す（件数が多くても、解決1件ごとに全記録をたどらない）。 */
+function progressIndex(records: readonly ItemProgressRecord[], resolutions: readonly ItemResolution[]): (r: ItemResolution) => string | undefined {
+  const byItem = new Map<string, ItemProgressRecord[]>(), closed = new Map<string, ItemResolution[]>();
+  const add = <T>(map: Map<string, T[]>, key: string, value: T) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+  const itemOf = (r: { project_id: string; item_key: string }) => `${r.project_id}\n${r.item_key}`, textOf = (r: { project_id: string; section: string; text: string }) => `${r.project_id}\n${r.section}\n${r.text}`;
+  for (const r of records) { add(byItem, itemOf(r), r); add(byItem, textOf(r), r); }
+  if (byItem.size) for (const r of resolutions) add(closed, itemOf(r), r);
+  return r => {
+    const related = [...new Set([...(byItem.get(itemOf(r)) ?? []), ...(byItem.get(textOf(r)) ?? [])])].sort((a, b) => a.id.localeCompare(b.id));
+    if (!related.length) return undefined;
+    return progressBeforeResolution(related, { projectId: r.project_id, itemKey: r.item_key, section: r.section, text: r.text }, r.created_at, [...new Set(related.map(itemOf))].flatMap(key => closed.get(key) ?? []))?.since;
+  };
 }
 type ProjectCounts = PeriodMonth['projects'][number];
 const activity = (c: PeriodCounts) => c.inputs + c.resolved + c.occurrences;
 const byActivity = (a: ProjectCounts, b: ProjectCounts) => activity(b) - activity(a) || a.project_id.localeCompare(b.project_id);
 /** 先に読むもの（取りかかり中が長かったもの・決めた理由のあるもの）か。 */
 export const periodHighlight = (r: Pick<PeriodMonth['resolved'][number], 'progress_days' | 'reason'>): boolean => (r.progress_days ?? 0) >= PERIOD_LONG_PROGRESS_DAYS || r.reason !== undefined;
-/** それぞれの一覧を並べ、片付けた項目と決めたことは上限までにする。 */
-function sortLists(l: Lists): Lists {
+/** それぞれの一覧を並べ、片付けた項目は上限までにする（年は、月ごとに上限までにしたものを足すので、もう切らない）。 */
+function sortLists(l: Lists, max = Number.POSITIVE_INFINITY): Lists {
   byOn(l.resolved);
   return {
-    finished: byOn(l.finished), milestones: byOn(l.milestones), goals: byOn(l.goals), decisions: byOn(l.decisions).slice(-PERIOD_ITEMS_MAX), checks: byOn(l.checks), metrics: l.metrics.sort((a, b) => a.project_id.localeCompare(b.project_id) || a.metric_id.localeCompare(b.metric_id)),
-    resolved: [...l.resolved.filter(periodHighlight), ...l.resolved.filter(r => !periodHighlight(r))].slice(0, PERIOD_ITEMS_MAX), projects: l.projects,
+    finished: byOn(l.finished), milestones: byOn(l.milestones), goals: byOn(l.goals), decisions: byOn(l.decisions), checks: byOn(l.checks), metrics: l.metrics.sort((a, b) => a.project_id.localeCompare(b.project_id) || a.metric_id.localeCompare(b.metric_id)),
+    resolved: [...l.resolved.filter(periodHighlight), ...l.resolved.filter(r => !periodHighlight(r))].slice(0, max), projects: l.projects,
   };
 }
 const emptyLists = (): Lists => ({ finished: [], milestones: [], goals: [], decisions: [], checks: [], metrics: [], resolved: [], projects: [] });
@@ -266,7 +282,7 @@ export function sumYear(year: string, months: ReadonlyMap<string, PeriodMonth>):
     for (const x of m.metrics) { const first = metrics.get(x.metric_id); metrics.set(x.metric_id, first ? { ...x, start: first.start } : x); }
   }
   // 終えたプロジェクトは、年の終わりにもう一度終えたものを1つにまとめる。
-  lists.finished = [...new Map(lists.finished.map(f => [f.project_id, f])).values()];
+  lists.finished = [...new Map(lists.finished.map(f => [`${f.project_id}\n${f.project}`, f])).values()];
   return { ...sortLists({ ...lists, metrics: [...metrics.values()] }), projects: [...byProject.values()].sort(byActivity), counts, months: rows };
 }
 

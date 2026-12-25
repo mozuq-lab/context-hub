@@ -327,6 +327,7 @@ Options:
   --include          ふつうに解決にした未解決を、決めたことに入れる
   --exclude          決めたことの一覧から外す（解決の記録は変えない）
   --revisit <key>    この未解決で考え直す（決め直すと、前の結論に決め直した日が付く）
+  --keep <key>       考え直すのをやめる（前の結論のまま。この後、未解決を item resolve で解決にする）
   --different <key>  この未解決は別の問い（「前に決めています」を出さない）
   --confirm          確認済みとして記録する
   -h, --help         display help for command

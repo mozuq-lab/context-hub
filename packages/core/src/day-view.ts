@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import { readCorrectionChains } from './corrections.js';
 import { dayClosesByDate, readDayCloses } from './day-closes.js';
-import { effectiveFromChains, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
+import { readEffectiveInputs, readUnlinkedInputs, type EffectiveInput } from './effective-inputs.js';
 import { calendarDateSchema, localDate } from './happened.js';
 import { activeResolutions, readItemResolutions, UNASSIGNED_SCOPE, type ItemSection } from './item-resolutions.js';
 import { readItemOccurrences, type OccurrenceAction } from './item-schedules.js';
@@ -106,7 +105,7 @@ async function collect(config: HubConfig, hide: (text: string) => string = t => 
   let effective: EffectiveInput[];
   try { effective = await readEffectiveInputs(config); } catch (e) {
     problems.push(`関連付け: ${e instanceof Error ? e.message : String(e)}`);
-    effective = effectiveFromChains(await readCorrectionChains(config), []);
+    effective = await readUnlinkedInputs(config);
   }
   for (const [date, inputs] of dayInputs(config, effective, projects, hide)) at(date).inputs.push(...inputs);
 

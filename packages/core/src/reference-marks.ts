@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { inputIdSchema, readInputs } from './capture.js';
+import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import { findSecrets, secretSettings } from './secrets.js';
 import type { HubConfig, Input, OrganizeResult } from './types.js';
 
@@ -74,12 +75,14 @@ export function asPersonReference(result: OrganizeResult, kind: Input['kind']): 
     : { ...result, category: 'reference' };
 }
 
-export type ReferenceRefusalCause = 'missing' | 'kind' | 'secret';
-export const referenceRefusalCauses = ['missing', 'kind', 'secret'] as const satisfies readonly ReferenceRefusalCause[];
+export type ReferenceRefusalCause = 'missing' | 'kind' | 'secret' | 'split';
+export const referenceRefusalCauses = ['missing', 'kind', 'secret', 'split'] as const satisfies readonly ReferenceRefusalCause[];
 export function referenceMessage(reason: { cause: ReferenceRefusalCause }): string {
   return reason.cause === 'missing'
     ? '資料にするメモが見つかりません。同期してから、メモを確かめ直してください。'
-    : reason.cause === 'secret'
+    : reason.cause === 'split'
+      ? 'このメモは話ごとに分けている（または、分けるのをやめた）ので、資料にできません。今数えている方のメモを資料にするか、元のメモなら先に分けるのをやめてください。'
+      : reason.cause === 'secret'
       ? '資料の名前に秘密情報らしい文字列があります。名前を変えてから、もう一度依頼してください。'
       : '資料にできるのはメモと作業要約だけです（本人が追加した行動と訂正は資料にできません）。';
 }
@@ -145,6 +148,8 @@ export async function setReferenceMark(config: HubConfig, request: ReferenceMark
     const input = (await readInputs(config)).find(i => i.id === r.inputId);
     if (!input) throw new ReferenceMarkError({ code: 'reference-refused', cause: 'missing' });
     if (input.kind !== 'memo' && input.kind !== 'work-summary') throw new ReferenceMarkError({ code: 'reference-refused', cause: 'kind' });
+    // 数えていないメモは資料棚に載らないので、載せる依頼は断る（外す依頼は受ける）。
+    if (r.action === 'add' && hiddenBySplit(await readMemoSplitState(vault), input)) throw new ReferenceMarkError({ code: 'reference-refused', cause: 'split' });
     return writeReferenceMarkLocked(vault, r);
   });
 }

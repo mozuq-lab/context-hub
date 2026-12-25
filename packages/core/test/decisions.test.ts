@@ -127,6 +127,58 @@ test('考え直して決め直すと、前の結論に決め直した日が付�
   expect(list.redecided.map(d => d.resolution_id)).toEqual([second, first]);
 });
 
+test('「考え直す」は次の決め直し1回だけに効き、取り消すと前の結論のまま解決にできる', async () => {
+  const { config, item, resolve, decide, read } = await fixture('配布方法が決まっていない'), first = await decide('配布方法が決まっていない'), again = '配布方法をどうするか';
+  const reply = async (action: 'revisit' | 'keep', resolutionId: string) => setDecisionMark(config, { projectId: 'hub', resolutionId, action, itemKey: (await item(again)).key, source: 'cli' });
+  /** 解決にした後に起きたこととして、同じ問いがまた出る。 */
+  const appear = async () => {
+    const at = new Date().toISOString();
+    await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: at, receivedAt: at, text: `## 未解決\n- ${again}` });
+    await organize(config, new MockLlm());
+  };
+  await report(config, again);
+  await reply('revisit', first);
+  // 考え直すのをやめて解決にしたら、前の結論が今の結論のまま。
+  await reply('keep', first);
+  expect((await read()).repeats.map(r => r.state)).toEqual(['new']);
+  await resolve(again);
+  expect(await read()).toMatchObject({ current: [{ resolution_id: first }], redecided: [] });
+  // 決め直した後に同じ問いがまた出て、ふつうに解決にしても、決め直しとして扱わない。
+  await appear();
+  await reply('revisit', first);
+  const second = await decide(again, 'ストアで配る');
+  await appear();
+  expect((await read()).repeats).toMatchObject([{ state: 'new', decision: { resolution_id: second } }]);
+  await resolve(again);
+  expect(await read()).toMatchObject({ current: [{ resolution_id: second }], redecided: [{ resolution_id: first, redecided: { resolution_id: second } }] });
+});
+
+test('「別の問い」の返事は前の問いを決め直しても効き、休止中のプロジェクトでは似た未解決を示さない', async () => {
+  const { config, vault, item, resolve, decide, read } = await fixture('配布方法が決まっていない', '配布方法をどうするか');
+  const first = await decide('配布方法が決まっていない'), { item_key } = (await read()).current[0]!;
+  expect((await read()).repeats).toHaveLength(1);
+  const { setProjectStatus } = await import('../src/project-status.js'), { hash } = await import('../src/storage.js');
+  const status = async (to: 'paused' | 'active') => setProjectStatus(config, { projectId: 'hub', status: to, expectedHash: hash((await vault.read('10_projects/hub/project.md'))!), source: 'cli' });
+  await status('paused');
+  expect((await read()).repeats).toEqual([]);
+  await status('active');
+  await setDecisionMark(config, { projectId: 'hub', resolutionId: first, action: 'different', itemKey: (await item('配布方法をどうするか')).key, source: 'cli' });
+  await setItemResolution(config, { projectId: 'hub', itemKey: item_key, action: 'reopen', source: 'cli' });
+  await resolve('配布方法が決まっていない', { decision: { chosen: 'ストアで配る' } });
+  expect((await read()).repeats).toEqual([]);
+});
+
+test('資料に載せる問いは、切る前に伏せ字をかける', async () => {
+  const secret = `ghp_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}`, question = `${'あ'.repeat(175)} ${secret} を使う`;
+  const { config, resolve } = await fixture('配布方法が決まっていない');
+  // 伏せ字を止めていた間に整理した項目。
+  await report({ ...config, privacy: { redactSecrets: false, patterns: [] } } as unknown as HubConfig, question);
+  await resolve(question, { checkOn: addDays(todayIn(config.timezone), 30) });
+  const section = (await resume(config, 'hub', { personal: false })).split('# 決めたこと')[1]!;
+  expect(section).toContain('ああ');
+  expect(section).not.toContain('ghp_');
+});
+
 test('未解決に戻した問いは一覧から外れ、決めたことには入れられない', async () => {
   const { config, item, resolve, decide, read } = await fixture('配布方法が決まっていない', '名前が決まっていない');
   const decided = await decide('配布方法が決まっていない'), plain = await resolve('名前が決まっていない');
@@ -165,6 +217,7 @@ test('似た問いは、同じことを聞いている組だけを拾い、言�
     ['データベースはSQLiteでよいか', 'データベースにSQLiteを使うかどうか'], ['βテストの参加者をどう集めるか', 'βテストの参加者の集め方が決まっていない'],
   ];
   const different: [string, string][] = [
+    ['料金を上げるか', '料金を下げるか'], ['発表資料を英語にするか', '発表資料を日本語にするか'], ['会場の予約をどうするか', '会場の予約日をどうするか'],
     ['配布方法が決まっていない', '料金が決まっていない'], ['会場が決まっていない', '会費が決まっていない'], ['発表の順番をどうするか', '発表の時間をどうするか'], ['βテストの参加者をどう集めるか', 'βテストの期間をどうするか'],
     ['アプリの名前をどうするか', 'アプリの配布方法をどうするか'], ['ログイン方法をどうするか', 'ログイン画面の色をどうするか'], ['来週の打ち合わせの場所', '来週の打ち合わせの議題'], ['請求書の宛名をどうするか', '請求書の締め日をどうするか'],
     ['Android版の公開日', 'Mac版の公開日'], ['資料の印刷部数をどうするか', '資料の印刷業者をどうするか'], ['1章の締切をどうするか', '2章の締切をどうするか'], ['', '配布方法'], ['どうする？', 'いつ？'],

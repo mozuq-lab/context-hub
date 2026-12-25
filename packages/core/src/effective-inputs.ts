@@ -50,6 +50,11 @@ export async function readEffectiveInputs(config: HubConfig, options: { split?: 
   }
   return applyAssociations(config,result);
 }
+/** 処理記録を読めないときの代わりの一覧（関連付けなし）。数えるメモはreadEffectiveInputsと同じ。 */
+export async function readUnlinkedInputs(config: HubConfig): Promise<EffectiveInput[]> {
+  const state = await readMemoSplitState(new Vault(config));
+  return effectiveFromChains(await readCorrectionChains(config), []).filter(e => !hiddenBySplit(state, e.chain.root));
+}
 export function correctionNotice(effective: EffectiveInput): string {
   const {chain,pendingCorrection} = effective;
   return chain.revisions.length ? `${pendingCorrection ? '訂正未反映（旧解釈を表示・最新とは限りません）' : '訂正反映済み'}: ${[chain.root,...chain.revisions].map(i=>`[${i.id}](${i.path})（出典:${nowText(i.source)} / ${i.occurred_at}）`).join(' → ')}` : '';

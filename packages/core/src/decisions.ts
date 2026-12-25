@@ -9,6 +9,7 @@ import { DECISION_REASON_CHARS, OPTION_LABEL_CHARS, decisionsByResolution, readI
 import { DECISION_CHECK_NOTE_CHARS, decisionCheckOutcomeLabels, elapsedLabel, latestDecisionChecks, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { ideaGrams } from './idea-links.js';
 import { clipText } from './markdown-text.js';
+import { redactText, secretSettings } from './secrets.js';
 import type { HubConfig, Project } from './types.js';
 
 /**
@@ -16,7 +17,7 @@ import type { HubConfig, Project } from './types.js';
  * - 一覧に入れるのは、選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決。ふつうに解決にしただけのものは件数と直近の数件だけを持ち、
  *   本人が「決めたことに入れる」を選ぶと加わる（外すこともできる）。
  * - 今の未解決が、同じプロジェクトの前に決めた問いとよく似ていれば「前に決めています」として示す。自動では何も変えず、本人が
- *   「前の結論のまま」（今までの解決の報告）・「考え直す」・「別の問い」を選ぶ。
+ *   「前の結論のまま」（今までの解決の報告。考え直すとした後なら、先にkeepで取り消す）・「考え直す」・「別の問い」を選ぶ。
  * - 「考え直す」とした問いや、未解決に戻した問いを決め直すと、前の結論には決め直した日が付き、一覧では今の結論だけを前に出す。
  * - 足す記録（90_system/decision-marks/DMK-*.json）は、一覧へ入れる・外すと、似た問いへの返事だけ。一覧は90_system/decisions.jsonに派生物として書き、アプリが読む。
  * - 決めた理由は本人のメモにあたる。NOWと整理用のモデルへ渡す資料には載せず、MCPでは設定includePersonalNotesに従う。
@@ -36,12 +37,12 @@ const REPEAT_MIN_GRAMS = 4;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const decisionResolutionIdSchema = z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const decisionMarkIdSchema = z.string().regex(/^DMK-[0-9A-HJKMNP-TV-Z]{26}$/);
-/** include: 決めたことに入れる / exclude: 一覧から外す / revisit: 似た未解決で考え直す / different: 似た未解決は別の問い。 */
-export const decisionMarkActions = ['include', 'exclude', 'revisit', 'different'] as const;
+/** include: 決めたことに入れる / exclude: 一覧から外す / revisit: 似た未解決で考え直す / different: 似た未解決は別の問い / keep: 考え直すのをやめる（前の結論のまま）。 */
+export const decisionMarkActions = ['include', 'exclude', 'revisit', 'different', 'keep'] as const;
 export type DecisionMarkAction = typeof decisionMarkActions[number];
 export const decisionMarkActionSchema = z.enum(decisionMarkActions);
 /** 似た未解決への返事か（項目を指定する操作）。 */
-export const decisionMarkNeedsItem = (action: DecisionMarkAction): boolean => action === 'revisit' || action === 'different';
+export const decisionMarkNeedsItem = (action: DecisionMarkAction): boolean => action === 'revisit' || action === 'different' || action === 'keep';
 
 /**
  * 1件の記録。resolutionは決めた解決の記録ID。似た未解決への返事では、その未解決のキーと本文を残す
@@ -110,6 +111,8 @@ const disjoint = (a: ReadonlySet<string>, b: ReadonlySet<string>) => ![...a].som
  * - 数字が違う（「1章の締切」と「2章の締切」）、どちらにも英字の語があって1つも重ならない（「Android版」と「Mac版」）。
  * - 「AのX」と「AのY」のように、最後の「の」の後に共通の字がない（「打ち合わせの場所」と「打ち合わせの議題」）。
  * - どちらも漢字2字以上の語で終わり、最後の2字に共通の字がない（「印刷部数」と「印刷業者」）。
+ * - 前後が同じで、間の語だけが違う（「料金を上げる」と「料金を下げる」、「英語にする」と「日本語にする」）。
+ * - 片方の後ろに語が続く（「会場の予約」と「会場の予約日」）。
  */
 function asksAnother(a: string, b: string): boolean {
   const x = tokens(a, /\p{N}+/gu), y = tokens(b, /\p{N}+/gu);
@@ -118,6 +121,12 @@ function asksAnother(a: string, b: string): boolean {
   if (p.size && q.size && disjoint(p, q)) return true;
   const m = /\p{Script=Han}{2}$/u.exec(a), n = /\p{Script=Han}{2}$/u.exec(b);
   if (m && n && disjoint(new Set(m[0]), new Set(n[0]))) return true;
+  const left = [...a], right = [...b], short = Math.min(left.length, right.length);
+  let head = 0, tail = 0;
+  while (head < short && left[head] === right[head]) head++;
+  while (tail < short - head && left[left.length - 1 - tail] === right[right.length - 1 - tail]) tail++;
+  const between = [left, right].map(s => s.slice(head, s.length - tail).join('')) as [string, string], word = /[\p{Script=Han}\p{Script=Katakana}a-z]/u;
+  if (head > 0 && (tail > 0 ? between.every(s => word.test(s)) && disjoint(new Set(between[0]), new Set(between[1])) : between.some(s => !s) && between.some(s => word.test(s)))) return true;
   const i = a.lastIndexOf('の'), j = b.lastIndexOf('の');
   return i >= 0 && j >= 0 && disjoint(new Set(a.slice(i + 1)), new Set(b.slice(j + 1)));
 }
@@ -167,11 +176,14 @@ export interface DecisionSources { resolutions: readonly ItemResolution[]; optio
 export interface ProjectDecisions { current: DecisionEntry[]; redecided: DecisionEntry[]; plain: z.infer<typeof plainSchema>[] }
 
 const sameText = (text: string) => text.normalize('NFKC').replace(/\s+/gu, ' ').trim();
-const pairKey = (resolution: string, text: string) => `${resolution}\n${sameText(text)}`;
-/** 似た未解決への返事のうち、決めたことと本文の組ごとの最後のもの。 */
-function latestReplies(marks: readonly DecisionMark[]): Map<string, DecisionMark> {
+/** 返事は、決めた問いと似た未解決の、本文どうしの組に効かせる（前の問いを決め直して解決の記録が変わっても、返事を使い続ける）。 */
+const pairKey = (question: string, text: string) => `${sameText(question)}\n${sameText(text)}`;
+type QuestionOf = (resolution: string) => string | undefined;
+export const questionOf = (resolutions: readonly Pick<ItemResolution, 'id' | 'text'>[]): QuestionOf => { const byId = new Map(resolutions.map(r => [r.id, r.text])); return id => byId.get(id); };
+/** 似た未解決への返事のうち、組ごとの最後のもの。 */
+function latestReplies(marks: readonly DecisionMark[], question: QuestionOf): Map<string, DecisionMark> {
   const latest = new Map<string, DecisionMark>();
-  for (const m of marks) if (m.text !== undefined) latest.set(pairKey(m.resolution, m.text), m);
+  for (const m of marks) { const asked = question(m.resolution); if (m.text !== undefined && asked !== undefined) latest.set(pairKey(asked, m.text), m); }
   return latest;
 }
 
@@ -180,22 +192,26 @@ export function collectDecisions({ resolutions, options, checks, marks, timezone
   const chosen = decisionsByResolution(options), checked = latestDecisionChecks(checks), live = new Set([...activeResolutions([...resolutions]).values()].map(r => r.id));
   const listed = new Map<string, boolean>();
   for (const m of marks) if (m.action === 'include' || m.action === 'exclude') listed.set(m.resolution, m.action === 'include');
-  const revisits = [...latestReplies(marks).values()].filter(m => m.action === 'revisit');
+  // 「考え直す」は、その後の最初の解決1回だけに効く（同じ本文の未解決がまた出て、ふつうに解決にしただけなら決め直しではない）。
+  const revisits = [...latestReplies(marks, questionOf(resolutions)).values()].filter(m => m.action === 'revisit'), used = new Set<string>();
   const on = (at: string) => todayIn(timezone, new Date(at));
   const result = new Map<string, ProjectDecisions>(), decided = new Map<string, ItemResolution>(), redecided = new Map<string, ItemResolution>(), latestByKey = new Map<string, string>();
+  const replace = (id: string, by: ItemResolution) => { if (!redecided.has(id)) redecided.set(id, by); };
   const resolved = [...resolutions].filter(r => r.action === 'resolve' && r.section === 'open').sort((a, b) => a.id.localeCompare(b.id));
   for (const r of resolved) {
     // 前の結論: 同じ項目を未解決に戻す前の結論と、「考え直す」とした似た問いの結論。決め直した解決は、選択肢を使わなくても決めたことに入れる。
-    const before = [latestByKey.get(`${r.project_id}\n${r.item_key}`), ...revisits.filter(m => m.id.slice(4) < r.id.slice(4) && sameText(m.text!) === sameText(r.text)).map(m => m.resolution)]
+    const answered = revisits.filter(m => !used.has(m.id) && m.id.slice(4) < r.id.slice(4) && sameText(m.text!) === sameText(r.text) && decided.get(m.resolution)?.project_id === r.project_id);
+    for (const m of answered) used.add(m.id);
+    const before = [latestByKey.get(`${r.project_id}\n${r.item_key}`), ...answered.map(m => m.resolution)]
       .filter((id): id is string => id !== undefined && id !== r.id && decided.get(id)?.project_id === r.project_id);
     if (!(listed.get(r.id) ?? (chosen.has(r.id) || checked.has(r.id) || before.length > 0))) {
       // 本人が一覧から外した解決も、前の結論を置き換えたことは変わらない。
-      if (listed.get(r.id) === false && live.has(r.id)) for (const id of before) redecided.set(id, r);
+      if (listed.get(r.id) === false && live.has(r.id)) for (const id of before) replace(id, r);
       continue;
     }
     decided.set(r.id, r); latestByKey.set(`${r.project_id}\n${r.item_key}`, r.id);
     // 未解決に戻したままの解決は、前の結論を置き換えない。
-    if (live.has(r.id) || resolved.some(x => x.id > r.id && x.project_id === r.project_id && x.item_key === r.item_key)) for (const id of before) redecided.set(id, r);
+    if (live.has(r.id) || resolved.some(x => x.id > r.id && x.project_id === r.project_id && x.item_key === r.item_key)) for (const id of before) replace(id, r);
   }
   const of = (project: string) => { let p = result.get(project); if (!p) result.set(project, p = { current: [], redecided: [], plain: [] }); return p; };
   for (const r of [...resolved].reverse()) {
@@ -219,14 +235,14 @@ export function collectDecisions({ resolutions, options, checks, marks, timezone
  * 今の未解決のうち、同じプロジェクトの前に決めた問いとよく似ているもの。最も似ている結論を1つだけ付ける（同じなら新しい結論）。
  * 本人が「別の問い」とした組は出さず、「考え直す」とした組はrevisitingとして出す。
  */
-export function findRepeats(projectId: string, items: readonly Pick<NowItem, 'key' | 'section' | 'text' | 'resolution' | 'someday'>[], decisions: readonly DecisionEntry[], marks: readonly DecisionMark[]): DecisionRepeat[] {
-  const replies = latestReplies(marks), out: DecisionRepeat[] = [];
+export function findRepeats(projectId: string, items: readonly Pick<NowItem, 'key' | 'section' | 'text' | 'resolution' | 'someday'>[], decisions: readonly DecisionEntry[], marks: readonly DecisionMark[], question: QuestionOf = questionOf(decisions.map(d => ({ id: d.resolution_id, text: d.question })))): DecisionRepeat[] {
+  const replies = latestReplies(marks, question), out: DecisionRepeat[] = [];
   for (const item of items) {
     if (item.section !== 'open' || item.resolution !== null || item.someday) continue;
     let best: { decision: DecisionEntry; score: number; state: DecisionRepeat['state'] } | undefined;
     for (const decision of decisions) {
       if (decision.item_key === item.key) continue;
-      const reply = replies.get(pairKey(decision.resolution_id, item.text))?.action;
+      const reply = replies.get(pairKey(decision.question, item.text))?.action;
       if (reply === 'different') continue;
       // 「考え直す」とした組は、ほかの似た結論より先に示す。
       const score = reply === 'revisit' ? 2 : questionSimilarity(item.text, decision.question);
@@ -244,7 +260,9 @@ async function readSources(config: Pick<HubConfig, 'timezone'>, vault: Vault): P
 /** 1つのプロジェクトの決めたこと（書き込まない。CLI・MCP・resume用）。統合済みのプロジェクトは統合先のIDで渡す。 */
 export async function readProjectDecisions(config: HubConfig, vault: Vault, projectId: string): Promise<ProjectDecisions & { repeats: DecisionRepeat[] }> {
   const { sources } = await readSources(config, vault), found = collectDecisions(sources).get(projectId) ?? { current: [], redecided: [], plain: [] };
-  return { ...found, repeats: found.current.length ? findRepeats(projectId, (await readNowItems(vault, projectId))?.items ?? [], found.current, sources.marks) : [] };
+  // 似た問いは、進行中のプロジェクトだけで示す（buildDecisionsと同じ）。
+  const project = found.current.length ? (await readProjects(config)).find(p => p.id === projectId) : undefined;
+  return { ...found, repeats: project && lifecycleOf(project) === 'active' ? findRepeats(projectId, (await readNowItems(vault, projectId))?.items ?? [], found.current, sources.marks, questionOf(sources.resolutions)) : [] };
 }
 
 /** 一覧を組み立てる（書き込まない）。似た問いは、進行中で統合していないプロジェクトの未解決だけを探す。 */
@@ -258,7 +276,7 @@ export async function buildDecisions(config: HubConfig, vault: Vault, now = new 
     if (lifecycleOf(p) !== 'active' || !found.current.length) continue;
     let items: NowItem[] = [];
     try { items = (await readNowItems(vault, p.id))?.items ?? []; } catch { continue; /* 読めない一覧はHOMEの「失敗と競合」で示す。 */ }
-    repeats.push(...findRepeats(p.id, items, found.current, sources.marks));
+    repeats.push(...findRepeats(p.id, items, found.current, sources.marks, questionOf(sources.resolutions)));
   }
   return { decisions: { schema_version: 1, generated_at: now.toISOString(), projects: listed, repeats }, problems };
 }
@@ -279,6 +297,11 @@ export async function rebuildDecisionsLocked(config: HubConfig, vault: Vault, no
 function checkText(check: NonNullable<DecisionEntry['check']>): string {
   if (check.state === 'waiting') return `答え合わせは${check.check_on}`;
   return `答え合わせ: ${decisionCheckOutcomeLabels[check.state]}${check.note ? `（${check.note}）` : ''}`;
+}
+/** 記録に残る秘密情報らしい文字列を伏せる。表示のために本文を切ると伏せられなくなることがあるので、切る前に使う。 */
+export function hideDecision(config: Parameters<typeof secretSettings>[0], d: DecisionEntry): DecisionEntry {
+  const settings = secretSettings(config), hide = (text: string) => redactText(text, settings).text;
+  return { ...d, question: hide(d.question), ...(d.chosen !== undefined ? { chosen: hide(d.chosen) } : {}), ...(d.reason !== undefined ? { reason: hide(d.reason) } : {}), ...(d.passed ? { passed: d.passed.map(hide) } : {}), ...(d.check?.note !== undefined ? { check: { ...d.check, note: hide(d.check.note) } } : {}) };
 }
 /** 決めたこと1件の行。personalがfalseなら、問いと決めた日だけを示す（選んだ案・理由・見送った案・ひとことは本人のメモにあたるため）。 */
 export function decisionText(d: DecisionEntry, personal: boolean): string {
@@ -302,8 +325,9 @@ export async function decisionsSection(config: HubConfig, vault: Vault, projectI
   if (!found.current.length) return '';
   const more = found.current.length > DECISIONS_RECENT ? `\n- ほか${found.current.length - DECISIONS_RECENT}件（\`ctx decisions ${projectId}\`かMCPのcontexthub_decisionsで読めます）` : '';
   const today = todayIn(config.timezone), items = found.repeats.length ? new Map((await readNowItems(vault, projectId))?.items.map(i => [i.key, i.text]) ?? []) : new Map<string, string>();
-  const repeats = found.repeats.slice(0, DECISIONS_RECENT).map(r => `- 未解決「${clipText(items.get(r.item_key) ?? '', 80, x => x)}」は、${repeatText(r, today, personal)}`);
-  return `\n# 決めたこと（直近${Math.min(found.current.length, DECISIONS_RECENT)}件）\n本人が決めた問いです。見送った案を勧め直すときや、同じ問いを考え直すときは、前の結論に触れてください。\n${found.current.slice(0, DECISIONS_RECENT).map(d => `- ${decisionText(d, personal)}`).join('\n')}${more}${repeats.length ? `\n\n前に決めた問いと似ている未解決:\n${repeats.join('\n')}` : ''}\n`;
+  const settings = secretSettings(config), recent = found.current.slice(0, DECISIONS_RECENT).map(d => hideDecision(config, d));
+  const repeats = found.repeats.slice(0, DECISIONS_RECENT).map(r => `- 未解決「${clipText(redactText(items.get(r.item_key) ?? '', settings).text, 80, x => x)}」は、${repeatText({ ...r, decision: hideDecision(config, r.decision) }, today, personal)}`);
+  return `\n# 決めたこと（直近${Math.min(found.current.length, DECISIONS_RECENT)}件）\n本人が決めた問いです。見送った案を勧め直すときや、同じ問いを考え直すときは、前の結論に触れてください。\n${recent.map(d => `- ${decisionText(d, personal)}`).join('\n')}${more}${repeats.length ? `\n\n前に決めた問いと似ている未解決:\n${repeats.join('\n')}` : ''}\n`;
 }
 
 /** プロジェクトの決めたことの一覧の文（MCPのcontexthub_decisions）。今の結論を新しい順に、その後ろに決め直した前の結論を並べる。 */
@@ -312,7 +336,7 @@ export async function decisionsReport(config: HubConfig, projectId: string, { pe
   const lines = [`# 決めたこと（今の結論${found.current.length}件・決め直した前の結論${found.redecided.length}件）`, ''];
   if (!all.length) lines.push('決めたことの記録はありません。選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決が、ここに並びます。');
   else if (!shown.length) lines.push('この位置から後ろに記録はありません。');
-  lines.push(...shown.map(d => `- ${decisionText(d, personal)}（${d.input_id}）`));
+  lines.push(...shown.map(d => `- ${decisionText(hideDecision(config, d), personal)}（${d.input_id}）`));
   if (rest > 0) lines.push('', `ほか${rest}件（offset: ${offset + shown.length} で続きを読めます）`);
   if (found.plain.length) lines.push('', `ほかに、ふつうに解決にした未解決が${found.plain.length}件あります。`);
   return lines.join('\n') + '\n';
@@ -320,7 +344,7 @@ export async function decisionsReport(config: HubConfig, projectId: string, { pe
 
 // ---- 本人の操作 ----
 
-export interface DecisionMarkRequest { projectId: string; resolutionId: string; action: DecisionMarkAction; /** 似た未解決の項目キー（revisit・differentのときだけ、必須）。 */ itemKey?: string; source: string; sourceEventId?: string; /** 今日（検証用）。 */ now?: Date }
+export interface DecisionMarkRequest { projectId: string; resolutionId: string; action: DecisionMarkAction; /** 似た未解決の項目キー（revisit・different・keepのときだけ、必須）。 */ itemKey?: string; source: string; sourceEventId?: string; /** 今日（検証用）。 */ now?: Date }
 export interface DecisionMarkResult { projectId: string; resolutionId: string; action: DecisionMarkAction; decisionMarkId: string; deduped: boolean }
 const requestSchema = z.object({
   projectId: projectIdSchema, resolutionId: decisionResolutionIdSchema, action: decisionMarkActionSchema, itemKey: itemKeySchema.optional(),
@@ -359,8 +383,9 @@ export async function setDecisionMark(config: HubConfig, request: DecisionMarkRe
       if (closed) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, 'この項目は既に解決済みか、誤りとして外しています');
     } else if (r.action === 'include' && activeResolutions(resolutions, r.projectId).get(resolution.item_key)?.id !== resolution.id) throw new DecisionMarkError({ code: 'decision-mark-refused', cause: 'reopened' });
     // 別の端末や二度押しで同じ操作が重なったら、望んだ状態になっているので記録を増やさずに受け付ける。
-    const latest = item ? latestReplies(records).get(pairKey(r.resolutionId, item.text)) : records.filter(x => x.resolution === r.resolutionId && x.text === undefined).at(-1);
-    if (latest?.action === r.action) { await rebuild(); return done(latest.id, true); }
+    const latest = item ? latestReplies(records, questionOf(resolutions)).get(pairKey(resolution.text, item.text)) : records.filter(x => x.resolution === r.resolutionId && x.text === undefined).at(-1);
+    // 考え直した後に決め直した問いへの「考え直す」は、前の結論への返事と別のものなので、解決の記録も比べる。
+    if (latest?.action === r.action && (r.action !== 'revisit' || latest.resolution === r.resolutionId)) { await rebuild(); return done(latest.id, true); }
     const record: DecisionMark = {
       schema_version: 1, id: `DMK-${ulid()}`, project_id: r.projectId, resolution: r.resolutionId, action: r.action, ...(item ? { item_key: item.key, text: item.text } : {}),
       source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),

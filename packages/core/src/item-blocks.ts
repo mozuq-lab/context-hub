@@ -4,7 +4,7 @@ import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemMergeTargets, itemScopeSchema, itemSections, readItemResolutions, readNowItems, retargetItemRecord, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
 import { effectiveItemRecords, itemRecordScope, lastItemRecord } from './item-schedules.js';
 import { inspectProjects, projectIdSchema } from './projects.js';
-import { splitRetargeter } from './memo-splits.js';
+import { splitRetargeter } from './memo-split-carry.js';
 import type { HubConfig } from './types.js';
 
 /**

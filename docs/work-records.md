@@ -515,8 +515,8 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item decision-che
 
 - 一覧に入るのは、選択肢から決めた未解決と、[答え合わせの日](#決めたことの答え合わせ)を付けて解決にした未解決です。1件ごとに、問い・選んだ案・理由・見送った案・決めた日・答え合わせの結果を示します。ふつうに解決にしただけの未解決は件数（一覧のファイルには直近20件）だけを示し、本人が「決めたことに入れる」を選ぶと加わります。一覧から外すこともできます。
 - 今の未解決が、同じプロジェクトの前に決めた問いとよく似ていれば、その行に「前に決めています: 「直接渡す」（2026-09-21・3か月前）」と示します。「決まっていない」「どうするか」のような言い回しを除いた残りの文字の重なりで比べ、数字・英字の語・聞いていることが違う組（「1章の締切」と「2章の締切」、「打ち合わせの場所」と「打ち合わせの議題」）は出しません。「いつかやる」に置いた未解決と、進行中でないプロジェクトでは示しません。
-- 本人は「前の結論のまま」（その未解決を解決にする今までの報告）・「考え直す」・「別の問い」から選びます。「別の問い」とした組は出さなくなり、新しい作業要約で項目が入れ替わっても、同じ本文なら返事を引き継ぎます。何もしなくても、項目の状態は変わりません。
-- 「考え直す」とした問い（と、未解決へ戻した問い）を決め直すと、前の結論に「2026-12-24に決め直した」と付き、今の結論だけを前に並べます。前の結論は後ろに残ります。
+- 本人は「前の結論のまま」（その未解決を解決にする今までの報告）・「考え直す」・「別の問い」から選びます。「別の問い」とした組は出さなくなり、新しい作業要約で項目が入れ替わっても、同じ本文なら返事を引き継ぎます（前の問いを決め直した後も同じです）。何もしなくても、項目の状態は変わりません。
+- 「考え直す」とした問い（と、未解決へ戻した問い）を決め直すと、前の結論に「2026-12-24に決め直した」と付き、今の結論だけを前に並べます。前の結論は後ろに残ります。「考え直す」が効くのは、その後の最初の決め直し1回だけです。考え直すのをやめて前の結論のままにするときは、`--keep`で取り消してから解決にします（アプリの「前の結論のまま」は両方を行います）。
 - 別のAIが作業の前に読む資料（`ctx resume`・`ctx context`、MCPの`contexthub_resume`・`contexthub_context`）の末尾に、直近5件と、前に決めた問いと似ている未解決を添えます。全件は`ctx decisions`かMCPの`contexthub_decisions`で読めます。MCPとOpenClawでは、`includePersonalNotes`を設定しない限り問いと決めた日だけを渡し、選んだ案・理由・見送った案・ひとことは省きます。**NOWには載せず、整理用のモデルへ渡す資料にも足しません。**
 - 本人が採用した[方針](policies.md)とは別の一覧です。方針は「これからもこうする」という約束で、決めたことは1つの問いへの答えです。
 
@@ -524,7 +524,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" item decision-che
 node packages/core/dist/cli.js --config "<設定ファイル>" decisions                                          # プロジェクトごとの件数と、前に決めた問いと似ている未解決
 node packages/core/dist/cli.js --config "<設定ファイル>" decisions list <project-id>                        # 1つのプロジェクトの全件（--allで決め直した前の結論と、ふつうに解決にしたものも）
 node packages/core/dist/cli.js --config "<設定ファイル>" decisions mark <project-id> <RES-ID> --include --confirm            # 決めたことに入れる（外すのは--exclude）
-node packages/core/dist/cli.js --config "<設定ファイル>" decisions mark <project-id> <RES-ID> --different <key> --confirm    # 似ている未解決は別の問い（考え直すのは--revisit <key>）
+node packages/core/dist/cli.js --config "<設定ファイル>" decisions mark <project-id> <RES-ID> --different <key> --confirm    # 似ている未解決は別の問い（考え直すのは--revisit <key>、やめるのは--keep <key>）
 ```
 
 アプリの対応版では、`operation: item-decision-mark`の受付ファイル（`resolution_id`・`action`（`include`・`exclude`・`revisit`・`different`）・`item_key`（`revisit`・`different`のときだけ、似ている未解決））で依頼します。記録は`90_system/decision-marks/DMK-*.json`に残し、同じ組の最後の記録を有効とします。解決の記録が見つからないとき（`missing`）と、未解決へ戻した解決を一覧へ入れようとしたとき（`reopened`）は、理由付きで断ります（`decision-mark-refused`）。一覧は`cycle`のたびに`90_system/decisions.json`（アプリが読む派生物。プロジェクトごとに100件まで）へ、内容が変わったときだけ書きます。本体の対応は`intake-features.json`の`item_decisions`で分かります。読めない記録はHOMEの生成を止めず、HOMEの「失敗と競合」と`doctor`で示します。

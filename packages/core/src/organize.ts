@@ -12,6 +12,7 @@ import { pendingProposalRefs,saveProjectCandidateLocked,recoverProjectApprovalsL
 import { applyAssociations,associationEligible,associationViewsComplete,markAssociationViewsCompleteLocked,readAssociation,projectRegistryHash,prepareAssociationLocked,runAssociation,commitAssociationLocked,type AssociationPlan } from './associations.js';
 import { ABOUT_ITEM_CHARS, buildOrganizePrompt, groundExtractedHistory, groundResolutionHints, InvalidOrganizeOutput, PREVIOUS_MEMO_CHARS, validateOrganizeResult, type AboutItemRef, type ExcludedItemRef, type OpenItemRef, type PendingProposalRef, type PreviousMemoRef } from './llm.js';
 import { readNowItems } from './item-resolutions.js';
+import { projectsWaitingOn } from './memo-split-carry.js';
 import { commitRereadLocked, excludedRefsFor, markRereadViewsCompleteLocked, prepareRereadLocked, readExclusionOverlays, type ExclusionOverlays, type Reread, type RereadPlan } from './item-rereads.js';
 import { hash,parseMarkdown,Vault } from './storage.js';
 import { associatedProjects, dateLabel, generatedMarkdown, readReceipts, receiptSchema, rebuildNowLocked, writeGeneratedLocked } from './views.js';
@@ -242,6 +243,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
     for(const records of [receipts,current])for(const unit of await applyAssociations(config,effectiveFromChains(chains,records),projects))if(unit.chain.root.id===chain.root.id){if(unit.chain.root.project)projectIds.add(unit.chain.root.project);if(unit.receipt)for(const id of associatedProjects(unit.chain.root,unit.receipt,config))projectIds.add(id);}
     // 定義一覧の変更で旧関連付けが無効になっても、旧表示を取り消す。
     for(const project of projects){const raw=await vault.read(`10_projects/${project.id}/NOW.md`);if(raw)try{const{meta}=parseMarkdown(raw);if(Array.isArray(meta.input_ids)&&meta.input_ids.includes(chain.root.id))projectIds.add(project.id);}catch{ /* 自動領域の手動変更はWriterが競合へ退避する。 */ }}
+    if(chain.root.split_from)for(const id of await projectsWaitingOn(vault,projects.map(p=>p.id),new Set([chain.root.id,chain.root.split_from.input_id])))projectIds.add(id);
     for(const id of projectIds)if(projects.some(p=>p.id===id)){const write=await rebuildNowLocked(vault,config,id,inputs,current,generatedAt);if(write.conflict)outcome.conflicts.push(write.conflict);}
   };
   const outcome = await vault.withLock(async () => {
@@ -320,6 +322,8 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
           || (!plan.resumed && (byId.get(input.id)?.attempts ?? 0) + 1 !== receipt.attempts)
           // 待機中に採用・適用停止された方針で作った結果は使わない。
           || (!plan.resumed && await policyRevision(config, resolveProject(projects, chain.root.project)) !== plan.policyRevision)) return false;
+        // 待機中に話ごとに分けた・分けるのをやめたメモは数えないので、結果（アイデア・候補）を書かない。
+        if (hiddenBySplit(await readMemoSplitState(vault), chain.root)) return false;
         // 原文は不変。待機中の書き換えは競合ではなく整合性違反として停止する。
         await assertInputHash(vault, input, receipt.input_hash);
         await assertEvidence(vault,plan.chain);

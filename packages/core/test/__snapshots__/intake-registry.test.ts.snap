@@ -265,7 +265,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "include",
       "exclude",
       "revisit",
-      "different"
+      "different",
+      "keep"
     ],
     "listed_max": 100,
     "recent": 5

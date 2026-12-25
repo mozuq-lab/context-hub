@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { listText } from './markdown-text.js';
 import { Vault } from './storage.js';
 import { dateLabel } from './views.js';
+import { readCorrectionChains } from './corrections.js';
 import type { EffectiveInput } from './effective-inputs.js';
 import {
   OPENCLAW_WAIT_MS, readSynthesisRuns, synthesisState, synthesisWarnings, SYNTHESIS_ERROR_KINDS, SYNTHESIS_MAX_ATTEMPTS,
@@ -105,7 +106,9 @@ export function buildInsights(config: HubConfig, state: SynthesisState | undefin
 export async function readInsights(config: HubConfig, vault: Vault, units: EffectiveInput[], now = new Date()): Promise<InsightsBuild> {
   if (!config.synthesis.enabled) return { insights: buildInsights(config, undefined, units, now) };
   const state = synthesisState(config, await readSynthesisRuns(vault)), feedback = await readInsightFeedback(vault, units);
-  return { insights: buildInsights(config, state, units, now, feedback), state, feedback };
+  // 根拠のメモは原文が残っていれば示す（後で話ごとに分けたメモも、気づきの根拠だったことは変わらない）。
+  const evidence = (await readCorrectionChains(config)).map(chain => ({ chain, pendingCorrection: false }));
+  return { insights: buildInsights(config, state, evidence, now, feedback), state, feedback };
 }
 
 /**

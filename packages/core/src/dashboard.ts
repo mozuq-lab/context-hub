@@ -99,7 +99,7 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   try{const list=await rebuildSomedayLocked(config,vault,clock,projects);somedayText=somedaySection(list,today);resumeText=await resumeSection(vault,list,{today,projects});}catch{/* 一覧を作れなくてもHOMEは作る。記録の不正は「失敗と競合」に示す。 */}
   if(somedayOrphans.length)somedayText=`${somedayText||'## いつかやる'}\n\n「いつかやる」から外れた項目（本文が変わったかNOWから外れたため、移したままにできませんでした。${somedayOrphans.length}件。新しい項目をアプリの「…」から移し直し、この記録は\`ctx item someday <project> <key> --clear --confirm\`で外してください）:\n${somedayOrphans.join('\n')}`;
   // 本人が「また読む日」を付けた記録のうち、その日が来たもの。記録の不正は「失敗と競合」に示す（errorsはこの後で作るので、ここでは一時的に集める。懸念も同じ）。
-  const sectionProblems:string[]=[...replyProblems],revisitText=await revisitSection(config,vault,sectionProblems,{clock,effective});
+  const sectionProblems:string[]=[...replyProblems],revisitText=await revisitSection(config,vault,sectionProblems,{clock});
   // 本人が置いた懸念のうち、見直す日が来たもの。記録の不正は「失敗と競合」に示す。
   const concernText=await concernSection(config,vault,sectionProblems,{clock,projects});
   // 解決にしたときに本人が付けた答え合わせの日が来たもの。記録の不正は「失敗と競合」に示す。

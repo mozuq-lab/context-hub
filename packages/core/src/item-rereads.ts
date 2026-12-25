@@ -5,7 +5,7 @@ import { readPolicies, formatPolicies } from './policies.js';
 import { readProjects, resolveProject } from './projects.js';
 import { candidateProjects } from './project-status.js';
 import { notDoingLines } from './project-not-doing.js';
-import { activeExclusions, itemMergeTargets, readItemResolutions, wrongProjectsByInput, type ItemResolution } from './item-resolutions.js';
+import { activeExclusions, itemMergeTargets, readItemResolutions, retargetItemRecord, wrongProjectsByInput, type ItemResolution } from './item-resolutions.js';
 import { rereadResultSchema, type ExcludedItemRef, type RereadResult } from './llm.js';
 import { evidenceUnchangedLocked } from './associations.js';
 import type { EffectiveInput } from './effective-inputs.js';
@@ -53,11 +53,13 @@ export interface ExclusionOverlays {
 function ownerOf(overlays: Pick<ExclusionOverlays, 'targets'>, root: { project?: string }): string | undefined {
   return root.project === undefined ? undefined : overlays.targets?.get(root.project) ?? root.project;
 }
-export async function readExclusionOverlays(vault: Vault): Promise<ExclusionOverlays> {
-  const exclusions = activeExclusions(await readItemResolutions(vault));
+/** rawは、話ごとに分けたメモの読み替えをしない記録から作る（読み替えのもとを読むとき。memo-split-carry.ts）。 */
+export async function readExclusionOverlays(vault: Vault, options: { raw?: boolean } = {}): Promise<ExclusionOverlays> {
+  const read = await readItemResolutions(vault, options), targets = read.length ? await itemMergeTargets(vault) : new Map<string, string>();
+  const exclusions = activeExclusions(options.raw && targets.size ? read.map(r => retargetItemRecord(r, targets)) : read);
   // 外す記録が1件もなければ、読み直しの記録は使われない。
   const { records, problems } = exclusions.length ? await readRereads(vault) : { records: new Map<string, Reread>(), problems: [] };
-  return { exclusions, wrongProjects: wrongProjectsByInput(exclusions), rereads: records, problems, targets: exclusions.length ? await itemMergeTargets(vault) : new Map() };
+  return { exclusions, wrongProjects: wrongProjectsByInput(exclusions), rereads: records, problems, targets: exclusions.length ? targets : new Map() };
 }
 /**
  * 読み直しを求める「外す」記録のID（古い順）。読み違いと、AIが推定した帰属に対する「別のプロジェクトの話」が対象。

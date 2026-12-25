@@ -29,7 +29,7 @@ import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
 import { readDecisionMarks } from './decisions.js';
 import { readPeriodNotes } from './period-review.js';
-import { readMemoSplits } from './memo-splits.js';
+import { memoSplitPath, readMemoSplits, splitsMissingInputs } from './memo-splits.js';
 import { readDecisionChecks } from './item-decision-checks.js';
 import { computeRecordLinks } from './record-links.js';
 import { readDayCloses } from './day-closes.js';
@@ -101,7 +101,11 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readDecisionChecks(vault, { raw: true })).problems) issues.push(`答え合わせの記録が不正です: ${path}`); } catch { issues.push('答え合わせの記録を走査できません'); }
   try { for (const path of (await readDecisionMarks(vault)).problems) issues.push(`決めたことの一覧への操作の記録が不正です: ${path}`); } catch { issues.push('決めたことの一覧への操作の記録を走査できません'); }
   try { for (const path of (await readPeriodNotes(vault)).problems) issues.push(`月・年のひとことの記録が不正です: ${path}`); } catch { issues.push('月・年のひとことの記録を走査できません'); }
-  try { for (const path of (await readMemoSplits(vault)).problems) issues.push(`話ごとに分けた記録が不正です: ${path}`); } catch { issues.push('話ごとに分けた記録を走査できません'); }
+  try {
+    const splits = await readMemoSplits(vault);
+    for (const path of splits.problems) issues.push(`話ごとに分けた記録が不正です: ${path}`);
+    for (const s of await splitsMissingInputs(vault, splits.records)) issues.push(`話ごとに分けたメモか元のメモの原文がありません（その話はどこにも表示されません。同期を待つか、分けるのをやめてください）: ${memoSplitPath(s.id)}`);
+  } catch { issues.push('話ごとに分けた記録を走査できません'); }
   try { for (const path of (await readRecordExcerpts(vault)).problems) issues.push(`抜き書きの記録が不正です: ${path}`); } catch { issues.push('抜き書きの記録を走査できません'); }
   try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readProjectConcerns(vault)).problems) issues.push(`懸念の記録が不正です: ${path}`); } catch { issues.push('懸念の記録を走査できません'); }

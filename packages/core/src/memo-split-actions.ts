@@ -9,15 +9,16 @@ import { INSIGHT_ANSWER_MODE } from './insight-feedback.js';
 import { clipText } from './markdown-text.js';
 import { memoBlocks } from './memo-blocks.js';
 import { MEMO_SPLIT_PARTS_MAX, memoSplitIdSchema, memoSplitPath, memoSplitState, readMemoSplitState, readMemoSplits, type MemoSplit, type MemoSplitRecord, type MemoSplitState } from './memo-splits.js';
+import { projectsWaitingOn } from './memo-split-carry.js';
 import { splitFromSchema } from './split-from.js';
 import { UNASSIGNED_SCOPE, readNowItems, type NowItem } from './item-resolutions.js';
 import { assertNotMerged, projectIdSchema, readProjects } from './projects.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks, type ReferenceMark } from './reference-marks.js';
-import { redactText, secretSettings } from './secrets.js';
+import { findSecrets, redactText, secretSettings } from './secrets.js';
 import { associatedProjects, readReceipts, rebuildNowLocked } from './views.js';
 import type { HubConfig, Input } from './types.js';
 
-export const memoSplitRefusalCauses = ['missing', 'kind', 'changed', 'reference', 'part', 'already', 'range', 'not-split'] as const;
+export const memoSplitRefusalCauses = ['missing', 'kind', 'changed', 'reference', 'part', 'already', 'range', 'secret', 'not-split'] as const;
 export type MemoSplitReason = { code: 'memo-split-refused'; cause: typeof memoSplitRefusalCauses[number] };
 export function memoSplitMessage(reason: MemoSplitReason): string {
   switch (reason.cause) {
@@ -28,6 +29,7 @@ export function memoSplitMessage(reason: MemoSplitReason): string {
     case 'part': return 'このメモは、別のメモを分けてできたものです。元のメモの「分けるのをやめる」から、分け直してください。';
     case 'already': return 'このメモは既に話ごとに分けています。分け直すときは、先に分けるのをやめてください。';
     case 'range': return '分ける範囲が本文と合いません。まとまりを選び直してください。';
+    case 'secret': return '秘密情報らしい文字列の途中では分けられません（分けると伏せられなくなるため）。前後のまとまりを同じ話にしてください。';
     case 'not-split': return 'このメモは今は分けていません。再読込して確かめてください。';
   }
 }
@@ -101,7 +103,9 @@ export async function setMemoSplit(config: HubConfig, request: MemoSplitRequest)
     if (chain.latest.id !== r.textInputId || hash(chain.latest.text) !== r.textHash) throw new MemoSplitError('changed');
     const marks = effectiveReferenceMarks((await readReferenceMarks(vault)).records), category = effectiveFromChains([chain], await readReceipts(config))[0]?.receipt?.result?.category;
     if (root.attachment !== undefined || onReferenceShelf(category, marks.get(root.id))) throw new MemoSplitError('reference');
-    const parts = assertSplitRanges(chain.latest.text, r.parts), projects = await readProjects(config);
+    const parts = assertSplitRanges(chain.latest.text, r.parts), secrets = secretSettings(config);
+    if (secrets.enabled && findSecrets(chain.latest.text, secrets).some(s => parts.some(p => [p.start, p.end].some(at => at > s.start && at < s.end)))) throw new MemoSplitError('secret');
+    const projects = await readProjects(config);
     for (const p of parts) if (p.project !== undefined) {
       if (!projects.some(x => x.id === p.project)) throw new Error('指定プロジェクトがありません。先にproject addを実行してください');
       assertNotMerged(projects, p.project);
@@ -153,6 +157,7 @@ async function reflectLocked(config: HubConfig, vault: Vault, record: MemoSplitR
     if (raw) try { const { meta } = parseMarkdown(raw); if (Array.isArray(meta.input_ids) && meta.input_ids.some(i => ids.has(String(i)))) targets.add(p.id); } catch { /* 手で壊したNOWは、作り直しのときに競合として退避する。 */ }
     if (p.merged_into !== undefined && targets.has(p.id)) targets.add(p.merged_into);
   }
+  for (const id of await projectsWaitingOn(vault, projects.map(p => p.id), ids)) targets.add(id);
   for (const p of projects) if (targets.has(p.id)) await rebuildNowLocked(vault, config, p.id, inputs, receipts);
   const { rebuildUnassignedLocked } = await import('./unassigned-actions.js');
   await rebuildUnassignedLocked(config, vault);

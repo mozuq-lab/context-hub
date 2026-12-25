@@ -16,7 +16,7 @@ import { setProjectMilestones } from '../src/project-milestones.js';
 import { setProjectStatus } from '../src/project-status.js';
 import { addProject } from '../src/projects.js';
 import { hash } from '../src/storage.js';
-import { PeriodNoteError, collectPeriods, periodEntries, periodHomeLine, periodMonthSchema, periodPath, periodText, periodView, readPeriodNotes, setPeriodNote } from '../src/period-review.js';
+import { PeriodNoteError, collectPeriods, periodEntries, periodHomeLine, periodMonthSchema, periodPath, periodText, periodView, readPeriodNotes, setPeriodNote, sumYear, type PeriodMonth } from '../src/period-review.js';
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -80,6 +80,36 @@ test('月のまとめに、終えたもの・決めたこと・答え合わせ�
   // 未解決へ戻した報告は、片付けた項目から外れる。
   await setItemResolution(config, { projectId: 'hub', itemKey: await key('画面を直す'), action: 'reopen', source: 'cli' });
   expect((await periodView(config, month)).counts.resolved).toBe(2);
+});
+
+test('後で未解決に戻した答え合わせ・並びから外した節目・統合したプロジェクトも、その月に残る', async () => {
+  const { config, vault, today, month, key } = await fixture(), question = '配布方法が決まっていない', itemKey = await key(question);
+  const { resolutionId } = await setItemResolution(config, { projectId: 'hub', itemKey, action: 'resolve', checkOn: addDays(today, 30), source: 'cli' });
+  await answerDecisionCheck(config, { projectId: 'hub', itemKey, resolutionId, outcome: 'bad', note: '届かなかった', source: 'cli' });
+  await setItemResolution(config, { projectId: 'hub', itemKey, action: 'reopen', source: 'cli' });
+  const placed = await setProjectMilestones(config, { projectId: 'hub', base: null, milestones: [{ title: 'β版を配る' }, { title: '正式版' }], source: 'cli' }), [beta, final] = placed.milestoneIds as [string, string];
+  const passed = await setProjectMilestones(config, { projectId: 'hub', base: placed.milestonesId, milestones: [{ id: beta, title: 'β版を配る', passedOn: today }, { id: final, title: '正式版' }], source: 'cli' });
+  await setProjectMilestones(config, { projectId: 'hub', base: passed.milestonesId, milestones: [{ id: final, title: '正式版' }], source: 'cli' });
+  const { metricIds } = await setProjectMetrics(config, { projectId: 'hub', base: null, metrics: [{ name: '参加者', unit: '人', direction: 'up' }], source: 'cli' });
+  await setMetricValue(config, { projectId: 'hub', metric: metricIds[0]!, on: today, value: 9, source: 'cli' });
+  await setProjectStatus(config, { projectId: 'hub', status: 'done', expectedHash: hash((await vault.read('10_projects/hub/project.md'))!), source: 'cli' });
+  const expected = (project_id: string, name: string) => ({
+    checks: [{ project_id, project: name, question, outcome: 'bad', on: today, note: '届かなかった' }], milestones: [{ project_id, project: name, title: 'β版を配る', on: today }],
+    metrics: [{ project_id, project: name, name: '参加者' }], decisions: [],
+  });
+  expect(await periodView(config, month)).toMatchObject({ ...expected('hub', '集約ツール'), finished: [{ project_id: 'hub', project: '集約ツール' }] });
+  const { readProjectCatalog } = await import('../src/knowledge-scope.js'), { mergeProjects } = await import('../src/project-merges.js');
+  const hashes = Object.fromEntries((await readProjectCatalog(vault)).map(p => [p.id, p.hash]));
+  await mergeProjects(config, { fromId: 'hub', intoId: 'book', fromHash: hashes.hub!, intoHash: hashes.book!, source: 'cli' });
+  // 統合先に読み替える。終えたプロジェクトは、終えたときの名前のまま示す。
+  expect(await periodView(config, month)).toMatchObject({ ...expected('book', '読書会'), finished: [{ project_id: 'book', project: '集約ツール' }] });
+});
+
+test('年のまとめは、決めたことが多くても落とさない', () => {
+  const at = (month: string): PeriodMonth => ({ schema_version: 1, month, timezone: 'Asia/Tokyo', complete: true, generated_at: '2026-01-01T00:00:00Z', counts: { inputs: 0, resolved: 80, occurrences: 0 }, finished: [], milestones: [], goals: [], checks: [], metrics: [], projects: [],
+    decisions: Array.from({ length: 80 }, (_, i) => ({ project_id: 'hub', project: '集約ツール', resolution_id: `RES-${i}`, question: `問い${i}`, on: `${month}-01` })), resolved: Array.from({ length: 80 }, (_, i) => ({ project_id: 'hub', project: '集約ツール', section: 'open' as const, text: `問い${i}`, on: `${month}-01` })) });
+  const year = sumYear('2026', new Map(['2026-01', '2026-02', '2026-03', '2026-04'].map(m => [m, at(m)])));
+  expect([year.decisions.length, year.resolved.length, year.counts.resolved]).toEqual([320, 320, 320]);
 });
 
 test('月ごとのまとめは中身が変わった月だけ書き、過去の出来事の日付のメモを書くとその月を作り直す', async () => {
