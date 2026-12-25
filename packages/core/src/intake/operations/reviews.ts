@@ -4,6 +4,7 @@ import { scheduleDateSchema } from '../../item-schedules.js';
 import { setSomedayReview, somedayReviewActions, somedayReviewIdSchema, somedayTargets } from '../../someday.js';
 import { setWeeklyReview, weeklyReviewIdSchema } from '../../weekly-review.js';
 import { dayCloseActions, dayCloseIdSchema, dayNoteSchema, normalizeDayNote, setDayClose } from '../../day-closes.js';
+import { normalizePeriodNote, periodNoteIdSchema, periodNoteTextSchema, periodSchema, setPeriodNote } from '../../period-review.js';
 import { ideaIdSchema, ideaLinkActionSchema, ideaLinkIdSchema, setIdeaLink } from '../../idea-links.js';
 import { setInsightReaction } from '../../insights.js';
 import { insightItemKeySchema, insightReactionIdSchema, insightReactionValueSchema, insightRunIdSchema } from '../../insight-feedback.js';
@@ -46,6 +47,19 @@ export const dayClose = defineOperation({
     const closed = await setDayClose(config, packet.action === 'close' ? { action: 'close', on: packet.on!, note: packet.text, source: packet.source, sourceEventId: id } : { action: 'dismiss', closeId: packet.close_id!, source: packet.source, sourceEventId: id });
     return { dayCloseId: closed.dayCloseId, action: closed.action, deduped: closed.deduped };
   },
+});
+
+// 月（YYYY-MM）・年（YYYY）のふりかえりに残す、本人のひとこと（本文。空なら前に書いたひとことを消す）。1日の締めと同じく整理用のモデルへは渡さない。
+export const periodNote = defineOperation({
+  operation: 'period-note',
+  request: z.object({ ...requestBase, operation: z.literal('period-note'), period: periodSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ period: periodSchema, periodNoteId: periodNoteIdSchema, cleared: z.boolean(), deduped: z.boolean() }).strict(),
+  checkText(text) {
+    // 上限・使えない文字は、受け付ける前にここで断る（1日の締めと同じ）。
+    const note = normalizePeriodNote(text);
+    if (note !== null) { const checked = periodNoteTextSchema.safeParse(note); if (!checked.success) throw new Error(checked.error.issues[0]?.message ?? 'ひとことが不正です'); }
+  },
+  run: ({ config, id, packet }) => setPeriodNote(config, { period: packet.period, note: packet.text, source: packet.source, sourceEventId: id }),
 });
 
 // 2件のアイデアを束ねる（link）か、別の話とする（separate）。ハッシュは索引で確認した内容のもので、束ねるときだけ一致を確かめる。

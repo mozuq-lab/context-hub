@@ -62,7 +62,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-decision-check",
     "item-question",
     "item-answer",
-    "item-decision-mark"
+    "item-decision-mark",
+    "period-note"
   ],
   "capture_fields": [
     "happened_on",
@@ -267,6 +268,17 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     ],
     "listed_max": 100,
     "recent": 5
+  },
+  "period_review": {
+    "path": "90_system/periods",
+    "note_max_chars": 300,
+    "note_max_lines": 3,
+    "long_progress_days": 7,
+    "month_entry_days": 3,
+    "year_entry": {
+      "from": "12-28",
+      "until": "01-07"
+    }
   },
   "record_excerpts": {
     "quote_max_chars": 600,

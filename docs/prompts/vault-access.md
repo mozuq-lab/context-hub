@@ -57,12 +57,13 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 | `contexthub_today` | 読取 | 今日の見通し。返事が来たかもしれない連絡待ち・取りかかり中・動けるようになった項目・見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。`project`で1つのプロジェクト（`_unassigned`ならプロジェクト未定の行動）に絞れる |
 | `contexthub_item` | 読取 | 1つの次の一手・未解決の詳細。手順の全体と今の1歩・添えた資料・先に済ませること・期日などの印・元のメモ・経緯（`ctx item show`）。`item`には項目キーか本文の一部を渡す |
 | `contexthub_day` | 読取 | ある1日に書いたメモ・完了と解決にした項目・片付けた定例の回・締めと週次レビュー（`ctx day show`）。`date`を省くと今日 |
+| `contexthub_period` | 読取 | 月（`YYYY-MM`）か年（`YYYY`）のふりかえり（`ctx period`）。終えたプロジェクト・越えた節目・閉じた目標・決めたことと答え合わせ・片付けた項目・数字の始めと終わり。`period`を省くと今月 |
 | `contexthub_links` | 読取 | 本人がメモに書いた`[[ ]]`リンクの、指している先とそれを指しているメモ（`ctx links`）。`target`に記録ID・`project:ID`・`person:ID`か名前、`unresolved: true`で解決できないリンク |
 | `contexthub_delegated` | 読取 | 本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（`ctx item delegated`）。置き場・項目キー・本文・任せた日・相手・ひとこと・最後に動いた日・期日・手順・添えた資料・最後の質問と本人の答え。`project`で置き場、`to`で相手のAIを絞れる（相手を決めていない項目も含む） |
 | `contexthub_ask_owner` | 書込 | 任された項目について、本人に聞かないと進められないことを質問として1つ残す（`Input/`へREQとして新規作成）。`choices`で答えの候補を4つまで添えられる。答えは`contexthub_delegated`の`question`に返る |
 | `contexthub_save_work_summary` | 書込 | 作業要約を`Input/`へREQとして新規作成（`submit-input.mjs --kind work-summary`と同じ形式）。`items`でこのセッションで取り組んだ項目（キーと、進めた／終えたと思う）を添えられる |
 
-- 取りかかり中のひとこと・連絡待ちの相手・話す相手・決めたことの結論と理由・1日の締めの明日へのひとことは、HOMEとアプリにだけ示す本人のメモなので、`contexthub_today`・`contexthub_item`・`contexthub_decisions`・`contexthub_resume`・`contexthub_day`などは既定では返さない（項目の欄は`null`にし、経緯の文からも外す）。別のAIに読ませてよい場合だけ、設定ファイルに`"mcp": { "includePersonalNotes": true }`を書いてサーバーを起動し直す。このときの`contexthub_item`・`contexthub_day`の結果は`ctx item show`・`ctx day show`と同じになる。
+- 取りかかり中のひとこと・連絡待ちの相手・話す相手・決めたことの結論と理由・1日の締めの明日へのひとこと・月と年のひとことは、HOMEとアプリにだけ示す本人のメモなので、`contexthub_today`・`contexthub_item`・`contexthub_decisions`・`contexthub_resume`・`contexthub_day`などは既定では返さない（項目の欄は`null`にし、経緯の文からも外す）。別のAIに読ませてよい場合だけ、設定ファイルに`"mcp": { "includePersonalNotes": true }`を書いてサーバーを起動し直す。このときの`contexthub_item`・`contexthub_day`の結果は`ctx item show`・`ctx day show`と同じになる。
 - **任された項目以外を勝手に始めない。** 本人が「任せた項目をやって」と頼んだときに`contexthub_delegated`で一覧を読み、本人が選んだ項目か、一覧にある項目だけに取りかかる。印を付けても作業は自動では始まらない。作業要約では取り組んだ項目を`items`で名指しすると、HOMEの「AIに任せた」に最後に動いた日が残る。完了は本人が報告する。
 - 「AIに任せる」のひとことは任されたエージェントに渡すためのものなので、`contexthub_delegated`と`contexthub_today`は返す（伏せ字は通す）。「頼まれたこと」の相手は連絡待ちの相手と同じく本人のメモとして扱い、既定では返さない。未解決に本人が並べた選択肢（名前・良い点・気になる点）も本人のメモとして扱い、`contexthub_item`は既定では件数と並べた日だけを返す。AIは選択肢を並べず、選ばない。
 - `contexthub_item`の`item`に本文の一部を渡して1件に決まらないときは、候補の本文と項目キーを失敗として返す。キーを選んで呼び直す。項目は片付いていないものから探し、なければ片付いた項目からも探す。
@@ -108,6 +109,7 @@ claude mcp add --scope user context-hub -- node "<リポジトリの絶対パス
       "mcp__context-hub__contexthub_today",
       "mcp__context-hub__contexthub_item",
       "mcp__context-hub__contexthub_day",
+      "mcp__context-hub__contexthub_period",
       "mcp__context-hub__contexthub_links"
     ]
   }

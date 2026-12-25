@@ -2,6 +2,7 @@ import { modifiedKnowledgeWarning } from '../policy-manifest.js';
 import { readGitDraftRecords } from '../git-drafts.js';
 import { readProjectMilestones } from '../project-milestones.js';
 import { readDayCloses } from '../day-closes.js';
+import { readPeriodNotes } from '../period-review.js';
 import { itemMarkKinds,itemMarkProblems } from '../item-mark-kinds.js';
 import { readRecordExcerpts } from '../record-excerpts.js';
 import { readMetricValues,readProjectMetrics } from '../project-metrics.js';
@@ -54,6 +55,7 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  // 項目の印の記録（種類は item-mark-kinds.ts の表の順。期日はHOMEを作るときに読んだものを使う）。
  for(const kind of itemMarkKinds)for(const path of kind.kind==='schedule'?schedules.problems:await itemMarkProblems(kind,vault))errors.push(`- [${kind.label}の記録が不正です](${path})`);
  for(const path of (await readProjectMilestones(vault)).problems)errors.push(`- [節目の記録が不正です](${path})`);
+ for(const path of (await readPeriodNotes(vault)).problems)errors.push(`- [月・年のひとことの記録が不正です](${path})`);
  for(const path of (await readDayCloses(vault)).problems)errors.push(`- [1日の締めの記録が不正です](${path})`);
  for(const path of (await readRecordExcerpts(vault)).problems)errors.push(`- [抜き書きの記録が不正です](${path})`);
  for(const path of [...(await readProjectMetrics(vault)).problems,...(await readMetricValues(vault)).problems])errors.push(`- [数字の記録が不正です](${path})`);

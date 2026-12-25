@@ -4,7 +4,7 @@ import { capture, correct, organizeRetry, recordExcerpt, recordRevisit, referenc
 import { knowledgeApprove, knowledgeReject, knowledgeRetire, policyKeep, projectApprove, projectReject } from './decisions.js';
 import { itemWaitReply, itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemMilestone, itemOccurrence, itemProgress, itemReferences, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait, itemPromise, itemDelegation, itemOptions, itemUnfold, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark } from './items.js';
 import { goals, keywordHintDismiss, metricValue, projectArea, projectCreate, projectDefinition, projectMerge, projectConcerns, projectMetrics, projectMilestones, projectStatus, projectUnmerge } from './projects.js';
-import { dayClose, ideaLink, insightReaction, somedayReview, weeklyReview } from './reviews.js';
+import { dayClose, ideaLink, insightReaction, periodNote, somedayReview, weeklyReview } from './reviews.js';
 import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition, research } from './others.js';
 
 /**
@@ -18,7 +18,7 @@ export const intakeOperations = [
   gitDraftDismiss, projectCreate, conflictResolve, ideaLink, projectMerge, projectUnmerge, insightReaction, ask, clientPreferences, policyKeep,
   personDefinition, organizeRetry, projectArea, itemSteps, referenceMark, itemBlocks, dayClose, itemProgress, itemAgenda,
   itemRoundKeep, itemReferences, projectMilestones, itemMilestone, recordRevisit, itemPromise, itemDelegation,
-  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark,
+  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, periodNote,
 ] as const;
 export type RegisteredIntakeOperation = (typeof intakeOperations)[number];
 export type IntakeOperationName = RegisteredIntakeOperation['operation'];

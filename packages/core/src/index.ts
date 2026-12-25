@@ -38,6 +38,7 @@ export * from './item-delegations.js';
 export * from './item-options.js';
 export * from './item-decision-checks.js';
 export * from './decisions.js';
+export * from './period-review.js';
 export * from './record-links.js';
 export * from './delegated-items.js';
 export * from './item-question-fields.js';

@@ -104,6 +104,7 @@ await mark(LOOSE, '靴を直す', { operation: 'item-delegation', delegation: { 
 await put({ operation: 'correct', target_id: memoId }, '鈴木さんと話した。画面は2枚に分けたい。');
 await put({ operation: 'weekly-review', on: day(-2), confirmed: true });
 await put({ operation: 'day-close', action: 'close', on: day(-1), confirmed: true }, '請求書から始める');
+await put({ operation: 'period-note', period: day(-1).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');
 await put({ operation: 'project-milestones', project_id: HUB, base: null, milestones: [{ title: 'β版を配る', target: day(30) }, { title: '正式版' }], confirmed: true });
 await put({ operation: 'project-metrics', project_id: HUB, base: null, metrics: [{ name: '原稿', unit: '枚', direction: 'up', target: 300 }], confirmed: true });
 await put({ operation: 'goals', base: null, goals: [{ title: '春までにβ版', done_when: '10人に使ってもらう', start: day(-20), end: day(100), project_ids: [HUB] }], confirmed: true });

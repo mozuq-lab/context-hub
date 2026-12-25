@@ -13,6 +13,7 @@ export const generated = [
   /^10_projects\/[^/]+\/(NOW|HISTORY|REFERENCES|POLICY)\.md$/,
   /^40_people\/[^/]+\.md$/,
   /^90_system\/(now-items|now-generated|policies|people)\/[^/]+\.json$/,
+  /^90_system\/periods\/\d{4}-\d{2}\.json$/,
   /^90_system\/(folds\/checked|review\/index|item-flow|intake-features|unassigned-actions|someday|idea-index|references|record-links|project-keyword-hints|wait-replies|decisions|weekly-review|tags|mcp-access)\.json$/,
 ];
 

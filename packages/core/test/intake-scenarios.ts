@@ -95,6 +95,7 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     await accept(config, { operation: 'research', project: 'hub', records: false }, '配布方法の選択肢を調べて');
     await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
     await accept(config, { operation: 'day-close', action: 'close', on: today(config), confirmed: true }, '請求書を出す');
+    await accept(config, { operation: 'period-note', period: today(config).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');
     await accept(config, { operation: 'project-status', project_id: 'hub', project_hash: await projectHash('hub'), status: 'paused', confirmed: true });
     await accept(config, { operation: 'someday-review', target: 'project', target_id: 'hub', action: 'keep', on: '2026-11-19', confirmed: true });
   } },

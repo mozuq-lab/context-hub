@@ -38,6 +38,8 @@ Commands:
                                        直近8週の、週ごとの片付けた数（完了・解決・定例の回・外した・いつかやるへ移した）とその週の残り・増えた数を、全体と置き場ごとに示す。残りはHOMEを作るたびに積むので、積む前の週はnull。残りが4週続けて増えている置き場にはgrowingが付く。モデルを使わず、記録は書かない
   day                                  1日の締め:
                                        その日を締め、明日へのひとこと（任意・3行・300文字以内）を残す。ひとことは次に締めるか消すまでHOMEの先頭に出て、ふりかえりにも載る。整理用のモデルへは渡さない
+  period                               月と年のふりかえり:
+                                       終えたプロジェクト・越えた節目・閉じた目標・決めたことと答え合わせ・片付けた項目・数字の始めと終わりを、プロジェクトをまたいで読む。モデルを使わない
   conflict                             生成物の競合（手で書き換えたNOW・HOME・REVIEW）を確認し、生成版へ戻す
   organize [options]                   未処理入力を整理
   find [options] [query]               原文・アイデア・知識・NOWを検索。絞り込み条件があれば検索語は省略可
@@ -1017,6 +1019,38 @@ Options:
   "ctx pending": "Usage: ctx pending [options]
 
 Options:
+  -h, --help  display help for command
+",
+  "ctx period": "Usage: ctx period [options] [command]
+
+月と年のふりかえり:
+終えたプロジェクト・越えた節目・閉じた目標・決めたことと答え合わせ・片付けた項目・数字の始めと終わりを、プロジェクトをまたいで読む。モデルを使わない
+
+Options:
+  -h, --help               display help for command
+
+Commands:
+  show [options] [period]  月（YYYY-MM）か年（YYYY）のふりかえりを表示する（省くと今月。記録は書かない）。片付けた項目は、取りかかり中が長かったものと決めた理由のあるものだけを並べ、残りは件数で示す
+  note [options] <period>  月か年のひとこと（3行・300文字以内）を残す。次の月・年を開くと先頭に出る。書き直すと置き換わる。整理用のモデルへは渡さない
+  help [command]           display help for command
+",
+  "ctx period note": "Usage: ctx period note [options] <period>
+
+月か年のひとこと（3行・300文字以内）を残す。次の月・年を開くと先頭に出る。書き直すと置き換わる。整理用のモデルへは渡さない
+
+Options:
+  --text <text>  ひとこと（改行は\\nではなく、実際の改行で書く）
+  --clear        前に書いたひとことを消す
+  --confirm      振り返った本人による記録
+  -h, --help     display help for command
+",
+  "ctx period show": "Usage: ctx period show [options] [period]
+
+月（YYYY-MM）か年（YYYY）のふりかえりを表示する（省くと今月。記録は書かない）。片付けた項目は、取りかかり中が長かったものと決めた理由のあるものだけを並べ、残りは件数で示す
+
+Options:
+  --all       片付けた項目を全部並べる
+  --json      JSONで出す
   -h, --help  display help for command
 ",
   "ctx person": "Usage: ctx person [options] [command]

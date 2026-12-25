@@ -743,6 +743,25 @@ exports[`メモ・訂正・項目の記録・プロジェクト・好みなど�
 "
 `;
 
+exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > period-note 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "period-note",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "period": "<this-month>",
+    "periodNoteId": "PN-<id1>",
+    "cleared": false,
+    "deduped": false
+  }
+}
+"
+`;
+
 exports[`メモ・訂正・項目の記録・プロジェクト・好みなどの受領記録 > person-definition 1`] = `
 "{
   "schema_version": 1,

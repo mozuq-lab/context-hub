@@ -238,7 +238,7 @@ test('読取ツールはVaultに何も書かない', async () => {
     for (const [name, args] of [['contexthub_resume', {}], ['contexthub_resume', { project: 'side-work' }], ['contexthub_context', {}], ['contexthub_context', { project: 'context-hub', max_chars: 900 }],
       ['contexthub_find', { query: '同期' }], ['contexthub_find', { kinds: ['now'] }], ['contexthub_find', { project: 'context-hub', limit: 1 }], ['contexthub_policies', {}],
       ['contexthub_policies', { project: 'context-hub' }], ['contexthub_pending', {}], ['contexthub_today', {}], ['contexthub_today', { project: 'context-hub' }],
-      ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }], ['contexthub_links', { target: 'project:context-hub' }], ['contexthub_links', { unresolved: true }], ['contexthub_decisions', { project: 'context-hub' }]] as const) await call(client, name, args);
+      ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }], ['contexthub_links', { target: 'project:context-hub' }], ['contexthub_links', { unresolved: true }], ['contexthub_decisions', { project: 'context-hub' }], ['contexthub_period', {}]] as const) await call(client, name, args);
   }
   expect(await vaultHash(config)).toBe(before);
 });
@@ -490,7 +490,7 @@ test('任された項目について本人に聞くと受付ファイルを作�
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_decisions', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_decisions', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_period', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
   for (const tool of tools) {
     const write = ['contexthub_save_work_summary', 'contexthub_ask_owner'].includes(tool.name);
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);
