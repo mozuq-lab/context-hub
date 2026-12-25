@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {defaultConfig} from '../src/config.js';
 import {logOperation} from '../src/logger.js';
+import { todayIn } from '../src/item-schedules.js';
 const roots:string[]=[];afterEach(async()=>{await Promise.all(roots.splice(0).map(p=>rm(p,{recursive:true,force:true})));});
 test('ログは本文を記録せず古い日付のログだけを削除',async()=>{
  const root=await mkdtemp(join(tmpdir(),'ctx-log-'));roots.push(root);const c=defaultConfig(join(root,'vault'),join(root,'state'));await mkdir(c.logging.dir,{recursive:true});await writeFile(join(c.logging.dir,'2000-01-01.jsonl'),'old');await writeFile(join(c.logging.dir,'keep.txt'),'keep');
@@ -12,5 +13,5 @@ test('ログは本文を記録せず古い日付のログだけを削除',async(
 });
 test('ログのsymlinkへ追記せず失敗を返す',async()=>{
  const root=await mkdtemp(join(tmpdir(),'ctx-log-'));roots.push(root);const c=defaultConfig(join(root,'vault'),join(root,'state'));await mkdir(c.logging.dir,{recursive:true});const other=join(root,'other');await writeFile(other,'original');
- const date=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});await symlink(other,join(c.logging.dir,`${date}.jsonl`));expect(await logOperation(c,{op:'capture'})).toBe(false);expect(await readFile(other,'utf8')).toBe('original');
+ const date=todayIn('Asia/Tokyo');await symlink(other,join(c.logging.dir,`${date}.jsonl`));expect(await logOperation(c,{op:'capture'})).toBe(false);expect(await readFile(other,'utf8')).toBe('original');
 });

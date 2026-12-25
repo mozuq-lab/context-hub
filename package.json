@@ -22,6 +22,7 @@
     "ctx": "node packages/core/dist/cli.js",
     "deploy": "node scripts/deploy.mjs",
     "pretest": "npm run build",
+    "test:clock": "npm run build && node scripts/test-clock.mjs",
     "upgrade-check": "npm run build && node scripts/upgrade-check.mjs",
     "sample": "npm run build && node scripts/create-sample.mjs"
   },

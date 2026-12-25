@@ -11,7 +11,7 @@ import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
-import { addDays } from '../src/item-schedules.js';
+import { addDays, todayIn } from '../src/item-schedules.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
 import { propose } from '../src/approvals.js';
 import { listProjectCandidates } from '../src/project-proposals.js';
@@ -29,7 +29,7 @@ import type { HubConfig, LlmClient, OrganizeResult } from '../src/types.js';
 /** 依頼を1件置いて受け付け、書かれた受領記録の`result`を返す（fileは依頼に添えるファイルの中身）。確かめる中身は使う側のテストが決める。 */
 export type AcceptIntake = (config: HubConfig, fields: Record<string, unknown>, text?: string, file?: Buffer) => Promise<Record<string, any>>;
 export interface IntakeScenario { name: string; run: (accept: AcceptIntake, roots: string[]) => Promise<void> }
-export const today = (config: HubConfig) => new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone }).format(new Date());
+export const today = (config: HubConfig) => todayIn(config.timezone);
 const summary = '## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n- [確認済み] 利用者に見せる\n- [確認済み] 名前を決める\n- [確認済み] 請求書を出す\n- [確認済み] 見積もりを取る\n- [確認済み] 配布先を探す\n- [確認済み] 説明を書く\n## 未解決\n- 配布方法が決まっていない';
 async function projectFixture(roots: string[]) {
   const { config, vault } = await workflowSetup(roots);

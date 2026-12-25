@@ -1,0 +1,36 @@
+name: 時計を進めたテスト
+
+# 先の日付で落ちるテストを、その日が来る前に見つける。週に1回と手動で動かし、PRは止めない。
+# 落ちたときは、テストの名前と、どの日時から落ちるかを実行サマリーに出す（手元では npm run test:clock -- <日時>）。
+on:
+  schedule:
+    # 月曜の朝（日本時間 7:17）。
+    - cron: '17 22 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # scripts/clock/moments.mjs の名前（1週間後・1か月後・日本時間の朝・月末・年明け・うるう日）。
+        moment: [next-week, next-month, jst-morning, month-end, new-year, leap-day]
+    name: clock（${{ matrix.moment }}）
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run test:clock -- "$MOMENT"
+        env:
+          MOMENT: ${{ matrix.moment }}

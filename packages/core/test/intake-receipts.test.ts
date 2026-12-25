@@ -4,6 +4,7 @@ import { packet } from './workflow-fixtures.js';
 import { intakeScenarios, today } from './intake-scenarios.js';
 import { parseMarkdown, Vault } from '../src/storage.js';
 import { ingest, intakeOperationNames, intakeOperations, intakeReceiptSchema } from '../src/intake.js';
+import { nextOccurrenceDue } from '../src/item-schedules.js';
 import type { HubConfig } from '../src/types.js';
 
 /**
@@ -24,9 +25,11 @@ function normalize(raw: string, config: HubConfig): string {
     return tags.get(key)!;
   };
   // 日時は同じミリ秒に重なることがあるため、一致を残さない。今日の日付は、その日を送る欄（on）だけ置き換える。
+  // 定例の次の回は今日より後の日になるので、代表の依頼（毎月30日）を今日完了したときの日付だけを置き換える。
   return raw
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, '<time>')
     .replaceAll(`"on": "${today(config)}"`, '"on": "<today>"')
+    .replaceAll(`"nextDue": "${nextOccurrenceDue('2026-11-30', { unit: 'month', every: 1, day: 30 }, today(config))}"`, '"nextDue": "<next-due>"')
     .replace(/REQ-U{28}\d{4}/g, m => tag('req', m))
     .replace(/[a-f0-9]{64}/g, m => tag('hash', m))
     .replace(/[0-9A-HJKMNP-TV-Z]{26}/g, m => tag('id', m))
