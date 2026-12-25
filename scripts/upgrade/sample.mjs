@@ -128,7 +128,7 @@ await put({ operation: 'record-excerpt', action: 'add', input_id: memoId, confir
 await mark(HUB, '動画を撮る', { operation: 'item-resolution', action: 'resolve' });
 const shoes = (await items(LOOSE)).find(i => i.text === '靴を直す');
 if (shoes.delegation) await put({ operation: 'item-question', source: 'mac-agent', project_id: LOOSE, item_key: shoes.key, question: '色は黒ですか', tool: 'codex' });
-await mark(HUB, '対象の年代', { operation: 'item-resolution', action: 'resolve', chosen: '大人', decision_reason: '試してもらいやすい' });
+await mark(HUB, '対象の年代', { operation: 'item-resolution', action: 'resolve', ...(features.operations.includes('item-options') ? { chosen: '大人', decision_reason: '試してもらいやすい' } : {}) });
 await mark(HUB, '名前の候補を出す', { operation: 'item-resolution', action: 'exclude', reason: 'outdated' });
 await put({ kind: 'memo', project: HUB, continues: memoId }, 'その後、もう一度話した', 'continues');
 await cycle();
