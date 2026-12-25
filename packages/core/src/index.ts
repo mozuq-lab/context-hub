@@ -39,6 +39,8 @@ export * from './item-options.js';
 export * from './item-decision-checks.js';
 export * from './record-links.js';
 export * from './delegated-items.js';
+export * from './item-question-fields.js';
+export * from './item-questions.js';
 export * from './item-milestones.js';
 export * from './project-milestones.js';
 export * from './record-revisits.js';

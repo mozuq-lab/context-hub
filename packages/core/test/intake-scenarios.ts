@@ -72,6 +72,8 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     await accept(config, { operation: 'item-agenda', project_id: 'hub', item_key: key('見積もりを取る'), person: 'person-01jabcdefghjkmnpqrstvwxyz0', confirmed: true });
     await accept(config, { operation: 'item-promise', project_id: 'hub', item_key: key('説明を書く'), promise: { since: '2026-11-10', person: 'person-01jabcdefghjkmnpqrstvwxyz0' }, confirmed: true });
     await accept(config, { operation: 'item-delegation', project_id: 'hub', item_key: key('請求書を出す'), delegation: { since: '2026-11-10', to: 'codex', note: '候補を3つ挙げる' }, confirmed: true });
+    const { questionId } = await accept(config, { operation: 'item-question', source: 'mac-agent', project_id: 'hub', item_key: key('請求書を出す'), question: '宛名は会社名だけでよいですか', choices: ['会社名だけ', '担当者名も入れる'], tool: 'codex' });
+    await accept(config, { operation: 'item-answer', project_id: 'hub', item_key: key('請求書を出す'), question_id: questionId, action: 'answer', confirmed: true }, '担当者名も入れる');
     const milestoneId = (await accept(config, { operation: 'project-milestones', project_id: 'hub', base: null, milestones: [{ title: 'β版を配る', target: '2026-12-31' }, { title: '正式版' }], confirmed: true })).milestoneIds![0]!;
     await accept(config, { operation: 'item-milestone', project_id: 'hub', item_key: key('説明を書く'), milestone: milestoneId, confirmed: true });
     await accept(config, { operation: 'record-revisit', input_id: memoId, on: '2026-12-20', note: '月末の前に', confirmed: true });

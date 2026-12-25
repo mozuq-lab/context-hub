@@ -16,11 +16,14 @@ import { setItemAgenda, readItemAgendas } from '../item-agendas.js';
 import { setItemPromise, readItemPromises, effectivePromises, PROMISE_UNDATED_DAYS, type ItemPromise } from '../item-promises.js';
 import { setItemDelegation, readItemDelegations, effectiveDelegations, DELEGATION_NOTE_CHARS, DELEGATION_STALE_DAYS, DELEGATION_TO_CHARS, type ItemDelegation } from '../item-delegations.js';
 import { listDelegated } from '../delegated-items.js';
+import { answerItemQuestion, askItemQuestion, readItemQuestions } from '../item-questions.js';
+import { QUESTION_ANSWER_CHARS, QUESTION_CHOICES_MAX, QUESTION_CHOICE_CHARS, QUESTION_TEXT_CHARS } from '../item-question-fields.js';
 import { setItemOptions, readItemOptions, currentItemOptions, ITEM_OPTIONS_MAX, ITEM_OPTIONS_MIN, OPTION_LABEL_CHARS, OPTION_NOTE_CHARS, OPTIONS_UNDECIDED_DAYS, type ItemOption } from '../item-options.js';
 import { setItemMilestone, readItemMilestones } from '../item-milestones.js';
 import { latestMilestones, readProjectMilestones } from '../project-milestones.js';
 import { keepItemRounds } from '../item-rounds.js';
 import { rebuildPeople } from '../people.js';
+import { findSecrets, secretSettings } from '../secrets.js';
 import { SOMEDAY_REVIEW_DAYS } from '../someday.js';
 import { Vault, hash } from '../storage.js';
 import { output, type LoadConfig } from '../cli-shared.js';
@@ -40,6 +43,7 @@ export function registerItemMarkCommands(item: Command, config: LoadConfig): voi
   agendaCommand(item, config);
   promiseCommand(item, config);
   delegateCommand(item, config);
+  questionCommands(item, config);
   optionsCommand(item, config);
   milestoneCommand(item, config);
   progressCommand(item, config);
@@ -291,6 +295,40 @@ function delegateCommand(item: Command, config: LoadConfig): void {
     .option('--to <name>', '任せる相手がこの名前の項目と、相手を決めていない項目だけにする')
     .action(async (opts) => {
       output(await listDelegated(await config(), { ...(opts.project !== undefined ? { projectId: String(opts.project) } : {}), ...(opts.to !== undefined ? { to: String(opts.to) } : {}) }));
+    });
+}
+
+/** AIからの質問を残す・答える。どちらも直前の質問の記録を受付IDに含め、停止した後の同じ操作は再生成だけを行う。 */
+function questionCommands(item: Command, config: LoadConfig): void {
+  /** 項目の最後の質問の記録と、同じ内容の再実行で同じになる受付ID。 */
+  const eventFor = async (vault: Vault, id: string, key: string, tag: string) => {
+    const last = (await readItemQuestions(vault)).records.filter(r => r.project_id === id && r.item_key === key).at(-1);
+    return last && last.source === 'cli' && last.source_event_id?.startsWith(`cli:${key}:${tag}:`) ? last.source_event_id : `cli:${key}:${tag}:${last?.id ?? 'none'}`;
+  };
+  item.command('question <project> <key> <text>').description(`「AIに任せる」の印を付けた項目に、任されたAIの質問を本人が代わりに1つ残す（AIはMCPのcontexthub_ask_ownerを使う。1行${QUESTION_TEXT_CHARS}文字以内。秘密情報らしい文字列は断る）。HOMEの「AIからの質問」とアプリに出て、本人の答えはctx item delegatedで受け取る。答えが付くまで次の質問は残せない`)
+    .option('--choice <text...>', `答えの候補（任意・${QUESTION_CHOICES_MAX}つまで、1つ${QUESTION_CHOICE_CHARS}文字以内）`)
+    .option('--tool <name>', '質問するAIのツール名（codex・claude-codeなど）')
+    .action(async (id, key, text, opts) => {
+      const c = await config(), choices = opts.choice as string[] | undefined;
+      if ([text, ...(choices ?? [])].some(v => findSecrets(String(v), secretSettings(c)).length)) throw new Error('秘密情報らしい文字列が含まれています。除いてから指定してください');
+      const event = await eventFor(new Vault(c), id, key, `question:${hash(JSON.stringify([text, choices ?? []])).slice(0, 16)}`);
+      const result = await askItemQuestion(c, { projectId: id, itemKey: key, question: text, ...(choices ? { choices } : {}), ...(opts.tool !== undefined ? { by: String(opts.tool) } : {}), source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      output(result);
+    });
+  item.command('answer <project> <key> [text]').description(`AIからの質問に答える（${QUESTION_ANSWER_CHARS}文字以内）。答えは任されたAIが次に一覧を読んだときに渡り、項目の詳細の経緯に残る。もう一度実行すると答えを書き直せる。項目の状態・期日・印は変わらない`)
+    .option('--dismiss', '答えずに質問を取り下げる')
+    .option('--question-id <id>', '答える質問のID（item delegatedのask_id。既定は今の質問）')
+    .requiredOption('--confirm', '質問を確認した本人による操作')
+    .action(async (id, key, text, opts) => {
+      if ((text === undefined) !== !!opts.dismiss) throw new Error('答えか--dismissのどちらか1つを指定してください');
+      const c = await config(), vault = new Vault(c), answer = opts.dismiss ? null : String(text);
+      const questionId = opts.questionId ?? (await readNowItems(vault, id))?.items.find(i => i.key === key)?.question?.ask_id;
+      if (questionId === undefined) throw new Error('この項目にAIからの質問はありません。ctx item delegatedで確かめてください');
+      const event = await eventFor(vault, id, key, `answer:${questionId}:${answer === null ? 'dismiss' : hash(answer).slice(0, 16)}`);
+      const result = await answerItemQuestion(c, { projectId: id, itemKey: key, questionId, answer, source: 'cli', sourceEventId: event });
+      await rebuildDashboard(c);
+      output(result);
     });
 }
 

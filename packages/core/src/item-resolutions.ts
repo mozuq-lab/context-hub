@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { foldEntrySchema, foldProposalSchema } from './item-folds.js';
+import { nowItemQuestionSchema } from './item-question-fields.js';
 import { ulid } from 'ulid';
 import { Vault, hash, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
@@ -83,6 +84,8 @@ const nowItemSchema = z.object({
   promise: z.object({ id: z.string().regex(/^PROM-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), person: z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/).optional(), who: z.string().min(1).max(40).optional() }).strict().optional(),
   // 本人が付けた「AIに任せる」の印（item-delegations）。sinceは任せた日、toは任せる相手のAI、noteは頼むときのひとこと（どちらも任意）。印のない項目と旧版の一覧にはない。
   delegation: z.object({ id: z.string().regex(/^DELEG-[0-9A-HJKMNP-TV-Z]{26}$/), since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().min(1).max(40).optional(), note: z.string().min(1).max(200).optional() }).strict().optional(),
+  // 任されたAIからの質問と本人の答え（item-questions）。最後の質問の今の状態で、ask_idは答えるときに指定する質問のID。質問のない項目と旧版の一覧にはない。
+  question: nowItemQuestionSchema.optional(),
   // 本人が振り分けたプロジェクトの節目（item-milestones）。milestoneは節目のID（今の並びにある節目だけ）。振り分けのない項目・プロジェクト未定の行と旧版の一覧にはない。
   milestone: z.object({ id: z.string().regex(/^IMS-[0-9A-HJKMNP-TV-Z]{26}$/), milestone: z.string().regex(/^MS-[0-9A-HJKMNP-TV-Z]{26}$/) }).strict().optional(),
   // 本人が付けた「取りかかり中」の印（item-progress）。sinceは始めた日、updatedは効いている記録を書いた日、noteはどこまで進んだか（任意）。印のない項目と旧版の一覧にはない。

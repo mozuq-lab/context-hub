@@ -6,6 +6,7 @@ import { addProject } from '../src/projects.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { doctor } from '../src/doctor.js';
 import { itemMarkKinds, itemMarkOrder } from '../src/item-mark-kinds.js';
+import { takenOverRecordIds, takeOverEvent } from '../src/item-schedules.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 
@@ -25,6 +26,12 @@ test('項目の印の置き場はすべて定義表にあり、種類・接頭�
   expect(new Set(itemMarkKinds.map(k => k.prefix)).size).toBe(itemMarkKinds.length);
   expect(new Set(tabled).size).toBe(itemMarkKinds.length);
   for (const k of itemMarkKinds) expect(itemMarkOrder(k).slice(-3)).toEqual(['source', 'source_event_id', 'created_at']);
+});
+
+test('「やることに確定」で行動へ写す印は、元の記録を引き取り済みとして見分けられる', () => {
+  // 見分けられないと、同じ本文の行が出直したときに、引き取った後の古い印がその行にも付く。選択肢だけは行動へ写さない。
+  const missing = itemMarkKinds.filter(k => k.kind !== 'options' && !takenOverRecordIds([{ source_event_id: takeOverEvent('IN-01ARZ3NDEKTSV4RRFFQ69G5FAV', `${k.prefix}-01ARZ3NDEKTSV4RRFFQ69G5FAV`) }]).size);
+  expect(missing.map(k => k.kind)).toEqual([]);
 });
 
 test('どの印の不正な記録も、doctorとHOMEに印の名前で示す', async () => {

@@ -144,7 +144,8 @@ export async function readItemSchedules(vault: Vault, options: { raw?: boolean }
 export interface ItemRecordLike { id: string; project_id: string; item_key: string; section: string; text: string; input_id: string; source_event_id?: string }
 /** 「やることに確定」で元の行の記録を行動へ写した記録の受付ID（行動の入力IDと、写した元の記録のID）。take-over-records.tsが書く。 */
 export const takeOverEvent = (inputId: string, recordId: string) => `take-over:${inputId}:${recordId}`;
-const takeOverPattern = /^take-over:IN-[0-9A-HJKMNP-TV-Z]{26}:((?:SCH|EFF|WAIT|AGD|PROM|DELEG|SMD|CTX|STP|PROG|BLK)-[0-9A-HJKMNP-TV-Z]{26})$/;
+// 接頭辞は、行動へ写す印のすべて（item-mark-kinds.tsの表と合うことをテストで確かめる）。
+const takeOverPattern = /^take-over:IN-[0-9A-HJKMNP-TV-Z]{26}:((?:SCH|EFF|WAIT|AGD|PROM|DELEG|QST|SMD|CTX|IREF|STP|PROG|BLK|IMS)-[0-9A-HJKMNP-TV-Z]{26})$/;
 /** 行動へ写された（引き取られた）元の記録のID。元の置き場では、外した記録と同じに扱う。 */
 export function takenOverRecordIds(records: Pick<ItemRecordLike, 'source_event_id'>[]): Set<string> {
   const ids = new Set<string>();

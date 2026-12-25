@@ -90,8 +90,8 @@ test('作業したAIが作業要約で名指しすると最後に動いた日が
   await organize(config, new MockLlm());
   const moved = (await listDelegated(config, { now: new Date('2026-11-20T00:00:00Z') })).items;
   expect(moved.find(i => i.item_key === research.key)).toMatchObject({ last_moved: '2026-11-10', stale: false, worked: { on: '2026-11-10', state: 'progressed', tool: 'codex' } });
-  expect(delegationStale({ since: '2026-11-01' }, '2026-11-10', '2026-11-24')).toBe(true);
-  expect(delegationStale({ since: '2026-11-01' }, '2026-11-10', '2026-11-23')).toBe(false);
+  expect(delegationStale({ since: '2026-11-01' }, { worked: '2026-11-10' }, '2026-11-24')).toBe(true);
+  expect(delegationStale({ since: '2026-11-01' }, { worked: '2026-11-10' }, '2026-11-23')).toBe(false);
   const list = await buildWeeklyReview(config, vault, new Date('2026-11-20T00:00:00Z'));
   expect(list.delegated_stale?.map(x => x.item_key)).toEqual([draft.key]);
   expect(list.delegated_stale_days).toBe(14);

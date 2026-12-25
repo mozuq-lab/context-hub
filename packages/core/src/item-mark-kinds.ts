@@ -10,6 +10,7 @@ import { readItemWaits, waitCleared, waitPath } from './item-waits.js';
 import { agendaCleared, agendaPath, readItemAgendas } from './item-agendas.js';
 import { promiseCleared, promisePath, readItemPromises } from './item-promises.js';
 import { delegationCleared, delegationPath, readItemDelegations } from './item-delegations.js';
+import { questionCleared, questionPath, readItemQuestions } from './item-questions.js';
 import { itemMilestoneCleared, itemMilestonePath, readItemMilestones } from './item-milestones.js';
 import { blocksCleared, blocksPath, readItemBlocks } from './item-blocks.js';
 import { readItemSomedays, somedayCleared, somedayPath } from './item-somedays.js';
@@ -33,7 +34,7 @@ export type ItemMarkTakeOver = 'always' | 'project' | 'custom';
  */
 export interface ItemMarkKind {
   /** 項目の詳細の記録の種類（item showの'kind'）。 */
-  kind: 'schedule' | 'effort' | 'steps' | 'progress' | 'contexts' | 'references' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'milestone' | 'blocks' | 'someday' | 'options';
+  kind: 'schedule' | 'effort' | 'steps' | 'progress' | 'contexts' | 'references' | 'wait' | 'agenda' | 'promise' | 'delegation' | 'question' | 'milestone' | 'blocks' | 'someday' | 'options';
   /** 記録IDの接頭辞（EFF-など）。 */
   prefix: string;
   /** 記録の名前。doctor・HOMEで「{label}の記録が不正です」と示す。 */
@@ -76,6 +77,8 @@ export const itemMarkKinds: readonly ItemMarkKind[] = [
   define({ kind: 'agenda', prefix: 'AGD', label: '次に話すこと', conflictLabel: '次に話すこと', fields: ['person'], read: readItemAgendas, cleared: agendaCleared, path: agendaPath, takeOver: 'always' }),
   define({ kind: 'promise', prefix: 'PROM', label: '頼まれたこと', conflictLabel: '「頼まれたこと」', fields: ['promise'], read: readItemPromises, cleared: promiseCleared, path: promisePath, takeOver: 'always' }),
   define({ kind: 'delegation', prefix: 'DELEG', label: 'AIに任せる', conflictLabel: '「AIに任せる」', fields: ['delegation'], read: readItemDelegations, cleared: delegationCleared, path: delegationPath, takeOver: 'always' }),
+  // 質問と答え。引き取った行動へも写す（質問のIDは変わらない）。動いた日は記録の中の日付で決まる。
+  define({ kind: 'question', prefix: 'QST', label: 'AIからの質問', conflictLabel: 'AIからの質問', fields: ['question'], read: readItemQuestions, cleared: questionCleared, path: questionPath, takeOver: 'always', keepCreatedAt: true }),
   // 節目はプロジェクトのもの。同じプロジェクトの行動へ引き取ったときだけ、越えていない節目を写す（take-over-records.ts）。
   define({ kind: 'milestone', prefix: 'IMS', label: '節目の振り分け', conflictLabel: '節目の振り分け', fields: ['milestone'], read: readItemMilestones, cleared: itemMilestoneCleared, path: itemMilestonePath, takeOver: 'custom' }),
   // 先に済ませることは、プロジェクトの項目にだけ付けられる。

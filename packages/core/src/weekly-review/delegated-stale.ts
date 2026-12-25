@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { scheduleDateSchema } from '../item-schedules.js';
 import { waitingDays } from '../item-waits.js';
-import { DELEGATION_STALE_DAYS, delegationMoved, delegationStale } from '../item-delegations.js';
+import { DELEGATION_STALE_DAYS, delegationActivity, delegationMoved, delegationStale } from '../item-delegations.js';
 import { listText } from '../markdown-text.js';
 import { ROWS_MAX, byPlace, defineStage, itemRef, itemRow, nestedRows, place, rowText, type DigestContext } from './shared.js';
 
@@ -9,14 +9,14 @@ import { ROWS_MAX, byPlace, defineStage, itemRef, itemRow, nestedRows, place, ro
 const delegatedStaleSchema = itemRef.extend({ since: scheduleDateSchema, moved: scheduleDateSchema, to: z.string().optional() }).strict();
 type DelegatedRow = z.infer<typeof delegatedStaleSchema>;
 
-/** 3. 動きのないAIに任せた項目（任せてから、または作業したAIが最後に名指ししてから delegated_stale_days 日以上。動いた日の古い順）。1件でもあるときだけある。連絡待ちの印があっても載せる。 */
+/** 3. 動きのないAIに任せた項目（任せてから、または作業したAIが最後に名指ししてから delegated_stale_days 日以上。動いた日の古い順）。AIの質問に本人の答えを待っている項目は載せない。1件でもあるときだけある。連絡待ちの印があっても載せる。 */
 export const delegatedStaleStage = defineStage({
   fields: { delegated_stale: z.array(delegatedStaleSchema).max(ROWS_MAX).optional(), delegated_stale_total: z.number().int().nonnegative().optional(), delegated_stale_days: z.number().int().min(1).optional() },
   collect({ today }) {
     const rows: DelegatedRow[] = [];
     return {
       item({ scope, item: i }) {
-        if (i.delegation && delegationStale(i.delegation, i.worked?.on, today)) rows.push({ ...itemRow(scope, i), since: i.delegation.since, moved: delegationMoved(i.delegation, i.worked?.on), ...(i.delegation.to !== undefined ? { to: i.delegation.to } : {}) });
+        if (i.delegation && delegationStale(i.delegation, delegationActivity(i), today)) rows.push({ ...itemRow(scope, i), since: i.delegation.since, moved: delegationMoved(i.delegation, delegationActivity(i)), ...(i.delegation.to !== undefined ? { to: i.delegation.to } : {}) });
       },
       finish() {
         rows.sort((a, b) => a.moved.localeCompare(b.moved) || byPlace(a, b));

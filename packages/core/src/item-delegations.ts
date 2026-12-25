@@ -5,6 +5,7 @@ import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema
 import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import { waitingDays } from './item-waits.js';
+import type { NowItemQuestion } from './item-question-fields.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -74,10 +75,18 @@ export function effectiveDelegations(records: ItemDelegationRecord[], projectId:
 
 /** NOWの行末に付ける表示。相手とひとことは載せない（NOWは別AI向けの資料の元になるため）。 */
 export const delegationLabel = (delegation: Pick<NowItemDelegation, 'since'>): string => `AIに任せた ${delegation.since}から`;
-/** 最後に動いた日: 任せた日と、作業したAIが作業要約でこの項目を名指しした日（項目一覧のworked.on）の新しいほう。 */
-export const delegationMoved = (delegation: Pick<NowItemDelegation, 'since'>, worked?: string): string => worked !== undefined && worked > delegation.since ? worked : delegation.since;
-/** 任せてから、またはエージェントが最後に名指ししてから、DELEGATION_STALE_DAYS日以上動きがないか。 */
-export const delegationStale = (delegation: Pick<NowItemDelegation, 'since'>, worked: string | undefined, today: string): boolean => waitingDays(delegationMoved(delegation, worked), today) >= DELEGATION_STALE_DAYS;
+/** AIからの質問（item-questions）のうち、最後に動いた日の判定に使う欄。 */
+type DelegationQuestion = Pick<NowItemQuestion, 'state' | 'asked_on' | 'answered_on'>;
+/** 任せた項目の動きを決めるもの。workedは作業したAIが作業要約でこの項目を最後に名指しした日（項目一覧のworked.on）、questionはAIからの質問。 */
+export interface DelegationActivity { worked?: string | undefined; question?: DelegationQuestion | undefined }
+/** 項目一覧の1件から、任せた項目の動きを取り出す。 */
+export const delegationActivity = (item: { worked?: { on: string } | undefined; question?: DelegationQuestion | undefined }): DelegationActivity => ({ worked: item.worked?.on, question: item.question });
+/** 最後に動いた日: 任せた日、作業したAIが項目を名指しした日、AIが質問した日、本人が答えた（取り下げた）日のうち最も新しい日。 */
+export const delegationMoved = (delegation: Pick<NowItemDelegation, 'since'>, { worked, question }: DelegationActivity = {}): string =>
+  [worked, question?.asked_on, question?.answered_on].reduce<string>((latest, day) => day !== undefined && day > latest ? day : latest, delegation.since);
+/** 最後に動いてから、DELEGATION_STALE_DAYS日以上動きがないか。本人の答えを待っている間は、止まっているのはAIではないので数えない。 */
+export const delegationStale = (delegation: Pick<NowItemDelegation, 'since'>, activity: DelegationActivity, today: string): boolean =>
+  activity.question?.state !== 'open' && waitingDays(delegationMoved(delegation, activity), today) >= DELEGATION_STALE_DAYS;
 
 export interface ItemDelegationRequest { projectId: string; itemKey: string; delegation: ItemDelegation | null; source: string; sourceEventId?: string; /** 今日（検証用）。 */ now?: Date }
 export interface ItemDelegationResult { projectId: string; itemKey: string; delegationId: string; deduped: boolean }

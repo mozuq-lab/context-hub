@@ -19,6 +19,7 @@ import { effectiveWaits, readItemWaits, waitingLabel, type ItemWaitRecord } from
 import { effectiveAgendas, readItemAgendas, type ItemAgendaRecord } from './item-agendas.js';
 import { effectivePromises, promiseLabel, readItemPromises, type ItemPromiseRecord } from './item-promises.js';
 import { delegationLabel, effectiveDelegations, readItemDelegations, type ItemDelegationRecord } from './item-delegations.js';
+import { effectiveQuestions, readItemQuestions, type ItemQuestionRecord } from './item-questions.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
 import { computeScopeFolds, foldRecordsFor, noFoldRecords, readFoldRecords, type FoldRecords, type FoldRow } from './item-folds.js';
 import type { HubConfig } from './types.js';
@@ -89,7 +90,7 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords; /** 項目についてのメモ（item-notes.ts）。 */ notes?: ItemNote[] }
+export interface UnassignedRecords { schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; questions?: ItemQuestionRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords; /** 項目についてのメモ（item-notes.ts）。 */ notes?: ItemNote[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
@@ -126,6 +127,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const agendas = effectiveAgendas(records.agendas ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const promises = effectivePromises(records.promises ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const delegations = effectiveDelegations(records.delegations ?? [], UNASSIGNED_SCOPE, ownItems, closed);
+  const questions = effectiveQuestions(records.questions ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const somedays = effectiveSomedays(records.somedays ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const steps = effectiveSteps(records.steps ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const progress = effectiveProgress(records.progress ?? [], UNASSIGNED_SCOPE, ownItems, closed, config.timezone);
@@ -144,6 +146,8 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     if (o) item.promise = o;
     const l = delegations.get(item.key);
     if (l) item.delegation = l;
+    const q = questions.get(item.key);
+    if (q) item.question = q;
     if (d) item.someday = d;
     const p = steps.get(item.key);
     if (p) item.steps = p;
@@ -231,6 +235,7 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.agendas = (await readItemAgendas(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.promises = (await readItemPromises(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.delegations = (await readItemDelegations(vault)).records; } catch { /* 上のとおり。 */ }
+  try { records.questions = (await readItemQuestions(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.somedays = (await readItemSomedays(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.steps = (await readItemSteps(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.progress = (await readItemProgress(vault)).records; } catch { /* 上のとおり。 */ }

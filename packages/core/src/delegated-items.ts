@@ -1,4 +1,5 @@
-import { delegationMoved, delegationStale } from './item-delegations.js';
+import { delegationActivity, delegationMoved, delegationStale } from './item-delegations.js';
+import { questionSummary, type QuestionSummary } from './item-questions.js';
 import { readNowItems, UNASSIGNED_SCOPE, type NowItem } from './item-resolutions.js';
 import { todayIn } from './item-schedules.js';
 import { stepsLabel } from './item-steps.js';
@@ -8,11 +9,12 @@ import { Vault } from './storage.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import type { HubConfig } from './types.js';
 
-/** AIに任された1件。last_movedは任せた日と、作業したAIが作業要約で最後に名指しした日の新しいほう。 */
+/** AIに任された1件。last_movedは任せた日、作業したAIが作業要約で最後に名指しした日、質問した日・本人が答えた日のうち最も新しい日。questionは最後の質問と本人の答え。 */
 export interface DelegatedItem {
   project_id: string; project_title: string; item_key: string; section: 'next' | 'open'; text: string;
   since: string; to: string | null; note: string | null; last_moved: string; stale: boolean;
   worked: { on: string; state: 'progressed' | 'maybe-done'; tool: string | null } | null;
+  question: QuestionSummary | null;
   due: string | null;
   steps: { current: string; done: number; total: number } | null;
   references: NonNullable<NowItem['references']>;
@@ -45,8 +47,9 @@ export async function listDelegated(config: HubConfig, options: { projectId?: st
       if (options.to !== undefined && d.to !== undefined && fold(d.to) !== fold(options.to)) continue;
       items.push({
         project_id: scope.id, project_title: scope.title, item_key: i.key, section: i.section, text: `${i.label}${i.text}`,
-        since: d.since, to: d.to ?? null, note: d.note ?? null, last_moved: delegationMoved(d, i.worked?.on), stale: delegationStale(d, i.worked?.on, today),
+        since: d.since, to: d.to ?? null, note: d.note ?? null, last_moved: delegationMoved(d, delegationActivity(i)), stale: delegationStale(d, delegationActivity(i), today),
         worked: i.worked ? { on: i.worked.on, state: i.worked.state, tool: i.worked.tool ?? null } : null,
+        question: i.question ? questionSummary(i.question) : null,
         due: i.schedule?.due ?? null,
         steps: i.steps ? { current: stepsLabel(i.steps), done: i.steps.done, total: i.steps.items.length } : null,
         references: i.references ?? [],

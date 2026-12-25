@@ -10,10 +10,11 @@ import {
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
   UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, linksReport, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
   INTAKE_FEATURES_PATH, listDelegated, DELEGATION_STALE_DAYS, WORKED_ITEMS_MAX, WORKED_QUOTE_CHARS, workedStates, workedStateLabels, type WorkedItem,
+  QUESTION_CHOICES_MAX, QUESTION_CHOICE_CHARS, QUESTION_TEXT_CHARS, hash, questionBySchema, questionChoicesSchema, questionMessage, questionTextSchema,
 } from '@context-hub/core';
 
 /** 作業要約に付けるツール名の形。Codex・Claude Codeは `codex`・`claude-code` を使う。 */
-export const toolNameSchema = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,39}$/);
+export const toolNameSchema = questionBySchema;
 /** 保存した受付ファイルの出典。submit-input.mjsでMacのAIが使う名前と同じにする。 */
 export const SAVE_SOURCE = 'mac-agent';
 /** MCPの作業フォルダー（roots）を問い合わせる待ち時間。応答しないクライアントで読取を止めない。 */
@@ -54,7 +55,7 @@ const fold = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').tri
 /**
  * Codex・Claude Codeから使うContextHubのMCPサーバー。
  * 読取は本体のCLIと同じ関数を呼び、出力をそのまま返す（別のAIへ渡るため秘密情報らしい文字列は伏せる）。
- * 書込は作業要約を受付ファイル（Input/のREQ）として新規作成するだけで、整理・承認・訂正などの本人操作とモデルの呼び出しは出さない。
+ * 書込は作業要約と、任された項目についての質問を受付ファイル（Input/のREQ）として新規作成するだけで、整理・承認・訂正などの本人操作とモデルの呼び出しは出さない。
  */
 export function createServer(config: HubConfig, options: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: 'context-hub', version: '0.1.0' }, {
@@ -63,6 +64,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       '作業を始めるときは contexthub_policies で有効方針を、contexthub_resume で現在地・次の一手・未解決を確かめてください。詳しい経緯が要るときは contexthub_context、記録を探すときは contexthub_find を使います。',
       '今日やるべきこと（期日・取りかかり中・連絡待ちの確認）は contexthub_today、1つの次の一手の手順・資料・先に済ませること・経緯は contexthub_item、ある日に何をしたかは contexthub_day で確かめられます。',
       '本人がAIエージェントに任せた項目は contexthub_delegated で受け取れます。任された項目でも、作業を始めるのは本人に頼まれたときだけにし、任された項目以外を勝手に始めないでください。作業したら、作業要約の items でその項目を名指ししてください（完了・解決の確定は本人だけ）。',
+      '任された項目で、本人に聞かないと進められないことがあるときだけ、contexthub_ask_owner で質問を1つ残せます。答えは次に contexthub_delegated を読んだときに受け取ります。調べれば分かることや、確認のためだけの質問は残さず、答えを待つ間は聞かなくても進められるところまで進めてください。',
       dataNotice,
       'contexthub_save_work_summary は、本人が「ContextHubへ保存して」と頼んだときだけ使ってください。頼まれていない保存・同じ内容の再保存はしないでください。',
     ].join('\n'),
@@ -178,6 +180,20 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       // メモの本文に同じ文が書かれていても書き換えないよう、件数の案内の行だけを対象にする。
       .replace(/^(該当\d+件中 \d+〜\d+件目)。続きは --offset (\d+)$/m, '$1。続きは offset: $2 で取得'))));
 
+  /** 受付ファイル（REQ）を新規作成する。作れればundefined、作れなければ返す文。 */
+  async function writeRequest(id: string, content: string, refuse: (reason: string) => CallToolResult): Promise<CallToolResult | undefined> {
+    const vault = new Vault(config), rel = `Input/${id}.md`;
+    // 保存先のパス（symlinkを通らないこと）を先に確かめる。ここで失敗したときは何も作っていない。
+    try { await vault.path(rel, true); } catch (error) { return refuse(userFacingError(error)); }
+    try {
+      // 共通の耐久書き込み。一時ファイル（受付が読まない「.」で始まる名前）に書いてから同じ名前がないときだけ置くので、書きかけのREQを残さない。
+      if (!await vault.create(rel, content)) return refuse('同じIDの受付ファイルが既にあります。もう一度保存してください');
+    } catch {
+      return text(`保存の結果が不明です。再実行せず、${rel} があるかを本人と確認してください。`, true);
+    }
+    return undefined;
+  }
+
   server.registerTool('contexthub_policies', {
     title: '有効方針',
     description: `本人が採用した有効方針（共通とプロジェクト）を返す（ctx policiesと同じ）。変更や外部操作を始める前に読み、従う。projectを省くと作業フォルダーの対応から決め、対応がなければ共通の方針だけを返す。`,
@@ -268,7 +284,8 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   server.registerTool('contexthub_delegated', {
     title: 'AIに任された項目',
     description: [
-      `本人が「AIに任せる」の印を付けた、片付いていない次の一手・未解決の一覧を返す（ctx item delegatedと同じ。任せた日の古い順）。各項目に、任せる相手・頼むときのひとこと・最後に動いた日・期日・手順の今の1歩・添えた資料を付ける。`,
+      `本人が「AIに任せる」の印を付けた、片付いていない次の一手・未解決の一覧を返す（ctx item delegatedと同じ。任せた日の古い順）。各項目に、任せる相手・頼むときのひとこと・最後に動いた日・期日・手順の今の1歩・添えた資料と、contexthub_ask_owner で残した最後の質問（question）を付ける。`,
+      `questionのstateは open: 本人の答え待ち / answered: 答えた（answerが答え） / dismissed: 本人が答えずに取り下げた（自分で判断するか、聞かずに進められる方法を選ぶ。同じ質問を繰り返さない）。`,
       `任された項目でも、作業を始めるのは本人に頼まれたときだけにする（一覧は自動で作業を始める合図ではない）。作業したら contexthub_save_work_summary の items で項目を名指しすると、最後に動いた日が残る（${DELEGATION_STALE_DAYS}日動きがないと本人の週次レビューに出る）。詳しくは contexthub_item で確かめる。`,
       dataNotice,
     ].join('\n'),
@@ -285,6 +302,47 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       ...(list.items.length ? {} : { notice: '任された項目はありません。本人がアプリかctx item delegateで「AIに任せる」の印を付けると載ります。' }),
     });
   }));
+
+  server.registerTool('contexthub_ask_owner', {
+    title: '任された項目について本人に聞く',
+    description: [
+      '本人が「AIに任せる」の印を付けた項目で、本人に聞かないと進められないことを1つだけ質問として残す。HOMEとアプリの「AIからの質問」に出て、本人が答えると contexthub_delegated・contexthub_item の question に答えが入る。',
+      'この会話で本人にその場で聞けるときは使わない。調べれば分かること・確認のためだけの質問は残さない。1つの項目に答えていない質問は1つまでで、答えが付くまで次の質問は残せない。',
+      '質問だけで意味が通るように書き、決めてほしいことを1つに絞る。選んで答えられるなら choices に候補を並べる（本人は候補以外の答えも書ける）。秘密情報や認証情報を含めない。',
+      'VaultのInput/へ受付ファイル（REQ）として新規作成する。同期後にMiniが受け付ける。項目の状態・期日・印は変えない。',
+    ].join('\n'),
+    inputSchema: {
+      item: z.string().max(64).describe('任された項目のキー（contexthub_delegatedのitem_key。64文字）'),
+      question: z.string().min(1).max(QUESTION_TEXT_CHARS).describe(`質問（1行・${QUESTION_TEXT_CHARS}文字以内）`),
+      choices: z.array(z.string().min(1).max(QUESTION_CHOICE_CHARS)).min(1).max(QUESTION_CHOICES_MAX).optional().describe(`答えの候補（任意・${QUESTION_CHOICES_MAX}つまで、1つ${QUESTION_CHOICE_CHARS}文字以内）`),
+      tool: toolNameSchema.optional().describe('質問するAIのツール名（codex・claude-code）。省くと接続しているクライアントの名前から決める'),
+    },
+    annotations: { title: '任された項目について本人に聞く', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ item, question, choices, tool }) => {
+    const refuse = (reason: string) => text(`質問を残しませんでした（受付ファイルは作っていません）: ${reason}`, true);
+    let id: string, content: string, about: string;
+    try {
+      const asked = questionTextSchema.parse(question.trim()), candidates = choices === undefined ? undefined : questionChoicesSchema.parse(choices.map(c => c.trim()));
+      if ([asked, ...(candidates ?? [])].some(value => hide(value) !== value)) return refuse('秘密情報らしい文字列が含まれています。除いてから聞いてください');
+      if (!(await intakeSupports(config, 'item-question'))) return refuse('Mac miniの本体が対応していません（本体を更新すると質問を残せます）');
+      const key = item.trim().toLowerCase(), found = (await listDelegated(config)).items.find(i => i.item_key === key);
+      if (!found) return refuse(`キー ${key.slice(0, 12)}… の任された項目はありません。contexthub_delegated で確かめてください。${questionMessage({ code: 'question-refused', cause: 'not-delegated' })}`);
+      if (found.question?.state === 'open') return refuse(`${questionMessage({ code: 'question-refused', cause: 'open' })}\n今の質問: ${hide(found.question.text)}`);
+      if (await pendingQuestion(config, key)) return refuse('この項目への質問を残したばかりです（Miniの受け付け待ち）。答えが付くまで次の質問は残せません');
+      const toolName = tool ?? clientTool(server.server.getClientVersion()?.name);
+      id = `REQ-${(options.requestToken ?? (() => randomBytes(16).toString('hex')))()}`;
+      const meta = { schema_version: 1, request_id: id, operation: 'item-question', source: SAVE_SOURCE, occurred_at: (options.now ?? (() => new Date()))().toISOString(),
+        project_id: found.project_id, item_key: key, question: asked, ...(candidates ? { choices: candidates } : {}), ...(toolName ? { tool: toolName } : {}) };
+      content = `---\n${JSON.stringify(meta)}\n---\n`;
+      parseIntake(`Input/${id}.md`, content, config.capture.maxInputChars);
+      about = hide(found.text).replace(/[\r\n]+/g, ' ');
+    } catch (error) { return refuse(error instanceof z.ZodError ? error.issues[0]?.message ?? '質問の形が正しくありません' : userFacingError(error)); }
+    return (await writeRequest(id, content, refuse)) ?? text([
+      `質問を残しました: ${id}（Input/${id}.md）`,
+      `項目: ${about}`,
+      '状態: 端末保存済み（Mini未受領）。同期後にMiniが受け付けると、本人のHOMEとアプリに出ます。答えは後で contexthub_delegated を読むと受け取れます。同じ質問を残し直さず、聞かなくても進められるところまで進めてください。',
+    ].join('\n'));
+  });
 
   server.registerTool('contexthub_links', {
     title: 'メモの [[ ]] リンクをたどる',
@@ -367,16 +425,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       parseIntake(`Input/${id}.md`, content, config.capture.maxInputChars);
       request = { id, content, ...(chosen ? { project: chosen } : {}), basis };
     } catch (error) { return refuse(userFacingError(error)); }
-    const vault = new Vault(config), rel = `Input/${request.id}.md`;
-    // 保存先のパス（symlinkを通らないこと）を先に確かめる。ここで失敗したときは何も作っていない。
-    try { await vault.path(rel, true); } catch (error) { return refuse(userFacingError(error)); }
-    try {
-      // 共通の耐久書き込み。一時ファイル（受付が読まない「.」で始まる名前）に書いてから同じ名前がないときだけ置くので、書きかけのREQを残さない。
-      if (!await vault.create(rel, request.content)) return refuse('同じIDの受付ファイルが既にあります。もう一度保存してください');
-    } catch {
-      return text(`保存の結果が不明です。再実行せず、${rel} があるかを本人と確認してください。`, true);
-    }
-    return text([
+    return (await writeRequest(request.id, request.content, refuse)) ?? text([
       `保存しました: ${request.id}（Input/${request.id}.md）`,
       '状態: 端末保存済み（Mini未受領）。同期後にMiniが受け付けて整理します。受け付けた後の整理待ちは contexthub_pending に出所 mac-agent の入力として出ます（REQ IDは出ません）。受付で断られたかどうかは本人がHOMEで確かめます。同じ内容を保存し直さないでください。',
       `プロジェクト: ${request.project ?? '未指定'}（${request.basis}）`,
@@ -384,6 +433,27 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     ].join('\n'));
   });
   return server;
+}
+
+/** Mac miniの本体が受け付ける依頼の種類に入っているか（端末向けの機能一覧で確かめる）。 */
+async function intakeSupports(config: HubConfig, operation: string): Promise<boolean> {
+  try {
+    const { operations } = JSON.parse((await new Vault(config).read(INTAKE_FEATURES_PATH)) ?? '{}') as { operations?: unknown };
+    return Array.isArray(operations) && operations.includes(operation);
+  } catch { return false; }
+}
+/** この項目への質問のうち、Miniがまだ受け付けていない（受領記録のない）受付ファイルがあるか。断られたものは次の質問を妨げない。 */
+async function pendingQuestion(config: HubConfig, itemKey: string): Promise<boolean> {
+  const vault = new Vault(config);
+  for (const path of await vault.files('Input')) {
+    const id = /^Input\/(REQ-[A-Za-z0-9]{32})\.md$/.exec(path)?.[1];
+    if (!id || await vault.read(`90_system/intake/${id}.json`) !== undefined || await vault.read(`90_system/intake-errors/${hash(path)}.json`) !== undefined) continue;
+    try {
+      const packet = parseIntake(path, (await vault.read(path)) ?? '', config.capture.maxInputChars);
+      if (packet.operation === 'item-question' && packet.item_key === itemKey) return true;
+    } catch { /* 読めない受付ファイルは受付が示す。 */ }
+  }
+  return false;
 }
 
 /**

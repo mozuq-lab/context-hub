@@ -26,6 +26,8 @@ import { DAY,NEXT_PER_PROJECT,clip as clipText,daysSince,plain } from './shared.
 import { inspectPeople } from '../people.js';
 import type { NowItemPromise } from '../item-promises.js';
 import type { NowItemDelegation } from '../item-delegations.js';
+import type { NowItemQuestion } from '../item-question-fields.js';
+import { questionWaiting } from '../item-questions.js';
 
 /** 「プロジェクト未定」の項目一覧を返す関数の結果。HOMEは作り直した結果を、読み取りだけの呼び出し元は書いてある一覧を渡す。 */
 export interface UnassignedSource { items: { items: NowItem[] } }
@@ -63,8 +65,10 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  // ひとことはHOMEとアプリにだけ示す（NOWには載せない）。連絡待ち・いつかやる・先待ちの項目には付けられないが、付けた後にそうなった項目はそちらを優先する。
  const progressing:{updated:string;id:string;place:string;text:string;progress:NowItemProgress&{worked?:string};dates:string}[]=[];
  // 本人が「AIに任せる」の印を付けた項目。「次の一手」の一覧・期日の欄・連絡待ち・取りかかり中・先待ちから外し、「次の一手」の先頭の「AIに任せた」にまとめる（期日は行に添える）。
- // 相手とひとことはHOME・アプリ・MCPのcontexthub_delegatedにだけ示す（NOWには載せない）。workedは作業したAIが作業要約で最後に名指しした日。
- const delegated:{since:string;id:string;place:string;text:string;delegation:NowItemDelegation;worked?:string;dates:string}[]=[];
+ // 相手とひとことはHOME・アプリ・MCPのcontexthub_delegatedにだけ示す（NOWには載せない）。workedは作業したAIが作業要約で最後に名指しした日、questionは任されたAIからの質問（答えを待っているものは「AIからの質問」にも出す）。
+ const delegated:{since:string;id:string;place:string;text:string;delegation:NowItemDelegation;worked?:string;question?:NowItemQuestion;dates:string}[]=[];
+ // 休止中のプロジェクトの、答えを待っているAIからの質問。休止中でもAIは任された項目を受け取れるので、質問だけは示す（ほかの欄には出さない）。
+ const pausedQuestions:typeof delegated=[];
  // 本人が「頼まれたこと」の印を付けた項目。「次の一手」の一覧からは外し、「頼まれたこと」の欄にまとめる（期日の欄・取りかかり中などには今までどおり出す）。
  // 相手はHOMEとアプリにだけ示す（NOWには載せない）。dueは返すと言った日（項目の期日）。
  const promised:{since:string;due:string|null;id:string;place:string;text:string;promise:NowItemPromise;dates:string}[]=[];
@@ -118,6 +122,10 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   if(lifecycle==='active'){const metrics=projectMetricSummaries(metricRecords,metricValues,project.id,today,config.timezone);if(metrics.length)listed.at(-1)!.row+=` / 数字: ${metrics.map(m=>plain(metricSummaryLabel(m))).join('・')}`;
    // 本人が見張っている懸念の件数（重さ「大」の数）。中身はプロジェクトの画面と`ctx project concern`で見る。
    const concerns=concernCountLabel(latestConcerns(concernRecords,project.id)?.concerns??[]);if(concerns)listed.at(-1)!.row+=` / ${concerns}`;}
+  if(lifecycle==='paused'&&target===now)try{
+   for(const i of (await readNowItems(vault,project.id))?.items??[])if(i.resolution===null&&!i.someday&&i.delegation&&questionWaiting(i))
+    pausedQuestions.push({since:i.delegation.since,id:project.id,place:`[${plain(project.title)}](${now})（休止中）`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,delegation:i.delegation,question:i.question,dates:''});
+  }catch{nextProblems.push(`- [NOW項目の記録が不正です](90_system/now-items/${project.id}.json)`);}
   // 進行中のプロジェクトの、本人が完了と報告していない次の一手。NOWと同時に書かれる項目一覧から読む。
   if(lifecycle==='active'&&target===now)try{
    const list=await readNowItems(vault,project.id);
@@ -133,7 +141,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
     if(i.resolution===null&&i.promise){front.add(i.key);promised.push({since:i.promise.since,due:schedule?.due??null,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,promise:i.promise,dates:[schedule?scheduleLabel(schedule):'',i.effort?effortLabel(i.effort):''].filter(Boolean).join('・')});}
     // AIに任せた項目は、連絡待ち・取りかかり中・先待ちより「AIに任せた」を優先する（今は本人の手を離れているため）。
     const handed=i.resolution===null&&!!i.delegation;
-    if(handed&&i.delegation){front.add(i.key);delegated.push({since:i.delegation.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),dates:[schedule?scheduleLabel(schedule):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
+    if(handed&&i.delegation){front.add(i.key);delegated.push({since:i.delegation.since,id:project.id,place:`[${plain(project.title)}](${now})`,text:`${i.section==='next'?'次の一手: ':i.label?'':'未解決: '}${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),...(i.question?{question:i.question}:{}),dates:[schedule?scheduleLabel(schedule):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});}
     // 先に済ませることが付いた項目（連絡待ちの項目は連絡待ちとして扱う）。
     const block=i.resolution===null&&!handed&&!i.waiting&&i.after?blockNote(project.id,i.after):undefined;
     // 取りかかり中の項目は、先に済ませることが片付いていれば取りかかり中の欄に出す（先待ちの間は先待ちとして扱う）。
@@ -173,7 +181,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   const dates=i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'';
   if(i.promise)promised.push({since:i.promise.since,due:i.schedule?.due??null,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,promise:i.promise,dates:[dates,i.effort?effortLabel(i.effort):''].filter(Boolean).join('・')});
   const handed=!!i.delegation;
-  if(i.delegation)delegated.push({since:i.delegation.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),dates:[dates,i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
+  if(i.delegation)delegated.push({since:i.delegation.since,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,delegation:i.delegation,...(i.worked?{worked:i.worked.on}:{}),...(i.question?{question:i.question}:{}),dates:[dates,i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
   if(i.progress&&!i.waiting&&!handed)progressing.push({updated:i.progress.updated,id:UNASSIGNED_SCOPE,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,progress:{...i.progress,...(progressTouched(i)?{worked:progressTouched(i)!}:{})},dates:[i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',i.effort?effortLabel(i.effort):'',i.steps?clip(stepsLabel(i.steps),80):''].filter(Boolean).join('・')});
   if(i.waiting&&!handed&&!i.promise)waiting.push({since:i.waiting.since,id:UNASSIGNED_SCOPE,key:i.key,place:UNASSIGNED_TITLE,text:`次の一手: ${clip(i.label+i.text)}`,...(i.waiting.who?{who:i.waiting.who}:{}),dates:i.schedule?scheduleLabel({due:i.schedule.due,review_after:i.schedule.review_after,repeat:repeatOfListed(i.schedule),firmness:i.schedule.firmness??null}):'',check:i.schedule?.review_after!=null&&i.schedule.review_after<=today});
   if(!i.schedule)continue;
@@ -192,5 +200,5 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  if(promised.some(p=>p.promise.person!==undefined))try{for(const p of (await inspectPeople(vault)).people)personNames.set(p.id,p.name);}catch{/* 読めない定義はHOMEとdoctorで示す。 */}
  // 連絡待ちの「返事が来たかも」（item-wait-replies.ts）。HOMEと今日の見通しが計算して入れる（入れなければ出さない）。
  const replies:WaitReply[]=[];
- return{replies,today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,delegated,promised,personNames,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
+ return{replies,today,load,schedules,listed,areaMode,areaVocabulary,nextGroups,nextProblems,nextUnread,nextUnreadIds,dated,orphaned,resting,routines,waiting,progressing,delegated,pausedQuestions,promised,personNames,ready,blocked,calendarItems,somedayOrphans,unassignedFront,unassigned:unassignedBuilt};
 }
