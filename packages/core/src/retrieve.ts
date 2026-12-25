@@ -1,3 +1,4 @@
+import { decisionsSection } from './decisions.js';
 import {readPolicies,formatPolicies,formatPoliciesFor} from './policies.js';
 import { receiptSchema } from './views.js';
 import { associatedProjects } from './views.js';
@@ -7,6 +8,7 @@ import { readCorrectionChains } from './corrections.js';
 import { OUTCOME_HEADING, outcomeSection, readProjects, projectIdSchema, resolveProject } from './projects.js';
 import { NOT_DOING_HEADING, notDoingSection } from './project-not-doing.js';
 import { Vault, parseMarkdown, hash } from './storage.js';
+import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input } from './types.js';
 import { redactText, secretSettings } from './secrets.js';
 import { readIdeaGroupMap } from './idea-links.js';
@@ -42,16 +44,25 @@ async function receiptStatus(vault: Vault, input: Input, root?: Input): Promise<
   if (!raw) return '未整理';
   try { const receipt = receiptSchema.parse(JSON.parse(raw)); if (receipt.input_id !== input.id) return '処理記録不正'; return receipt.status === 'organized' ? '整理済み' : '失敗'; } catch { return '処理記録不正'; }
 }
+/** 入力から元の入力をたどる。訂正は元の入力、それ以外は入力そのもの。 */
+function rootOf(inputs: readonly Input[]): (input: Input) => Input {
+  const byId = new Map(inputs.map(i => [i.id, i]));
+  return input => { let at = input; for (let n = 0; at.corrects_input_id !== undefined && n < inputs.length; n++) { const up = byId.get(at.corrects_input_id); if (!up) break; at = up; } return at; };
+}
 /** 別のAIへ渡す一覧の抜粋にかける処理（秘密情報の伏せ字）。抜粋を切る前の本文全体にかける。 */
 export interface ExcerptOptions { hide?: (text: string) => string }
 export async function recent(config: HubConfig, n = 10, options: ExcerptOptions = {}): Promise<string> {
   if (!Number.isSafeInteger(n) || n < 1 || n > 1000) throw new Error('件数は1〜1000にしてください');
-  const inputs = (await readInputs(config)).sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at) || b.id.localeCompare(a.id));
+  const splits = await readMemoSplitState(new Vault(config)), all = await readInputs(config), root = rootOf(all);
+  // 話ごとに分けた元のメモ（分けたメモの方を示す）と、分けるのをやめたメモは示さない。
+  const inputs = all.filter(i => !hiddenBySplit(splits, root(i))).sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at) || b.id.localeCompare(a.id));
   return inputs.length ? inputs.slice(0,n).map(x=>inputLine(x,200,options.hide)).join('\n\n') : '見つかりません';
 }
 export async function pending(config: HubConfig, options: ExcerptOptions = {}): Promise<string> {
   const vault = new Vault(config), lines: string[] = [];
+  const splits = await readMemoSplitState(vault);
   for (const chain of await readCorrectionChains(config)) {
+    if (hiddenBySplit(splits, chain.root)) continue;
     // 本人が直接追加した行動は整理しないため、未整理として挙げない。
     if (chain.root.kind === 'action') continue;
     const input=chain.latest;
@@ -94,7 +105,7 @@ export function parseFindTime(value: string, endOfDay = false): number {
   if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error('期間はYYYY-MM-DDまたはタイムゾーン付き日時で指定してください');
   return Date.parse(value);
 }
-type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string; /** 一覧で本文の前に示す1行（片付けた項目の詳細の開き方）。 */ detail?:string };
+type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 話ごとに分けた元のメモなら、分けたメモのID。 */ split?:string[]; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string; /** 一覧で本文の前に示す1行（片付けた項目の詳細の開き方）。 */ detail?:string };
 /** 片付けた項目の本文。欄と片付け方の見出し、項目の本文、選択肢から決めた未解決なら選んだ案と理由（personalがfalseなら決めたことだけ）。 */
 export function doneItemText(r: { project_id: string; section: 'next' | 'open'; text: string }, decision: Pick<ResolvedDecision, 'chosen' | 'reason' | 'others'> | undefined, personal = true): string {
   const head = r.project_id === UNASSIGNED_SCOPE ? '完了にした行動' : r.section === 'next' ? '完了にした次の一手' : '解決にした未解決';
@@ -103,6 +114,8 @@ export function doneItemText(r: { project_id: string; section: 'next' | 'open'; 
 /** 検索と束ねた文脈で共有する記録の一覧。原文・アイデア・知識・NOW・片付けた項目と、入力ごとのプロジェクトの帰属を読む。 */
 async function collectDocs(config: HubConfig, options: { personal?: boolean } = {}) {
   const vault = new Vault(config), inputs = await readInputs(config);
+  // 話ごとに分けた元のメモは、帰属には数えないが、IDでの読み出しと、分けたメモに含まれない部分の検索のために一覧に残す。分けるのをやめたメモは載せない。
+  const splits = await readMemoSplitState(vault), root = rootOf(inputs), listed = inputs.filter(i => { const r = root(i); return splits.splits.has(r.id) || !hiddenBySplit(splits, r); });
   const effective=await readEffectiveInputs(config);
   // 入力IDごとの帰属。本人が指定したプロジェクトは確定、整理結果の関連候補はAI推定として区別する。
   const assigned = new Map<string,{ owned:Set<string>; estimated:Set<string> }>(), references = new Set<string>();
@@ -118,7 +131,7 @@ async function collectDocs(config: HubConfig, options: { personal?: boolean } = 
   }
   // atは表示用、whenは期間と新しい順の判定用。NOWは最終根拠、アイデアは元のメモの発生日時で判断し、再生成や整理の遅れに左右されないようにする。
   // 添えたファイルの名前でも見つけられるよう、本文の後ろに名前を足して探す。
-  const docs: Doc[] = inputs.map(i=>({path:i.path,text:i.attachment?`${i.text}\nファイル: ${i.attachment.name}`:i.text,id:i.id,at:i.occurred_at,when:i.occurred_at,display:inputWhen(i, displayTime),source:`${i.source} / ${i.origin}`,ids:[i.id],kind:i.kind,...(references.has(i.id)?{reference:true}:{})}));
+  const docs: Doc[] = listed.map(i=>({...(splits.splits.has(root(i).id)?{split:splits.splits.get(root(i).id)!.parts.map(p=>p.input_id)}:{}),path:i.path,text:i.attachment?`${i.text}\nファイル: ${i.attachment.name}`:i.text,id:i.id,at:i.occurred_at,when:i.occurred_at,display:inputWhen(i, displayTime),source:`${i.source} / ${i.origin}`,ids:[i.id],kind:i.kind,...(references.has(i.id)?{reference:true}:{})}));
   // frontmatterを読めないファイル（手で壊したNOWやアイデアなど）は飛ばし、結果に件数とパスを示す。
   const unreadable: string[] = [];
   for (const dir of ['20_ideas','30_knowledge','10_projects']) for(const path of await vault.files(dir)) {
@@ -195,6 +208,9 @@ export async function find(config: HubConfig, query: string, options: FindOption
     && (since === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) >= since))
     && (until === undefined || (Number.isFinite(Date.parse(doc.when)) && Date.parse(doc.when) <= until)))
     .sort((a,b)=>(sort === 'relevance' ? b.score-a.score : 0) || time(b)-time(a) || a.path.localeCompare(b.path));
+  // 話ごとに分けた元のメモは、分けたメモのどれかが一致していれば出さない（同じ話を二重に数えない）。分けなかった部分だけが一致したときは元のメモを出す。
+  const matched = new Set(hits.map(h => h.id)), whole = hits.filter(h => !h.split || !(h.split.some(id => matched.has(id)) || !tokens.length));
+  hits.splice(0, hits.length, ...whole);
   // 束ねたアイデアは、一致した中で最も上位の1件にまとめる。
   const groups = await readIdeaGroupMap(new Vault(config)), seenGroups = new Set<string>();
   const collapsed = hits.filter(doc => { const g = doc.kind === 'idea' ? groups.get(doc.id) : undefined; if (!g) return true; if (seenGroups.has(g.representative)) return false; seenGroups.add(g.representative); return true; });
@@ -230,13 +246,17 @@ async function statusNoteSection(vault: Vault, project: { id: string; status: st
   if (!closing) return '';
   return `# ${statusNoteLabels[closing.status]}（${projectStatusLabels[closing.status]}にしたとき・${displayTime(closing.changedAt)}）\n${closing.note.split('\n').map(l => `- ${nowText(l)}`).join('\n')}\n\n`;
 }
-export async function resume(config: HubConfig, project: string): Promise<string> {
+/**
+ * プロジェクトの現在地。末尾に、本人が決めたことの直近の数件を添える（NOWと整理用のモデルへ渡す資料には載せない）。
+ * personalがfalseなら、決めたことは問いと決めた日だけにする（MCPで設定mcp.includePersonalNotesが無効なとき）。
+ */
+export async function resume(config: HubConfig, project: string, { personal = true }: { personal?: boolean } = {}): Promise<string> {
   projectIdSchema.parse(project);
   const projects = await readProjects(config), requested = projects.find(p=>p.id===project);
   if (!requested) return '見つかりません（プロジェクト未登録）';
   // 統合済みのプロジェクトは、統合先の現在地を返す。
   const target = resolveProject(projects, project);
-  if (target !== project) return `注意: ${requested.title}（${project}）は統合済みです。統合先の現在地を示します。\n\n${await resume(config, target)}`;
+  if (target !== project) return `注意: ${requested.title}（${project}）は統合済みです。統合先の現在地を示します。\n\n${await resume(config, target, { personal })}`;
   const definition = requested;
   const path = `10_projects/${project}/NOW.md`, raw = await new Vault(config).read(path);
   const notices=(await readEffectiveInputs(config)).filter(e=>e.pendingCorrection&&(e.chain.root.project===project||(e.receipt&&associatedProjects(e.chain.root,e.receipt,config).includes(project)))).map(correctionNotice).join('\n');
@@ -244,7 +264,8 @@ export async function resume(config: HubConfig, project: string): Promise<string
   // 休止・完了で、切り替えたときに本人が残した締めのひとこと（再開の手がかりなど）を望む結果の前に添える。壊れた状態の記録はdoctorで示し、ここでは省く。
   // やらないことも今の定義から、望む結果の後に示す（別のAIが範囲を広げないように）。
   const outcome = await statusNoteSection(new Vault(config), definition) + outcomeSection(definition.outcome) + notDoingSection(definition.not_doing);
-  if (!raw) return `# ${definition.title}\n\n${outcome}# 現在地\n不明（整理済みの根拠なし）\n\n# 次の一手\n不明\n\n# 未解決\n不明\n`;
+  const decided = await decisionsSection(config, new Vault(config), project, personal);
+  if (!raw) return `# ${definition.title}\n\n${outcome}# 現在地\n不明（整理済みの根拠なし）\n\n# 次の一手\n不明\n\n# 未解決\n不明\n${decided}`;
   let parsed: { meta: Record<string, unknown>; text: string };
   try { parsed = parseMarkdown(raw); } catch { return '不明（NOW.mdを読めません。frontmatterの形式が不正です。doctorで確認してください）'; }
   const {meta,text} = parsed, auto = /<!-- ctx:auto:start -->([\s\S]*?)<!-- ctx:auto:end -->/.exec(text);
@@ -252,15 +273,15 @@ export async function resume(config: HubConfig, project: string): Promise<string
   const storedHash = typeof meta.generated_hash==='string'?meta.generated_hash.replace(/^sha256:/,''):'';
   const intact = [hash(auto[1]),hash(auto[1].trim()),hash(auto[0])].includes(storedHash);
   const conflicts = (await new Vault(config).files('90_system/conflicts')).some(p=>p.includes(`NOW.${project}.`));
-  return `# ${definition.title}\n\n更新: ${displayTime(String(meta.generated_at))} / 最終根拠: ${displayTime(String(meta.last_evidence_at))}\n参照: [NOW.md](${path})\n${notices?notices+'\n':''}${!intact?'注意: 自動領域に手動変更またはハッシュ欠損があります。\n':''}${conflicts?'注意: 自動領域が手で変更されたため、このNOWは更新が止まっています。`ctx conflict list`で差分を確認し、`ctx conflict resolve`で生成版に戻せます（手で変えた行はメモとして残ります）。\n':''}\n${outcome}${withoutOutcome(auto[1].trim()).replace(/\]\(\.\.\/\.\.\/(00_inbox\/[^)]*)\)/g, ']($1)')}\n`;
+  return `# ${definition.title}\n\n更新: ${displayTime(String(meta.generated_at))} / 最終根拠: ${displayTime(String(meta.last_evidence_at))}\n参照: [NOW.md](${path})\n${notices?notices+'\n':''}${!intact?'注意: 自動領域に手動変更またはハッシュ欠損があります。\n':''}${conflicts?'注意: 自動領域が手で変更されたため、このNOWは更新が止まっています。`ctx conflict list`で差分を確認し、`ctx conflict resolve`で生成版に戻せます（手で変えた行はメモとして残ります）。\n':''}\n${outcome}${withoutOutcome(auto[1].trim()).replace(/\]\(\.\.\/\.\.\/(00_inbox\/[^)]*)\)/g, ']($1)')}\n${decided}`;
 }
-export async function context(config: HubConfig, project: string, maxChars = config.retrieve.contextMaxChars): Promise<string> {
+export async function context(config: HubConfig, project: string, maxChars = config.retrieve.contextMaxChars, options: { personal?: boolean } = {}): Promise<string> {
   projectIdSchema.parse(project);
   const projects = await readProjects(config);
   if (!projects.some(p=>p.id===project)) return '見つかりません（プロジェクト未登録）';
   // 統合済みのプロジェクトは、統合先の文脈と方針を返す。
   const target = resolveProject(projects, project);
-  if (target !== project) return context(config, target, maxChars);
+  if (target !== project) return context(config, target, maxChars, options);
   const vault = new Vault(config), inputs = await readInputs(config), related: string[] = [], unprocessed: string[] = [];
   const hideSecrets = (text: string) => redactText(text, secretSettings(config)).text;
   for (const unit of (await readEffectiveInputs(config)).reverse()) {
@@ -279,7 +300,7 @@ export async function context(config: HubConfig, project: string, maxChars = con
   const settings=secretSettings(config),safe=(text:string)=>redactText(text,settings).text;
   const safePolicy=safe(policy);
   if(safePolicy.length+100>maxChars)throw new Error('必須方針がコピー上限に収まりません。上限を増やしてください');
-  return safePolicy+truncate(safe(header + await resume(config,project) + sections), maxChars-safePolicy.length);
+  return safePolicy+truncate(safe(header + await resume(config,project,options) + sections), maxChars-safePolicy.length);
 }
 
 /** 束ねた文脈に入れられる記録の上限。 */

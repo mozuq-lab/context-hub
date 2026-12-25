@@ -34,7 +34,7 @@ export interface HubDependencies {
   capture(config: HubConfig, request: CaptureRequest): Promise<CaptureResult>;
   /** hideは抜粋を切る前の本文にかける伏せ字。 */
   find(config: HubConfig, query: string, options?: { hide?: (text: string) => string }): Promise<string>;
-  resume(config: HubConfig, project: string): Promise<string>;
+  resume(config: HubConfig, project: string, options?: { personal?: boolean }): Promise<string>;
   recent(config: HubConfig, n?: number, options?: { hide?: (text: string) => string }): Promise<string>;
   pending(config: HubConfig, options?: { hide?: (text: string) => string }): Promise<string>;
 }

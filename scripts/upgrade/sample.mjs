@@ -71,17 +71,18 @@ await cycle();
 for (const [project, text] of [[HUB, '名前の候補を出す'], [SIDE, '会場を予約する'], [OLD, '古い画面を消す']]) await put({ kind: 'action', project, occurred_at: at(-25) }, text);
 await put({ operation: 'person-definition', person_id: 'person-01jabcdefghjkmnpqrstvwxyz0', action: 'add', name: '鈴木さん', aliases: ['鈴木'], confirmed: true });
 await cycle();
-const summary = (...next) => `## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n${next.map(n => `- [確認済み] ${n}`).join('\n')}\n## 未解決\n- 配布方法が決まっていない\n- 料金の決め方`;
+const summary = (...next) => `## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n${next.map(n => `- [確認済み] ${n}`).join('\n')}\n## 未解決\n- 配布方法が決まっていない\n- 料金の決め方\n- 対象の年代`;
 const NEXT = ['利用者に見せる', '請求書を出す', '見積もりを取る', '配布先を探す', '説明を書く', '競合を調べる', '写真を選ぶ', '印刷所に聞く'];
 await put({ kind: 'work-summary', source: 'mac-agent', tool: 'codex', project: HUB, occurred_at: at(-20) }, summary(...NEXT));
 const memo = await put({ project: HUB, occurred_at: at(-15) }, '鈴木さんと話した。画面は1枚にまとめたい。\n2行目は細かい話。');
+const mixedText = '配布の話\n\n写真の話\n\n雑談', mixed = await put({ occurred_at: at(-14) }, mixedText);
 await put({ occurred_at: at(-14) }, '開発を再開しやすくする仕組みがあると面白そう');
 await put({ project: SIDE, happened_on: day(-10) }, '前回の会は5人だった', 'happened_on');
 await put({ kind: 'action', project: HUB, occurred_at: at(-12) }, '動画を撮る');
 await put({ kind: 'action', occurred_at: at(-11) }, '旅行の候補を調べる');
 await put({ kind: 'action', occurred_at: at(-11) }, '靴を直す');
 await cycle();
-const memoId = (await receipt(memo)).inputId;
+const memoId = (await receipt(memo)).inputId, mixedId = (await receipt(mixed)).inputId;
 
 // 項目の印（1つの項目に1種類ずつ。重ねて付く組も入れる）と、訂正・見直しなどの記録。
 await mark(HUB, '請求書を出す', { operation: 'item-schedule', due: day(10), review_after: null, repeat: { unit: 'month', every: 1 } });
@@ -97,12 +98,15 @@ await mark(HUB, '競合を調べる', { operation: 'item-delegation', delegation
 await mark(HUB, '写真を選ぶ', { operation: 'item-promise', promise: { since: day(-9), person: 'person-01jabcdefghjkmnpqrstvwxyz0' } });
 await mark(HUB, '印刷所に聞く', { operation: 'item-agenda', person: 'person-01jabcdefghjkmnpqrstvwxyz0' });
 await mark(HUB, '料金の決め方', { operation: 'item-options', options: [{ label: '月ごと', pros: '始めやすい' }, { label: '買い切り' }] });
+await mark(HUB, '対象の年代', { operation: 'item-options', options: [{ label: '大人' }, { label: '子ども' }] });
 await mark(LOOSE, '旅行の候補を調べる', { operation: 'item-schedule', due: day(20), review_after: day(5) });
 await mark(LOOSE, '旅行の候補を調べる', { operation: 'item-effort', effort: 'half-day' });
 await mark(LOOSE, '靴を直す', { operation: 'item-delegation', delegation: { since: day(-9) } });
 await put({ operation: 'correct', target_id: memoId }, '鈴木さんと話した。画面は2枚に分けたい。');
 await put({ operation: 'weekly-review', on: day(-2), confirmed: true });
 await put({ operation: 'day-close', action: 'close', on: day(-1), confirmed: true }, '請求書から始める');
+await put({ operation: 'memo-split', action: 'split', input_id: mixedId, text_input_id: mixedId, text_hash: digest(mixedText), parts: [{ start: 0, end: 4, project: HUB }, { start: 6, end: 10 }], confirmed: true });
+await put({ operation: 'period-note', period: day(-1).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');
 await put({ operation: 'project-milestones', project_id: HUB, base: null, milestones: [{ title: 'β版を配る', target: day(30) }, { title: '正式版' }], confirmed: true });
 await put({ operation: 'project-metrics', project_id: HUB, base: null, metrics: [{ name: '原稿', unit: '枚', direction: 'up', target: 300 }], confirmed: true });
 await put({ operation: 'goals', base: null, goals: [{ title: '春までにβ版', done_when: '10人に使ってもらう', start: day(-20), end: day(100), project_ids: [HUB] }], confirmed: true });
@@ -124,9 +128,14 @@ await put({ operation: 'record-excerpt', action: 'add', input_id: memoId, confir
 await mark(HUB, '動画を撮る', { operation: 'item-resolution', action: 'resolve' });
 const shoes = (await items(LOOSE)).find(i => i.text === '靴を直す');
 if (shoes.delegation) await put({ operation: 'item-question', source: 'mac-agent', project_id: LOOSE, item_key: shoes.key, question: '色は黒ですか', tool: 'codex' });
+if (features.operations.includes('item-options')) await mark(HUB, '対象の年代', { operation: 'item-resolution', action: 'resolve', chosen: '大人', decision_reason: '試してもらいやすい' });
 await mark(HUB, '名前の候補を出す', { operation: 'item-resolution', action: 'exclude', reason: 'outdated' });
 await put({ kind: 'memo', project: HUB, continues: memoId }, 'その後、もう一度話した', 'continues');
 await cycle();
+
+// 選択肢から決めたものを、決めたことの一覧から外して入れ直す。
+const decided = (await items(HUB)).find(i => i.text === '対象の年代')?.resolution;
+if (decided) for (const action of ['exclude', 'include']) { await put({ operation: 'item-decision-mark', project_id: HUB, resolution_id: decided.id, action, confirmed: true }); await cycle(); }
 
 // 1つの質問には答え、もう1つは答えを待ったままにする。
 const asked = (await items(HUB)).find(i => i.text === '競合を調べる').question;

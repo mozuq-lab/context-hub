@@ -86,6 +86,7 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     // 答え合わせの日を付けて選択肢から決め、答える。
     const decided = await setItemResolution(config, { projectId: 'hub', itemKey: key('配布方法が決まっていない'), action: 'resolve', decision: { chosen: '直接渡す' }, checkOn: addDays(today(config), 30), source: 'cli' });
     await accept(config, { operation: 'item-decision-check', project_id: 'hub', item_key: key('配布方法が決まっていない'), resolution_id: decided.resolutionId, outcome: 'good', note: '早く試せた', confirmed: true });
+    await accept(config, { operation: 'item-decision-mark', project_id: 'hub', resolution_id: decided.resolutionId, action: 'exclude', confirmed: true });
     await accept(config, { operation: 'keyword-hint-dismiss', project_id: 'hub', term: 'Syncthing', confirmed: true });
     await accept(config, { operation: 'item-unfold', project_id: 'hub', item_key: key('名前を決める'), confirmed: true });
     await accept(config, { operation: 'item-wait-reply', action: 'dismiss', project_id: 'hub', item_key: key('見積もりを取る'), input_id: hinted.inputId, confirmed: true });
@@ -94,6 +95,9 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     await accept(config, { operation: 'research', project: 'hub', records: false }, '配布方法の選択肢を調べて');
     await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
     await accept(config, { operation: 'day-close', action: 'close', on: today(config), confirmed: true }, '請求書を出す');
+    await accept(config, { operation: 'period-note', period: today(config).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');
+    const mixed = '配布の話\n\n写真の話\n\n雑談', whole = await capture(config, { source: 'file', kind: 'memo', occurredAt: '2026-11-18T09:00:00+09:00', text: mixed });
+    await accept(config, { operation: 'memo-split', action: 'split', input_id: whole.inputId, text_input_id: whole.inputId, text_hash: hash(mixed), parts: [{ start: 0, end: 4, project: 'hub' }, { start: 6, end: 10 }], confirmed: true });
     await accept(config, { operation: 'project-status', project_id: 'hub', project_hash: await projectHash('hub'), status: 'paused', confirmed: true });
     await accept(config, { operation: 'someday-review', target: 'project', target_id: 'hub', action: 'keep', on: '2026-11-19', confirmed: true });
   } },

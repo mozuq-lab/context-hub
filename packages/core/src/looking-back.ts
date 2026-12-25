@@ -1,6 +1,5 @@
 import { dayInputs, type DayViewInput } from './day-view.js';
-import { effectiveFromChains, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { readCorrectionChains } from './corrections.js';
+import { readEffectiveInputs, readUnlinkedInputs, type EffectiveInput } from './effective-inputs.js';
 import { calendarDateSchema } from './happened.js';
 import { todayIn } from './item-schedules.js';
 import { readProjects } from './projects.js';
@@ -66,7 +65,7 @@ export async function lookingBack(config: HubConfig, options: { now?: Date; toda
   const today = options.today ?? todayIn(config.timezone, options.now), projects = options.projects ?? await readProjects(config);
   const settings = secretSettings(config), hide = (text: string) => redactText(text, settings).text;
   // 関連付けは処理記録の照合が要るので、読めないときは本人の指定だけで示す（日付から振り返ると同じ）。
-  const effective = options.effective ?? await readEffectiveInputs(config).catch(async () => effectiveFromChains(await readCorrectionChains(config), []));
+  const effective = options.effective ?? await readEffectiveInputs(config).catch(() => readUnlinkedInputs(config));
   const days = lookingBackFrom(dayInputs(config, effective, projects, hide), today);
   const used = new Set(days.flatMap(d => d.inputs.flatMap(i => i.projects))), names: Record<string, string> = {};
   for (const p of projects) if (used.has(p.id)) names[p.id] = p.title;

@@ -80,10 +80,10 @@ export async function associationEligible(config:HubConfig,vault:Vault,effective
  * 本人が「別のプロジェクトの話」として外したプロジェクトは、AIが推定した帰属候補から必ず外す。本人の判断をAIの推定で覆さない。
  * 本人が資料棚に加えたメモは、読み直しの後でも資料として読む（asPersonReference）。
  */
-export async function applyAssociations(config:HubConfig,effective:EffectiveInput[],projects?:Project[]):Promise<EffectiveInput[]>{
+export async function applyAssociations(config:HubConfig,effective:EffectiveInput[],projects?:Project[],given?:ExclusionOverlays):Promise<EffectiveInput[]>{
  const registry=projects??await readProjects(config),vault=new Vault(config),result:EffectiveInput[]=[];
  // 外す記録が壊れていても、検索・HOME・経緯は元の解釈で続ける（壊れた記録はNOWの作り直しとdoctorが示す）。
- let overlays:ExclusionOverlays;try{overlays=await readExclusionOverlays(vault);}catch{overlays={exclusions:[],wrongProjects:new Map(),rereads:new Map(),problems:[]};}
+ let overlays:ExclusionOverlays;try{overlays=given??await readExclusionOverlays(vault);}catch{overlays={exclusions:[],wrongProjects:new Map(),rereads:new Map(),problems:[]};}
  // 資料の記録が壊れていても、ほかの記録で続ける（不正な記録はHOMEとdoctorが示す）。
  let marks:Map<string,ReferenceMark>;try{marks=effectiveReferenceMarks((await readReferenceMarks(vault)).records);}catch{marks=new Map();}
  // 外す記録は統合先のプロジェクトのものとして読むため、帰属候補も統合先へ読み替えてから比べる。

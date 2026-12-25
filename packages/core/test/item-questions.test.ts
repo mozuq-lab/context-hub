@@ -157,7 +157,7 @@ test('休止中のプロジェクトの質問も、HOMEの「AIからの質問�
 
 test('受付ファイルの質問と答えを反映し、同じ受付IDは重複させず、断った理由を残す', async () => {
   const { config, vault, key, other, item } = await fixture();
-  expect(intakeFeatures(config).operations.slice(-2)).toEqual(['item-question', 'item-answer']);
+  expect(intakeFeatures(config).operations).toEqual(expect.arrayContaining(['item-question', 'item-answer']));
   expect(intakeFeatures(config).item_questions).toEqual({ text_max_chars: 200, choices_max: 4, choice_max_chars: 60, answer_max_chars: 500, answer_max_lines: 20 });
   const ask = { operation: 'item-question', source: 'mac-agent', project_id: 'hub', item_key: key, question: '何社ですか', tool: 'codex' };
   for (const bad of [{ question: '改行\nあり' }, { question: 'あ'.repeat(201) }, { choices: [] }, { choices: ['a', 'a'] }, { choices: ['1', '2', '3', '4', '5'] }, { confirmed: true }]) { await packet(config, { ...ask, ...bad }, ''); expect((await ingest(config)).rejected).toBe(1); }

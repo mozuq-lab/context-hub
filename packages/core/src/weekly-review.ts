@@ -11,6 +11,7 @@ import { mergeTargets, readProjects } from './projects.js';
 import type { HubConfig, Project } from './types.js';
 import { lastWeeklyReview, readWeeklyReviews, weeklyReviewIdSchema, weeklyReviewRecordPath, type WeeklyReviewRecord } from './weekly-review/records.js';
 import type { DigestContext, ItemView, ProjectScope, ReviewContext, ReviewSchedule, StageCollector } from './weekly-review/shared.js';
+import { mixedDigest, mixedStage } from './weekly-review/mixed.js';
 import { inboxDigest, inboxStage } from './weekly-review/inbox.js';
 import { unassignedDigest, unassignedStage } from './weekly-review/unassigned.js';
 import { milestonesDigest, projectsDigest, projectsStage, staleProjectsDigest } from './weekly-review/projects.js';
@@ -55,7 +56,7 @@ export const weeklyReviewPath = '90_system/weekly-review.json';
  */
 const stages = [
   inboxStage, unassignedStage, projectsStage, lingeringStage, waitingStage, datedStage, somedayStage, areasStage,
-  progressStaleStage, growingStage, laggingRepeatsStage, delegatedStaleStage, softLateStage, promiseUndatedStage, undecidedStage, goalsStage, concernsStage, decisionChecksStage,
+  progressStaleStage, growingStage, laggingRepeatsStage, delegatedStaleStage, softLateStage, promiseUndatedStage, undecidedStage, goalsStage, concernsStage, decisionChecksStage, mixedStage,
 ] as const;
 type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (x: infer I) => void ? I : never;
 type StageFields = UnionToIntersection<(typeof stages)[number]['fields']>;
@@ -156,7 +157,7 @@ export function weeklyReviewHomeLine(list: WeeklyReviewList, today: string, revi
  * 番号の付いた段の見出しと、その下に入れ子で並べる段の順をここで決める。
  */
 const digestOrder: ((list: WeeklyReviewList, d: DigestContext) => string[])[] = [
-  inboxDigest, unassignedDigest,
+  inboxDigest, mixedDigest, unassignedDigest,
   // 3. 進行中のプロジェクトの見出しと、その下に並べる段。
   projectsDigest, lingeringDigest, progressStaleDigest, undecidedDigest, decisionChecksDigest, delegatedStaleDigest, milestonesDigest, goalsDigest, concernsDigest, growingDigest,
   staleProjectsDigest,

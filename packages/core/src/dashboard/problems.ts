@@ -2,6 +2,8 @@ import { modifiedKnowledgeWarning } from '../policy-manifest.js';
 import { readGitDraftRecords } from '../git-drafts.js';
 import { readProjectMilestones } from '../project-milestones.js';
 import { readDayCloses } from '../day-closes.js';
+import { readPeriodNotes } from '../period-review.js';
+import { memoSplitPath, readMemoSplits, splitsMissingInputs } from '../memo-splits.js';
 import { itemMarkKinds,itemMarkProblems } from '../item-mark-kinds.js';
 import { readRecordExcerpts } from '../record-excerpts.js';
 import { readMetricValues,readProjectMetrics } from '../project-metrics.js';
@@ -54,7 +56,11 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  // 項目の印の記録（種類は item-mark-kinds.ts の表の順。期日はHOMEを作るときに読んだものを使う）。
  for(const kind of itemMarkKinds)for(const path of kind.kind==='schedule'?schedules.problems:await itemMarkProblems(kind,vault))errors.push(`- [${kind.label}の記録が不正です](${path})`);
  for(const path of (await readProjectMilestones(vault)).problems)errors.push(`- [節目の記録が不正です](${path})`);
+ for(const path of (await readPeriodNotes(vault)).problems)errors.push(`- [月・年のひとことの記録が不正です](${path})`);
  for(const path of (await readDayCloses(vault)).problems)errors.push(`- [1日の締めの記録が不正です](${path})`);
+ const splits=await readMemoSplits(vault);
+ for(const path of splits.problems)errors.push(`- [話ごとに分けた記録が不正です](${path})`);
+ for(const s of await splitsMissingInputs(vault,splits.records))errors.push(`- [話ごとに分けたメモの原文が見つかりません](${memoSplitPath(s.id)}) — その話はどこにも表示されません。同期を待つか、\`ctx memo unsplit ${s.input_id} --confirm\`で元のメモに戻してください`);
  for(const path of (await readRecordExcerpts(vault)).problems)errors.push(`- [抜き書きの記録が不正です](${path})`);
  for(const path of [...(await readProjectMetrics(vault)).problems,...(await readMetricValues(vault)).problems])errors.push(`- [数字の記録が不正です](${path})`);
  // ほぼ同じ行のまとめ（item-folds.ts）。分けた記録を読めないときは、分けた行をまとめ直さないよう、どの置き場もまとめない。

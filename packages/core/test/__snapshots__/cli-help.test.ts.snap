@@ -19,7 +19,10 @@ Commands:
   project                              人によるプロジェクト管理
   goal [options]                       期間のある目標（3件まで。期間は183日以内）を見る・本人が置く・閉じる。進行中のプロジェクトを結び、HOMEと週次レビューに結んだプロジェクトの動きと残りの日数を出す。AIは目標を作らず、閉じない
   correct [options] <id> [text]        元原文を保持して最新入力を訂正
+  memo                                 1つのメモに混ざった話を、話ごとに分ける。分けた話は独立したメモとして整理し、元のメモは原文のまま残す（分けている間は件数・検索・NOWでは数えない）
   item                                 NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、または未解決へ戻す
+  decisions                            決めたことの一覧:
+                                       選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決を、選んだ案・理由・見送った案・答え合わせの結果と一緒に新しい順に示す
   history [project]                    プロジェクトの経緯HISTORY.mdを根拠と処理記録から作り直す（省略時は全プロジェクト）
   references [project]                 プロジェクトの資料REFERENCES.md（本人が資料にしたメモとAIが参考資料に分類したメモ、URLの一覧）を整理結果と資料の記録から作り直す（省略時は全プロジェクト）
   reference                            資料棚に載せる資料を本人が決める（AIの分類より優先する）。本文やURLを直すときはcorrectを使う
@@ -36,6 +39,8 @@ Commands:
                                        直近8週の、週ごとの片付けた数（完了・解決・定例の回・外した・いつかやるへ移した）とその週の残り・増えた数を、全体と置き場ごとに示す。残りはHOMEを作るたびに積むので、積む前の週はnull。残りが4週続けて増えている置き場にはgrowingが付く。モデルを使わず、記録は書かない
   day                                  1日の締め:
                                        その日を締め、明日へのひとこと（任意・3行・300文字以内）を残す。ひとことは次に締めるか消すまでHOMEの先頭に出て、ふりかえりにも載る。整理用のモデルへは渡さない
+  period                               月と年のふりかえり:
+                                       終えたプロジェクト・越えた節目・閉じた目標・決めたことと答え合わせ・片付けた項目・数字の始めと終わりを、プロジェクトをまたいで読む。モデルを使わない
   conflict                             生成物の競合（手で書き換えたNOW・HOME・REVIEW）を確認し、生成版へ戻す
   organize [options]                   未処理入力を整理
   find [options] [query]               原文・アイデア・知識・NOWを検索。絞り込み条件があれば検索語は省略可
@@ -292,6 +297,40 @@ Options:
 
 Options:
   -h, --help  display help for command
+",
+  "ctx decisions": "Usage: ctx decisions [options] [command]
+
+決めたことの一覧: 選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決を、選んだ案・理由・見送った案・答え合わせの結果と一緒に新しい順に示す
+
+Options:
+  -h, --help                                   display help for command
+
+Commands:
+  list [options] [project]                     決めたことを表示する（記録は書かない）。プロジェクトを省くと、すべてのプロジェクトの件数と、前に決めた問いと似ている今の未解決を表示する
+  mark [options] <project-id> <resolution-id>  決めたことの一覧へ入れる・外す、または、前に決めた問いと似ている今の未解決に返事をする（どれか1つを指定する。「前の結論のまま」は item resolve）
+  help [command]                               display help for command
+",
+  "ctx decisions list": "Usage: ctx decisions list [options] [project]
+
+決めたことを表示する（記録は書かない）。プロジェクトを省くと、すべてのプロジェクトの件数と、前に決めた問いと似ている今の未解決を表示する
+
+Options:
+  --all       後で決め直した前の結論と、ふつうに解決にしただけの未解決も表示する
+  --json      JSONで表示する
+  -h, --help  display help for command
+",
+  "ctx decisions mark": "Usage: ctx decisions mark [options] <project-id> <resolution-id>
+
+決めたことの一覧へ入れる・外す、または、前に決めた問いと似ている今の未解決に返事をする（どれか1つを指定する。「前の結論のまま」は item resolve）
+
+Options:
+  --include          ふつうに解決にした未解決を、決めたことに入れる
+  --exclude          決めたことの一覧から外す（解決の記録は変えない）
+  --revisit <key>    この未解決で考え直す（決め直すと、前の結論に決め直した日が付く）
+  --keep <key>       考え直すのをやめる（前の結論のまま。この後、未解決を item resolve で解決にする）
+  --different <key>  この未解決は別の問い（「前に決めています」を出さない）
+  --confirm          確認済みとして記録する
+  -h, --help         display help for command
 ",
   "ctx digest": "Usage: ctx digest [options]
 
@@ -965,6 +1004,63 @@ Options:
   --unresolved  解決できないリンク（見つからない・名前が2つ以上に当たる）を表示する
   -h, --help    display help for command
 ",
+  "ctx memo": "Usage: ctx memo [options] [command]
+
+1つのメモに混ざった話を、話ごとに分ける。分けた話は独立したメモとして整理し、元のメモは原文のまま残す（分けている間は件数・検索・NOWでは数えない）
+
+Options:
+  -h, --help                    display help for command
+
+Commands:
+  mixed [options]               複数の話が混ざっているかもしれないメモ（2つ以上のプロジェクトに結び付いたもの）を新しい順に表示する。モデルは使わない
+  show <input-id>               メモの本文を、分けるときのまとまり（段落・箇条書き）に番号を付けて表示する。分けてあれば、分けたメモのIDと行き先も表示する
+  split [options] <input-id>    メモを話ごとに分ける（1つのメモから6つまで）。番号はmemo
+                                showで確かめる。選ばなかったまとまりは元のメモにだけ残り、次の一手・未解決には載らない
+  unsplit [options] <input-id>  分けるのをやめる。元のメモを元どおりに数え、分けたメモは数えない（ファイルは残る）
+  keep [options] <input-id>     「混ざっているかも」に、このままでいいと答える（memo mixedと週次レビューに出さない）
+  help [command]                display help for command
+",
+  "ctx memo keep": "Usage: ctx memo keep [options] <input-id>
+
+「混ざっているかも」に、このままでいいと答える（memo mixedと週次レビューに出さない）
+
+Options:
+  --confirm   確認済みとして記録する
+  -h, --help  display help for command
+",
+  "ctx memo mixed": "Usage: ctx memo mixed [options]
+
+複数の話が混ざっているかもしれないメモ（2つ以上のプロジェクトに結び付いたもの）を新しい順に表示する。モデルは使わない
+
+Options:
+  --json      JSONで表示する
+  -h, --help  display help for command
+",
+  "ctx memo show": "Usage: ctx memo show [options] <input-id>
+
+メモの本文を、分けるときのまとまり（段落・箇条書き）に番号を付けて表示する。分けてあれば、分けたメモのIDと行き先も表示する
+
+Options:
+  -h, --help  display help for command
+",
+  "ctx memo split": "Usage: ctx memo split [options] <input-id>
+
+メモを話ごとに分ける（1つのメモから6つまで）。番号はmemo showで確かめる。選ばなかったまとまりは元のメモにだけ残り、次の一手・未解決には載らない
+
+Options:
+  --part <番号[:プロジェクトID]>  分ける話。「1-2:プロジェクトID」のように、まとまりの番号と行き先を書く（行き先を省くと未定）。話の数だけ繰り返す
+                          (default: [])
+  --confirm               確認済みとして記録する
+  -h, --help              display help for command
+",
+  "ctx memo unsplit": "Usage: ctx memo unsplit [options] <input-id>
+
+分けるのをやめる。元のメモを元どおりに数え、分けたメモは数えない（ファイルは残る）
+
+Options:
+  --confirm   確認済みとして記録する
+  -h, --help  display help for command
+",
   "ctx organize": "Usage: ctx organize [options]
 
 未処理入力を整理
@@ -982,6 +1078,38 @@ Options:
   "ctx pending": "Usage: ctx pending [options]
 
 Options:
+  -h, --help  display help for command
+",
+  "ctx period": "Usage: ctx period [options] [command]
+
+月と年のふりかえり:
+終えたプロジェクト・越えた節目・閉じた目標・決めたことと答え合わせ・片付けた項目・数字の始めと終わりを、プロジェクトをまたいで読む。モデルを使わない
+
+Options:
+  -h, --help               display help for command
+
+Commands:
+  show [options] [period]  月（YYYY-MM）か年（YYYY）のふりかえりを表示する（省くと今月。記録は書かない）。片付けた項目は、取りかかり中が長かったものと決めた理由のあるものだけを並べ、残りは件数で示す
+  note [options] <period>  月か年のひとこと（3行・300文字以内）を残す。次の月・年を開くと先頭に出る。書き直すと置き換わる。整理用のモデルへは渡さない
+  help [command]           display help for command
+",
+  "ctx period note": "Usage: ctx period note [options] <period>
+
+月か年のひとこと（3行・300文字以内）を残す。次の月・年を開くと先頭に出る。書き直すと置き換わる。整理用のモデルへは渡さない
+
+Options:
+  --text <text>  ひとこと（改行は\\nではなく、実際の改行で書く）
+  --clear        前に書いたひとことを消す
+  --confirm      振り返った本人による記録
+  -h, --help     display help for command
+",
+  "ctx period show": "Usage: ctx period show [options] [period]
+
+月（YYYY-MM）か年（YYYY）のふりかえりを表示する（省くと今月。記録は書かない）。片付けた項目は、取りかかり中が長かったものと決めた理由のあるものだけを並べ、残りは件数で示す
+
+Options:
+  --all       片付けた項目を全部並べる
+  --json      JSONで出す
   -h, --help  display help for command
 ",
   "ctx person": "Usage: ctx person [options] [command]

@@ -1,3 +1,4 @@
+import { decisionMarkActionSchema, decisionMarkIdSchema, decisionMarkNeedsItem, decisionResolutionIdSchema, setDecisionMark } from '../../decisions.js';
 import { z } from 'zod';
 import { inputIdSchema } from '../../capture.js';
 import { projectIdSchema } from '../../projects.js';
@@ -234,4 +235,15 @@ export const itemAnswer = defineOperation({
     else if (text.trim() !== '') throw new Error('質問を取り下げる依頼に本文は指定できません');
   },
   run: ({ config, id, packet }) => answerItemQuestion(config, { projectId: packet.project_id, itemKey: packet.item_key, questionId: packet.question_id, answer: packet.action === 'answer' ? packet.text : null, source: packet.source, sourceEventId: id }),
+});
+
+// 決めたことの一覧（decisions）へ入れる・外す、または、前に決めた問いと似ている今の未解決に返事をする。resolution_idは決めた解決の記録。
+// actionはinclude（入れる）・exclude（外す）・revisit（考え直す）・different（別の問い）。似た未解決への返事のときだけitem_key（その未解決）を付ける。
+// 「前の結論のまま」で解決にするときは、似た未解決のitem-resolutionを送る。
+export const itemDecisionMark = defineOperation({
+  operation: 'item-decision-mark',
+  request: z.object({ ...requestBase, operation: z.literal('item-decision-mark'), project_id: projectIdSchema, resolution_id: decisionResolutionIdSchema, action: decisionMarkActionSchema, item_key: itemKeySchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .refine(v => decisionMarkNeedsItem(v.action) === (v.item_key !== undefined), '似た未解決への返事だけ、項目を指定します'),
+  result: z.object({ projectId: projectIdSchema, resolutionId: decisionResolutionIdSchema, action: decisionMarkActionSchema, decisionMarkId: decisionMarkIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setDecisionMark(config, { projectId: packet.project_id, resolutionId: packet.resolution_id, action: packet.action, ...(packet.item_key !== undefined ? { itemKey: packet.item_key } : {}), source: packet.source, sourceEventId: id }),
 });

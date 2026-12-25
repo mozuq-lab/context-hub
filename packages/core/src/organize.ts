@@ -12,6 +12,7 @@ import { pendingProposalRefs,saveProjectCandidateLocked,recoverProjectApprovalsL
 import { applyAssociations,associationEligible,associationViewsComplete,markAssociationViewsCompleteLocked,readAssociation,projectRegistryHash,prepareAssociationLocked,runAssociation,commitAssociationLocked,type AssociationPlan } from './associations.js';
 import { ABOUT_ITEM_CHARS, buildOrganizePrompt, groundExtractedHistory, groundResolutionHints, InvalidOrganizeOutput, PREVIOUS_MEMO_CHARS, validateOrganizeResult, type AboutItemRef, type ExcludedItemRef, type OpenItemRef, type PendingProposalRef, type PreviousMemoRef } from './llm.js';
 import { readNowItems } from './item-resolutions.js';
+import { projectsWaitingOn } from './memo-split-carry.js';
 import { commitRereadLocked, excludedRefsFor, markRereadViewsCompleteLocked, prepareRereadLocked, readExclusionOverlays, type ExclusionOverlays, type Reread, type RereadPlan } from './item-rereads.js';
 import { hash,parseMarkdown,Vault } from './storage.js';
 import { associatedProjects, dateLabel, generatedMarkdown, readReceipts, receiptSchema, rebuildNowLocked, writeGeneratedLocked } from './views.js';
@@ -21,6 +22,8 @@ import { PromptTooLargeError, isInferTimeout } from './infer.js';
 import { candidateProjects } from './project-status.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
 import { shortMemoText } from './short-memo.js';
+import { evidenceText, writeIdeaLocked } from './idea-files.js';
+import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import { evidenceBound } from './happened.js';
 import { pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
 import { effectiveReferenceMarks, readReferenceMarks } from './reference-marks.js';
@@ -123,6 +126,7 @@ export function aboutItemFor(config: HubConfig, chain: CorrectionChain): AboutIt
  * 前のメモが見つからない（同期が遅れている・行動など）ときは前提なしで整理する。
  */
 export function previousMemoFor(config: HubConfig, chains: CorrectionChain[], chain: CorrectionChain): PreviousMemoRef | undefined {
+  if (chain.root.split_from !== undefined) return surroundingMemoFor(config, chains, chain);
   const id = chain.root.continues_input_id;
   if (id === undefined || id === chain.root.id) return undefined;
   const parent = chains.find(c => c.root.id === id);
@@ -137,6 +141,19 @@ export function previousMemoFor(config: HubConfig, chains: CorrectionChain[], ch
     clipped = `（前半を省略）${text.slice(from)}`;
   }
   return { id: parent.root.id, ids: [parent.root, ...parent.revisions].map(i => i.id), kind: parent.root.kind, occurred_at: parent.root.occurred_at, text: clipped };
+}
+/**
+ * 話ごとに分けたメモの、元のメモに残っている前後の話。続きのメモと同じく前提としてだけ渡し、項目を作らせない。
+ * 伏せ字は切り取る前に全文へ掛けられない（分けた範囲の位置が変わる）ため、前と後ろのそれぞれに掛け、境目で分かれた秘密情報は、全文の伏せ字と比べて残っていれば渡さない。
+ */
+function surroundingMemoFor(config: HubConfig, chains: CorrectionChain[], chain: CorrectionChain): PreviousMemoRef | undefined {
+  const from = chain.root.split_from!, parent = chains.find(c => c.root.id === from.input_id), source = parent && [parent.root, ...parent.revisions].find(i => i.id === from.text_input_id);
+  if (!parent || !source) return undefined;
+  const settings = secretSettings(config), hide = (text: string) => redactText(text, settings).text, half = Math.floor(PREVIOUS_MEMO_CHARS / 2);
+  const whole = hide(source.text), before = hide(source.text.slice(0, from.start)).trim(), after = hide(source.text.slice(from.end)).trim();
+  if ((before && !whole.includes(before)) || (after && !whole.includes(after)) || (!before && !after)) return undefined;
+  const head = before.length > half ? `（前半を省略）${sliceUnits(before, before.length - half, before.length)}` : before, tail = after.length > half ? `${sliceUnits(after, 0, half)}（後半を省略）` : after;
+  return { id: parent.root.id, ids: [parent.root, ...parent.revisions].map(i => i.id), kind: parent.root.kind, occurred_at: parent.root.occurred_at, text: [head, '（ここにsource_textがあった）', tail].filter(Boolean).join('\n'), split: true };
 }
 const OPEN_ITEMS_MAX = 30, OPEN_ITEM_CHARS = 200;
 /**
@@ -158,10 +175,6 @@ async function openItemsFor(vault: Vault, chain: CorrectionChain, projects: Proj
   return (first ? [first, ...ordered.filter(i => i !== first)] : ordered).slice(0, OPEN_ITEMS_MAX)
     .map((i, index) => ({ ref: `i${index + 1}`, key: i.key, section: i.section, text: sliceUnits(`${i.label}${i.text}`, 0, OPEN_ITEM_CHARS) }));
 }
-function evidenceText(input: Input, config: HubConfig, prefix: string): string {
-  return `入力: [${input.id}](${prefix}${input.path})\n出典: ${input.source}${input.tool ? ` / ${input.tool}` : ''}\n${input.happened_on !== undefined && input.recorded_at !== undefined ? `出来事の日付: ${input.happened_on}（本人が指定）\n記録日時: ${dateLabel(input.recorded_at, config.timezone)} ${config.timezone}\n` : `発生日時: ${dateLabel(input.occurred_at, config.timezone)} ${config.timezone}\n`}受信日時: ${dateLabel(input.received_at, config.timezone)} ${config.timezone}\n性質: ${input.origin}（未検証）\n`;
-}
-
 async function readJournal(vault: Vault, inputId: string): Promise<Receipt | undefined> {
   const raw = await vault.read(`90_system/receipts/pending/${inputId}.json`);
   if (raw === undefined) return undefined;
@@ -230,6 +243,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
     for(const records of [receipts,current])for(const unit of await applyAssociations(config,effectiveFromChains(chains,records),projects))if(unit.chain.root.id===chain.root.id){if(unit.chain.root.project)projectIds.add(unit.chain.root.project);if(unit.receipt)for(const id of associatedProjects(unit.chain.root,unit.receipt,config))projectIds.add(id);}
     // 定義一覧の変更で旧関連付けが無効になっても、旧表示を取り消す。
     for(const project of projects){const raw=await vault.read(`10_projects/${project.id}/NOW.md`);if(raw)try{const{meta}=parseMarkdown(raw);if(Array.isArray(meta.input_ids)&&meta.input_ids.includes(chain.root.id))projectIds.add(project.id);}catch{ /* 自動領域の手動変更はWriterが競合へ退避する。 */ }}
+    if(chain.root.split_from)for(const id of await projectsWaitingOn(vault,projects.map(p=>p.id),new Set([chain.root.id,chain.root.split_from.input_id])))projectIds.add(id);
     for(const id of projectIds)if(projects.some(p=>p.id===id)){const write=await rebuildNowLocked(vault,config,id,inputs,current,generatedAt);if(write.conflict)outcome.conflicts.push(write.conflict);}
   };
   const outcome = await vault.withLock(async () => {
@@ -249,9 +263,12 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
       // 本人がやり直しを頼んだ失敗（依頼1件につき1回。organize.maxAttemptsには縛られない）。記録を読めないときは頼まれていないものとして続ける（doctorで示す）。
       let retries = new Set<string>();
       try { retries = pendingOrganizeRetries((await readOrganizeRetries(vault)).records, byId); } catch { /* 上のとおり。 */ }
+      const splits = await readMemoSplitState(vault);
       const selected = chains.filter((chain) => {
         // 本人が直接追加した行動はモデルで整理しない（NOWへは保存時に載せる）。
         if (!matchesId(chain) || chain.root.kind === 'action') return false;
+        // 話ごとに分けている元のメモと、分けるのをやめたメモは整理しない（分けたメモ・元のメモの方を整理する）。
+        if (hiddenBySplit(splits, chain.root)) return false;
         const receipt = byId.get(chain.latest.id);
         return journals.has(chain.latest.id) || !receipt || (receipt.status === 'failed' && ((options.retryFailed === true && receipt.attempts < config.organize.maxAttempts) || retries.has(chain.latest.id)));
       }).sort((left, right) => Date.parse(left.root.occurred_at) - Date.parse(right.root.occurred_at) || left.latest.id.localeCompare(right.latest.id)).slice(0, budget - recovered);
@@ -305,6 +322,8 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
           || (!plan.resumed && (byId.get(input.id)?.attempts ?? 0) + 1 !== receipt.attempts)
           // 待機中に採用・適用停止された方針で作った結果は使わない。
           || (!plan.resumed && await policyRevision(config, resolveProject(projects, chain.root.project)) !== plan.policyRevision)) return false;
+        // 待機中に話ごとに分けた・分けるのをやめたメモは数えないので、結果（アイデア・候補）を書かない。
+        if (hiddenBySplit(await readMemoSplitState(vault), chain.root)) return false;
         // 原文は不変。待機中の書き換えは競合ではなく整合性違反として停止する。
         await assertInputHash(vault, input, receipt.input_hash);
         await assertEvidence(vault,plan.chain);
@@ -320,12 +339,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         const meta = { schema_version: 1, generated_by: { model: receipt.llm.model, prompt_version: 1 }, generated_at: now, input_ids: [chain.root,...chain.revisions].map(i=>i.id), source: chain.root.source, occurred_at: chain.root.occurred_at, origin: chain.root.origin, verified: false };
         const recordWrite = (write: { path: string; conflict?: string }): void => { receipt.writes.push(write.conflict ?? write.path); if (write.conflict) outcome.conflicts.push(write.conflict); };
         const projectCandidate=plan.reference?undefined:await saveProjectCandidateLocked(config,vault,chain,receipt);if(projectCandidate)receipt.writes.push(projectCandidate);
-        if (result.category === 'idea' && !plan.reference) {
-          const id = `IDEA-${chain.root.id.slice(3)}`;
-          const text = `# アイデア（AI生成・未検証）\n\n${result.summary}\n\n${evidenceText(input, config, '../')}\n帰属候補: ${result.project_candidates.map((candidate) => `${candidate.id} (${candidate.confidence})`).join(', ') || 'なし'}\n`;
-          recordWrite(await writeGeneratedLocked(vault, `20_ideas/${id}.md`, generatedMarkdown({ ...meta, id, category: 'idea', project_candidates: result.project_candidates }, text)));
-        }
-        else if(chain.revisions.length && await vault.read(`20_ideas/IDEA-${chain.root.id.slice(3)}.md`)!==undefined){const id=`IDEA-${chain.root.id.slice(3)}`;recordWrite(await writeGeneratedLocked(vault,`20_ideas/${id}.md`,generatedMarkdown({...meta,id,category:result.category,retracted:true},`# アイデアの分類取消（AI生成・未検証）\n\n現在の分類候補: ${result.category}\n${result.summary}\n\n${[chain.root,...chain.revisions].map(i=>evidenceText(i,config,'../')).join('\n')}`)));}
+        const idea = await writeIdeaLocked(config, vault, chain, input, receipt, plan.reference === true); if (idea) recordWrite(idea);
         if (result.knowledge_candidate) {
           const id = `CAN-${input.id.slice(3)}`; const candidate = result.knowledge_candidate;
           const text = `# 承認前の候補（AI生成・未検証）\n\n${candidate.claim}\n\n理由: ${candidate.rationale || '不明'}\n\n${evidenceText(input, config, '../../')}`;

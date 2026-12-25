@@ -13,6 +13,8 @@ import { attachmentRequestSchema, attachmentTransportPath } from '../../attachme
 import { organizeRetryIdSchema, requestOrganizeRetry } from '../../organize-retries.js';
 import { revisitClearReasonSchema, revisitIdSchema, revisitNoteSchema, setRecordRevisit } from '../../record-revisits.js';
 import { excerptIdSchema, excerptNoteSchema, excerptQuoteSchema, setRecordExcerpt } from '../../record-excerpts.js';
+import { MEMO_SPLIT_PARTS_MAX, memoSplitIdSchema } from '../../memo-splits.js';
+import { memoSplitPartSchema, setMemoSplit } from '../../memo-split-actions.js';
 import { defineOperation } from '../operation.js';
 import { itemKeySchema } from '../../item-resolutions.js';
 import { requestBase, requireMemoText } from '../fields.js';
@@ -68,6 +70,22 @@ export const referenceMark = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('reference-mark'), input_id: inputIdSchema, action: referenceMarkActionSchema, title: referenceTitleSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict().refine(v => v.action === 'add' || v.title === undefined, '外すときは名前を指定しません'),
   result: z.object({ inputId: inputIdSchema, action: z.enum(referenceMarkActions), markId: referenceMarkIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setReferenceMark(config, { inputId: packet.input_id, action: packet.action, ...(packet.title !== undefined ? { title: packet.title } : {}), source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at }),
+});
+
+// 1つのメモに混ざった話を、話ごとに分ける（split）・分けるのをやめる（undo。split_idで今の分け方を指す）・「混ざっているかも」にこのままでいいと答える（keep）。
+// 分けるときは、本文の入力（訂正があれば最新の訂正）とそのSHA-256、話ごとの範囲（UTF-16の単位。終わりは含まない）と行き先（省くと未定）を1つの依頼にまとめる。本文は送らず、範囲から本体が写す。
+export const memoSplit = defineOperation({
+  operation: 'memo-split',
+  request: z.object({ ...requestBase, operation: z.literal('memo-split'), action: z.enum(['split', 'undo', 'keep']), input_id: inputIdSchema, text_input_id: inputIdSchema.optional(), text_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    parts: z.array(memoSplitPartSchema).min(1).max(MEMO_SPLIT_PARTS_MAX).optional(), split_id: memoSplitIdSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+    .refine(v => (v.action === 'split') === (v.parts !== undefined && v.text_input_id !== undefined && v.text_hash !== undefined) && (v.action === 'split' || (v.parts === undefined && v.text_input_id === undefined && v.text_hash === undefined)), '分けるときだけ、本文と分ける範囲を指定してください')
+    .refine(v => (v.action === 'undo') === (v.split_id !== undefined), '分けるのをやめるときだけ、分け方を指定してください'),
+  result: z.object({ action: z.enum(['split', 'undo', 'keep']), inputId: inputIdSchema, splitId: memoSplitIdSchema, partIds: z.array(inputIdSchema).optional(), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => {
+    const common = { inputId: packet.input_id, source: packet.source, sourceEventId: id };
+    return setMemoSplit(config, packet.action === 'split' ? { action: 'split', textInputId: packet.text_input_id!, textHash: packet.text_hash!, parts: packet.parts!, ...common }
+      : packet.action === 'undo' ? { action: 'undo', splitId: packet.split_id!, ...common } : { action: 'keep', ...common });
+  },
 });
 
 // 整理（AIの読み取り）に失敗したメモ1件のやり直し。attemptsは本人が確かめた時点の試行回数で、今の記録と違えば受け付けない。

@@ -29,6 +29,7 @@ function normalize(raw: string, config: HubConfig): string {
   return raw
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, '<time>')
     .replaceAll(`"on": "${today(config)}"`, '"on": "<today>"')
+    .replaceAll(`"period": "${today(config).slice(0, 7)}"`, '"period": "<this-month>"')
     .replaceAll(`"nextDue": "${nextOccurrenceDue('2026-11-30', { unit: 'month', every: 1, day: 30 }, today(config))}"`, '"nextDue": "<next-due>"')
     .replace(/REQ-U{28}\d{4}/g, m => tag('req', m))
     .replace(/[a-f0-9]{64}/g, m => tag('hash', m))

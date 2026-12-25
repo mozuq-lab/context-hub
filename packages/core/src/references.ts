@@ -8,6 +8,7 @@ import { redactText, secretSettings } from './secrets.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks, type ReferenceMark } from './reference-marks.js';
 import { EXCERPTS_PER_PROJECT, excerptEntries, excerptLine, readRecordExcerpts, type ExcerptEntry } from './record-excerpts.js';
 import { readInputs } from './capture.js';
+import { readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, Project } from './types.js';
 
 /**
@@ -218,7 +219,9 @@ export async function rebuildReferencesLocked(config: HubConfig, vault: Vault, o
 /** 抜き書きと、元の記録の関連先（資料棚と同じく、AIが読み取った記録は本人の指定とAIの関連候補、読み取り前は本人の指定）。抜き書きとひとことは伏せ字を通す。 */
 export async function projectExcerpts(config: HubConfig, vault: Vault, projects: Project[], units?: EffectiveInput[]): Promise<ExcerptEntry[]> {
   const associated = new Map<string, readonly string[]>();
-  for (const { chain, receipt } of units ?? await readEffectiveInputs(config)) {
+  // 話ごとに分けた元のメモから取った抜き書きは、元のメモの帰属で載せ続ける。
+  const splits = await readMemoSplitState(vault), split = splits.splits.size ? (await readEffectiveInputs(config, { split: 'all' })).filter(u => splits.splits.has(u.chain.root.id)) : [];
+  for (const { chain, receipt } of [...units ?? await readEffectiveInputs(config), ...split]) {
     associated.set(chain.root.id, receipt?.result ? associatedProjects(chain.root, receipt, config) : chain.root.project ? [chain.root.project] : []);
   }
   return excerptEntries((await readRecordExcerpts(vault)).records, await readInputs(config), projects, { associated, settings: secretSettings(config) }).entries;

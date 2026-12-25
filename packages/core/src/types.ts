@@ -107,6 +107,8 @@ export interface Input {
   worked_items?: { key: string; state: 'progressed' | 'maybe-done'; quote?: string | undefined }[];
   /** 本人がこのメモを書くときに選んだ、次の一手・未解決の項目（置き場・キー・欄・根拠の入力・本文）。 */
   about_item?: { project_id: string; item_key: string; section: 'next' | 'open'; input_id: string; text: string };
+  /** 1つのメモを話ごとに分けてできたメモの、元のメモ・分けたときの本文の入力・本文の中の範囲（memo-splits.ts）。 */
+  split_from?: { input_id: string; text_input_id: string; start: number; end: number };
 }
 export interface Project {
   id: string; title: string; aliases: string[]; keywords: string[]; status: string;

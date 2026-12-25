@@ -5,6 +5,7 @@ import { readIdeas } from './idea-links.js';
 import { inspectPeople } from './people.js';
 import { mergeTargets, readProjects } from './projects.js';
 import { visibleText } from './tags.js';
+import { readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Project } from './types.js';
 
 /**
@@ -127,7 +128,9 @@ export function buildRecordLinks(units: readonly EffectiveInput[], targets: Link
 export async function computeRecordLinks(config: HubConfig, vault: Vault, inputs: { effective?: EffectiveInput[]; projects?: Project[] } = {}): Promise<RecordLinksList> {
   const units = inputs.effective ?? await readEffectiveInputs(config), projects = inputs.projects ?? await readProjects(config);
   const ideas = (await readIdeas(vault)).map(i => i.id), people = (await inspectPeople(vault)).people;
-  return buildRecordLinks(units, linkTargets(units, ideas, projects, people));
+  // 話ごとに分けた元のメモを指すリンクも解決する（元のメモは残っている）。
+  const splits = await readMemoSplitState(vault), split = splits.splits.size ? (await readEffectiveInputs(config, { split: 'all' })).filter(u => splits.splits.has(u.chain.root.id)) : [];
+  return buildRecordLinks(units, linkTargets([...units, ...split], ideas, projects, people));
 }
 /** Writerロックを持つ呼び出し元から使う。一覧をアプリが読む派生物として書く（内容が変わったときだけ）。 */
 export async function rebuildRecordLinksLocked(config: HubConfig, vault: Vault, inputs: { effective?: EffectiveInput[]; projects?: Project[] } = {}): Promise<RecordLinksList> {

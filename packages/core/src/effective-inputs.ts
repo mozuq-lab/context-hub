@@ -4,6 +4,7 @@ import { readReceipts } from './views.js';
 import { hash, Vault } from './storage.js';
 import { applyAssociations } from './associations.js';
 import { groundExtractedHistory, groundExtractedStatuses } from './llm.js';
+import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, OrganizeResult, Receipt } from './types.js';
 export interface EffectiveInput {
   chain: CorrectionChain; receipt?: Receipt; pendingCorrection: boolean;
@@ -28,9 +29,14 @@ export function effectiveFromInputs(inputs: Input[], receipts: Receipt[]): Effec
   });
   return effectiveFromChains(chains,receipts);
 }
-export async function readEffectiveInputs(config: HubConfig): Promise<EffectiveInput[]> {
+/**
+ * 有効な解釈の一覧。話ごとに分けている元のメモと、分けるのをやめたメモは含めない（同じ話を二重に数えない。memo-splits.ts）。
+ * splitにallを渡すと含める（記録そのものを確かめる・元のメモの帰属を知るとき）。
+ */
+export async function readEffectiveInputs(config: HubConfig, options: { split?: 'all' } = {}): Promise<EffectiveInput[]> {
   const chains = await readCorrectionChains(config), receipts = await readReceipts(config), vault = new Vault(config);
-  const result = effectiveFromChains(chains,receipts);
+  const state = options.split === 'all' ? undefined : await readMemoSplitState(vault);
+  const result = effectiveFromChains(chains,receipts).filter(e => !state || !hiddenBySplit(state,e.chain.root));
   for (const {chain,receipt} of result) {
     if (!receipt) continue;
     const evidence = [chain.root,...chain.revisions], index = evidence.findIndex(i => i.id === receipt.input_id), input = evidence[index];
@@ -43,6 +49,11 @@ export async function readEffectiveInputs(config: HubConfig): Promise<EffectiveI
     }
   }
   return applyAssociations(config,result);
+}
+/** 処理記録を読めないときの代わりの一覧（関連付けなし）。数えるメモはreadEffectiveInputsと同じ。 */
+export async function readUnlinkedInputs(config: HubConfig): Promise<EffectiveInput[]> {
+  const state = await readMemoSplitState(new Vault(config));
+  return effectiveFromChains(await readCorrectionChains(config), []).filter(e => !hiddenBySplit(state, e.chain.root));
 }
 export function correctionNotice(effective: EffectiveInput): string {
   const {chain,pendingCorrection} = effective;

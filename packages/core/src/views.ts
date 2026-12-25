@@ -33,6 +33,7 @@ import { dismissalKey, readHintDismissals } from './resolution-hints.js';
 import { computeScopeFolds, foldRecordsFor, foldSectionRows, proposalFoldKey, readFoldRecords, type FoldRow } from './item-folds.js';
 import { appliedReread, readExclusionOverlays } from './item-rereads.js';
 import { ACTION_LABEL, actionSource, movedActionIds, sourceRef } from './actions.js';
+import { convertedAliases, hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, Project, Receipt } from './types.js';
 
 const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -129,7 +130,9 @@ export const nowBaselinePath = (projectId: string) => `90_system/now-generated/$
 /** 入力と処理記録から、訂正・再関連付け・本人の「誤りとして外す」記録を反映した有効な解釈を組み立てる。 */
 async function effectiveUnits(config: HubConfig, inputs: Input[], receipts: Receipt[], projects?: Project[]) {
   const chains=await readCorrectionChains(config), hashes=new Map(chains.map(c=>[c.root.id,c.evidenceHash]));
-  return applyAssociations(config,effectiveFromInputs(inputs,receipts).map(e=>({...e,chain:{...e.chain,evidenceHash:hashes.get(e.chain.root.id)??''}})),projects);
+  // 話ごとに分けている元のメモと、分けるのをやめたメモは載せない（分けたメモ・元のメモの方が引き継ぐ。readEffectiveInputsと同じ）。
+  const splits=await readMemoSplitState(new Vault(config));
+  return applyAssociations(config,effectiveFromInputs(inputs,receipts).filter(e=>!hiddenBySplit(splits,e.chain.root)).map(e=>({...e,chain:{...e.chain,evidenceHash:hashes.get(e.chain.root.id)??''}})),projects);
 }
 /**
  * ある入力に関わるNOWをまとめて作り直す。誤りとして外す・それを戻す操作では、帰属の取り消しや読み直しの結果が
@@ -163,7 +166,15 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     .sort((left, right) => Date.parse(left.chain.root.occurred_at) - Date.parse(right.chain.root.occurred_at) || left.chain.root.id.localeCompare(right.chain.root.id));
   // 行動にしたAIの読み取り（提案・作業要約の次の一手）は、元の欄に二重に並べない。どのプロジェクトで行動にしても同じ行は本人が引き取ったものとして扱う。
   const converted = new Set<string>(), convertedKeys = new Set<string>();
-  for (const unit of units) { const from = actionSource(unit.chain.root); if (from) { converted.add(sourceRef(from.input_id, from.text)); if (from.key) convertedKeys.add(from.key); } }
+  // 話ごとに分けたメモでは、元のメモで行動にした行と同じ行も、引き取ったものとして扱う（分けるのをやめたときも同じ）。
+  const splits = await readMemoSplitState(vault), scopes = projects.map(p => p.id);
+  for (const unit of units) {
+    const from = actionSource(unit.chain.root);
+    if (!from) continue;
+    const alias = convertedAliases(splits, from, scopes, projectId);
+    for (const ref of [sourceRef(from.input_id, from.text), ...alias.refs]) converted.add(ref);
+    for (const key of [...(from.key ? [from.key] : []), ...alias.keys]) convertedKeys.add(key);
+  }
   const notices = new Map([...evidence.map(e => [e.input.id, e.notice] as const), ...actions.map(u => [u.chain.root.id, correctionNotice(u)] as const)]), unitsById = new Map(units.map(u => [u.chain.root.id, u])), occurredAt = new Map(inputs.map(i => [i.id, i.occurred_at]));
   const ref = (input: Input): string => `[${input.id}](../../${input.path}) [${inputWhen(input, iso => `${dateLabel(iso, config.timezone)} ${config.timezone}`)} 出典:${plain(input.source)}${input.tool ? `/${plain(input.tool)}` : ''} ${input.kind === 'action' ? '本人が追加した行動' : input.origin === 'ai-self-report' ? 'AI自己申告/ai-self-report・未検証' : '利用者メモ・未検証'}${input.project === projectId ? '' : '・帰属候補'}]${notices.get(input.id) ? ' '+notices.get(input.id)!.replaceAll('](00_inbox/','](../../00_inbox/') : ''}`;
   const row = (text: string, input: Input, label = ''): string => `- ${label}${plain(text)} ${ref(input)}`;

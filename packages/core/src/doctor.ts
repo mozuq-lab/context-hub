@@ -27,6 +27,9 @@ import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, invalidNotDoing, notDoi
 import { readProjectAreaChanges } from './project-areas.js';
 import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
+import { readDecisionMarks } from './decisions.js';
+import { readPeriodNotes } from './period-review.js';
+import { memoSplitPath, readMemoSplits, splitsMissingInputs } from './memo-splits.js';
 import { readDecisionChecks } from './item-decision-checks.js';
 import { computeRecordLinks } from './record-links.js';
 import { readDayCloses } from './day-closes.js';
@@ -96,6 +99,13 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
   try { for (const path of (await readDecisionChecks(vault, { raw: true })).problems) issues.push(`答え合わせの記録が不正です: ${path}`); } catch { issues.push('答え合わせの記録を走査できません'); }
+  try { for (const path of (await readDecisionMarks(vault)).problems) issues.push(`決めたことの一覧への操作の記録が不正です: ${path}`); } catch { issues.push('決めたことの一覧への操作の記録を走査できません'); }
+  try { for (const path of (await readPeriodNotes(vault)).problems) issues.push(`月・年のひとことの記録が不正です: ${path}`); } catch { issues.push('月・年のひとことの記録を走査できません'); }
+  try {
+    const splits = await readMemoSplits(vault);
+    for (const path of splits.problems) issues.push(`話ごとに分けた記録が不正です: ${path}`);
+    for (const s of await splitsMissingInputs(vault, splits.records)) issues.push(`話ごとに分けたメモか元のメモの原文がありません（その話はどこにも表示されません。同期を待つか、分けるのをやめてください）: ${memoSplitPath(s.id)}`);
+  } catch { issues.push('話ごとに分けた記録を走査できません'); }
   try { for (const path of (await readRecordExcerpts(vault)).problems) issues.push(`抜き書きの記録が不正です: ${path}`); } catch { issues.push('抜き書きの記録を走査できません'); }
   try { for (const path of [...(await readProjectMetrics(vault)).problems, ...(await readMetricValues(vault)).problems]) issues.push(`数字の記録が不正です: ${path}`); } catch { issues.push('数字の記録を走査できません'); }
   try { for (const path of (await readProjectConcerns(vault)).problems) issues.push(`懸念の記録が不正です: ${path}`); } catch { issues.push('懸念の記録を走査できません'); }
@@ -116,7 +126,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readSynthesisRuns(vault)).problems) issues.push(`週次の統合の記録が不正です: ${path}`); } catch { issues.push('週次の統合の記録を走査できません'); }
   try { for (const path of (await readInsightReactions(vault)).problems) issues.push(`今週の気づきへの反応の記録が不正です: ${path}`); } catch { issues.push('今週の気づきへの反応の記録を走査できません'); }
   try { for (const path of (await readRereads(vault)).problems) issues.push(`読み直しの記録が不正です（元の解釈で表示し、次の実行で読み直します）: ${path}`); } catch { issues.push('読み直しの記録を走査できません'); }
-  try { await readEffectiveInputs(config); } catch { issues.push(definitionsBroken?afterDefinitions('訂正履歴・有効解釈と根拠を確認できません'):'訂正履歴・有効解釈と根拠が不正です'); }
+  try { await readEffectiveInputs(config, { split: 'all' }); } catch { issues.push(definitionsBroken?afterDefinitions('訂正履歴・有効解釈と根拠を確認できません'):'訂正履歴・有効解釈と根拠が不正です'); }
   // 読めない判断記録は、直す対象が分かるようにパスを示す（読めない間は、プロジェクト案の採用・却下を受け付けない）。
   try { for(const path of (await readProjectCoverage(vault)).unreadable)issues.push(`プロジェクトの判断記録を読めません: ${path}`); } catch { /* 走査できない場合は、次の検査で報告する。 */ }
   try { await listProjectCandidates(config);if(await recoverProjectApprovalsLocked(config,vault,Number.MAX_SAFE_INTEGER,true))issues.push('プロジェクト承認の回復待ちがあります'); } catch { issues.push(definitionsBroken?afterDefinitions('プロジェクト候補・確認・承認記録を確認できません'):'プロジェクト候補・確認・承認記録が不正です'); }
@@ -141,7 +151,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   // 受け付けた古い依頼のまとめ（90_system/intake-archive）。読めない行は、まとめた依頼を確かめられないので異常として示す。
   try{for(const path of (await readIntakeArchive(vault)).problems)issues.push(`受け付けた依頼のまとめを読めません: ${path}`);}catch{issues.push('受け付けた依頼のまとめを走査できません');}
   try {
-    const effective=await readEffectiveInputs(config),registry=projectRegistryHash(await readProjects(config));
+    const effective=await readEffectiveInputs(config,{split:'all'}),registry=projectRegistryHash(await readProjects(config));
     for(const path of await vault.files('90_system/associations'))if(path.endsWith('.json')){
       const record=associationSchema.parse(JSON.parse((await vault.read(path))!));
       if(path!==`90_system/associations/${record.input_id}/${record.evidence_hash}.${record.registry_hash}.json`)issues.push(`再関連付け記録のパス不一致: ${path}`);

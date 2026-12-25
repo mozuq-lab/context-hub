@@ -36,6 +36,9 @@ import { GoalError, goalMessage, goalRefusalCauses } from '../goals.js';
 import { UnfoldError, unfoldMessage, unfoldRefusalCauses } from '../item-folds.js';
 import { ItemOptionsError, itemOptionsMessage, itemOptionsRefusalCauses } from '../item-options.js';
 import { QuestionError, questionMessage, questionRefusalCauses } from '../item-questions.js';
+import { DecisionMarkError, decisionMarkMessage, decisionMarkRefusalCauses } from '../decisions.js';
+import { MemoSplitError, memoSplitMessage, memoSplitRefusalCauses } from '../memo-split-actions.js';
+import { PeriodNoteError, periodNoteMessage, periodNoteRefusalCauses } from '../period-review.js';
 import { DecisionCheckError, decisionCheckMessage, decisionCheckRefusalCauses } from '../item-decision-checks.js';
 
 // 受付の失敗・拒否の記録（90_system/intake-errors/<パスのハッシュ>.json）。端末が読む形式。
@@ -83,6 +86,9 @@ export const intakeReasonSchema=z.discriminatedUnion('code',[
  z.object({code:z.literal('unfold-refused'),cause:z.enum(unfoldRefusalCauses)}).strict(),
  z.object({code:z.literal('options-refused'),cause:z.enum(itemOptionsRefusalCauses)}).strict(),
  z.object({code:z.literal('decision-check-refused'),cause:z.enum(decisionCheckRefusalCauses)}).strict(),
+ z.object({code:z.literal('decision-mark-refused'),cause:z.enum(decisionMarkRefusalCauses)}).strict(),
+ z.object({code:z.literal('memo-split-refused'),cause:z.enum(memoSplitRefusalCauses)}).strict(),
+ z.object({code:z.literal('period-note-refused'),cause:z.enum(periodNoteRefusalCauses)}).strict(),
  z.object({code:z.literal('question-refused'),cause:z.enum(questionRefusalCauses)}).strict(),
  z.object({code:z.literal('attachment-refused'),cause:z.enum(attachmentRefusalCauses),max_bytes:z.number().int().min(1).optional()}).strict(),
  z.object({code:z.literal('resume-date-refused'),max_days:z.number().int().min(1).default(PROJECT_RESUME_MAX_DAYS)}).strict(),
@@ -140,6 +146,9 @@ export function intakeErrorMessage(record:z.infer<typeof intakeErrorSchema>):str
  if(record.reason?.code==='research-refused')return researchMessage(record.reason);
  if(record.reason?.code==='options-refused')return itemOptionsMessage(record.reason);
  if(record.reason?.code==='decision-check-refused')return decisionCheckMessage(record.reason);
+ if(record.reason?.code==='decision-mark-refused')return decisionMarkMessage(record.reason);
+ if(record.reason?.code==='memo-split-refused')return memoSplitMessage(record.reason);
+ if(record.reason?.code==='period-note-refused')return periodNoteMessage(record.reason);
  if(record.reason?.code==='question-refused')return questionMessage(record.reason);
  if(record.reason?.code==='resume-date-refused')return projectResumeMessage(record.reason);
  return record.code;
@@ -150,7 +159,7 @@ export type IntakeReason=z.infer<typeof intakeReasonSchema>;
  * 理由付きで断る例外（同じ内容で送り直しても結果が同じ、本人の答えで済むもの）。受付は理由を記録に残し、停止回復を片付ける。
  * 処理が新しい理由で断るときは、ここに例外を足し、{@link intakeReasonSchema}と{@link intakeErrorMessage}にも理由を足す。
  */
-const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,ProjectResumeError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError,QuestionError] as const;
+const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,ProjectResumeError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError,QuestionError,DecisionMarkError,PeriodNoteError,MemoSplitError] as const;
 /** 例外が理由付きの拒否なら、その理由。 */
 export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason:undefined;}
 /**
@@ -158,5 +167,5 @@ export function refusalReason(error:unknown):IntakeReason|undefined{return refus
  * 文を持たない失敗は、doctorでの確かめを促す共通の文にする。
  */
 export function failureCode(error:unknown,conflict:boolean):string{
- return conflict?'同じ受付IDの内容またはイベントが一致しません':error instanceof ItemTargetError?itemTargetMessage(error.reason):error instanceof PersonDefinitionError?personReasonMessage(error.reason):error instanceof OccurrenceError?occurrenceMessage(error.reason):error instanceof PreferencesError?preferencesMessage(error.reason):error instanceof AskError?askReasonMessage(error.reason):error instanceof HappenedOnError||error instanceof PolicyReviewError||error instanceof SomedayError||error instanceof OrganizeRetryError||error instanceof ItemStepsError||error instanceof ReferenceMarkError||error instanceof AttachmentError||error instanceof ItemReferencesError||error instanceof ItemBlocksError||error instanceof DayCloseError||error instanceof ItemProgressError||error instanceof ItemUnchangedError||error instanceof ProjectChangeError||error instanceof ProposalDecisionError||error instanceof GitDraftError||error instanceof CorrectionRefusedError||error instanceof MilestoneError||error instanceof RevisitError||error instanceof ExcerptError||error instanceof MetricError||error instanceof ConcernError||error instanceof ResearchError||error instanceof ItemOptionsError||error instanceof DecisionCheckError||error instanceof QuestionError||error instanceof GoalError?error.message:'受付操作が未完了です。対象・確認情報・停止回復をdoctorで確認してください';
+ return conflict?'同じ受付IDの内容またはイベントが一致しません':error instanceof ItemTargetError?itemTargetMessage(error.reason):error instanceof PersonDefinitionError?personReasonMessage(error.reason):error instanceof OccurrenceError?occurrenceMessage(error.reason):error instanceof PreferencesError?preferencesMessage(error.reason):error instanceof AskError?askReasonMessage(error.reason):error instanceof HappenedOnError||error instanceof PolicyReviewError||error instanceof SomedayError||error instanceof OrganizeRetryError||error instanceof ItemStepsError||error instanceof ReferenceMarkError||error instanceof AttachmentError||error instanceof ItemReferencesError||error instanceof ItemBlocksError||error instanceof DayCloseError||error instanceof ItemProgressError||error instanceof ItemUnchangedError||error instanceof ProjectChangeError||error instanceof ProposalDecisionError||error instanceof GitDraftError||error instanceof CorrectionRefusedError||error instanceof MilestoneError||error instanceof RevisitError||error instanceof ExcerptError||error instanceof MetricError||error instanceof ConcernError||error instanceof ResearchError||error instanceof ItemOptionsError||error instanceof DecisionCheckError||error instanceof QuestionError||error instanceof DecisionMarkError||error instanceof PeriodNoteError||error instanceof MemoSplitError||error instanceof GoalError?error.message:'受付操作が未完了です。対象・確認情報・停止回復をdoctorで確認してください';
 }
