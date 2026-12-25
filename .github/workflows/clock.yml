@@ -14,7 +14,7 @@ permissions:
 jobs:
   clock:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -30,7 +30,10 @@ jobs:
           node-version: '24'
           cache: npm
           package-manager-cache: false
+      # 暗号化したバックアップの試験も動かす（ci.ymlと同じ）。
+      - run: sudo apt-get update && sudo apt-get install -y age
       - run: npm ci
       - run: npm run test:clock -- "$MOMENT"
         env:
+          CTX_REQUIRE_AGE: '1'
           MOMENT: ${{ matrix.moment }}

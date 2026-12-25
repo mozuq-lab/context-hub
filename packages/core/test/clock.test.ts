@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { excluded } from '../../../scripts/clock/excluded.mjs';
+import { judge, readResults, resultReport, sinceLine } from '../../../scripts/clock/report.mjs';
 import { firstFailure, label, moments, parseMoment } from '../../../scripts/clock/moments.mjs';
 
 /** 時計を進めて全テストを動かす仕組み（scripts/test-clock.mjs）と、テストの「今日」の作り方の確かめ。 */
@@ -25,7 +26,7 @@ test('時計のずれは「今」だけにかかり、起動した子プロセ�
     expect(out[key], key).toBeGreaterThanOrEqual(started + 400 * DAY - 1_000);
     expect(out[key], key).toBeLessThan(started + 401 * DAY);
   }
-  expect([new Date(started + 400 * DAY), new Date(started + 401 * DAY)].map(d => d.toISOString().split('T', 1)[0])).toContain(out.formatted);
+  expect([new Date(started + 400 * DAY), new Date(started + 401 * DAY)].map(d => d.toISOString().split('T', 1)[0])).toContain(out.formatted); // clock-check: skip
   expect(out).toMatchObject({ fixed: '2026-12-25T00:00:00.000Z', copy: 5, date: true });
 });
 /** 時計を進めて動かしているときも、本物の今を返す。 */
@@ -54,10 +55,40 @@ test('どの日から落ちるかを、同じ時刻のまま探す', async () =>
   expect(label((found as { at: number }).at)).toBe('2026-12-30 00:30');
   expect(await firstFailure(now, target, async () => true)).toEqual({ kind: 'now' });
   expect(await firstFailure(now, target, async () => false)).toEqual({ kind: 'flaky' });
+  // 明日から落ちるものは、その日のうちに気づけるように、時刻によるものと分ける。
+  for (const to of [target, Date.parse('2026-12-26T00:30:00+09:00')]) {
+    const tomorrow = await firstFailure(now, to, from('2026-12-26T00:00:00+09:00'));
+    expect(tomorrow).toMatchObject({ kind: 'date' });
+    expect(label((tomorrow as { at: number }).at)).toBe('2026-12-26 00:30');
+  }
   // 日付によらず、日本時間の朝だけ落ちる。
   const morning = await firstFailure(now, target, async at => new Date(at + 9 * 3_600_000).getUTCHours() < 9);
   expect(morning).toMatchObject({ kind: 'time' });
-  expect(label((morning as { at: number }).at)).toBe('2026-12-26 00:30');
+  expect(label((morning as { at: number }).at)).toBe('2026-12-25 00:30');
+});
+
+test('結果は、落ちたもの・外したもの・動かなかったもの・テストの外のエラーに分けて報告する', () => {
+  const json = { testResults: [
+    { name: '/repo/a.test.ts', status: 'failed', assertionResults: [{ fullName: ' 通る', status: 'passed' }, { fullName: '落ちる', status: 'failed', failureMessages: ['\u001b[31mError: 違う\u001b[39m\n  at a'] }, { fullName: '食い違う', status: 'failed', failureMessages: [] }, { fullName: '道具がない', status: 'pending' }] },
+    { name: '/repo/b.test.ts', status: 'failed', message: '読み込めない', assertionResults: [] },
+  ] };
+  const results = readResults(json, path => path.replace('/repo/', ''));
+  const list = ['食い違う', '道具がない', '通る'].map(test => ({ file: 'a.test.ts', test, reason: '例' }));
+  const r = judge(results, list, ['Error: 後から落ちた']);
+  expect(r).toMatchObject({ ran: 4, notRun: 1, ok: false });
+  expect([r.failed, r.skipped].map(x => x.map(t => t.name))).toEqual([['落ちる', '（ファイルの読み込み・後始末）'], ['食い違う']]);
+  // 飛ばしたテストは、通ったことにしない。
+  expect(r.passing.map(e => e.test)).toEqual(['通る']);
+  const text = resultReport('年明け', r);
+  for (const line of ['### ✗ 年明け', '動かした4件のうち2件が落ちました。', '動かさなかったもの: 1件', '- `a.test.ts`「落ちる」\n  - Error: 違う\n', '- Error: 後から落ちた']) expect(text).toContain(line);
+  // 外したものしか落ちていなくても、テストの外のエラーがあれば失敗にする。
+  const only = results.filter(t => t.name === '食い違う');
+  expect([judge(only, list).ok, judge(only, list, ['Error: 後から落ちた']).ok]).toEqual([true, false]);
+  // どの落ち方でも、名前と文が出る。
+  const at = Date.parse('2026-12-30T00:30:00+09:00');
+  expect([{ kind: 'now' as const }, { kind: 'flaky' as const }, { kind: 'time' as const, at }, { kind: 'date' as const, at }, undefined].map(f => sinceLine(r.failed[0]!, f))).toEqual([
+    '今の日時でも落ちます', 'もう一度動かすと通りました（日付によらず、ときどき落ちます）', 'この時刻なら、日付を進めなくても落ちます（2026-12-30 00:30 など）', '2026-12-30 00:30 から落ちます', '落ち始めの日は調べていません',
+  ].map(since => `- **${since}**: \`a.test.ts\`「落ちる」`));
 });
 
 test('週に1回の確かめは、一覧の日時をすべて回す', () => {
@@ -80,18 +111,16 @@ test('外す一覧のテストは実在し、理由がある', () => {
   expect(excluded.filter(e => e.test && whole.has(e.file))).toEqual([]);
 });
 
-/** テストのコード（packagesの各testフォルダー）。 */
+/** テストのコード（packagesの各testフォルダーと、更新の手順のテスト）。 */
 function testFiles(): string[] {
-  return readdirSync(join(root, 'packages')).flatMap(pkg => {
-    const dir = join('packages', pkg, 'test');
-    return existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts')).map(f => join(dir, f)) : [];
-  });
+  return [...readdirSync(join(root, 'packages')).map(pkg => join('packages', pkg, 'test')), 'scripts/deploy/test'].flatMap(dir =>
+    existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).filter(f => /\.m?ts$|\.mjs$/.test(f)).map(f => join(dir, f)) : []);
 }
 const skipMark = '// clock-check: skip';
 /** 「今日」をtodayIn以外で作っている書き方。日本時間の0〜9時に1日ずれたり、作り方がファイルごとに分かれたりする。 */
 const ownToday = [
-  /\.toISOString\(\)\s*\.(?:slice|substring|substr)\(0,\s*10\)/,
-  /\.toISOString\(\)\s*\.(?:split\((['"])T\1\)|replace\(\/T)/,
+  /\.to(?:ISOString|JSON)\(\)\s*\.(?:slice|substring|substr)\(0,\s*10\)/,
+  /\.to(?:ISOString|JSON)\(\)\s*\.(?:split\((['"])T\1|replace\(\/T)/,
   /DateTimeFormat\([^\n]*\)\s*\.format\((?:new Date\(\)|Date\.now\(\))?\)/,
   /new Date\(\)\s*\.toLocaleDateString\(/,
 ];

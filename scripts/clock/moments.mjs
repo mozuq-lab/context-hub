@@ -27,13 +27,14 @@ export const label = ms => new Date(ms + JST).toISOString().slice(0, 16).replace
 /**
  * 今から目当ての日時までのどこから落ちるかを、同じ時刻のまま日を二分して探す。failsは日時を渡すと落ちるかを返す。
  * 途中で通る日に戻る落ち方（月末だけ落ちるなど）では、落ち始めの1つを示す。
- * 返り値のkindは、now=今も落ちる・time=その時刻なら明日までに落ちる（時刻による）・date=ある日から落ちる・flaky=もう一度動かすと通った。
+ * 返り値のkindは、now=今も落ちる・time=その時刻なら今日や昨日の日付でも落ちる（時刻による）・date=ある日から落ちる・flaky=もう一度動かすと通った。
  */
 export async function firstFailure(now, target, fails) {
   if (!await fails(target)) return { kind: 'flaky' };
   if (await fails(now)) return { kind: 'now' };
   const days = Math.floor((target - now) / DAY), at = n => target - (days - n) * DAY;
-  if (days <= 0 || await fails(at(0))) return { kind: 'time', at: at(0) };
+  // at(0)は、目当てと同じ時刻が次に来る日時（24時間以内）。もう日付が変わっていることがあるので、その1日前（過ぎた時刻）でも落ちるかで、時刻によるのか、明日から落ちるのかを分ける。
+  if (days <= 0 || await fails(at(0))) return await fails(at(-1)) ? { kind: 'time', at: at(-1) } : { kind: 'date', at: at(0) };
   let pass = 0, fail = days;
   while (fail - pass > 1) { const middle = (pass + fail) >> 1; if (await fails(at(middle))) fail = middle; else pass = middle; }
   return { kind: 'date', at: at(fail) };
