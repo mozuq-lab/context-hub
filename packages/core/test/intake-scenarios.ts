@@ -86,6 +86,7 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     // 答え合わせの日を付けて選択肢から決め、答える。
     const decided = await setItemResolution(config, { projectId: 'hub', itemKey: key('配布方法が決まっていない'), action: 'resolve', decision: { chosen: '直接渡す' }, checkOn: addDays(today(config), 30), source: 'cli' });
     await accept(config, { operation: 'item-decision-check', project_id: 'hub', item_key: key('配布方法が決まっていない'), resolution_id: decided.resolutionId, outcome: 'good', note: '早く試せた', confirmed: true });
+    await accept(config, { operation: 'item-decision-mark', project_id: 'hub', resolution_id: decided.resolutionId, action: 'exclude', confirmed: true });
     await accept(config, { operation: 'keyword-hint-dismiss', project_id: 'hub', term: 'Syncthing', confirmed: true });
     await accept(config, { operation: 'item-unfold', project_id: 'hub', item_key: key('名前を決める'), confirmed: true });
     await accept(config, { operation: 'item-wait-reply', action: 'dismiss', project_id: 'hub', item_key: key('見積もりを取る'), input_id: hinted.inputId, confirmed: true });

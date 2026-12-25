@@ -61,7 +61,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-wait-reply",
     "item-decision-check",
     "item-question",
-    "item-answer"
+    "item-answer",
+    "item-decision-mark"
   ],
   "capture_fields": [
     "happened_on",
@@ -255,6 +256,17 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "max_days": 731,
     "home_limit": 5,
     "recent": 3
+  },
+  "item_decisions": {
+    "path": "90_system/decisions.json",
+    "actions": [
+      "include",
+      "exclude",
+      "revisit",
+      "different"
+    ],
+    "listed_max": 100,
+    "recent": 5
   },
   "record_excerpts": {
     "quote_max_chars": 600,

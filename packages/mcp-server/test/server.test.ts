@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { MockLlm, Vault, addProject, answerItemQuestion, approve, capture, defaultConfig, ingest, listDelegated, propose, readInputs, readNowItems, rebuildDashboard, runCycle, setDayClose, setItemDelegation, setItemProgress, setItemSchedule, setItemSteps, setItemWait, todayIn, type HubConfig } from '@context-hub/core';
+import { MockLlm, Vault, organize, setItemOptions, setItemResolution, addProject, answerItemQuestion, approve, capture, defaultConfig, ingest, listDelegated, propose, readInputs, readNowItems, rebuildDashboard, runCycle, setDayClose, setItemDelegation, setItemProgress, setItemSchedule, setItemSteps, setItemWait, todayIn, type HubConfig } from '@context-hub/core';
 import { clientTool, createServer, type ServerOptions } from '../src/server.js';
 
 const roots: string[] = [];
@@ -238,7 +238,7 @@ test('読取ツールはVaultに何も書かない', async () => {
     for (const [name, args] of [['contexthub_resume', {}], ['contexthub_resume', { project: 'side-work' }], ['contexthub_context', {}], ['contexthub_context', { project: 'context-hub', max_chars: 900 }],
       ['contexthub_find', { query: '同期' }], ['contexthub_find', { kinds: ['now'] }], ['contexthub_find', { project: 'context-hub', limit: 1 }], ['contexthub_policies', {}],
       ['contexthub_policies', { project: 'context-hub' }], ['contexthub_pending', {}], ['contexthub_today', {}], ['contexthub_today', { project: 'context-hub' }],
-      ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }], ['contexthub_links', { target: 'project:context-hub' }], ['contexthub_links', { unresolved: true }]] as const) await call(client, name, args);
+      ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }], ['contexthub_links', { target: 'project:context-hub' }], ['contexthub_links', { unresolved: true }], ['contexthub_decisions', { project: 'context-hub' }]] as const) await call(client, name, args);
   }
   expect(await vaultHash(config)).toBe(before);
 });
@@ -347,6 +347,26 @@ test('項目の詳細は本文の一部かキーで引き、CLIのitem showと�
   config.mcp = { includePersonalNotes: true };
   const shown = await call(await connect(config), 'contexthub_item', { project: 'context-hub', item: key('版を上げる') });
   expect(JSON.parse(shown.text)).toEqual(JSON.parse(await cli(configPath, ['item', 'show', 'context-hub', key('版を上げる')])));
+}, 30_000);
+
+test('決めたことは一覧と現在地で返し、includePersonalNotesが無効なら問いと決めた日だけにする', async () => {
+  const { config } = await setup(), vault = new Vault(config);
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'context-hub', occurredAt: '2026-09-20T00:00:00Z', receivedAt: '2026-09-20T00:00:00Z', text: '## 現在地\n- [確認済み] 動いた\n## 次の一手\n- [確認済み] 説明を書く\n## 未解決\n- 配布方法が決まっていない' });
+  await organize(config, new MockLlm());
+  const itemKey = (await readNowItems(vault, 'context-hub'))!.items.find(i => i.text === '配布方法が決まっていない')!.key;
+  await setItemOptions(config, { projectId: 'context-hub', itemKey, options: [{ label: 'ストアで配る' }, { label: '直接渡す' }], source: 'cli' });
+  await setItemResolution(config, { projectId: 'context-hub', itemKey, action: 'resolve', decision: { chosen: '直接渡す', reason: `早く試せる ghp_${'a'.repeat(36)}` }, source: 'cli' });
+  const hidden = await connect(config);
+  for (const [name, args] of [['contexthub_decisions', {}], ['contexthub_resume', {}], ['contexthub_context', {}]] as const) {
+    const { text } = await call(hidden, name, { project: 'context-hub', ...args });
+    expect(text, name).toContain('配布方法が決まっていない（決めています）');
+    for (const personal of ['直接渡す', '早く試せる', 'ストアで配る']) expect(text, name).not.toContain(personal);
+  }
+  config.mcp = { includePersonalNotes: true };
+  const { text } = await call(await connect(config), 'contexthub_decisions', { project: 'context-hub' });
+  expect(text).toContain('「直接渡す」（理由: 早く試せる [伏せ字');
+  expect(text).toContain('見送った案: ストアで配る');
+  expect((await call(await connect(config), 'contexthub_decisions', { project: 'context-hub', offset: 5 })).text).toContain('この位置から後ろに記録はありません');
 }, 30_000);
 
 test('メモの [[ ]] リンクはCLIのlinksと同じ内容を返し、秘密情報らしい文字列は伏せる', async () => {
@@ -470,7 +490,7 @@ test('任された項目について本人に聞くと受付ファイルを作�
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_decisions', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
   for (const tool of tools) {
     const write = ['contexthub_save_work_summary', 'contexthub_ask_owner'].includes(tool.name);
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);

@@ -54,6 +54,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/project-milestones/  本人が置いたプロジェクトの節目の並び（変更ごとに並びの全体を1件）
 90_system/item-milestones/     次の一手・未解決を本人が節目に振り分けた記録
 90_system/decision-checks/     未解決を解決にしたときに本人が付けた答え合わせの日と、よかった・まずかった・まだ分からないの答え・ひとこと
+90_system/decision-marks/      決めたことの一覧へ本人が入れた・外した記録と、似た未解決への返事（考え直す・別の問い）
 90_system/record-revisits/     メモ・作業要約に本人が付けた「また読む日」と、読んだ・取りやめた記録
 90_system/record-excerpts/     メモ・作業要約から本人が抜き出した抜き書きと、外した記録
 90_system/project-metrics/     本人が置いたプロジェクトの数字の並び（変更ごとに並びの全体を1件）
@@ -72,6 +73,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/weekly-review.json   週次レビューの点検の一覧（派生。アプリが読む）
 90_system/item-flow.json       増えた・片付けたの週ごとの推移と、積んだ週ごとの残り（派生。アプリが読む）
 90_system/tags.json            メモの本文に書いた #タグ ごとの件数と最後に使った日時（派生。アプリが読む）
+90_system/decisions.json       プロジェクトごとの決めたことの一覧と、前に決めた問いと似ている未解決（派生。アプリが読む）
 90_system/record-links.json    メモの本文に書いた [[ ]] リンクの、リンク元・解決した先（記録・アイデア・プロジェクト・人）と解決できないリンク（派生。アプリが読む）
 90_system/project-keyword-hints.json 手がかりのないメモに繰り返し出る語（プロジェクトのキーワードの候補。派生。アプリが読む。本文は置かない）
 90_system/keyword-hint-dismissals/ 本人がキーワードの候補から外した語（「候補にしない」）

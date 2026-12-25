@@ -142,7 +142,8 @@ export function registerHub(api: PluginApi, deps: HubDependencies): void {
             // 抜粋を切ると秘密の値だけが残って伏せ字の規則に当たらないことがあるため、切る前の本文にも伏せ字をかける。
             const hide = (value: string) => redactText(value, secretSettings(hubConfig)).text;
             if (name === 'ctx_find' && command) text = await deps.find(hubConfig, command, { hide });
-            else if (name === 'ctx_resume' && /^[a-z0-9][a-z0-9-]{1,40}$/u.test(command)) text = await deps.resume(hubConfig, command);
+            // 決めた理由などの本人のメモは、MCPと同じ設定（mcp.includePersonalNotes）を有効にしたときだけ渡す。
+            else if (name === 'ctx_resume' && /^[a-z0-9][a-z0-9-]{1,40}$/u.test(command)) text = await deps.resume(hubConfig, command, { personal: hubConfig.mcp?.includePersonalNotes === true });
             else if (name === 'ctx_recent' && (command === '' || (/^\d{1,2}$/u.test(command) && Number(command) >= 1 && Number(command) <= 50))) text = await deps.recent(hubConfig, command ? Number(command) : undefined, { hide });
             else if (name === 'ctx_pending' && command === '') text = await deps.pending(hubConfig, { hide });
             else if (name === 'ctx_help' && command === '') text = help;

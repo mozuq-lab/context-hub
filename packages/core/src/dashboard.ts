@@ -32,6 +32,7 @@ import { resumeSection } from './dashboard/resume-section.js';
 import { goalSection } from './dashboard/goal-section.js';
 import { keywordHintSection } from './dashboard/keyword-hint-section.js';
 import { rebuildWaitRepliesLocked } from './item-wait-replies.js';
+import { rebuildDecisionsLocked } from './decisions.js';
 import { rebuildRecordLinksLocked } from './record-links.js';
 import { lookingBackSection } from './dashboard/looking-back-section.js';
 import { backupSection,policyReviewSection,recordProblems,rereadProblems } from './dashboard/problems.js';
@@ -110,6 +111,9 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   const keywordText=await keywordHintSection(config,vault,sectionProblems,{clock,projects,effective});
   // メモの [[ ]] リンクの一覧（アプリが読む派生物。内容が変わったときだけ書く）。作れなくてもHOMEは作り、「失敗と競合」に示す。
   try{await rebuildRecordLinksLocked(config,vault,{effective,projects});}catch(error){sectionProblems.push(`- メモの [[ ]] リンクの一覧を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
+  // 決めたことの一覧（アプリが読む）。HOMEには並べず、作れなかったときと読めない記録だけを「失敗と競合」に示す。
+  try{for(const path of (await rebuildDecisionsLocked(config,vault,clock,{projects})).problems)sectionProblems.push(`- 決めたことの一覧への操作の記録を読めません: ${plain(path)}（その操作は一覧に反映していません。\`ctx doctor\`で確認してください）`);}
+  catch(error){sectionProblems.push(`- 決めたことの一覧を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
   const lead=[dayNote,insightsText,goalText,nextText,revisitText,concernText,decisionCheckText,resumeText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));

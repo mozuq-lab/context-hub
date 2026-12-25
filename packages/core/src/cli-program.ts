@@ -14,6 +14,7 @@ import { registerIdea } from './commands/idea.js';
 import { registerSomeday, registerWeeklyReview, registerFlow, registerDay } from './commands/reviews.js';
 import { registerConflict, registerBackup, registerDoctor } from './commands/maintenance.js';
 import { registerOrganize, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle } from './commands/processing.js';
+import { registerDecisions } from './commands/decisions.js';
 import { registerLinks } from './commands/links.js';
 import { registerFind, registerTags, registerAsk, registerResearch, registerRecent, registerPending, registerResume, registerContext, registerBundle } from './commands/retrieval.js';
 import { registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose } from './commands/knowledge.js';
@@ -23,7 +24,7 @@ import { registerPolicies, registerPolicy, registerRetire, registerCandidates, r
  * 並びを変えると`--help`の文面が変わる（test/cli-help.test.tsのスナップショットで確かめる）。
  */
 const commands: RegisterCommand[] = [
-  registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerItem,
+  registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerItem, registerDecisions,
   registerHistory, registerReferences, registerReference, registerRevisit, registerExcerpt, registerGit, registerPerson, registerIdea,
   registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerConflict,
   registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,

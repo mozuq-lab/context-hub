@@ -20,6 +20,8 @@ Commands:
   goal [options]                       期間のある目標（3件まで。期間は183日以内）を見る・本人が置く・閉じる。進行中のプロジェクトを結び、HOMEと週次レビューに結んだプロジェクトの動きと残りの日数を出す。AIは目標を作らず、閉じない
   correct [options] <id> [text]        元原文を保持して最新入力を訂正
   item                                 NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、または未解決へ戻す
+  decisions                            決めたことの一覧:
+                                       選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決を、選んだ案・理由・見送った案・答え合わせの結果と一緒に新しい順に示す
   history [project]                    プロジェクトの経緯HISTORY.mdを根拠と処理記録から作り直す（省略時は全プロジェクト）
   references [project]                 プロジェクトの資料REFERENCES.md（本人が資料にしたメモとAIが参考資料に分類したメモ、URLの一覧）を整理結果と資料の記録から作り直す（省略時は全プロジェクト）
   reference                            資料棚に載せる資料を本人が決める（AIの分類より優先する）。本文やURLを直すときはcorrectを使う
@@ -292,6 +294,39 @@ Options:
 
 Options:
   -h, --help  display help for command
+",
+  "ctx decisions": "Usage: ctx decisions [options] [command]
+
+決めたことの一覧: 選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決を、選んだ案・理由・見送った案・答え合わせの結果と一緒に新しい順に示す
+
+Options:
+  -h, --help                                   display help for command
+
+Commands:
+  list [options] [project]                     決めたことを表示する（記録は書かない）。プロジェクトを省くと、すべてのプロジェクトの件数と、前に決めた問いと似ている今の未解決を表示する
+  mark [options] <project-id> <resolution-id>  決めたことの一覧へ入れる・外す、または、前に決めた問いと似ている今の未解決に返事をする（どれか1つを指定する。「前の結論のまま」は item resolve）
+  help [command]                               display help for command
+",
+  "ctx decisions list": "Usage: ctx decisions list [options] [project]
+
+決めたことを表示する（記録は書かない）。プロジェクトを省くと、すべてのプロジェクトの件数と、前に決めた問いと似ている今の未解決を表示する
+
+Options:
+  --all       後で決め直した前の結論と、ふつうに解決にしただけの未解決も表示する
+  --json      JSONで表示する
+  -h, --help  display help for command
+",
+  "ctx decisions mark": "Usage: ctx decisions mark [options] <project-id> <resolution-id>
+
+決めたことの一覧へ入れる・外す、または、前に決めた問いと似ている今の未解決に返事をする（どれか1つを指定する。「前の結論のまま」は item resolve）
+
+Options:
+  --include          ふつうに解決にした未解決を、決めたことに入れる
+  --exclude          決めたことの一覧から外す（解決の記録は変えない）
+  --revisit <key>    この未解決で考え直す（決め直すと、前の結論に決め直した日が付く）
+  --different <key>  この未解決は別の問い（「前に決めています」を出さない）
+  --confirm          確認済みとして記録する
+  -h, --help         display help for command
 ",
   "ctx digest": "Usage: ctx digest [options]
 
