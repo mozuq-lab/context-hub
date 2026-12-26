@@ -108,6 +108,7 @@ claude mcp add --scope user context-hub -- node "<リポジトリの絶対パス
       "mcp__context-hub__contexthub_pending",
       "mcp__context-hub__contexthub_today",
       "mcp__context-hub__contexthub_item",
+      "mcp__context-hub__contexthub_delegated",
       "mcp__context-hub__contexthub_day",
       "mcp__context-hub__contexthub_period",
       "mcp__context-hub__contexthub_links"
@@ -134,6 +135,31 @@ approval_mode = "prompt"
 ```
 
 `codex mcp add context-hub -- node "<リポジトリの絶対パス>/packages/mcp-server/dist/index.js" --config "<設定ファイルの絶対パス>"`でも登録できる。承認の設定は上のように`config.toml`へ書く。
+
+### 決まった頼み方をコマンドから選ぶ
+
+サーバーは、よく使う頼み方をMCPの「プロンプト」として4つ出す。Claude Codeでは、`/`に続けてサーバー名と名前を打つとスラッシュコマンドとして選べる（登録名が`context-hub`なら`/mcp__context-hub__start`。`/`の後に`start`のように打って絞り込める）。
+
+| 名前 | 引数 | すること |
+|---|---|---|
+| `start` | `project` | 有効方針・現在地・次の一手・最近決めたことを読み、何から手を付けるかを3行で示して止まる |
+| `wrap-up` | `project`・`preview` | このセッションの作業要約を[決まった形](handoff-summary.md)で作り、取り組んだ項目を名指しして保存する。`preview`に`yes`を渡すと、保存の前に本文を見せて返事を待つ |
+| `delegated` | `project` | 「AIに任せる」にした項目と、質問への答えを一覧にし、どれを始めるかを聞く。接続しているAI宛てと、相手を決めていない項目に絞る |
+| `today` | `project` | 今日の見通しを読み、期日の近いもの・進めているもの・確かめる連絡待ちを短くまとめる |
+
+- 引数はどれも省ける。`start`・`wrap-up`のプロジェクトは、省くと作業フォルダーの対応から決まる。`delegated`・`today`は省くとすべての置き場を見る。引数を順番に渡すクライアントで`preview`だけを渡すときは、`project`を`-`にする（`/mcp__context-hub__wrap-up - yes`）。
+- プロンプトが返すのは手順の文だけで、記録の本文は含まない。記録はAIがツールで読み、これまでどおり伏せ字を通る。
+- `wrap-up`を本人が選んだことは、保存を頼んだこととして扱う。書込ツールの確認は、これまでどおり呼び出しのたびに出る。
+- 要約の書き方の文は`packages/mcp-server/src/prompts.ts`と[作業要約の形式](handoff-summary.md)の両方にある。食い違うとテスト（`packages/mcp-server/test/prompts.test.ts`）が落ちる。
+
+CodexがMCPのプロンプトをコマンドとして出すかは確認できていない（2026-12-26時点。要望は[openai/codex#8342](https://github.com/openai/codex/issues/8342)）。出ないクライアントでは、次の短い文で同じことを頼める。
+
+```text
+ContextHubの方針と現在地を読み、何から手を付けるかを3行で示して止まってください。
+今回の作業要約を、取り組んだ項目を名指ししてContextHubへ保存してください。
+ContextHubで私がAIに任せた項目と質問への答えを確かめ、どれを始めるか聞いてください。
+ContextHubで今日の見通しを短くまとめてください。
+```
 
 ### 使い方
 
