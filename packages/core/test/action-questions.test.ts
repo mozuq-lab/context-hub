@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { rm } from 'node:fs/promises';
 import { workflowSetup, packet } from './workflow-fixtures.js';
 import { addProject } from '../src/projects.js';
@@ -12,6 +12,7 @@ import { ingest, readIntakeReceipts } from '../src/intake.js';
 import { buildDigest } from '../src/digest.js';
 import { buildHistory } from '../src/history.js';
 import { doctor } from '../src/doctor.js';
+import { itemDetail } from '../src/item-detail.js';
 import { context } from '../src/retrieve.js';
 import { mergeProjects } from '../src/project-merges.js';
 import { itemKey, readNowItems, setItemResolution, UNASSIGNED_SCOPE } from '../src/item-resolutions.js';
@@ -23,7 +24,7 @@ import { rebuildNow } from '../src/views.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
 import type { HubConfig } from '../src/types.js';
 const roots: string[] = [];
-afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
+afterEach(async () => { vi.useRealTimers(); await Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
 
 const QUESTION = '配る方法をどうするか', OPEN = { action_section: 'open' };
 const choices = [{ label: 'ストアで配る', pros: '更新が楽' }, { label: '直接渡す' }];
@@ -107,7 +108,14 @@ test('問いを次の一手として、行動やAIの行を問いとして引き
   const memo = await capture(config, { source: 'cli', kind: 'memo', project: 'hub', occurredAt: new Date().toISOString(), text: '名前を決めたい' });
   await expect(ask(config, 'side', '名前を決めたい', { meta: { action_from_input: memo.inputId, action_from_text: '名前を決めたい', ...OPEN } })).rejects.toThrow();
   expect((await items()).map(i => i.section)).toEqual(['next']);
-  expect(await vault.read('10_projects/side/now-items.json')).toBeUndefined();
+  expect(await items('side').catch(() => [])).toEqual([]);
+
+  // 欄を知らない端末が、問いを次の一手として移す（別のプロジェクト・プロジェクト未定・新しいプロジェクトの最初の次の一手）。
+  const question = await ask(config), meta = { action_from_input: question.inputId, action_from_text: QUESTION, action_from_key: itemKey('hub', 'open', question.inputId, QUESTION) };
+  await setItemOptions(config, { projectId: 'hub', itemKey: meta.action_from_key, options: choices, source: 'cli' });
+  await expect(ask(config, 'side', QUESTION, { meta })).rejects.toThrow('次の一手としては移せません');
+  await expect(capture(config, { source: 'cli', kind: 'action', occurredAt: new Date().toISOString(), text: QUESTION, meta })).rejects.toThrow('次の一手としては移せません');
+  expect((await items()).find(i => i.section === 'open')).toMatchObject({ text: QUESTION, options: { list: choices } });
 });
 
 test('問いはプロジェクトを決めずには足せず、受付では理由の分かる形で断る', async () => {
@@ -134,4 +142,34 @@ test('統合すると統合先の未解決に載り、ふりかえり・経緯�
   await mergeProjects(config, { fromId: 'side', intoId: 'hub', fromHash: await hashOf('side'), intoHash: await hashOf('hub'), source: 'cli' });
   await rebuildNow(config, 'hub');
   expect((await items('hub')).filter(i => i.section === 'open')).toMatchObject([{ text: QUESTION, label: '本人が追加した問い: ' }]);
+});
+
+test('同じ文面の次の一手は、問いにまとめず次の一手に残す。未解決はまとめる', async () => {
+  const { config, items, now } = await fixture();
+  await ask(config);
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: new Date().toISOString(), text: `## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n- [確認済み] ${QUESTION}\n## 未解決\n- ${QUESTION}` });
+  await organize(config, new MockLlm());
+  const sections = async () => (await items()).filter(i => !i.resolution).map(i => i.section);
+  expect((await sections()).sort()).toEqual(['next', 'open']);
+  expect(section(await now(), '次の一手')).toContain(QUESTION);
+  const question = (await items()).find(i => i.action)!;
+  await setItemResolution(config, { projectId: 'hub', itemKey: question.key, action: 'resolve', source: 'cli' });
+  expect(await sections()).toEqual(['next']);
+});
+
+test('期間より前に足して残っている問いは、ふりかえりの未解決に出る。詳細の経緯では問いとして示す', async () => {
+  const { config, items } = await fixture();
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 20 * 86_400_000 });
+  await ask(config);
+  await ask(config, 'hub', '色をどうするか');
+  vi.useRealTimers();
+  await ask(config, 'hub', '名前をどうするか');
+  const carried = async () => { const text = await buildDigest(config); return text.slice(text.indexOf('期間より前からの未解決')); };
+  const digest = await carried();
+  const [first] = await items();
+  const detail = await itemDetail(config, 'hub', first!.key);
+  expect(detail.history[0]!.label).toBe('問いとして未解決に足した');
+  expect(digest).toContain('全2件');
+  await setItemResolution(config, { projectId: 'hub', itemKey: first!.key, action: 'resolve', source: 'cli' });
+  expect(await carried()).toContain('全1件');
 });

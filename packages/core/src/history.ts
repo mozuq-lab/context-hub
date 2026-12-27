@@ -20,7 +20,7 @@ import { readProjectDefinitionChanges } from './project-definition.js';
 import { readProjectMerges, type ProjectMerge } from './project-merges.js';
 import { mergeTargets } from './projects.js';
 import { actionName, actionSection } from './actions.js';
-import { readProjectCurrents, type ProjectCurrentRecord } from './project-current.js';
+import { effectiveProjectCurrent, readProjectCurrents, type ProjectCurrentRecord } from './project-current.js';
 import { knowledgePaths } from './knowledge-scope.js';
 import { retirementPath, retirementSchema } from './knowledge-retirement.js';
 import { readPolicyReviews, type PolicyReview } from './policy-reviews.js';
@@ -136,10 +136,9 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     previous = current;
   }
   // 本人が書いた現在地。書くたびに全文を載せる（上限があるため切り詰めない）。行は「 / 」でつなぐ。
-  let shown = false;
+  // 状態や節目と同じく、記録したプロジェクトの経緯にだけ載せる（統合元で書いた文は統合元の経緯に残る）。
   for (const r of sources.currents.filter(r => r.project_id === id)) {
-    events.push({ at: r.written_at, order: 1, line: `- ${day(r.written_at)} ${r.lines.length ? `本人が現在地を${shown ? '書き直した' : '書いた'}: ${plain(r.lines.join(' / '))}` : '本人が書いた現在地を下げた'}（${r.id}）` });
-    shown = r.lines.length > 0;
+    events.push({ at: r.written_at, order: 1, line: `- ${day(r.written_at)} ${r.lines.length ? `本人が現在地を${r.base ? '書き直した' : '書いた'}: ${plain(r.lines.join(' / '))}` : '本人が書いた現在地を下げた'}（${r.id}）` });
   }
   for (const r of sources.resolutions.filter(r => r.project_id === id)) {
     // 並べた選択肢から決めた解決には、選んだ選択肢・理由・見送った案を添える。
@@ -257,8 +256,9 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     if (closing) lines.push(`- ${statusNoteLabels[closing.status]}（${day(closing.changedAt)}）: ${plain(closing.note.split('\n').join(' / '))}`);
     const resumeOn = lifecycle === 'paused' ? projectResumeOn(id, sources.statuses, sources.resumes) : undefined;
     if (resumeOn !== undefined) lines.push(`- 再開を考える日: ${resumeOn}`);
-    const written = sources.currents.filter(r => r.project_id === id).at(-1);
-    if (written?.lines.length) lines.push(`- 本人が書いた現在地（${day(written.written_at)}）: ${plain(written.lines.join(' / '))}`);
+    // NOWの現在地と同じ記録（統合元で書いたものを含む）を示す。
+    const written = effectiveProjectCurrent(sources.currents, sources.projects, id);
+    if (written) lines.push(`- 本人が書いた現在地（${day(written.written_at)}）: ${plain(written.lines.join(' / '))}`);
     lines.push(`- 最後の現在地${lastSummary ? `（${ref(lastSummary.chain.root)}）` : ''}: ${current.length ? current.map(t => clip(t, 80)).join(' / ') : '不明'}`);
     for (const [section, title] of [['next', '次の一手'], ['open', '未解決']] as const) {
       const rest = left(section);

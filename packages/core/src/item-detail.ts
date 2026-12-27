@@ -157,7 +157,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
       history.push({ at: chain.root.occurred_at, kind: 'note', label: 'メモを書いた', id, former: false });
     }
   }
-  if (input) history.unshift({ at: input.occurred_at, kind: 'origin', label: item.action ? '次の一手として足した' : 'メモから読み取った', id: input.id, former: false });
+  if (input) history.unshift({ at: input.occurred_at, kind: 'origin', label: item.action ? item.section === 'open' ? '問いとして未解決に足した' : '次の一手として足した' : 'メモから読み取った', id: input.id, former: false });
   // 同じ時刻なら元のメモを先に、記録は作った順に並べる（Array.prototype.sortは安定）。
   history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 

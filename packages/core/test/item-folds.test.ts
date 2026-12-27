@@ -80,6 +80,12 @@ describe('まとめる行の決め方', () => {
     expect(folded.entries.map(e => [e.key, e.into.key, e.source])).toEqual([['b', 'd', 'same-text'], ['a', 'd', 'same-text'], ['c', 'd', 'same-text']]);
   });
 
+  test('本人の問いは、次の一手の行の代表にならない（同じ文面でも、AIの判定でも、別の行を経ても）', () => {
+    const rows = [row('q', '配る方法を決める', 9, { section: 'open', own: true }), row('n', '配る方法を決める', 1), row('o', '配る方法を決める。', 2, { section: 'open' }), row('m', '配り方を決める', 3)];
+    expect(Object.fromEntries(computeFolds(rows, [{ key: 'm', into: 'q' }], new Set()).into)).toEqual({ o: 'q' });
+    expect(Object.fromEntries(computeFolds(rows, [{ key: 'm', into: 'o' }, { key: 'm', into: 'n' }], new Set()).into)).toEqual({ o: 'q' });
+  });
+
   test('完了にした代表には、完了より前の行だけをまとめる。誤りとして外した行は代表にしない', () => {
     const done = { at: new Date(10).toISOString() };
     const folded = computeFolds([row('old', '請求書を出す', 1, { resolution: done }), row('before', '請求書を出す', 5), row('after', '請求書を出す', 20)], [], new Set());
@@ -250,6 +256,9 @@ describe('言い換えの判定（AI）', () => {
     ]);
     expect(dedupeFolds('{"groups":[{"refs":["r2","r1"]},{"refs":["r2","r3"]},{"refs":["r2","r9"]},{"refs":["r1","r4"]}]}', rows)).toEqual([{ scope: 'a', key: 'k2', into: 'k1', text: '資料2', into_text: '資料' }]);
     expect(() => dedupeFolds('組はありません', rows)).toThrow('形式が不正');
+    // 本人の問いは次の一手の行の代表にならず、同じ組の未解決の行だけをまとめる。
+    const asked = new Map<string, DedupeRow & { fresh: boolean }>((['open', 'next', 'open', 'next'] as const).map((section, i) => [`q${i}`, { scope: 'a', key: `q${i}`, section, text: `問い${i}`, own: i === 0, locked: false, at: i, fresh: i > 0 }]));
+    expect(dedupeFolds('{"groups":[{"refs":["q0","q1","q2","q3"]}]}', asked).map(w => [w.key, w.into])).toEqual([['q3', 'q1'], ['q2', 'q0']]);
     // 前に見せた行はまとめない（代表にだけなる）。上限を超える組は使わない。
     const old = new Map([...rows, ['r5', { scope: 'a', key: 'k5', section: 'next' as const, text: '資料5', own: false, locked: false, at: 0, fresh: false }]]);
     expect(dedupeFolds('{"groups":[{"refs":["r5","r2"]}]}', old)).toEqual([{ scope: 'a', key: 'k2', into: 'k5', text: '資料2', into_text: '資料5' }]);

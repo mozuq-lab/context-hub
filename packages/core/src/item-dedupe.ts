@@ -5,7 +5,7 @@ import { UNASSIGNED_SCOPE, readNowItems, type NowItem } from './item-resolutions
 import { completeRedacted } from './secrets.js';
 import { PROMPT_DATA_MARKER } from './llm.js';
 import { knowledgeCandidateSchema } from './knowledge-candidates.js';
-import { POLICY_FOLD_SCOPE, computeScopeFolds, foldOrder, ulidTime, foldRecordsFor, readFoldRecords, writeItemFoldsLocked, type FoldRecords, type FoldRow, type FoldSection, type FoldWrite } from './item-folds.js';
+import { POLICY_FOLD_SCOPE, canLeadSection, computeScopeFolds, foldOrder, ulidTime, foldRecordsFor, readFoldRecords, writeItemFoldsLocked, type FoldRecords, type FoldRow, type FoldSection, type FoldWrite } from './item-folds.js';
 import { userFacingError } from './error-message.js';
 import type { HubConfig, LlmClient } from './types.js';
 
@@ -141,9 +141,10 @@ export function dedupeFolds(raw: string, refs: ReadonlyMap<string, DedupeRow & {
     if (rows.length < 2 || rows.length > DEDUPE_GROUP_MAX || rows.length !== new Set(group.refs).size || new Set(rows.map(r => r.scope)).size !== 1 || !rows.some(r => r.fresh)) continue;
     // 代表の行の順は、一覧でまとめるときと同じ（item-folds.tsのfoldOrder。本人の行動、次の一手、未解決、提案の順に、古い行）。
     const ordered = rows.map((r): FoldRow & { row: DedupeRow & { fresh: boolean } } => ({ key: r.key, section: r.section, text: r.text, at: r.at, own: r.own, locked: r.locked, row: r })).sort(foldOrder);
-    const lead = ordered[0]!;
-    for (const m of ordered.slice(1)) {
-      if (m.own || m.locked || !m.row.fresh || used.has(checkedKey(m.row))) continue;
+    for (const [i, m] of ordered.entries()) {
+      // 代表は、この行より先に並ぶ行のうち、欄として代表になれる最初の行（本人の問いは、次の一手の行の代表にならない）。
+      const lead = ordered.slice(0, i).find(l => canLeadSection(l, m));
+      if (!lead || m.own || m.locked || !m.row.fresh || used.has(checkedKey(m.row))) continue;
       used.add(checkedKey(m.row));
       writes.push({ scope: m.row.scope, key: m.key, into: lead.key, text: m.text, into_text: lead.text });
     }

@@ -14,6 +14,7 @@ import { context, resume } from '../src/retrieve.js';
 import { mergeProjects, unmergeProject } from '../src/project-merges.js';
 import { readNowItems } from '../src/item-resolutions.js';
 import { todayIn } from '../src/item-schedules.js';
+import { setProjectStatus } from '../src/project-status.js';
 import { effectiveProjectCurrent, parseProjectCurrent, projectCurrentStale, readProjectCurrents, setProjectCurrent } from '../src/project-current.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
 import type { HubConfig, LlmClient } from '../src/types.js';
@@ -137,6 +138,21 @@ test('統合すると両方の記録を書いた順に読み、取り消すと�
   await unmergeProject(config, { fromId: 'side', intoId: 'hub', fromHash: await hashOf(config, vault, 'side'), intoHash: await hashOf(config, vault, 'hub'), source: 'cli' });
   expect(section(await now('side'), '現在地')).toContain('統合元の現在地');
   expect((await readNowItems(vault, 'hub'))!.current!.id).toBe(merged.currentId);
+});
+
+test('統合先の経緯の「いま残っているもの」は、統合元で書いた新しい現在地を示し、続けて書くと書き直しになる', async () => {
+  const { config, vault, write } = await fixture();
+  await write('統合先の古い文', null, ago(3));
+  await write('統合元の新しい文', null, ago(2), 'side');
+  await mergeProjects(config, { fromId: 'side', intoId: 'hub', fromHash: await hashOf(config, vault, 'side'), intoHash: await hashOf(config, vault, 'hub'), source: 'cli' });
+  await setProjectStatus(config, { projectId: 'hub', status: 'done', expectedHash: await hashOf(config, vault, 'hub'), source: 'cli' });
+  const left = async () => { const text = await buildHistory(config, 'hub'); return text.slice(text.indexOf('いま残っているもの')); };
+  expect(await left()).toContain('統合元の新しい文');
+  expect(await left()).not.toContain('統合先の古い文');
+  const { records } = await readProjectCurrents(vault);
+  await write('まとめた現在地', records[1]!.id);
+  expect(await left()).toContain('まとめた現在地');
+  expect(await buildHistory(config, 'hub')).toContain('本人が現在地を書き直した: まとめた現在地');
 });
 
 test('NOWを作り直す前に止まっても、次のcycleで載る。ふりかえりにも載り、壊れた記録はdoctorが示す', async () => {

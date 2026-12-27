@@ -163,10 +163,12 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
       const summary = u.input.kind === 'action' ? `${actionName(u.input)}: ${u.unit.chain.latest.text}` : u.unit.receipt?.result?.summary;
       out.push(`  - ${ref(u.input)} ${inputWhen(u.input, label)} ${summary ? clip(summary) : `（${state(u) === 'failed' ? '整理失敗' : '整理待ち'}）`}${corrected(u) ? ' / 期間内に訂正' : ''}${u.unit.pendingCorrection ? ' / 訂正未反映' : ''}${u.input.project !== project.id ? ' / 関連候補（AI推定）' : ''}`);
     }
-    const carried = mine.filter(u => before(u.input.received_at)).sort(byOccurred).flatMap(u => {
+    // 本人が足した問い（整理しない）も、作業要約・メモの未解決と一緒に数える。
+    const askedBefore = units.filter(u => u.projects.includes(project.id) && u.input.kind === 'action' && actionSection(u.input) === 'open' && before(u.input.received_at) && !movedAt.has(u.input.id)).map(u => ({ text: u.unit.chain.latest.text, input: u.input }));
+    const carried = [...askedBefore, ...mine.filter(u => before(u.input.received_at)).flatMap(u => {
       const result = u.unit.receipt!.result!;
       return [...(result.category === 'question' ? [result.summary] : []), ...result.extracted.open.map(i => i.text)].map(text => ({ text, input: u.input }));
-    }).filter(item => !resolvedNow.has(itemKey(project.id, 'open', item.input.id, item.text)) && !takenOver.has(sourceRef(item.input.id, item.text)) && !takenOver.has(itemKey(project.id, 'open', item.input.id, item.text)));
+    })].sort((a, b) => Date.parse(a.input.occurred_at) - Date.parse(b.input.occurred_at) || a.input.id.localeCompare(b.input.id)).filter(item => !resolvedNow.has(itemKey(project.id, 'open', item.input.id, item.text)) && !takenOver.has(sourceRef(item.input.id, item.text)) && !takenOver.has(itemKey(project.id, 'open', item.input.id, item.text)));
     if (carried.length) {
       out.push(`- 期間より前からの未解決（解決済みかは未確認・古い順に最大5件 / 全${carried.length}件）:`);
       for (const item of carried.slice(0, 5)) out.push(`  - ${clip(item.text)} ${ref(item.input)}（${daysSince(item.input.occurred_at, now)}日前）`);

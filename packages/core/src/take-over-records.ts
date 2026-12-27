@@ -99,6 +99,8 @@ export async function movedActionSourceLocked(config: HubConfig, vault: Vault, r
   // 問いとして足し直せるのは、本人が足した問い（別のプロジェクトへ移すとき）だけ。次の一手やAIの行を問いに変える操作はない。
   if (actionSection(request) === 'open' && !(original && actionSection(original) === 'open')) throw new ItemTargetError({ code: 'item-missing' }, '別のプロジェクトへ移せるのは、本人が追加した問いだけです。再読込して確かめてください');
   if (!original) return undefined;
+  // 問いを次の一手として足し直す依頼も断る（欄を知らない古い端末の「移す」など）。黙って欄が変わり、並べた選択肢も失われるため。
+  if (actionSection(original) !== actionSection(request)) throw new ItemTargetError({ code: 'item-missing' }, '本人が追加した問いは、次の一手としては移せません。アプリを更新するか、未解決のまま別のプロジェクトへ移してください');
   // 同じ行動を2回移すと、行動が2つになり、後の行動には記録が写らない。
   if (inputs.some(i => actionSource(i)?.input_id === original.id)) throw new ItemTargetError({ code: 'item-missing' }, 'この行動は既に別の置き場へ移しています。再読込して、移した先で操作してください');
   const scope = original.project === undefined ? UNASSIGNED_SCOPE : resolveProject(await readProjects(config), original.project);
