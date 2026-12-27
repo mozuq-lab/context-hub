@@ -19,6 +19,8 @@ import { readProjectCreations } from './project-creations.js';
 import { readProjectDefinitionChanges } from './project-definition.js';
 import { readProjectMerges, type ProjectMerge } from './project-merges.js';
 import { mergeTargets } from './projects.js';
+import { actionName, actionSection } from './actions.js';
+import { effectiveProjectCurrent, readProjectCurrents, type ProjectCurrentRecord } from './project-current.js';
 import { knowledgePaths } from './knowledge-scope.js';
 import { retirementPath, retirementSchema } from './knowledge-retirement.js';
 import { readPolicyReviews, type PolicyReview } from './policy-reviews.js';
@@ -54,7 +56,7 @@ interface Event { at: string; order: number; line: string }
 interface HistorySources {
   config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[]; /** 休止中の見直しのうち、再開を考える日を決めた・外したもの。 */ resumes: SomedayReview[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
-  milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[]; goals: GoalsRecord[];
+  milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[]; goals: GoalsRecord[]; currents: ProjectCurrentRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
 }
 
@@ -90,6 +92,7 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
     resumes: (await readSomedayReviews(vault)).records.filter(r => r.target === 'project'),
     milestones: await tolerant('節目', async () => { const read = await readProjectMilestones(vault); if (read.problems.length) throw new Error(); return read.records; }),
     concerns: await tolerant('懸念', async () => { const read = await readProjectConcerns(vault); if (read.problems.length) throw new Error(); return read.records; }),
+    currents: await tolerant('本人が書いた現在地', async () => { const read = await readProjectCurrents(vault); if (read.problems.length) throw new Error(); return read.records; }),
     goals: await tolerant('目標', async () => { const read = await readGoals(vault); if (read.problems.length) throw new Error(); return read.records; }),
     creations: await tolerant('プロジェクトの作成', () => readProjectCreations(vault)), definitions: await tolerant('定義の変更', () => readProjectDefinitionChanges(vault)), merges: await tolerant('プロジェクトの統合', () => readProjectMerges(vault)), knowledge, problems,
   };
@@ -131,6 +134,11 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
       events.push({ at: input.occurred_at, order: 1, line: [`- ${day(input.occurred_at)} 現在地が変わった（${ref(input)}）:`, ...parts, ...(more ? [`  - ほか${more}件`] : [])].join('\n') });
     }
     previous = current;
+  }
+  // 本人が書いた現在地。書くたびに全文を載せる（上限があるため切り詰めない）。行は「 / 」でつなぐ。
+  // 状態や節目と同じく、記録したプロジェクトの経緯にだけ載せる（統合元で書いた文は統合元の経緯に残る）。
+  for (const r of sources.currents.filter(r => r.project_id === id)) {
+    events.push({ at: r.written_at, order: 1, line: `- ${day(r.written_at)} ${r.lines.length ? `本人が現在地を${r.base ? '書き直した' : '書いた'}: ${plain(r.lines.join(' / '))}` : '本人が書いた現在地を下げた'}（${r.id}）` });
   }
   for (const r of sources.resolutions.filter(r => r.project_id === id)) {
     // 並べた選択肢から決めた解決には、選んだ選択肢・理由・見送った案を添える。
@@ -208,10 +216,10 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
       // 本人が直接追加した行動は整理しないため、最新の文面（訂正があれば訂正）を本人の言葉のまま示す。
       const summary = input.kind === 'action' ? u.chain.latest.text : u.receipt?.result?.summary;
       const flags = [u.chain.revisions.length ? (u.pendingCorrection ? '訂正未反映' : '訂正あり') : '', input.kind !== 'action' && input.project !== id ? '関連候補（AI推定）' : ''].filter(Boolean);
-      return `  - ${day(input.occurred_at)} ${input.kind === 'work-summary' ? '作業要約' : input.kind === 'action' ? '本人が追加した行動' : 'メモ'} ${ref(input)} ${summary ? clip(summary) : s === 'failed' ? '（整理失敗）' : '（整理待ち）'}${flags.length ? ` / ${flags.join(' / ')}` : ''}`;
+      return `  - ${day(input.occurred_at)} ${input.kind === 'work-summary' ? '作業要約' : input.kind === 'action' ? actionName(input) : 'メモ'} ${ref(input)} ${summary ? clip(summary) : s === 'failed' ? '（整理失敗）' : '（整理待ち）'}${flags.length ? ` / ${flags.join(' / ')}` : ''}`;
     });
-    const summaries = units.filter(u => u.chain.root.kind === 'work-summary').length, actions = units.filter(u => u.chain.root.kind === 'action').length;
-    events.push({ at: `${key}-01T00:00:00Z`, order: -1, line: [`- 届いた入力: ${units.length}件（作業要約 ${summaries} / メモ ${units.length - summaries - actions}${actions ? ` / 本人が追加した行動 ${actions}` : ''}）`, ...shown, ...(units.length > INPUTS_PER_MONTH ? [`  - ほか${units.length - INPUTS_PER_MONTH}件（検索で絞り込めます）`] : [])].join('\n') });
+    const summaries = units.filter(u => u.chain.root.kind === 'work-summary').length, own = units.filter(u => u.chain.root.kind === 'action'), questions = own.filter(u => actionSection(u.chain.root) === 'open').length, actions = own.length - questions;
+    events.push({ at: `${key}-01T00:00:00Z`, order: -1, line: [`- 届いた入力: ${units.length}件（作業要約 ${summaries} / メモ ${units.length - summaries - own.length}${actions ? ` / 本人が追加した行動 ${actions}` : ''}${questions ? ` / 本人が追加した問い ${questions}` : ''}）`, ...shown, ...(units.length > INPUTS_PER_MONTH ? [`  - ほか${units.length - INPUTS_PER_MONTH}件（検索で絞り込めます）`] : [])].join('\n') });
   }
 
   // 月ごとにまとめる。入力の一覧は月の先頭に置き、ほかの出来事は日時の順に並べる。
@@ -248,6 +256,9 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     if (closing) lines.push(`- ${statusNoteLabels[closing.status]}（${day(closing.changedAt)}）: ${plain(closing.note.split('\n').join(' / '))}`);
     const resumeOn = lifecycle === 'paused' ? projectResumeOn(id, sources.statuses, sources.resumes) : undefined;
     if (resumeOn !== undefined) lines.push(`- 再開を考える日: ${resumeOn}`);
+    // NOWの現在地と同じ記録（統合元で書いたものを含む）を示す。
+    const written = effectiveProjectCurrent(sources.currents, sources.projects, id);
+    if (written) lines.push(`- 本人が書いた現在地（${day(written.written_at)}）: ${plain(written.lines.join(' / '))}`);
     lines.push(`- 最後の現在地${lastSummary ? `（${ref(lastSummary.chain.root)}）` : ''}: ${current.length ? current.map(t => clip(t, 80)).join(' / ') : '不明'}`);
     for (const [section, title] of [['next', '次の一手'], ['open', '未解決']] as const) {
       const rest = left(section);

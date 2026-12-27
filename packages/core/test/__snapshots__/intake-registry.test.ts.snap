@@ -64,7 +64,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-answer",
     "item-decision-mark",
     "period-note",
-    "memo-split"
+    "memo-split",
+    "project-current"
   ],
   "capture_fields": [
     "happened_on",
@@ -92,6 +93,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "_unassigned"
   ],
   "action_from_sections": [
+    "next",
+    "open"
+  ],
+  "action_sections": [
     "next",
     "open"
   ],
@@ -164,6 +169,11 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "max_chars": 300,
     "max_lines": 3,
     "back_days": 7
+  },
+  "project_current": {
+    "max_lines": 3,
+    "line_max_chars": 100,
+    "stale_days": 14
   },
   "project_status_note": {
     "max_chars": 300,

@@ -5,7 +5,7 @@ import { logOperation } from './logger.js';
 import { z } from 'zod';
 import { FileCopyError, Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
 import { readProjects, projectIdSchema, assertNotMerged, resolveProject } from './projects.js';
-import { actionSource, actionTextSchema, assertActionMeta } from './actions.js';
+import { actionSection, actionSource, actionTextSchema, assertActionMeta } from './actions.js';
 import { AttachmentError, assertFileNameSafe, attachmentPath, attachmentSchema, fileNameSchema, maxFileBytes } from './attachments.js';
 import { DEFAULT_MAX_BACKDATE_DAYS, HappenedOnError, calendarDateSchema, effectiveHappenedOn, happenedOnProblem, localNoon } from './happened.js';
 import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js';
@@ -141,6 +141,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     if (!text.success) throw new Error(text.error.issues[0]?.message ?? '行動の文面が不正です');
     if (request.tool !== undefined) throw new Error('行動には作業ツールを指定できません');
     assertActionMeta(request.meta);
+    if (actionSection(request) === 'open' && request.project === undefined) throw new Error('問い（未解決）はプロジェクトを指定して追加してください');
     // 行動は出来事の記録ではないため、出来事の日付は付けない。
     if (request.happenedOn !== undefined) throw new Error('行動には出来事の日付を指定できません');
     const { actionTagsSchema } = await import('./take-over-records.js');
@@ -285,12 +286,12 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
     const fromKey = movedKey ?? from?.key;
     if (fromKey && action) {
       const { carryTakenOverRecordsLocked } = await import('./take-over-records.js');
-      await carryTakenOverRecordsLocked(config, vault, { inputId: action.id, scope: target, text: action.text, fromKey, source: action.source });
+      await carryTakenOverRecordsLocked(config, vault, { inputId: action.id, scope: target, section: actionSection(action), text: action.text, fromKey, source: action.source });
     }
     // 追加と一緒に付けた手間の目安・札・期日と繰り返しは、行動の記録として書く（元の行から写した記録より後に書くので、こちらが効く）。
     if (action && (request.effort !== undefined || request.contexts !== undefined || request.due !== undefined)) {
       const { writeActionTagsLocked } = await import('./take-over-records.js');
-      await writeActionTagsLocked(vault, { inputId: action.id, scope: target, text: action.text, source: action.source, from: from ? { ...from, ...(fromKey ? { key: fromKey } : {}) } : undefined, effort: request.effort, contexts: request.contexts, due: request.due, repeat: request.repeat, firmness: request.firmness });
+      await writeActionTagsLocked(vault, { inputId: action.id, scope: target, section: actionSection(action), text: action.text, source: action.source, from: from ? { ...from, ...(fromKey ? { key: fromKey } : {}) } : undefined, effort: request.effort, contexts: request.contexts, due: request.due, repeat: request.repeat, firmness: request.firmness });
     }
     if (from) await rebuildNowsForInputLocked(vault, config, projects.map(p => p.id), from.input_id, target, inputs, receipts);
     else if (target) await rebuildNowLocked(vault, config, target, inputs, receipts);

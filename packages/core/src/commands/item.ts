@@ -1,5 +1,5 @@
 import { Option, type Command } from 'commander';
-import { ACTION_TEXT_CHARS } from '../actions.js';
+import { ACTION_SECTION_KEY, ACTION_TEXT_CHARS, actionSection } from '../actions.js';
 import { moveAction } from '../action-moves.js';
 import { capture, readInputs } from '../capture.js';
 import { rebuildDashboard } from '../dashboard.js';
@@ -120,7 +120,8 @@ function excludeCommand(item: Command, config: LoadConfig): void {
 
 // 本人が決めた行動を、モデルを通さずにNOWの次の一手へ載せる。AIが読み取った行を行動にするときは、元の行を--from-key（キー付きの項目）か--fromと--from-text（提案）で示す。
 function addCommand(item: Command, config: LoadConfig): void {
-  item.command('add <project> [text]').description(`本人が決めた行動を次の一手に追加する（1行・${ACTION_TEXT_CHARS}文字以内。モデルを使わない）。projectを${UNASSIGNED_SCOPE}にすると、プロジェクト未定の次の一手に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する`)
+  item.command('add <project> [text]').description(`本人が決めた行動を次の一手に追加する（1行・${ACTION_TEXT_CHARS}文字以内。モデルを使わない）。projectを${UNASSIGNED_SCOPE}にすると、プロジェクト未定の次の一手に追加する。--openを付けると、決めたいことを問いとして未解決に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する`)
+    .option('--open', '次の一手ではなく、未解決に問い（決めたいこと）として追加する（プロジェクトの中だけ）')
     .option('--from-key <key>', '行動にするNOWの項目のキー（item listで確認）')
     .option('--from <input-id>', '行動にする提案の根拠の入力ID')
     .option('--from-text <text>', '行動にする提案の本文（ラベルを除く）')
@@ -132,7 +133,9 @@ function addCommand(item: Command, config: LoadConfig): void {
     .option('--event-id <id>', '再送判定用ID（付けると、途中で止まった追加を同じIDで再送しても重複しない）')
     .requiredOption('--confirm', '文面を確認した本人による追加')
     .action(async (id, text, opts) => {
-      const c = await config(), vault = new Vault(c);
+      const c = await config(), vault = new Vault(c), section = opts.open ? 'open' : 'next';
+      if (opts.open && (opts.fromKey !== undefined || opts.from !== undefined || opts.fromText !== undefined)) throw new Error('--openと--from-key・--from・--from-textは同時に指定できません（AIが読み取った未解決は、そのまま選択肢や期日を付けられます）');
+      if (opts.open && id === UNASSIGNED_SCOPE) throw new Error('問い（未解決）はプロジェクトを指定して追加してください');
       if (opts.fromKey !== undefined && (opts.from !== undefined || opts.fromText !== undefined)) throw new Error('--from-keyと--from・--from-textは同時に指定できません');
       // noneは「繰り返しを付けない」（AIの行を行動にするときに、元の行の繰り返しを引き継がない）。省くと、元の行の繰り返しを保つ。
       const rule = opts.repeat === undefined ? undefined : parseRepeat(opts.repeat);
@@ -159,6 +162,7 @@ function addCommand(item: Command, config: LoadConfig): void {
         source: 'cli',
         sourceEventId: opts.eventId,
         occurredAt: new Date().toISOString(),
+        ...(opts.open ? { meta: { [ACTION_SECTION_KEY]: 'open' } } : {}),
         ...(from ? { meta: { action_from_input: from.input_id, action_from_text: from.text, ...(from.key ? { action_from_key: from.key } : {}) } } : {}),
         ...(opts.effort !== undefined ? { effort: opts.effort as ItemEffort } : {}),
         ...(opts.context !== undefined ? { contexts: opts.context as string[] } : {}),
@@ -168,8 +172,8 @@ function addCommand(item: Command, config: LoadConfig): void {
       });
       // 同じ受付IDの再送で、別の内容の入力が記録されていれば項目キーを示さない（--event-idを付けて再送すると重複しない）。
       const saved = (await readInputs(c)).find(i => i.id === result.inputId);
-      if (saved?.kind !== 'action' || saved.text !== body || saved.project !== (unassigned ? undefined : id)) throw new Error('同じ受付IDで別の内容が記録されています。--event-idを確認してください');
-      const key = itemKey(id, 'next', result.inputId, body);
+      if (saved?.kind !== 'action' || saved.text !== body || saved.project !== (unassigned ? undefined : id) || actionSection(saved) !== section) throw new Error('同じ受付IDで別の内容が記録されています。--event-idを確認してください');
+      const key = itemKey(id, section, result.inputId, body);
       await rebuildDashboard(c);
       // 期日を添えたときは、行動に効いている期日と繰り返しを示す（同じ受付IDの再送では、最初に付けたもののまま）。
       const schedule = opts.due === undefined ? undefined : (await readNowItems(vault, id))?.items.find(i => i.key === key)?.schedule;
@@ -179,7 +183,7 @@ function addCommand(item: Command, config: LoadConfig): void {
 
 // 本人が追加した行動を、別のプロジェクト・プロジェクト未定へ移す。期日・手間の目安などの記録は移した先の行動へ写り、元の行動は元の一覧から外れる。
 function moveCommand(item: Command, config: LoadConfig): void {
-  item.command('move <project> <key> <to>').description(`本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか${UNASSIGNED_SCOPE}）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。戻すときは、移した先の行動をもう一度移す`)
+  item.command('move <project> <key> <to>').description(`本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか${UNASSIGNED_SCOPE}）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。問い（未解決）は未解決のまま移し、選択肢も引き継ぐ（${UNASSIGNED_SCOPE}へは移せない）。戻すときは、移した先の行動をもう一度移す`)
     .option('--event-id <id>', '再送判定用ID（付けると、途中で止まった移動を同じIDで再送しても重複しない）')
     .requiredOption('--confirm', '行動と移す先を確認した本人による移動')
     .action(async (id, key, to, opts) => {

@@ -2,14 +2,15 @@ import { nowText } from './markdown-text.js';
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { readInputs } from './capture.js';
-import { readProjects, mergedSources, mergeTargets, outcomeSection } from './projects.js';
+import { readProjects, mergedSources, mergeTargets, outcomeSection, resolveProject } from './projects.js';
+import { effectiveProjectCurrent, projectCurrentRows, readProjectCurrents, type ProjectCurrentRecord } from './project-current.js';
 import { notDoingSection } from './project-not-doing.js';
 import { organizeResultSchema } from './llm.js';
 import { correctionNotice, effectiveFromInputs, groundedResult } from './effective-inputs.js';
 import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
-import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, readItemResolutions, type ItemSection, type NowItem } from './item-resolutions.js';
+import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, readItemResolutions, readNowItems, type ItemSection, type NowItem } from './item-resolutions.js';
 import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, todayIn, type ItemOccurrence } from './item-schedules.js';
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
@@ -32,7 +33,7 @@ import { evidenceBound, inputWhen } from './happened.js';
 import { dismissalKey, readHintDismissals } from './resolution-hints.js';
 import { computeScopeFolds, foldRecordsFor, foldSectionRows, proposalFoldKey, readFoldRecords, type FoldRow } from './item-folds.js';
 import { appliedReread, readExclusionOverlays } from './item-rereads.js';
-import { ACTION_LABEL, actionSource, movedActionIds, sourceRef } from './actions.js';
+import { actionLabel, actionName, actionSection, actionSource, movedActionIds, sourceRef, type ActionSection } from './actions.js';
 import { convertedAliases, hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, Project, Receipt } from './types.js';
 
@@ -176,7 +177,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     for (const key of [...(from.key ? [from.key] : []), ...alias.keys]) convertedKeys.add(key);
   }
   const notices = new Map([...evidence.map(e => [e.input.id, e.notice] as const), ...actions.map(u => [u.chain.root.id, correctionNotice(u)] as const)]), unitsById = new Map(units.map(u => [u.chain.root.id, u])), occurredAt = new Map(inputs.map(i => [i.id, i.occurred_at]));
-  const ref = (input: Input): string => `[${input.id}](../../${input.path}) [${inputWhen(input, iso => `${dateLabel(iso, config.timezone)} ${config.timezone}`)} 出典:${plain(input.source)}${input.tool ? `/${plain(input.tool)}` : ''} ${input.kind === 'action' ? '本人が追加した行動' : input.origin === 'ai-self-report' ? 'AI自己申告/ai-self-report・未検証' : '利用者メモ・未検証'}${input.project === projectId ? '' : '・帰属候補'}]${notices.get(input.id) ? ' '+notices.get(input.id)!.replaceAll('](00_inbox/','](../../00_inbox/') : ''}`;
+  const ref = (input: Input): string => `[${input.id}](../../${input.path}) [${inputWhen(input, iso => `${dateLabel(iso, config.timezone)} ${config.timezone}`)} 出典:${plain(input.source)}${input.tool ? `/${plain(input.tool)}` : ''} ${input.kind === 'action' ? actionName(input) : input.origin === 'ai-self-report' ? 'AI自己申告/ai-self-report・未検証' : '利用者メモ・未検証'}${input.project === projectId ? '' : '・帰属候補'}]${notices.get(input.id) ? ' '+notices.get(input.id)!.replaceAll('](00_inbox/','](../../00_inbox/') : ''}`;
   const row = (text: string, input: Input, label = ''): string => `- ${label}${plain(text)} ${ref(input)}`;
   // 本人が完了・解決と報告した項目は該当欄から外し、「解決済み・完了」へ移す。項目一覧はアプリ・CLIからの報告の照合に使う。
   // AIの読み違いなどの「誤り」として外した項目も欄から外すが、完了・解決とは分けて理由と一緒に示す。
@@ -194,17 +195,23 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     }
     return resolution ? [] : [`${row(text, input, label)}${mark}${key}`];
   };
-  const current = latest?.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => row(item.text, latest.input)) ?? [];
+  const reported = latest?.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => row(item.text, latest.input)) ?? [];
+  // 本人が書いた現在地（統合元で書いたものも続けて読む）。作業要約の現在地と、新しいほうを上に並べる。読めない記録はHOMEとdoctorで示し、ここでは載せない。
+  let written: ProjectCurrentRecord | undefined;
+  try { written = effectiveProjectCurrent((await readProjectCurrents(vault)).records, projects, projectId); } catch { /* 上のとおり。 */ }
+  const own = written ? projectCurrentRows(written, config.timezone) : [];
+  const current = written && latest && Date.parse(latest.input.occurred_at) > Date.parse(written.written_at) ? [...reported, ...own] : [...own, ...reported];
   // 本人が追加した行動を先に、作業要約の次の一手を後に並べる。
-  const own = actions.flatMap(unit => {
-    const root = unit.chain.root, text = unit.chain.latest.text, rows = entry('next', text, root, ACTION_LABEL), item = items.get(itemKey(projectId, 'next', root.id, text));
+  // 本人が足した問い（決めたいこと）は、同じく未解決の先頭に並べる。
+  const ownRows = (section: ActionSection) => actions.filter(u => actionSection(u.chain.root) === section).flatMap(unit => {
+    const root = unit.chain.root, text = unit.chain.latest.text, rows = entry(section, text, root, actionLabel(section)), item = items.get(itemKey(projectId, section, root.id, text));
     const from = actionSource(root);
     if (item) item.action = from ? { from } : {};
     return rows;
   });
   const taken = (input: Input, text: string, section?: ItemSection) => converted.has(sourceRef(input.id, text)) || (section !== undefined && convertedKeys.has(itemKey(projectId, section, input.id, text)));
-  const next = [...own, ...(latest?.result.extracted.next.filter((item) => item.status === 'confirmed' && !taken(latest.input, item.text, 'next')).flatMap((item) => entry('next', item.text, latest.input)) ?? [])];
-  const proposals: { row: string; input_id: string; text: string }[] = []; const open: string[] = [];
+  const next = [...ownRows('next'), ...(latest?.result.extracted.next.filter((item) => item.status === 'confirmed' && !taken(latest.input, item.text, 'next')).flatMap((item) => entry('next', item.text, latest.input)) ?? [])];
+  const proposals: { row: string; input_id: string; text: string }[] = []; const open: string[] = ownRows('open');
   const propose = (text: string, input: Input, label: string) => { if (!taken(input, text)) proposals.push({ row: row(text, input, label), input_id: input.id, text }); };
   // 「やることに確定」した未解決の行（項目キーで指した行）は載せない。記録は引き取ったときに行動へ写してある。
   // キーのない提案の行から引き取ったときの、同じメモ・同じ文面の未解決は、後でmergeProposalCopiesが外す。
@@ -392,9 +399,9 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   // 欄が空になった理由。誤りとして外した項目だけで空になったときは、完了・解決と書かない。
   const closedNote = (section: ItemSection, reported: string) => [...items.values()].some(i => i.section === section && i.resolution && i.resolution.action !== 'exclude') ? reported : '誤りとして外した項目のみ';
   // 本人が書いた望む結果・やらないことを先頭に置く（定義を変えたときと、手で書き換えた定義をcycleで見つけたときに作り直す）。
-  const auto = `\n${definitionSections(projects.find(p => p.id === projectId))}# 現在地\n${current.join('\n') || fallback}\n\n# 次の一手\n${next.join('\n') || ((latest || actions.length) && [...items.values()].some(i => i.section === 'next') ? `- 残っている次の一手はありません（${closedNote('next', '完了報告済み')}）` : fallback)}\n\n## 提案\n${[...new Set(proposalRows)].join('\n') || '- 提案はありません'}\n\n# 未解決\n${[...new Set(open)].join('\n') || ([...items.values()].some(i => i.section === 'open') ? `- 残っている未解決はありません（${closedNote('open', '解決報告済み')}）` : '- 不明（未解決事項の確認が必要です）')}\n${hintRows.length ? `\n# 片付いたかも（AI推定・本人の確認待ち）\nメモの記述から、片付いた可能性がある項目です。AIの推定で、まだ完了・解決にはしていません。アプリで確認するか、\`ctx item list\`でキーを確かめて\`ctx item resolve\`（違う場合は\`ctx item dismiss-hint\`）を使ってください。\n${hintRows.join('\n')}\n` : ''}${done.length ? `\n# 解決済み・完了（本人報告）\n${done.join('\n')}\n` : ''}${excluded.length ? `\n# 誤りとして外した項目（本人報告）\nAIの読み違いなどとして、本人が外した項目です。完了・解決ではありません。理由と一言は、次からの整理でAIへ渡します。戻すときはアプリか\`ctx item reopen\`を使ってください。\n${excluded.join('\n')}\n` : ''}${folded.entries.length ? `\n# まとめた似た行（自動）\nほぼ同じ内容の行を、→の先の行へまとめました。欄には→の先の行だけを載せています。分けるときはアプリか\`ctx item unfold\`を使ってください。\n${foldSectionRows(folded.entries, plain).join('\n')}\n` : ''}`;
+  const auto = `\n${definitionSections(projects.find(p => p.id === projectId))}# 現在地\n${current.join('\n') || fallback}\n\n# 次の一手\n${next.join('\n') || ((latest || actions.some(u => actionSection(u.chain.root) === 'next')) && [...items.values()].some(i => i.section === 'next') ? `- 残っている次の一手はありません（${closedNote('next', '完了報告済み')}）` : fallback)}\n\n## 提案\n${[...new Set(proposalRows)].join('\n') || '- 提案はありません'}\n\n# 未解決\n${[...new Set(open)].join('\n') || ([...items.values()].some(i => i.section === 'open') ? `- 残っている未解決はありません（${closedNote('open', '解決報告済み')}）` : '- 不明（未解決事項の確認が必要です）')}\n${hintRows.length ? `\n# 片付いたかも（AI推定・本人の確認待ち）\nメモの記述から、片付いた可能性がある項目です。AIの推定で、まだ完了・解決にはしていません。アプリで確認するか、\`ctx item list\`でキーを確かめて\`ctx item resolve\`（違う場合は\`ctx item dismiss-hint\`）を使ってください。\n${hintRows.join('\n')}\n` : ''}${done.length ? `\n# 解決済み・完了（本人報告）\n${done.join('\n')}\n` : ''}${excluded.length ? `\n# 誤りとして外した項目（本人報告）\nAIの読み違いなどとして、本人が外した項目です。完了・解決ではありません。理由と一言は、次からの整理でAIへ渡します。戻すときはアプリか\`ctx item reopen\`を使ってください。\n${excluded.join('\n')}\n` : ''}${folded.entries.length ? `\n# まとめた似た行（自動）\nほぼ同じ内容の行を、→の先の行へまとめました。欄には→の先の行だけを載せています。分けるときはアプリか\`ctx item unfold\`を使ってください。\n${foldSectionRows(folded.entries, plain).join('\n')}\n` : ''}`;
   // 項目一覧はNOWの手動編集と無関係に、常に最新の整理結果から書き直す。
-  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(listedProposals.length ? { proposals: listedProposals } : {}) }, null, 2) + '\n');
+  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(written ? { current: { id: written.id, lines: written.lines, written_at: written.written_at } } : {}), ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(listedProposals.length ? { proposals: listedProposals } : {}) }, null, 2) + '\n');
   // NOWは書く直前に読み、手編集の有無を判定する（読んでから書くまでの間に同期で届いた手編集を上書きしにくくする）。
   const relative = `10_projects/${projectId}/NOW.md`; const existing = await vault.read(relative);
   let before = `${manualPlaceholder}\n\n`; let after = '\n'; let oldMeta: Record<string, unknown> = {}; let conflict = false;
@@ -461,6 +468,20 @@ export async function nowOutcomeOutdated(vault: Vault, project: Project): Promis
     if (!region || parsed.meta.generated_hash !== `sha256:${hash(region.auto)}`) return false;
     return !region.auto.startsWith(`\n${definitionSections(project)}# 現在地\n`);
   } catch { return false; }
+}
+/**
+ * NOWに載せた本人の現在地が、今効いている記録と合っていないプロジェクトのID。記録した後・NOWを作り直す前に止まったときのために、cycleで合わせる。
+ * 自動領域が手で変えられたNOWでも項目一覧は書き直しているので、そちらと比べる（作り直しを繰り返さない）。
+ */
+export async function projectCurrentsOutdated(vault: Vault, projects: Project[]): Promise<Set<string>> {
+  const outdated = new Set<string>();
+  let records: ProjectCurrentRecord[];
+  try { records = (await readProjectCurrents(vault)).records; } catch { return outdated; }
+  // 一度も書いていないプロジェクトは確かめない。
+  for (const id of new Set(records.flatMap(r => [r.project_id, resolveProject(projects, r.project_id)]))) {
+    try { const listed = await readNowItems(vault, id); if (listed?.current?.id !== effectiveProjectCurrent(records, projects, id)?.id) outdated.add(id); } catch { /* 読めない項目一覧はdoctorで示す。 */ }
+  }
+  return outdated;
 }
 /** 定例の回を最後に完了した日時（記録から。統合元の回は統合先のものとして数え、見送りは数えない）。完了した回がなければundefined。 */
 async function lastOccurrenceAt(vault: Vault, projectId: string): Promise<string | undefined> {

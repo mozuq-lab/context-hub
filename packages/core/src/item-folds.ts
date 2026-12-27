@@ -117,8 +117,14 @@ const sectionRank: Record<FoldSection, number> = { next: 0, open: 1, proposal: 2
 export function foldOrder(a: FoldRow, b: FoldRow): number {
   return Number(!a.own) - Number(!b.own) || sectionRank[a.section] - sectionRank[b.section] || a.at - b.at || a.key.localeCompare(b.key);
 }
+/**
+ * 欄の組み合わせとして、leadがmemberの代表になれるか。本人が未解決へ足した問いには、次の一手の行をまとめない
+ * （まとめると、決まっている次の一手が、まだ決めていない問いの陰に隠れて次の一手の欄から消えるため）。
+ */
+export const canLeadSection = (lead: Pick<FoldRow, 'own' | 'section'>, member: Pick<FoldRow, 'section'>): boolean => !(lead.own && lead.section === 'open' && member.section === 'next');
 /** この行を代表にして、memberをまとめられるか。片付いた代表には、解決より前の根拠の行だけをまとめる。 */
 function canLead(lead: FoldRow, member: FoldRow): boolean {
+  if (!canLeadSection(lead, member)) return false;
   if (!lead.resolution) return true;
   if (lead.resolution.action === 'exclude') return false;
   return member.at <= Date.parse(lead.resolution.at);

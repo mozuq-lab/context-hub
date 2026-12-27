@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { capture as captureInput, inputIdSchema, parseInput } from '../../capture.js';
+import { ACTION_SECTION_KEY } from '../../actions.js';
 import { workedItemsSchema } from '../../worked-items.js';
 import { correctInput } from '../../corrections.js';
 import { projectIdSchema } from '../../projects.js';
@@ -23,6 +24,7 @@ import { requestBase, requireMemoText } from '../fields.js';
 const inputResult = z.object({ inputId: inputIdSchema, path: z.string(), receivedAt: z.string(), deduped: z.boolean() }).strict();
 
 // kind: actionは本人が直接追加する次の一手。projectを省くとプロジェクト未定の次の一手に載る。本文は1行・200文字以内（本体のcaptureが検証する）。
+// metaのaction_sectionをopenにすると、次の一手ではなくプロジェクトの未解決に、本人が追加した問い（決めたいこと）として載せる。
 // happened_onは本人が後から記録した出来事の日付。occurred_atは実際に書いた日時のまま送る（actionには付けられない）。
 // continuesは続きとして書いたときの前のメモの入力ID（actionには付けられない）。projectを省くと前のメモで指定したプロジェクトを引き継ぐ。
 // effortとcontextsは、行動（kind: action）を追加するときに一緒に付ける手間の目安と場所・道具の札（本体が行動の記録として書く）。
@@ -36,6 +38,7 @@ export const capture = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), firmness: dueFirmnessSchema.optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), worked_items: workedItemsSchema.optional(), about_item: itemKeySchema.optional(), text: z.string() }).strict()
     .refine(v => v.about_item === undefined || (v.kind === 'memo' && v.continues === undefined), '項目について書けるのはメモだけで、前のメモの続きとは一緒に使えません')
     .refine(v => v.kind !== 'action' || v.continues === undefined, '行動には前のメモを指定できません')
+    .refine(v => v.kind !== 'action' || v.meta?.[ACTION_SECTION_KEY] === undefined || v.project !== undefined, '問い（未解決）はプロジェクトを指定して追加してください')
     .refine(v => v.kind === 'action' || (v.effort === undefined && v.contexts === undefined), '手間の目安と札は行動にだけ付けられます')
     .refine(v => v.kind === 'action' || (v.due === undefined && v.repeat === undefined), '期日と繰り返しは行動にだけ付けられます')
     .refine(v => v.repeat === undefined || v.due !== undefined, '繰り返しには期日が必要です')

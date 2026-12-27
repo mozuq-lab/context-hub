@@ -4,15 +4,18 @@ import { receiptSchema } from './views.js';
 import { associatedProjects } from './views.js';
 import { readEffectiveInputs, correctionNotice, type EffectiveInput } from './effective-inputs.js';
 import { readInputs } from './capture.js';
+import { actionName } from './actions.js';
+import { effectiveProjectCurrent, projectCurrentStale, readProjectCurrents } from './project-current.js';
+import { todayIn } from './item-schedules.js';
 import { readCorrectionChains } from './corrections.js';
 import { OUTCOME_HEADING, outcomeSection, readProjects, projectIdSchema, resolveProject } from './projects.js';
 import { NOT_DOING_HEADING, notDoingSection } from './project-not-doing.js';
 import { Vault, parseMarkdown, hash } from './storage.js';
 import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
-import type { HubConfig, Input } from './types.js';
+import type { HubConfig, Input, Project } from './types.js';
 import { redactText, secretSettings } from './secrets.js';
 import { readIdeaGroupMap } from './idea-links.js';
-import { inputWhen } from './happened.js';
+import { inputWhen, localDate } from './happened.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from './reference-marks.js';
 import { nowText, sliceUnits } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
@@ -37,9 +40,9 @@ function inputLine(input: Input, maxText = 200, hide: (text: string) => string =
   return `- [${input.id}](${input.path}) | ${inputWhen(input, displayTime)} | ${input.source}${input.origin === 'ai-self-report' ? ' / AI自己報告（独立検証なし）' : ''}\n  ${sliceUnits(text,0,maxText).replace(/\r?\n/g,' ')}${text.length > maxText ? '…' : ''}`;
 }
 /** 本人が直接追加した行動の状態。モデルで整理しないため、処理記録を持たない。 */
-const actionStatus = '本人が追加した行動（整理しません）';
+const actionStatus = (root: Input) => `${actionName(root)}（整理しません）`;
 async function receiptStatus(vault: Vault, input: Input, root?: Input): Promise<string> {
-  if ((root ?? input).kind === 'action') return actionStatus;
+  if ((root ?? input).kind === 'action') return actionStatus(root ?? input);
   const raw = await vault.read(`90_system/receipts/${input.id}.json`);
   if (!raw) return '未整理';
   try { const receipt = receiptSchema.parse(JSON.parse(raw)); if (receipt.input_id !== input.id) return '処理記録不正'; return receipt.status === 'organized' ? '整理済み' : '失敗'; } catch { return '処理記録不正'; }
@@ -246,6 +249,14 @@ async function statusNoteSection(vault: Vault, project: { id: string; status: st
   if (!closing) return '';
   return `# ${statusNoteLabels[closing.status]}（${projectStatusLabels[closing.status]}にしたとき・${displayTime(closing.changedAt)}）\n${closing.note.split('\n').map(l => `- ${nowText(l)}`).join('\n')}\n\n`;
 }
+/** 本人が書いた現在地の後に記録が増えていて、日がたっているときの注意。 */
+async function staleCurrentNotice(config: HubConfig, projects: Project[], project: string, mine: EffectiveInput[]): Promise<string> {
+  let written;
+  try { written = effectiveProjectCurrent((await readProjectCurrents(new Vault(config))).records, projects, project); } catch { return ''; }
+  if (!written) return '';
+  const at = Date.parse(written.written_at), since = mine.filter(e => e.chain.root.kind !== 'action' && Date.parse(e.chain.root.occurred_at) > at).length, writtenOn = localDate(written.written_at, config.timezone);
+  return projectCurrentStale(writtenOn, todayIn(config.timezone), since) ? `注意: 本人が書いた現在地（${writtenOn}）の後に、記録が${since}件あります。今とは違うことがあります。` : '';
+}
 /**
  * プロジェクトの現在地。末尾に、本人が決めたことの直近の数件を添える（NOWと整理用のモデルへ渡す資料には載せない）。
  * personalがfalseなら、決めたことは問いと決めた日だけにする（MCPで設定mcp.includePersonalNotesが無効なとき）。
@@ -259,7 +270,8 @@ export async function resume(config: HubConfig, project: string, { personal = tr
   if (target !== project) return `注意: ${requested.title}（${project}）は統合済みです。統合先の現在地を示します。\n\n${await resume(config, target, { personal })}`;
   const definition = requested;
   const path = `10_projects/${project}/NOW.md`, raw = await new Vault(config).read(path);
-  const notices=(await readEffectiveInputs(config)).filter(e=>e.pendingCorrection&&(e.chain.root.project===project||(e.receipt&&associatedProjects(e.chain.root,e.receipt,config).includes(project)))).map(correctionNotice).join('\n');
+  const mine=(await readEffectiveInputs(config)).filter(e=>e.chain.root.project===project||(e.receipt&&associatedProjects(e.chain.root,e.receipt,config).includes(project)));
+  const notices=[...mine.filter(e=>e.pendingCorrection).map(correctionNotice),await staleCurrentNotice(config,projects,project,mine)].filter(Boolean).join('\n');
   // 望む結果は今の定義から示す（NOWに載せた欄は、手で書き換えた定義をまだ反映していないことがあるため置き換える）。
   // 休止・完了で、切り替えたときに本人が残した締めのひとこと（再開の手がかりなど）を望む結果の前に添える。壊れた状態の記録はdoctorで示し、ここでは省く。
   // やらないことも今の定義から、望む結果の後に示す（別のAIが範囲を広げないように）。
@@ -356,7 +368,7 @@ export async function bundle(config: HubConfig, ids: string[], maxChars = config
       const status = await receiptStatus(vault, latest, root);
       const lines = [
         `## [${root.id}](${root.path}) | ${inputWhen(root, displayTime)} | ${oneLine(root.source)}${root.origin === 'ai-self-report' ? ' / AI自己報告（独立検証なし）' : ''}`,
-        `種類: ${kindLabels[root.kind]} / 状態: ${status}`,
+        `種類: ${root.kind === 'action' ? actionName(root) : kindLabels[root.kind]} / 状態: ${status}`,
         ...(owned ? [`プロジェクト: ${projects.get(owned) ?? owned}（${owned}、本人指定）`] : []),
         ...(estimated.length ? [`関連候補（AI推定、帰属未確定）: ${estimated.map(p => `${projects.get(p) ?? p}（${p}）`).join(', ')}`] : []),
         ...(unit.chain.revisions.length ? [correctionNotice(unit)] : []),

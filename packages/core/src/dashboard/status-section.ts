@@ -1,5 +1,6 @@
 import { pendingOrganizeRetries,readOrganizeRetries } from '../organize-retries.js';
 import { hash } from '../storage.js';
+import { actionName } from '../actions.js';
 import { decodeIntake } from '../intake-format.js';
 import { correctionNotice,type EffectiveInput } from '../effective-inputs.js';
 import { intakePaths,intakeErrorSchema,isIntakeRefusal,type readIntakeReceipts } from '../intake.js';
@@ -33,7 +34,7 @@ export async function receiptStatus(config:HubConfig,vault:Vault,{clock,acks,rec
  // 本人が直接追加した行動はモデルで整理しないため、整理待ちに数えない。
  // 本人がやり直しを頼んだ失敗は、次の整理で試すことを示す（記録を読めなければ示さず、doctorで示す）。
  let retrying=new Set<string>();try{retrying=pendingOrganizeRetries((await readOrganizeRetries(vault)).records,receiptsById);}catch{/* 上のとおり。 */}
- const inputRows=effective.map(unit=>{const latest=receiptsById.get(unit.chain.latest.id),action=unit.chain.root.kind==='action';return{row:`- [${unit.chain.root.id}](${unit.chain.root.path}): ${action?'本人が追加した行動（整理しません）':latest?.status==='organized'?'整理済み':latest?.status==='failed'?retrying.has(unit.chain.latest.id)?'整理失敗（やり直しを頼まれています。次の整理で試します）':'整理失敗':'整理待ち'}${unit.chain.revisions.length?' / '+correctionNotice(unit):''}`,routine:action||latest?.status==='organized',at:Date.parse(unit.chain.root.received_at)};});
+ const inputRows=effective.map(unit=>{const latest=receiptsById.get(unit.chain.latest.id),action=unit.chain.root.kind==='action';return{row:`- [${unit.chain.root.id}](${unit.chain.root.path}): ${action?`${actionName(unit.chain.root)}（整理しません）`:latest?.status==='organized'?'整理済み':latest?.status==='failed'?retrying.has(unit.chain.latest.id)?'整理失敗（やり直しを頼まれています。次の整理で試します）':'整理失敗':'整理待ち'}${unit.chain.revisions.length?' / '+correctionNotice(unit):''}`,routine:action||latest?.status==='organized',at:Date.parse(unit.chain.root.received_at)};});
  statuses.push(...recentRoutine(inputRows,'整理済み'));
  // 件数は1行にまとめて先に示す。行の一覧は対応が要るものと直近の分だけにし、全件はアプリの受付状況に任せる。
  const waitingIntake=intakeRows.filter(r=>!r.routine).length,failedInputs=effective.filter(u=>receiptsById.get(u.chain.latest.id)?.status==='failed').length,waitingInputs=inputRows.filter(r=>!r.routine).length-failedInputs;

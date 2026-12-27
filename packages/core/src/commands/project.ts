@@ -19,6 +19,7 @@ import { todayIn } from '../item-schedules.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
 import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX } from '../project-not-doing.js';
+import { PROJECT_CURRENT_LINES, PROJECT_CURRENT_LINE_CHARS, effectiveProjectCurrent, readProjectCurrents, setProjectCurrent, splitProjectCurrent } from '../project-current.js';
 import { cliEventId, collect, dateOrMonthsArg, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 
 /** project: 人によるプロジェクト管理（作成・状態・領域・節目・数字・懸念・定義の編集・統合・候補の採否）。 */
@@ -31,6 +32,7 @@ export const registerProject: RegisterCommand = (program, config) => {
   milestoneCommand(project, config);
   metricCommand(project, config);
   concernCommand(project, config);
+  currentCommand(project, config);
   editCommand(project, config);
   keywordHintsCommand(project, config);
   mergeCommand(project, config);
@@ -285,6 +287,26 @@ function concernCommand(project: Command, config: LoadConfig): void {
         if (action !== 'remove') closed.push({ id: target.id, outcome: action === 'occurred' ? 'occurred' : 'cleared' });
       }
       const result = await setProjectConcerns(c, { projectId: id, base: latest?.id ?? null, concerns: drafts, ...(closed.length ? { closed } : {}), decidedAt: new Date().toISOString(), source: 'cli' });
+      await rebuildDashboard(c);
+      output(result);
+    });
+}
+
+function currentCommand(project: Command, config: LoadConfig): void {
+  project.command('current <id>').description(`プロジェクトの現在地を、本人が自分の言葉で書く（${PROJECT_CURRENT_LINES}行まで・1行${PROJECT_CURRENT_LINE_CHARS}文字以内）。NOWの現在地に、本人が書いたものとして日付付きで載る。前に書いたものは経緯に残る。AIは書かず、次の一手・未解決は変えない。指定がなければ今の現在地を示す`)
+    .option('--line <text>', '現在地の1行（複数指定すると、指定した順に並べる）', collect, [])
+    .option('--clear', '書いた現在地を下げる（経緯には残る）')
+    .option('--base <id>', '確かめた現在地の記録のID（今の記録と違えば書かない。省くと今の記録に続けて書く）')
+    .option('--confirm', '現在地を確認した本人による変更（変えるときに必要）')
+    .action(async (id, opts) => {
+      const c = await config(), lines = opts.line as string[], projects = await readProjects(c);
+      if (!projects.some(p => p.id === id)) throw new Error('プロジェクトが見つかりません');
+      const current = effectiveProjectCurrent((await readProjectCurrents(new Vault(c))).records, projects, id);
+      if (!lines.length && !opts.clear) { output({ projectId: id, currentId: current?.id ?? null, lines: current?.lines ?? [], writtenAt: current?.written_at ?? null }); return; }
+      if (lines.length && opts.clear) throw new Error('--lineと--clearは同時に指定できません');
+      if (lines.some(l => !splitProjectCurrent(l).length)) throw new Error('--lineが空です（下げるときは--clearを使います）');
+      if (!opts.confirm) throw new Error('現在地を書くときは--confirmを指定してください');
+      const result = await setProjectCurrent(c, { projectId: id, base: opts.base ?? current?.id ?? null, text: lines.join('\n'), writtenAt: new Date().toISOString(), source: 'cli' });
       await rebuildDashboard(c);
       output(result);
     });

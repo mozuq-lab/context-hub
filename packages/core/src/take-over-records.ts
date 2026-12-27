@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { Vault } from './storage.js';
 import { readProjects, resolveProject } from './projects.js';
 import { readInputs } from './capture.js';
-import { actionSource } from './actions.js';
+import { actionSection, actionSource, type ActionSection } from './actions.js';
 import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemKey, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
 import { dueFirmnessSchema, effectiveItemRecords, effectiveSchedules, firmnessForDue, readItemSchedules, repeatForDue, repeatRuleSchema, scheduleDateSchema, schedulePath, takeOverEvent, type DueFirmness, type ItemSchedule, type RepeatRule } from './item-schedules.js';
 import { effortPath, itemEffortSchema, readItemEfforts, type ItemEffort, type ItemEffortRecord } from './item-efforts.js';
@@ -13,7 +13,7 @@ import { itemMarkJson, itemMarkKind, itemMarkKinds } from './item-mark-kinds.js'
 import type { HubConfig } from './types.js';
 
 /** 引き取った行動。scopeは行動の置き場のプロジェクト（省略はプロジェクト未定）、textは保存した行動の本文。 */
-export interface TakenOverAction { inputId: string; scope?: string; text: string; fromKey: string; source: string }
+export interface TakenOverAction { inputId: string; scope?: string; /** 行動を載せる欄（省略は次の一手。openは問い）。 */ section?: ActionSection; text: string; fromKey: string; source: string }
 
 /**
  * AIの行を「やることに確定」で引き取ったとき、元の行に効いていた期日・見直す日・繰り返しと手間の目安、場所・道具の札、添えた資料、連絡待ちの印、次に話すことの印、頼まれたことの印、AIに任せるの印、「いつかやる」、手順、取りかかり中の印、
@@ -26,14 +26,14 @@ export interface TakenOverAction { inputId: string; scope?: string; text: string
 export async function carryTakenOverRecordsLocked(config: HubConfig, vault: Vault, action: TakenOverAction): Promise<void> {
   const source = await findSourceRow(config, vault, action.fromKey);
   if (!source || source.item.resolution) return;
-  const scope = action.scope ?? UNASSIGNED_SCOPE, key = itemKey(scope, 'next', action.inputId, action.text), now = new Date().toISOString();
-  const resolved = activeResolutions(await readItemResolutions(vault), source.scope), base = { schema_version: 1 as const, project_id: scope, item_key: key, section: 'next' as const, text: action.text, input_id: action.inputId, source: action.source, created_at: now };
+  const scope = action.scope ?? UNASSIGNED_SCOPE, section = action.section ?? 'next', key = itemKey(scope, section, action.inputId, action.text), now = new Date().toISOString();
+  const resolved = activeResolutions(await readItemResolutions(vault), source.scope), base = { schema_version: 1 as const, project_id: scope, item_key: key, section, text: action.text, input_id: action.inputId, source: action.source, created_at: now };
   for (const kind of itemMarkKinds) {
     // 先に済ませることは、プロジェクトの項目にだけ付けられる（プロジェクト未定へ引き取った行動には写さない）。
     if (kind.takeOver === 'project' && scope === UNASSIGNED_SCOPE) continue;
     // 節目はプロジェクトのものなので、同じプロジェクトの行動へ引き取ったときだけ写す（別のプロジェクト・プロジェクト未定では節目なし）。
-    // 選択肢（custom）は未解決にだけ並べるので、次の一手の行動へは写さない。
-    if (kind.takeOver === 'custom' && (kind.kind !== 'milestone' || scope === UNASSIGNED_SCOPE || scope !== source.scope)) continue;
+    // 選択肢（custom）は未解決にだけ並べるので、次の一手の行動へは写さず、別のプロジェクトへ移した問いにだけ写す。
+    if (kind.takeOver === 'custom' && (kind.kind === 'options' ? section !== 'open' : kind.kind !== 'milestone' || scope === UNASSIGNED_SCOPE || scope !== source.scope)) continue;
     const { records } = await kind.read(vault), found = effectiveItemRecords(records, source.scope, source.items, resolved, kind.cleared).byKey.get(action.fromKey);
     if (!found || records.some(r => r.source_event_id === takeOverEvent(action.inputId, found.id))) continue;
     // 今の並びにあり、越えていない節目だけを引き継ぐ（越えた節目には新しく入れられないのと同じ）。
@@ -61,9 +61,9 @@ const actionTagEvent = (inputId: string) => `action-add:${inputId}`;
  * 期日は日付の全体のうち期日だけを置き換える。元の行の見直す日は保ち、繰り返しは添えなければ元の行のものを保つ（期日の依頼で繰り返しを省いたときと同じ。nullは付けない）。
  * 元の行の日付は、一覧が行動に効かせるものと同じ決め方で探す（写した記録のほか、項目キーなしで引き取った同じ置き場の元の行の記録も、[from]からたどる）。
  */
-export async function writeActionTagsLocked(vault: Vault, action: { inputId: string; scope?: string; text: string; source: string; from?: { input_id: string; text: string; key?: string }; effort?: ItemEffort; contexts?: string[]; due?: string; repeat?: RepeatRule | null; firmness?: DueFirmness | null }): Promise<void> {
-  const scope = action.scope ?? UNASSIGNED_SCOPE, event = actionTagEvent(action.inputId), now = new Date().toISOString();
-  const base = { schema_version: 1 as const, project_id: scope, item_key: itemKey(scope, 'next', action.inputId, action.text), section: 'next' as const, text: action.text, input_id: action.inputId, source: action.source, source_event_id: event, created_at: now };
+export async function writeActionTagsLocked(vault: Vault, action: { inputId: string; scope?: string; section?: ActionSection; text: string; source: string; from?: { input_id: string; text: string; key?: string }; effort?: ItemEffort; contexts?: string[]; due?: string; repeat?: RepeatRule | null; firmness?: DueFirmness | null }): Promise<void> {
+  const scope = action.scope ?? UNASSIGNED_SCOPE, section = action.section ?? 'next', event = actionTagEvent(action.inputId), now = new Date().toISOString();
+  const base = { schema_version: 1 as const, project_id: scope, item_key: itemKey(scope, section, action.inputId, action.text), section, text: action.text, input_id: action.inputId, source: action.source, source_event_id: event, created_at: now };
   if (action.effort !== undefined && !(await readItemEfforts(vault, { raw: true })).records.some(r => r.input_id === action.inputId && !r.source_event_id?.startsWith('take-over:'))) {
     const record: ItemEffortRecord = { ...base, id: `EFF-${ulid()}`, effort: action.effort };
     if (!await vault.create(effortPath(record.id), itemMarkJson(itemMarkKind('effort'), record))) throw new Error('手間の目安の記録が競合しました');
@@ -77,7 +77,7 @@ export async function writeActionTagsLocked(vault: Vault, action: { inputId: str
     if (!mine.some(r => !r.source_event_id?.startsWith('take-over:'))) {
       // 元の行から引き継ぐ日付。行動だけの一覧として読み、一覧と同じ規則（同じ入力の記録・引き取った元の行の記録のうち最新）で選ぶ。
       const resolved = activeResolutions(await readItemResolutions(vault), scope);
-      const carried = effectiveSchedules((await readItemSchedules(vault)).records, scope, [{ key: base.item_key, section: 'next', text: action.text, resolution: null, input_id: action.inputId, action: action.from ? { from: action.from } : {} }], resolved).byKey.get(base.item_key);
+      const carried = effectiveSchedules((await readItemSchedules(vault)).records, scope, [{ key: base.item_key, section, text: action.text, resolution: null, input_id: action.inputId, action: action.from ? { from: action.from } : {} }], resolved).byKey.get(base.item_key);
       const repeat = repeatForDue(carried, action.repeat, action.due), firmness = firmnessForDue(carried, action.firmness, action.due);
       const record: ItemSchedule = { ...base, id: `SCH-${ulid()}`, due: action.due, review_after: carried?.review_after ?? null, ...(repeat ? { repeat } : {}), ...(firmness ? { firmness } : {}) };
       if (!await vault.create(schedulePath(record.id), itemMarkJson(itemMarkKind('schedule'), record))) throw new Error('日付の記録が競合しました');
@@ -95,8 +95,12 @@ export async function movedActionSourceLocked(config: HubConfig, vault: Vault, r
   const from = actionSource({ kind: 'action', meta: request.meta });
   if (!from) return undefined;
   const inputs = await readInputs(config), original = inputs.find(i => i.id === from.input_id && i.kind === 'action');
-  if (!original) return undefined;
   if (request.sourceEventId !== undefined && inputs.some(i => i.source === request.source && i.source_event_id === request.sourceEventId)) return undefined;
+  // 問いとして足し直せるのは、本人が足した問い（別のプロジェクトへ移すとき）だけ。次の一手やAIの行を問いに変える操作はない。
+  if (actionSection(request) === 'open' && !(original && actionSection(original) === 'open')) throw new ItemTargetError({ code: 'item-missing' }, '別のプロジェクトへ移せるのは、本人が追加した問いだけです。再読込して確かめてください');
+  if (!original) return undefined;
+  // 問いを次の一手として足し直す依頼も断る（欄を知らない古い端末の「移す」など）。黙って欄が変わり、並べた選択肢も失われるため。
+  if (actionSection(original) !== actionSection(request)) throw new ItemTargetError({ code: 'item-missing' }, '本人が追加した問いは、次の一手としては移せません。アプリを更新するか、未解決のまま別のプロジェクトへ移してください');
   // 同じ行動を2回移すと、行動が2つになり、後の行動には記録が写らない。
   if (inputs.some(i => actionSource(i)?.input_id === original.id)) throw new ItemTargetError({ code: 'item-missing' }, 'この行動は既に別の置き場へ移しています。再読込して、移した先で操作してください');
   const scope = original.project === undefined ? UNASSIGNED_SCOPE : resolveProject(await readProjects(config), original.project);

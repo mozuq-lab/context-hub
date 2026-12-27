@@ -5,9 +5,12 @@ import type { Input } from './types.js';
  * 本人が直接「次の一手」に載せる行動（入力の種類 action）。
  * 本人の言葉のまま原文として保存し、モデルの整理には回さない。指定したプロジェクトのNOWに「本人が追加」として載せ、
  * 本人が完了・誤りとして外すと報告するまで、新しい作業要約が届いても残す。完了報告・期日は既存のNOW項目の操作をそのまま使う。
+ * metaのaction_sectionがopenのものは、次の一手ではなく「未解決」に「本人が追加した問い」として載せる（決めたいこと）。
  */
 export const ACTION_TEXT_CHARS = 200;
 export const ACTION_LABEL = '本人が追加: ';
+/** 本人が「未解決」に直接足した問い（決めたいこと）の行の区分。「未解決: 」を添えない一覧でも、問いだと分かる名前にする。 */
+export const QUESTION_LABEL = '本人が追加した問い: ';
 /**
  * 行動1件の文面。1行・200文字以内（UTF-16の単位で数える）で、制御文字・行区切り・段落区切り・文字の向きを変える制御と前後の空白を含めない
  * （NOWの1行と項目一覧に本人の言葉のまま載せるため。向きの制御は、見た目と中身を食い違わせるため）。
@@ -22,19 +25,41 @@ export const actionTextSchema = z.string().min(1, '行動の文面が空です')
  * - action_from_key: 元の行がNOW項目（キー付き）だったときの項目キー
  */
 export const actionFromKeys = ['action_from_input', 'action_from_text', 'action_from_key'] as const;
+/**
+ * 本人が足した行を載せる欄。省くと「次の一手」（行動）、openは「未解決」（問い。決めたいこと）。入力のmetaに文字列で残す。
+ * 問いはプロジェクトの未解決にだけ載せる（プロジェクト未定の一覧は次の一手だけを扱う）。
+ */
+export const ACTION_SECTION_KEY = 'action_section';
+export const actionSections = ['next', 'open'] as const;
+export type ActionSection = typeof actionSections[number];
 export interface ActionSource { input_id: string; text: string; key?: string }
 // capture.tsから読むため、ほかのモジュールに依存しない（循環を避ける）。
 const fromSchema = z.object({ action_from_input: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/), action_from_text: z.string().min(1).max(2000), action_from_key: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 
-/** 行動のmetaを検証する。元の行への参照は、入力IDと本文の組でだけ付けられる（キーは任意）。それ以外のキーは付けられない。 */
+/** 載せる欄を除いた、元の行への参照のmeta。 */
+function fromMeta(meta: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(Object.entries(meta ?? {}).filter(([key]) => key !== ACTION_SECTION_KEY));
+}
+/** 行動のmetaを検証する。元の行への参照は、入力IDと本文の組でだけ付けられる（キーは任意）。ほかに付けられるのは、載せる欄（action_section）だけ。 */
 export function assertActionMeta(meta: Record<string, string> | undefined): void {
   if (meta === undefined) return;
-  if (!fromSchema.safeParse(meta).success) throw new Error('行動の元の行の参照が不正です（action_from_input・action_from_text・任意のaction_from_keyだけを指定します）');
+  if (ACTION_SECTION_KEY in meta && meta[ACTION_SECTION_KEY] !== 'open') throw new Error('行動を載せる欄（action_section）に指定できるのはopenだけです（次の一手では省きます）');
+  const from = fromMeta(meta);
+  if (ACTION_SECTION_KEY in meta && !Object.keys(from).length) return;
+  if (!fromSchema.safeParse(from).success) throw new Error('行動の元の行の参照が不正です（action_from_input・action_from_text・任意のaction_from_keyだけを指定します）');
 }
+/** 本人が足した行を載せる欄。 */
+export function actionSection(input: Pick<Input, 'meta'>): ActionSection {
+  return input.meta?.[ACTION_SECTION_KEY] === 'open' ? 'open' : 'next';
+}
+/** 本人が足した行の区分（NOWの行頭）。 */
+export const actionLabel = (section: ActionSection): string => section === 'open' ? QUESTION_LABEL : ACTION_LABEL;
+/** 本人が足した行の呼び方（出典・経緯・ふりかえり）。 */
+export const actionName = (input: Pick<Input, 'meta'>): string => actionSection(input) === 'open' ? '本人が追加した問い' : '本人が追加した行動';
 /** 行動の入力から、元の行への参照を読む。参照がない・形式が合わないときはundefined。 */
 export function actionSource(input: Pick<Input, 'kind' | 'meta'>): ActionSource | undefined {
   if (input.kind !== 'action') return undefined;
-  const parsed = fromSchema.safeParse(input.meta ?? {});
+  const parsed = fromSchema.safeParse(fromMeta(input.meta));
   if (!parsed.success) return undefined;
   return { input_id: parsed.data.action_from_input, text: parsed.data.action_from_text, ...(parsed.data.action_from_key ? { key: parsed.data.action_from_key } : {}) };
 }

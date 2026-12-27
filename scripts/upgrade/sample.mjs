@@ -84,6 +84,12 @@ await put({ kind: 'action', occurred_at: at(-11) }, '靴を直す');
 await cycle();
 const memoId = (await receipt(memo)).inputId, mixedId = (await receipt(mixed)).inputId;
 
+// 本人が未解決に足した問いと、本人が書いた現在地（書き直して、前に書いたものを経緯に残す）。
+if (features.action_sections?.includes('open')) await put({ kind: 'action', project: HUB, meta: { action_section: 'open' }, occurred_at: at(-10) }, '配る相手をどうするか');
+const written = await put({ operation: 'project-current', project_id: HUB, base: null, occurred_at: at(-9), confirmed: true }, '試作を3人に見せた');
+await cycle();
+if (written) await put({ operation: 'project-current', project_id: HUB, base: (await receipt(written)).currentId, occurred_at: at(-8), confirmed: true }, '感想を待っている');
+
 // 項目の印（1つの項目に1種類ずつ。重ねて付く組も入れる）と、訂正・見直しなどの記録。
 await mark(HUB, '請求書を出す', { operation: 'item-schedule', due: day(10), review_after: null, repeat: { unit: 'month', every: 1 } });
 await mark(HUB, '利用者に見せる', { operation: 'item-schedule', due: day(-3), review_after: null });
@@ -154,6 +160,6 @@ await put({ project: HUB }, '更新の前に書いて、まだ受け付けられ
 await put({ kind: 'action', project: HUB }, '更新の前に足した行動');
 await settle();
 // 項目一覧に出ない記録のうち、この版が対応していたものの名前。更新の後も、載っていた生成物に残ることを確かめる（compare.mjsのcompareNames）。
-const NAMES = { 'project-milestones': 'β版を配る', 'metric-value': '原稿', goals: '春までにβ版', 'person-definition': '鈴木さん', correct: '画面は2枚に分けたい', 'item-options': '料金の決め方' };
+const NAMES = { 'project-milestones': 'β版を配る', 'metric-value': '原稿', goals: '春までにβ版', 'person-definition': '鈴木さん', correct: '画面は2枚に分けたい', 'item-options': '料金の決め方', 'project-current': '感想を待っている' };
 const names = Object.entries(NAMES).filter(([operation]) => features.operations.includes(operation)).map(([, name]) => name);
 process.stdout.write(JSON.stringify({ names, requests: count, pending: 4, skipped: [...skipped].sort(), operations: features.operations.length }) + '\n');
