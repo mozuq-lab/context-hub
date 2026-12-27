@@ -12,6 +12,7 @@ import {
   INTAKE_FEATURES_PATH, listDelegated, DELEGATION_STALE_DAYS, WORKED_ITEMS_MAX, WORKED_QUOTE_CHARS, workedStates, workedStateLabels, type WorkedItem,
   QUESTION_CHOICES_MAX, QUESTION_CHOICE_CHARS, QUESTION_TEXT_CHARS, hash, questionBySchema, questionChoicesSchema, questionMessage, questionTextSchema,
 } from '@context-hub/core';
+import { registerPrompts } from './prompts.js';
 
 /** 作業要約に付けるツール名の形。Codex・Claude Codeは `codex`・`claude-code` を使う。 */
 export const toolNameSchema = questionBySchema;
@@ -55,6 +56,7 @@ const fold = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').tri
 /**
  * Codex・Claude Codeから使うContextHubのMCPサーバー。
  * 読取は本体のCLIと同じ関数を呼び、出力をそのまま返す（別のAIへ渡るため秘密情報らしい文字列は伏せる）。
+ * 決まった頼み方（プロンプト）は prompts.ts に置き、手順の文だけを返す。
  * 書込は作業要約と、任された項目についての質問を受付ファイル（Input/のREQ）として新規作成するだけで、整理・承認・訂正などの本人操作とモデルの呼び出しは出さない。
  */
 export function createServer(config: HubConfig, options: ServerOptions = {}): McpServer {
@@ -458,6 +460,8 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       ...workedNotes,
     ].join('\n'));
   });
+
+  registerPrompts(server, () => clientTool(server.server.getClientVersion()?.name));
   return server;
 }
 

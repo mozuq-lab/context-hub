@@ -74,12 +74,36 @@ jobs:
       - run: npm ci
       - run: npm run upgrade-check
 
+  # client-contractで試すクライアントの版を決める。公開中の版は、クライアントのReleaseのいちばん新しいものを選ぶ。
+  # 決められないときは失敗として示し、既定ブランチの検査だけを続ける（本体のmergeは止めない）。
+  client-versions:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 5
+    outputs:
+      clients: ${{ steps.clients.outputs.clients }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: clients
+        run: node scripts/client-contract-clients.mjs mozuq-lab/context-hub-flutter-client
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
   # 本体の変更がFlutterクライアントの読取・書込protocolを壊さないかを、クライアントの既定ブランチと、公開中の版（matrixのclient）で検査する。
-  # 公開中の版は、端末のアプリを更新しないままMac miniの本体だけを更新したときの確かめ（参考）。アプリを公開したら新しいタグにする。
+  # 公開中の版は、端末のアプリを更新しないままMac miniの本体だけを更新したときの確かめ（参考）。
   # クライアントの固定submoduleの代わりにこのcommitを置き、Dartテストを実行する。テストはDartが保存した依頼を本体が受理する検査を含む。
   # fixtureと本体出力の比較は、本体の出力を変えるPRでは意図した変更でも必ず差分になり、本体のmerge後までクライアント側で直せない。
   # そのため比較は失敗にせず警告と実行サマリーで示し、Dartテストからは除く。差分は本体のmerge後にクライアント側でfixtureを再生成して解消する。
   client-contract:
+    needs: client-versions
+    # 版を決めるジョブが失敗しても、既定ブランチの検査は飛ばさない。
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Dartテストの失敗は互換性の注意としてPR上に示し、本体のmergeは止めない。
     continue-on-error: true
@@ -87,8 +111,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 空は既定ブランチ、v0.7.0は公開中の版。
-        client: ['', 'v0.7.0']
+        # 空は既定ブランチ、もう1つは公開中の版。
+        client: ${{ fromJSON(needs.client-versions.outputs.clients || '[""]') }}
     name: client-contract${{ matrix.client && format('（公開版 {0}）', matrix.client) }}
     env:
       FLUTTER_VERSION: '3.47.9'
@@ -146,10 +170,19 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
       - name: Dartテスト
         working-directory: client
+        env:
+          CLIENT: ${{ matrix.client }}
         run: |
           flutter --disable-analytics
           flutter pub get
           # fixture比較は前のstepで警告として実行済みのため除く。
           mapfile -t tests < <(find test -name '*_test.dart' ! -name fixture_drift_test.dart | sort)
           if [ "${#tests[@]}" -eq 0 ]; then echo '::error::Dartテストが見つかりません'; exit 1; fi
-          flutter test "${tests[@]}"
+          # 公開済みの版のテストのうち、互換とは関係なく落ちると分かっているものを外す（理由は scripts/client-contract/excluded.mjs）。
+          filter="$(node vendor/context-hub/scripts/client-contract-filter.mjs "$CLIENT")"
+          results="$RUNNER_TEMP/dart-tests.json"
+          code=0
+          flutter test ${filter:+--name "$filter"} --file-reporter "json:$results" "${tests[@]}" || code=$?
+          # 落ちたテストの名前と理由を、実行サマリーと注釈に出す。
+          node vendor/context-hub/scripts/client-contract-report.mjs "$results" . "$CLIENT"
+          exit "$code"
