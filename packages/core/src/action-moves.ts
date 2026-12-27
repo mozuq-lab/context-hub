@@ -1,6 +1,6 @@
 import { Vault } from './storage.js';
 import { capture, readInputs } from './capture.js';
-import { actionSource } from './actions.js';
+import { ACTION_SECTION_KEY, actionSection, actionSource } from './actions.js';
 import { readProjects, resolveProject } from './projects.js';
 import { UNASSIGNED_SCOPE, itemKey, itemScopeSchema, readNowItems } from './item-resolutions.js';
 import type { CaptureResult, HubConfig } from './types.js';
@@ -32,14 +32,15 @@ export async function moveAction(config: HubConfig, request: MoveActionRequest):
       const moved = actionSource(saved);
       if (moved?.key !== request.itemKey || (saved.project ?? UNASSIGNED_SCOPE) !== to) throw new Error('同じ受付IDで別の内容が記録されています。--event-idを確認してください');
       const result = await capture(config, { text: saved.text, kind: 'action', project: saved.project, source: saved.source, sourceEventId: saved.source_event_id, occurredAt: saved.occurred_at, meta: saved.meta });
-      return { ...result, projectId: to, itemKey: itemKey(to, 'next', result.inputId, saved.text) };
+      return { ...result, projectId: to, itemKey: itemKey(to, actionSection(saved), result.inputId, saved.text) };
     }
   }
   const item = (await readNowItems(new Vault(config), from))?.items.find(i => i.key === request.itemKey);
   if (!item) throw new Error('該当する項目がありません。item listで確認してください');
   if (!item.action) throw new Error('移せるのは本人が追加した行動です（AIの行は「やることに確定」します）');
+  if (item.section === 'open' && to === UNASSIGNED_SCOPE) throw new Error('問いはプロジェクト未定へは移せません（プロジェクト未定の一覧は次の一手だけを扱います）');
   if (item.resolution) throw new Error('この行動は既に完了か、却下しています。未解決へ戻してから移してください');
   const result = await capture(config, { text: item.text, kind: 'action', project: to === UNASSIGNED_SCOPE ? undefined : to, source: request.source, sourceEventId: request.sourceEventId, occurredAt: request.occurredAt,
-    meta: { action_from_input: item.input_id, action_from_text: item.text, action_from_key: item.key } });
-  return { ...result, projectId: to, itemKey: itemKey(to, 'next', result.inputId, item.text) };
+    meta: { action_from_input: item.input_id, action_from_text: item.text, action_from_key: item.key, ...(item.section === 'open' ? { [ACTION_SECTION_KEY]: 'open' } : {}) } });
+  return { ...result, projectId: to, itemKey: itemKey(to, item.section, result.inputId, item.text) };
 }

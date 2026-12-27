@@ -44,6 +44,8 @@ const RULES = {
   'progress-stale': '取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上',
   'delegation-stale': 'AIに任せた項目の最後に動いた日（delegationMoved）と、止まっているか（delegationStale）。任せた日・作業したAIの名指し・質問した日・答えた日の最後の日から14日以上。答えを待っている間は止まっていると数えない',
   'memo-blocks': 'メモを話ごとに分けるときのまとまり（memoBlocks）。空行・見出し・いちばん外側の箇条書きで切り、コードブロックの中では切らない。位置はUTF-16の文字数。joinedは前のまとまりとの間に空行がないもの',
+  'project-current-lines': '本人が書いた現在地の行の分け方（parseProjectCurrent）。行頭の箇条書きの印・前後の空白・空の行を除く。3行・1行100文字（コードポイント）を超える・使えない文字があればnull（断る）。空の一覧は下げる',
+  'project-current-stale': '本人が書いた現在地の書き直しを促すか（projectCurrentStale）。書いた後に記録があり、書いた日から14日以上',
   'question-answer': 'AIからの質問への答えの整え方（parseQuestionAnswer）。改行をそろえ、前後の空行と行末の空白を除く。空・500文字（コードポイント）超・20行超・改行以外の制御文字はnull（断る）',
 };
 
@@ -146,6 +148,14 @@ export function buildRuleCases(core) {
     let out = null; try { out = core.parseQuestionAnswer(text); } catch { /* 受け付けない */ }
     add('question-answer', name, { text }, out);
   }
+  const currentTexts = [['one', '原稿は半分まで'], ['three', '一\n二\r\n三'], ['four', '一\n二\n三\n四'], ['blank-lines', '\n一\n\n  二  \n'], ['bullets', '- 一\n* 二\n・ 三'], ['nested-bullet', '- - 一'], ['hyphen-word', '-3度まで下がった'], ['only-bullet', '- '], ['empty', ' \n　\n'],
+    ['tab', '一\t二'], ['max', 'あ'.repeat(100)], ['over', 'あ'.repeat(101)], ['emoji', '🎯'.repeat(100)], ['emoji-over', '🎯'.repeat(101)], ['control', 'ベル\u0007'], ['separator', '区切り\u2028です'], ['bidi', '向き\u202eです']];
+  for (const [name, text] of currentTexts) {
+    let out = null; try { out = core.parseProjectCurrent(text); } catch { /* 受け付けない */ }
+    add('project-current-lines', name, { text }, out);
+  }
+  for (const [name, writtenOn, day, since] of [['13-days', '2026-12-14', '2026-12-27', 3], ['14-days', '2026-12-13', '2026-12-27', 1], ['no-records', '2026-11-01', '2026-12-27', 0], ['over-year', '2026-12-31', '2027-01-14', 2], ['future', '2026-12-28', '2026-12-27', 1]])
+    add('project-current-stale', name, { written_on: writtenOn, today: day, records_since: since }, core.projectCurrentStale(writtenOn, day, since));
   const linkTexts = [['plain', '[[集約ツール]]'], ['alias', '[[集約ツール|ツール]]'], ['heading', '[[佐藤さん#話したこと]]'], ['both', '[[ 集約ツール #節 | 別名 ]]'], ['embed', '![[画像.png]] [[残る]]'],
     ['inline-code', '`[[コード]]` [[外]]'], ['fence', '```\n[[中]]\n```\n[[外]]'], ['tilde-fence', '~~~md\n[[中]]\n~~~'], ['empty', '[[  ]] [[|表示]]'], ['newline', '[[a\nb]]'], ['nested', '[[[[入れ子]]]]'],
     ['dup', '[[A]] [[A]] [[A|別]]'], ['url', 'https://example.com/[[x]] [[y]]'], ['crlf', '[[一]]\r\n[[二]]'], ['long', `[[${'あ'.repeat(201)}]] [[${'い'.repeat(200)}]]`], ['emoji', '[[🎯目標]]'], ['hash-only', '[[#見出しだけ]]']];

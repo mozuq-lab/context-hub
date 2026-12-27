@@ -32,6 +32,8 @@
     "progress-stale": "取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上",
     "delegation-stale": "AIに任せた項目の最後に動いた日（delegationMoved）と、止まっているか（delegationStale）。任せた日・作業したAIの名指し・質問した日・答えた日の最後の日から14日以上。答えを待っている間は止まっていると数えない",
     "memo-blocks": "メモを話ごとに分けるときのまとまり（memoBlocks）。空行・見出し・いちばん外側の箇条書きで切り、コードブロックの中では切らない。位置はUTF-16の文字数。joinedは前のまとまりとの間に空行がないもの",
+    "project-current-lines": "本人が書いた現在地の行の分け方（parseProjectCurrent）。行頭の箇条書きの印・前後の空白・空の行を除く。3行・1行100文字（コードポイント）を超える・使えない文字があればnull（断る）。空の一覧は下げる",
+    "project-current-stale": "本人が書いた現在地の書き直しを促すか（projectCurrentStale）。書いた後に記録があり、書いた日から14日以上",
     "question-answer": "AIからの質問への答えの整え方（parseQuestionAnswer）。改行をそろえ、前後の空行と行末の空白を除く。空・500文字（コードポイント）超・20行超・改行以外の制御文字はnull（断る）"
   },
   "cases": [
@@ -9155,6 +9157,215 @@
         "text": "a\tb"
       },
       "expected": null
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "one",
+      "input": {
+        "text": "原稿は半分まで"
+      },
+      "expected": [
+        "原稿は半分まで"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "three",
+      "input": {
+        "text": "一\n二\r\n三"
+      },
+      "expected": [
+        "一",
+        "二",
+        "三"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "four",
+      "input": {
+        "text": "一\n二\n三\n四"
+      },
+      "expected": null
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "blank-lines",
+      "input": {
+        "text": "\n一\n\n  二  \n"
+      },
+      "expected": [
+        "一",
+        "二"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "bullets",
+      "input": {
+        "text": "- 一\n* 二\n・ 三"
+      },
+      "expected": [
+        "一",
+        "二",
+        "三"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "nested-bullet",
+      "input": {
+        "text": "- - 一"
+      },
+      "expected": [
+        "一"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "hyphen-word",
+      "input": {
+        "text": "-3度まで下がった"
+      },
+      "expected": [
+        "-3度まで下がった"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "only-bullet",
+      "input": {
+        "text": "- "
+      },
+      "expected": []
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "empty",
+      "input": {
+        "text": " \n　\n"
+      },
+      "expected": []
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "tab",
+      "input": {
+        "text": "一\t二"
+      },
+      "expected": [
+        "一 二"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "max",
+      "input": {
+        "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": [
+        "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "over",
+      "input": {
+        "text": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": null
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "emoji",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": [
+        "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      ]
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "emoji-over",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": null
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "control",
+      "input": {
+        "text": "ベル\u0007"
+      },
+      "expected": null
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "separator",
+      "input": {
+        "text": "区切り です"
+      },
+      "expected": null
+    },
+    {
+      "rule": "project-current-lines",
+      "name": "bidi",
+      "input": {
+        "text": "向き‮です"
+      },
+      "expected": null
+    },
+    {
+      "rule": "project-current-stale",
+      "name": "13-days",
+      "input": {
+        "written_on": "2026-12-14",
+        "today": "2026-12-27",
+        "records_since": 3
+      },
+      "expected": false
+    },
+    {
+      "rule": "project-current-stale",
+      "name": "14-days",
+      "input": {
+        "written_on": "2026-12-13",
+        "today": "2026-12-27",
+        "records_since": 1
+      },
+      "expected": true
+    },
+    {
+      "rule": "project-current-stale",
+      "name": "no-records",
+      "input": {
+        "written_on": "2026-11-01",
+        "today": "2026-12-27",
+        "records_since": 0
+      },
+      "expected": false
+    },
+    {
+      "rule": "project-current-stale",
+      "name": "over-year",
+      "input": {
+        "written_on": "2026-12-31",
+        "today": "2027-01-14",
+        "records_since": 2
+      },
+      "expected": true
+    },
+    {
+      "rule": "project-current-stale",
+      "name": "future",
+      "input": {
+        "written_on": "2026-12-28",
+        "today": "2026-12-27",
+        "records_since": 1
+      },
+      "expected": false
     },
     {
       "rule": "record-link-parse",

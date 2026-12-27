@@ -29,6 +29,7 @@ import { readProjectMilestones } from './project-milestones.js';
 import { readRecordRevisits } from './record-revisits.js';
 import { readDecisionMarks } from './decisions.js';
 import { readPeriodNotes } from './period-review.js';
+import { readProjectCurrents } from './project-current.js';
 import { memoSplitPath, readMemoSplits, splitsMissingInputs } from './memo-splits.js';
 import { readDecisionChecks } from './item-decision-checks.js';
 import { computeRecordLinks } from './record-links.js';
@@ -100,6 +101,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
   try { for (const path of (await readDecisionChecks(vault, { raw: true })).problems) issues.push(`答え合わせの記録が不正です: ${path}`); } catch { issues.push('答え合わせの記録を走査できません'); }
   try { for (const path of (await readDecisionMarks(vault)).problems) issues.push(`決めたことの一覧への操作の記録が不正です: ${path}`); } catch { issues.push('決めたことの一覧への操作の記録を走査できません'); }
+  try { for (const path of (await readProjectCurrents(vault)).problems) issues.push(`本人が書いた現在地の記録が不正です: ${path}`); } catch { issues.push('本人が書いた現在地の記録を走査できません'); }
   try { for (const path of (await readPeriodNotes(vault)).problems) issues.push(`月・年のひとことの記録が不正です: ${path}`); } catch { issues.push('月・年のひとことの記録を走査できません'); }
   try {
     const splits = await readMemoSplits(vault);

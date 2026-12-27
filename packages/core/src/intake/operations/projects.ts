@@ -14,6 +14,7 @@ import { scheduleDateSchema } from '../../item-schedules.js';
 import { METRICS_MAX, metricDirections, metricIdSchema, metricNameSchema, metricNoteSchema, metricNumberSchema, metricUnitSchema, metricValueIdSchema, metricsRecordIdSchema, setMetricValue, setProjectMetrics } from '../../project-metrics.js';
 import { CONCERNS_MAX, concernIdSchema, concernOutcomes, concernPrepSchema, concernSignSchema, concernTextSchema, concernWeights, concernsRecordIdSchema, setProjectConcerns } from '../../project-concerns.js';
 import { GOALS_MAX, GOAL_SPAN_DAYS_MAX, goalDoneWhenSchema, goalIdSchema, goalNoteSchema, goalOutcomes, goalProjectIdsSchema, goalSpanDays, goalTitleSchema, goalsRecordIdSchema, setGoals } from '../../goals.js';
+import { parseProjectCurrent, projectCurrentIdSchema, setProjectCurrent } from '../../project-current.js';
 import { dismissKeywordHint, keywordHintDismissalIdSchema, keywordHintTermSchema } from '../../project-keyword-hints.js';
 import { defineOperation } from '../operation.js';
 import { digest, notDoingField, outcomeField, requestBase } from '../fields.js';
@@ -182,4 +183,15 @@ export const keywordHintDismiss = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('keyword-hint-dismiss'), project_id: projectIdSchema, term: keywordHintTermSchema, confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: projectIdSchema, term: z.string(), dismissalId: keywordHintDismissalIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => dismissKeywordHint(config, { projectId: packet.project_id, term: packet.term, source: packet.source, sourceEventId: id }),
+});
+
+// 本文は本人の言葉で書いた現在地（1〜3行・1行100文字以内）。空なら書いた現在地を下げる。baseは確かめた、今載っている記録のID（まだなければnull）。
+// 書いた日時（occurred_at）を日付としてNOWの現在地に載せる。端末はintake-features.jsonのproject_currentを見て送る。
+export const projectCurrent = defineOperation({
+  operation: 'project-current',
+  request: z.object({ ...requestBase, operation: z.literal('project-current'), project_id: projectIdSchema, base: projectCurrentIdSchema.nullable(), confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ projectId: projectIdSchema, currentId: projectCurrentIdSchema, cleared: z.boolean(), deduped: z.boolean() }).strict(),
+  // 上限・使えない文字は、受け付ける前にここで断る（締めのひとことと同じ）。
+  checkText: text => { parseProjectCurrent(text); },
+  run: ({ config, id, packet }) => setProjectCurrent(config, { projectId: packet.project_id, base: packet.base, text: packet.text, writtenAt: packet.occurred_at, source: packet.source, sourceEventId: id }),
 });

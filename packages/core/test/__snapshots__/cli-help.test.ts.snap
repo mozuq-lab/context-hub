@@ -589,8 +589,8 @@ Commands:
   resolve [options] <project> <key>                  項目を完了・解決にする。未解決に並べた選択肢（item options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）
   reopen [options] <project> <key>                   解決済み、または誤りとして外した項目を未解決へ戻す
   exclude [options] <project> <key>                  AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い、out-of-scope=やらないと決めたこと。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す。out-of-scopeは--not-doingで、当たったプロジェクトの「やらないこと」の行を指定する
-  add [options] <project> [text]                     本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
-  move [options] <project> <key> <to>                本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。戻すときは、移した先の行動をもう一度移す
+  add [options] <project> [text]                     本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。--openを付けると、決めたいことを問いとして未解決に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
+  move [options] <project> <key> <to>                本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。問い（未解決）は未解決のまま移し、選択肢も引き継ぐ（_unassignedへは移せない）。戻すときは、移した先の行動をもう一度移す
   dismiss-hint [options] <project> <key> <input-id>  「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
   unfold [options] <scope> <key>                     ほぼ同じ行としてまとめた行を分けて、元の欄へ戻す（scopeはプロジェクトID・_unassigned・_policies、keyは項目一覧のfoldsのkeyか方針の候補ID）
   decision-check                                     決めたことの答え合わせ: 解決にしたときに付けた答え合わせの日が来た決めごとを確かめ、よかった・まずかった・まだ分からないを残す（AIは評価しない）
@@ -619,9 +619,10 @@ Commands:
 ",
   "ctx item add": "Usage: ctx item add [options] <project> [text]
 
-本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
+本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。--openを付けると、決めたいことを問いとして未解決に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
 
 Options:
+  --open              次の一手ではなく、未解決に問い（決めたいこと）として追加する（プロジェクトの中だけ）
   --from-key <key>    行動にするNOWの項目のキー（item listで確認）
   --from <input-id>   行動にする提案の根拠の入力ID
   --from-text <text>  行動にする提案の本文（ラベルを除く）
@@ -802,7 +803,7 @@ Options:
 ",
   "ctx item move": "Usage: ctx item move [options] <project> <key> <to>
 
-本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。戻すときは、移した先の行動をもう一度移す
+本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。問い（未解決）は未解決のまま移し、選択肢も引き継ぐ（_unassignedへは移せない）。戻すときは、移した先の行動をもう一度移す
 
 Options:
   --event-id <id>  再送判定用ID（付けると、途中で止まった移動を同じIDで再送しても重複しない）
@@ -1227,6 +1228,7 @@ Commands:
                                 milestone）、HOMEに今の節目までの残りが出る。AIは節目を作らず、越えたことにもしない。指定がなければ今の節目を示す
   metric [options] <id>         プロジェクトで追っている数字（3つまで。原稿の枚数・通過率など）を見る・本人が置く・値を記録する。HOMEに今の値・目標・7日の変化・目標日に届く見込みが出る。AIは数字を作らず、メモから値を拾わない
   concern [options] <id>        プロジェクトの懸念（起きたら困ること。5件まで）を見る・本人が置く・見直す。見直す日が来るとHOMEと週次レビューに出る。AIは懸念を作らず、閉じない
+  current [options] <id>        プロジェクトの現在地を、本人が自分の言葉で書く（3行まで・1行100文字以内）。NOWの現在地に、本人が書いたものとして日付付きで載る。前に書いたものは経緯に残る。AIは書かず、次の一手・未解決は変えない。指定がなければ今の現在地を示す
   edit [options] <id>           本人の確認でプロジェクトの名前・別名・キーワード・望む結果・やらないことを書き換える（名前・別名・キーワード・望む結果を変えると、帰属未確定のメモは次のcycleで再関連付けの対象になる。やらないことは対象にしない）
   keyword-hints [options] <id>  キーワードの候補を見る・本人が「候補にしない」を選ぶ。本人がプロジェクトを決めたメモのうち名前・別名・キーワードが本文に出てこないもの（直近90日）に、3件以上出る語を、モデルを使わずに拾う。加えるときは
                                 project edit --add-keyword
@@ -1294,6 +1296,17 @@ Options:
   --review-on <date>    見直す日（YYYY-MM-DD。noneで外す）
   --confirm             懸念を確認した本人による変更（変えるときに必要）
   -h, --help            display help for command
+",
+  "ctx project current": "Usage: ctx project current [options] <id>
+
+プロジェクトの現在地を、本人が自分の言葉で書く（3行まで・1行100文字以内）。NOWの現在地に、本人が書いたものとして日付付きで載る。前に書いたものは経緯に残る。AIは書かず、次の一手・未解決は変えない。指定がなければ今の現在地を示す
+
+Options:
+  --line <text>  現在地の1行（複数指定すると、指定した順に並べる） (default: [])
+  --clear        書いた現在地を下げる（経緯には残る）
+  --base <id>    確かめた現在地の記録のID（今の記録と違えば書かない。省くと今の記録に続けて書く）
+  --confirm      現在地を確認した本人による変更（変えるときに必要）
+  -h, --help     display help for command
 ",
   "ctx project edit": "Usage: ctx project edit [options] <id>
 

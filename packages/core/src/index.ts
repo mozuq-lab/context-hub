@@ -39,6 +39,7 @@ export * from './item-options.js';
 export * from './item-decision-checks.js';
 export * from './decisions.js';
 export * from './period-review.js';
+export * from './project-current.js';
 export * from './memo-blocks.js';
 export * from './memo-splits.js';
 export * from './memo-split-actions.js';
