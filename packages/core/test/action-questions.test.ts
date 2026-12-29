@@ -69,7 +69,7 @@ test('問いに選択肢を並べて決めると、理由と一緒に解決に�
   const checkOn = addDays(todayIn(config.timezone), 30);
   const { resolutionId } = await setItemResolution(config, { projectId: 'hub', itemKey: key, action: 'resolve', decision: { chosen: '直接渡す', reason: 'すぐ渡せる' }, checkOn, source: 'cli' });
   expect((await items())[0]!.resolution).toMatchObject({ id: resolutionId });
-  expect(decisionsByResolution((await readItemOptions(vault)).records).get(resolutionId)).toMatchObject({ chosen: { label: '直接渡す' }, reason: 'すぐ渡せる' });
+  expect(decisionsByResolution((await readItemOptions(vault)).records, []).get(resolutionId)).toMatchObject({ chosen: { label: '直接渡す' }, reason: 'すぐ渡せる' });
   await answerDecisionCheck(config, { projectId: 'hub', itemKey: key, resolutionId, outcome: 'good', source: 'cli' });
   expect((await readDecisionChecks(vault)).records.at(-1)).toMatchObject({ outcome: 'good', text: QUESTION });
   expect(await buildHistory(config, 'hub')).toContain(`解決: ${QUESTION}`);

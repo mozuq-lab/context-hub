@@ -8,7 +8,7 @@ import { stepsLabel } from './item-steps.js';
 import { questionSummary } from './item-questions.js';
 import type { ItemQuestion } from './item-question-fields.js';
 import { itemMarkKinds } from './item-mark-kinds.js';
-import { decisionLabel, decisionsByResolution, type ItemOptionsRecord } from './item-options.js';
+import { decisionHowLabel, decisionLabel, decisionsByResolution, type ItemOptionsRecord } from './item-options.js';
 import { DECISION_CHECK_RECENT, decidedText, decisionCheckOutcomeLabels, decisionCheckViews, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { mergedSources, readProjects } from './projects.js';
 import { Vault } from './storage.js';
@@ -90,9 +90,9 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
   records.sort((a, b) => ulidOf(a.r.id).localeCompare(ulidOf(b.r.id)));
   // 定例の回を片付けたときに書かれる次の期日の記録（IDは回の記録のschedule_id）。
   const occurrenceOf = new Map(occurrences.map(o => [o.schedule_id, o]));
-  // 選択肢から決めた解決の記録（解決の記録IDで引く）。決めた記録そのものは解決の行で示すので、選択肢の経緯には出さない。
+  // 決めたことのある解決（解決の記録IDで引く）。決めた記録そのものは解決の行で示すので、選択肢の経緯には出さない。
   const optionsIndex = marks.findIndex(k => k.kind === 'options');
-  const decisions = decisionsByResolution(optionsIndex < 0 ? [] : markLists[optionsIndex]! as unknown as ItemOptionsRecord[]);
+  const decisions = decisionsByResolution(optionsIndex < 0 ? [] : markLists[optionsIndex]! as unknown as ItemOptionsRecord[], resolutions as unknown as ItemResolution[]);
 
   const ids = new Set([item.schedule?.id, item.steps?.id, item.waiting?.id, item.agenda?.id, item.promise?.id, item.delegation?.id, item.question?.id, item.options?.id, item.milestone?.id, item.progress?.id, item.someday?.id, item.after?.id, item.resolution?.id].filter((x): x is string => !!x));
   // 手間の目安と札は一覧に記録IDを載せないので、一覧と同じ規則で今効いている記録を探す（キーが変わった項目も前のキーの記録をたどる）。
@@ -294,8 +294,8 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
     }
     case 'resolution':
       if (r.action === 'resolve') {
-        const decided = r.decision as Parameters<typeof decisionLabel>[0] | undefined;
-        if (decided) return `解決にした：${personal ? decisionLabel(decided) : '並べた選択肢から決めた'}`;
+        const decided = r.decision as Parameters<typeof decisionLabel>[0] & Parameters<typeof decisionHowLabel>[0] | undefined;
+        if (decided) return `解決にした：${personal ? decisionLabel(decided) : decisionHowLabel(decided)}`;
         return r.section === 'open' ? '解決にした' : '完了にした';
       }
       if (r.action === 'reopen') return '未解決に戻した';

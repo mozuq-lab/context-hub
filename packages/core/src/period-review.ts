@@ -192,7 +192,7 @@ export async function collectPeriods(config: HubConfig, vault: Vault, now = new 
     if (d.reason !== undefined) reasons.set(d.resolution_id, hide(d.reason));
   }
   // 答え合わせ。「まずかった」と答えて未解決に戻したもの・一覧から外したものも、答えたことは変わらないので載せる。
-  for (const c of decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records), tz).answered) if (c.answeredOn && (c.outcome === 'good' || c.outcome === 'bad'))
+  for (const c of decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records, resolutions), tz).answered) if (c.answeredOn && (c.outcome === 'good' || c.outcome === 'bad'))
     at(c.answeredOn).checks.push({ project_id: c.projectId, project: name(c.projectId), resolution_id: c.resolution, question: hide(c.text), ...(c.chosen !== undefined ? { chosen: hide(c.chosen) } : {}), decided_on: c.resolvedOn, outcome: c.outcome, on: c.answeredOn, ...note(c.note) });
   const began = progressIndex(progress.records, resolutions);
   for (const r of activeResolutions(resolutions).values()) {

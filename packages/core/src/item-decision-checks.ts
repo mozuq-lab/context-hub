@@ -116,7 +116,7 @@ export function elapsedLabel(from: string, to: string): string {
 /** 答え合わせの日として受け付けるか（明日から{@link DECISION_CHECK_MAX_DAYS}日以内）。 */
 export const decisionCheckDateAllowed = (date: string, today: string): boolean => scheduleDateSchema.safeParse(date).success && date > today && date <= addDays(today, DECISION_CHECK_MAX_DAYS);
 
-/** HOME・週次レビュー・アプリに出す答え合わせ。resolvedOnは解決した日、chosenは選択肢から決めたときの選んだ名前。 */
+/** HOME・週次レビュー・アプリに出す答え合わせ。resolvedOnは解決した日、chosenは選択肢から決めたときの選んだ名前か、本人が書いた決めたこと。 */
 export interface DecisionCheckView {
   id: string; projectId: string; itemKey: string; text: string; resolution: string; resolvedOn: string; checkOn: string;
   outcome: DecisionCheckOutcome | null; note?: string; chosen?: string; reason?: string; answeredOn?: string;
@@ -157,11 +157,11 @@ export async function readDueDecisionChecks(config: Pick<HubConfig, 'timezone'>,
   let resolutions: ItemResolution[], options: Awaited<ReturnType<typeof readItemOptions>>;
   try { resolutions = await readItemResolutions(vault); options = await readItemOptions(vault); }
   catch (error) { throw new Error(`答え合わせに使う完了・解決の報告か選択肢の記録を読めません: ${error instanceof Error ? error.message : String(error)}`); }
-  const { pending } = decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records), config.timezone);
+  const { pending } = decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records, resolutions), config.timezone);
   return { due: dueDecisionChecks(pending, todayIn(config.timezone, clock)), problems: checks.problems };
 }
 
-/** 何を決めたかの表示（選択肢から決めたときは「「X」にした」、ふつうの解決は「「本文」を解決にした」）。 */
+/** 何を決めたかの表示（選択肢から決めたか、決めたことを書いたときは「「X」にした」、ふつうの解決は「「本文」を解決にした」）。 */
 export function decidedText(v: Pick<DecisionCheckView, 'chosen' | 'text'>, clip: (text: string) => string = t => t): string {
   return v.chosen !== undefined ? `「${v.chosen}」にした` : `「${clip(v.text)}」を解決にした`;
 }

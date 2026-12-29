@@ -254,6 +254,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "reason_max_chars": 200,
     "undecided_days": 14
   },
+  "item_decided": {
+    "max_chars": 100,
+    "reason_max_chars": 200
+  },
   "item_decision_checks": {
     "outcomes": [
       "good",

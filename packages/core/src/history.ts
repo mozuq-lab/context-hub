@@ -80,11 +80,12 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
   }
   const problems: string[] = [];
   const tolerant = async <T>(label: string, read: () => Promise<T[]>): Promise<T[]> => { try { return await read(); } catch { problems.push(label); return []; } };
+  const resolutions = await tolerant('完了・解決の報告', () => readItemResolutions(vault));
   return {
     config, projects: await readProjects(config), units: await readEffectiveInputs(config), receipts: await readReceipts(config),
-    resolutions: await tolerant('完了・解決の報告', () => readItemResolutions(vault)),
-    // 選択肢から決めた記録（解決の行に「◯◯にした」を添える）。読めない記録があっても、読めた記録の決め方は載せる（不正な記録はHOMEとdoctorで示す）。
-    decisions: decisionsByResolution((await tolerant('選択肢', async () => (await readItemOptions(vault)).records))),
+    resolutions,
+    // 選択肢から決めた記録と、本人が書いた決めたこと（解決の行に「◯◯にした」を添える）。読めない記録があっても、読めた記録の決め方は載せる（不正な記録はHOMEとdoctorで示す）。
+    decisions: decisionsByResolution(await tolerant('選択肢', async () => (await readItemOptions(vault)).records), resolutions),
     // 決めたことの答え合わせ（答えた記録だけを載せる）。読めない記録があっても、読めた記録は載せる（不正な記録はHOMEとdoctorで示す）。
     decisionChecks: await tolerant('答え合わせ', async () => (await readDecisionChecks(vault)).records),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
@@ -141,7 +142,7 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     events.push({ at: r.written_at, order: 1, line: `- ${day(r.written_at)} ${r.lines.length ? `本人が現在地を${r.base ? '書き直した' : '書いた'}: ${plain(r.lines.join(' / '))}` : '本人が書いた現在地を下げた'}（${r.id}）` });
   }
   for (const r of sources.resolutions.filter(r => r.project_id === id)) {
-    // 並べた選択肢から決めた解決には、選んだ選択肢・理由・見送った案を添える。
+    // 決めたことのある解決には、選んだ選択肢か本人が書いた決めたこと・理由・見送った案を添える。
     const decided = r.action === 'resolve' ? sources.decisions.get(r.id) : undefined;
     events.push({ at: r.created_at, order: 2, line: `- ${day(r.created_at)} ${r.action === 'resolve' ? (r.section === 'next' ? '完了' : '解決') : r.action === 'exclude' ? `誤りとして外した（${r.reason ? exclusionReasonText(r.reason, r.not_doing_line) : '理由なし'}）` : '未解決に戻した'}: ${clip(r.text)}（本人報告 ${r.id}）${decided ? `\n  - ${plain(decisionLabel(decided))}` : ''}` });
   }

@@ -23,7 +23,7 @@ import { itemProgressSchema, progressIdSchema, setItemProgress } from '../../ite
 import { keepItemRounds, roundKeepIdSchema } from '../../item-rounds.js';
 import { itemMilestoneIdSchema, setItemMilestone } from '../../item-milestones.js';
 import { milestoneIdSchema } from '../../project-milestones.js';
-import { decisionReasonSchema, decisionRequestSchema, itemOptionListSchema, optionsIdSchema, setItemOptions } from '../../item-options.js';
+import { decidedTextSchema, decisionReasonSchema, decisionRequestSchema, itemOptionListSchema, optionsIdSchema, setItemOptions } from '../../item-options.js';
 import { answerDecisionCheck, decisionCheckIdSchema, decisionCheckNoteSchema, decisionCheckOutcomeSchema } from '../../item-decision-checks.js';
 import { foldKeySchema, foldScopeSchema, unfoldIdSchema, unfoldItem } from '../../item-folds.js';
 import { defineOperation } from '../operation.js';
@@ -31,19 +31,28 @@ import { digest, requestBase } from '../fields.js';
 
 // NOWの次の一手・未解決の項目（またはプロジェクト未定の本人の行動）への記録。project_idは置き場、item_keyは項目のキー。
 
+/** 依頼に添えた、選んだ選択肢か本人が書いた決めたことと、その理由。 */
+function decisionOf(p: { chosen?: string | undefined; decided?: string | undefined; decision_reason?: string | undefined }) {
+  const reason = p.decision_reason !== undefined ? { reason: p.decision_reason } : {};
+  if (p.chosen !== undefined) return { decision: { chosen: p.chosen, ...reason } };
+  return p.decided !== undefined ? { decision: { decided: p.decided, ...reason } } : {};
+}
+
 // 誤りとして外す（exclude）ときだけ理由が必須で、一言を添えられる。承認操作の本文は空のままにするため、一言はfrontmatterで送る。
 // 理由が「やらないと決めたこと」（out-of-scope）のときは、当たったproject.mdのnot_doingの行（not_doing_line）を必ず添える。
 export const itemResolution = defineOperation({
   operation: 'item-resolution',
-  // chosenは、並べた選択肢から決めて解決にするときの選んだ選択肢の名前、decision_reasonはその理由（どちらも解決にするときだけ。item-options）。
-  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), not_doing_line: notDoingLineSchema.optional(), chosen: decisionRequestSchema.shape.chosen.optional(), decision_reason: decisionReasonSchema.optional(), check_on: scheduleDateSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
+  // chosenは、並べた選択肢から決めて解決にするときの選んだ選択肢の名前、decidedは選択肢を使わずに本人が書いた決めたこと（どちらか1つ）、
+  // decision_reasonはその理由（どれも解決にするときだけ。item-options・item-decided-fields）。
+  request: z.object({ ...requestBase, operation: z.literal('item-resolution'), project_id: itemScopeSchema, item_key: itemKeySchema, action: itemActionSchema, reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), not_doing_line: notDoingLineSchema.optional(), chosen: decisionRequestSchema.shape.chosen.optional(), decided: decidedTextSchema.optional(), decision_reason: decisionReasonSchema.optional(), check_on: scheduleDateSchema.optional(), confirmed: z.literal(true), text: z.string() }).strict()
     .refine(v => v.action === 'exclude' ? v.reason !== undefined : v.reason === undefined && v.note === undefined, '理由は誤りとして外すときだけ指定します')
     .refine(v => (v.not_doing_line === undefined) === (v.reason !== 'out-of-scope'), '「やらないと決めたこと」として外すときは、当たる行を1つ指定します（ほかの理由では指定しません）')
-    .refine(v => v.chosen !== undefined ? v.action === 'resolve' : v.decision_reason === undefined, '選んだ選択肢と理由は、解決にするときだけ指定します')
+    .refine(v => v.chosen === undefined || v.decided === undefined, '選んだ選択肢と、書いた決めたことは、どちらか1つだけ指定します')
+    .refine(v => v.chosen !== undefined || v.decided !== undefined ? v.action === 'resolve' : v.decision_reason === undefined, '選んだ選択肢・決めたことと理由は、解決にするときだけ指定します')
     .refine(v => v.check_on === undefined || v.action === 'resolve', '答え合わせの日は、解決にするときだけ指定します')
     .refine(v => v.project_id !== UNASSIGNED_SCOPE || v.action !== 'exclude' || v.reason === UNASSIGNED_EXCLUSION_REASON, 'プロジェクト未定の行は、「もう古い」としてだけ外せます'),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: itemActionSchema, resolutionId: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, ...(packet.not_doing_line !== undefined ? { notDoingLine: packet.not_doing_line } : {}), ...(packet.chosen !== undefined ? { decision: { chosen: packet.chosen, ...(packet.decision_reason !== undefined ? { reason: packet.decision_reason } : {}) } } : {}), ...(packet.check_on !== undefined ? { checkOn: packet.check_on } : {}), source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => setItemResolution(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, reason: packet.reason, note: packet.note, ...(packet.not_doing_line !== undefined ? { notDoingLine: packet.not_doing_line } : {}), ...decisionOf(packet), ...(packet.check_on !== undefined ? { checkOn: packet.check_on } : {}), source: packet.source, sourceEventId: id }),
 });
 
 export const itemHintDismiss = defineOperation({

@@ -21,7 +21,7 @@ import { nowText, sliceUnits } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
 import { parseTagQuery, recordTags, tagKey, tagMatches } from './tags.js';
 import { activeResolutions, readItemResolutions, UNASSIGNED_SCOPE } from './item-resolutions.js';
-import { decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
+import { decisionHowLabel, decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
 import { historyPath } from './history.js';
 
 export function displayTime(value: string): string {
@@ -94,7 +94,7 @@ export interface FindOptions extends ExcerptOptions {
   offset?: number;
   /** 続きがあるときにCLIの --offset を案内する。チャット経由の呼び出しでは付けない。 */
   pagingHint?: boolean;
-  /** falseなら、片付けた項目のうち選択肢から決めた未解決の、選んだ案と理由を載せず、探す対象にもしない（MCPで本人のメモを返さないとき）。既定はtrue。 */
+  /** falseなら、片付けた項目のうち決めたことのある未解決の、選んだ案（か本人が書いた決めたこと）と理由を載せず、探す対象にもしない（MCPで本人のメモを返さないとき）。既定はtrue。 */
   personal?: boolean;
 }
 /** 検索の期間指定を解釈する。日付だけなら日本時間の1日の始まり（endOfDayなら終わり）にする。 */
@@ -109,10 +109,10 @@ export function parseFindTime(value: string, endOfDay = false): number {
   return Date.parse(value);
 }
 type Doc = { path:string; text:string; id:string; at:string; when:string; source:string; ids:string[]; kind:Exclude<FindKind,'reference'>; owner?:string; retracted?:boolean; reference?:boolean; /** 話ごとに分けた元のメモなら、分けたメモのID。 */ split?:string[]; /** 一覧に出す日時。原文は出来事の日付と記録日時を示す。 */ display?:string; /** 一覧で本文の前に示す1行（片付けた項目の詳細の開き方）。 */ detail?:string };
-/** 片付けた項目の本文。欄と片付け方の見出し、項目の本文、選択肢から決めた未解決なら選んだ案と理由（personalがfalseなら決めたことだけ）。 */
-export function doneItemText(r: { project_id: string; section: 'next' | 'open'; text: string }, decision: Pick<ResolvedDecision, 'chosen' | 'reason' | 'others'> | undefined, personal = true): string {
+/** 片付けた項目の本文。欄と片付け方の見出し、項目の本文、決めたことのある未解決なら選んだ案（か本人が書いた決めたこと）と理由（personalがfalseなら決めたことだけ）。 */
+export function doneItemText(r: { project_id: string; section: 'next' | 'open'; text: string }, decision: Pick<ResolvedDecision, 'chosen' | 'reason' | 'others' | 'written'> | undefined, personal = true): string {
   const head = r.project_id === UNASSIGNED_SCOPE ? '完了にした行動' : r.section === 'next' ? '完了にした次の一手' : '解決にした未解決';
-  return `${head}: ${r.text}${decision ? `\n${personal ? decisionLabel(decision) : '並べた選択肢から決めた'}` : ''}`;
+  return `${head}: ${r.text}${decision ? `\n${personal ? decisionLabel(decision) : decisionHowLabel(decision)}` : ''}`;
 }
 /** 検索と束ねた文脈で共有する記録の一覧。原文・アイデア・知識・NOW・片付けた項目と、入力ごとのプロジェクトの帰属を読む。 */
 async function collectDocs(config: HubConfig, options: { personal?: boolean } = {}) {
@@ -150,9 +150,11 @@ async function collectDocs(config: HubConfig, options: { personal?: boolean } = 
   // 定例の「今回を完了」は回の記録なのでここには出ず、定例そのものを片付けたときだけ出る。統合元の項目は読み込みで統合先のものとして読んでいる。
   // 日時は片付けた日時（期間の絞り込みと新しい順もこれで判断する）。プロジェクトの項目は経緯（HISTORY.md）、プロジェクト未定の行動は元のメモへつなぐ。
   try {
-    const decisions = await readItemOptions(vault).then(o => decisionsByResolution(o.records), () => new Map<string, ResolvedDecision>());
+    const resolutions = await readItemResolutions(vault);
+    // 選択肢の記録を読めなくても、解決の記録に本人が書いた決めたことは載せる。
+    const decisions = decisionsByResolution(await readItemOptions(vault).then(o => o.records, () => []), resolutions);
     const paths = new Map(inputs.map(i => [i.id, i.path]));
-    for (const r of activeResolutions(await readItemResolutions(vault)).values()) {
+    for (const r of activeResolutions(resolutions).values()) {
       if (r.action !== 'resolve') continue;
       const unassigned = r.project_id === UNASSIGNED_SCOPE;
       docs.push({ path: unassigned ? paths.get(r.input_id) ?? '' : historyPath(r.project_id), text: doneItemText(r, decisions.get(r.id), options.personal ?? true), id: r.id, at: r.created_at, when: r.created_at, source: `本人の報告（${r.source}）`, ids: [r.input_id], kind: 'done', owner: r.project_id, detail: `項目の詳細: ctx item show ${r.project_id} ${r.item_key}` });

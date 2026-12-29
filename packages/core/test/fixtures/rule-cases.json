@@ -27,6 +27,8 @@
     "record-link-key": "[[ ]] の名前を比べる形（linkKey）。NFKC・小文字・前後の空白を除き、続く空白を1つに",
     "record-link-id": "[[ ]] の先がIDの形か（linkIdOf）。IN-…・日付_IN-…・IDEA-…（末尾の .md と前のフォルダーは除く）",
     "decision-check-date": "答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内",
+    "decided-text": "選択肢を使わずに書く決めたこと（decidedTextSchema。100文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
+    "decided-label": "解決の記録に残した決めたこと（item-resolutionsのdecided）を、経緯に示す文（decisionLabel）",
     "project-resume-date": "休止したプロジェクトの再開を考える日として受け付けるか（projectResumeDateAllowed）。決めた日の翌日から731日以内",
     "someday-stale": "「いつかやる」の行を見直していないと数えるか（somedayStale）。見直してから30日以上か、見直した記録がない行。再開を考える日を決めたプロジェクトは数えない",
     "progress-stale": "取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上",
@@ -8751,6 +8753,151 @@
         "today": "2026-12-21"
       },
       "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "plain",
+      "input": {
+        "text": "知り合いにだけ渡す"
+      },
+      "expected": true
+    },
+    {
+      "rule": "decided-text",
+      "name": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "spaces",
+      "input": {
+        "text": "  "
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "lead",
+      "input": {
+        "text": " 直接渡す"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "trail",
+      "input": {
+        "text": "直接渡す　"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "newline",
+      "input": {
+        "text": "一\n二"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "tab",
+      "input": {
+        "text": "一\t二"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "separator",
+      "input": {
+        "text": "区切り です"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "max",
+      "input": {
+        "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": true
+    },
+    {
+      "rule": "decided-text",
+      "name": "over",
+      "input": {
+        "text": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-text",
+      "name": "emoji",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": true
+    },
+    {
+      "rule": "decided-text",
+      "name": "emoji-over",
+      "input": {
+        "text": "🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": false
+    },
+    {
+      "rule": "decided-label",
+      "name": "text",
+      "input": {
+        "decided": {
+          "text": "知り合いにだけ渡す"
+        }
+      },
+      "expected": "「知り合いにだけ渡す」にした"
+    },
+    {
+      "rule": "decided-label",
+      "name": "reason",
+      "input": {
+        "decided": {
+          "text": "知り合いにだけ渡す",
+          "reason": "感想を先に聞きたい"
+        }
+      },
+      "expected": "「知り合いにだけ渡す」にした（理由: 感想を先に聞きたい）"
+    },
+    {
+      "rule": "decided-label",
+      "name": "passed",
+      "input": {
+        "decided": {
+          "text": "来年まで待つ",
+          "passed": [
+            "ストアで配る",
+            "直接渡す"
+          ]
+        }
+      },
+      "expected": "「来年まで待つ」にした。見送った案: ストアで配る・直接渡す"
+    },
+    {
+      "rule": "decided-label",
+      "name": "both",
+      "input": {
+        "decided": {
+          "text": "来年まで待つ",
+          "reason": "手が足りない",
+          "passed": [
+            "ストアで配る"
+          ]
+        }
+      },
+      "expected": "「来年まで待つ」にした（理由: 手が足りない）。見送った案: ストアで配る"
     },
     {
       "rule": "project-resume-date",
