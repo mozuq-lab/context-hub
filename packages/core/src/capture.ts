@@ -253,7 +253,16 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
 export async function captureAndReflectLocked(config: HubConfig, vault: Vault, request: CaptureRequest): Promise<CaptureResult> {
   // 本人が追加した行動を指す行動（別の置き場へ移す依頼）は、元の行動を確かめてから保存する。
   const movedKey = request.kind === 'action' ? await (await import('./take-over-records.js')).movedActionSourceLocked(config, vault, request) : undefined;
+  if (request.research !== undefined && (request.kind ?? 'memo') !== 'memo') throw new Error('調べものを頼めるのはメモだけです');
   const saved = await captureLocked(config, vault, request);
+  // 「調べて欲しい」のように頼む言い方で書いたメモ（または本人が調べると選んだメモ）は、調べてまとめるの依頼にもする。調べるのはcycle。
+  // 依頼の受付IDはメモの入力IDなので、再送では同じ依頼を返す。
+  if ((request.kind ?? 'memo') === 'memo') {
+    const { memoResearchMatch, requestMemoResearchLocked } = await import('./research-memo.js');
+    const raw = request.research === true || (request.research === undefined && memoResearchMatch(request.text)) ? await vault.read(saved.path) : undefined;
+    const memo = raw === undefined ? undefined : parseInput(saved.path, raw);
+    if (memo && memo.kind === 'memo' && memo.id === saved.inputId) await requestMemoResearchLocked(config, vault, { inputId: memo.id, text: memo.text, ...(memo.project !== undefined ? { project: memo.project } : {}), occurredAt: request.occurredAt, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(memo.meta ? { meta: memo.meta } : {}) });
+  }
   // 資料として保存したメモは、資料の記録を一緒に書く（資料棚はcycleが作り直す）。再送では同じ受付IDの記録があれば書かない。
   if (request.reference === true) {
     const { writeReferenceMarkLocked } = await import('./reference-marks.js');

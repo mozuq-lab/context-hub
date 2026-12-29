@@ -255,10 +255,12 @@ const recordsErrorOf = (error: unknown): ResearchRecordsErrorKind => error insta
   : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error';
 
 /** 依頼に近い記録を選び、伏せ字にした抜粋を作る。projectを指定すると、そのプロジェクトに帰属・関連する記録だけにする。 */
-export async function researchRecords(config: HubConfig, question: string, options: { project?: string; limit: number }): Promise<(ResearchRecordInput & { recordSource: ResearchRecord['record_sources'][number] })[]> {
+export async function researchRecords(config: HubConfig, question: string, options: { project?: string; limit: number; exclude?: string }): Promise<(ResearchRecordInput & { recordSource: ResearchRecord['record_sources'][number] })[]> {
   if (options.limit < 1) return [];
   const settings = secretSettings(config), hide = (text: string) => settings.enabled ? redactText(text, settings).text : text;
-  return selectAskSources(question, askSourcesFrom(await readEffectiveInputs(config), config), { ...(options.project !== undefined ? { project: options.project } : {}), limit: Math.min(options.limit, RESEARCH_MAX_RECORDS) }).map(s => {
+  // excludeは依頼にしたメモの入力ID。依頼そのものなので、記録としては渡さない（分けたメモの部分・訂正も同じ元をたどって外す）。
+  const sources = askSourcesFrom(await readEffectiveInputs(config), config).filter(s => options.exclude === undefined || (s.inputId !== options.exclude && s.rootId !== options.exclude));
+  return selectAskSources(question, sources, { ...(options.project !== undefined ? { project: options.project } : {}), limit: Math.min(options.limit, RESEARCH_MAX_RECORDS) }).map(s => {
     const part = askExcerptPart(hide(s.text), question, RESEARCH_RECORD_CHARS);
     const excerpt = `${part.cutStart ? ASK_EXCERPT_MARK : ''}${part.body}${part.cutEnd ? ASK_EXCERPT_MARK : ''}`;
     return { ref: s.ref, inputId: s.inputId, rootId: s.rootId, kind: s.kind, occurredAt: s.occurredAt, excerpt, recordSource: { ref: s.ref, input_id: s.inputId, root_id: s.rootId, occurred_at: s.occurredAt, kind: s.kind, cited: false } };
@@ -270,7 +272,7 @@ export async function researchRecords(config: HubConfig, question: string, optio
  * 問いは伏せ字にしてからエージェントへ渡す。本人の記録はエージェントへは渡さず、2段階目で道具を持たないモデル（llm）へ伏せ字にして渡す。
  * 下書きは伏せ字にしてから長さの上限で切る。
  */
-export async function researchQuestion(config: HubConfig, agent: ResearchAgent, llm: LlmClient, question: string, options: { project?: string; useRecords?: boolean } = {}): Promise<ResearchResult> {
+export async function researchQuestion(config: HubConfig, agent: ResearchAgent, llm: LlmClient, question: string, options: { project?: string; useRecords?: boolean; excludeInput?: string } = {}): Promise<ResearchResult> {
   researchQuestionSchema.parse(question);
   const settings = researchSettings(config);
   let project = options.project;
@@ -297,7 +299,7 @@ export async function researchQuestion(config: HubConfig, agent: ResearchAgent, 
   const webSources = draft.webSources.map(s => ({ ...s, title: clip(hide(s.title), RESEARCH_SOURCE_TITLE_CHARS) }));
   const webReport = clipReport(hide(draft.report), RESEARCH_WEB_REPORT_CHARS);
   let report = webReport, recordSources: ResearchRecord['record_sources'] = [], recordsError: ResearchRecordsErrorKind | null = null;
-  const records = options.useRecords === false ? [] : await researchRecords(config, question, { ...(project !== undefined ? { project } : {}), limit: settings.maxRecords });
+  const records = options.useRecords === false ? [] : await researchRecords(config, question, { ...(project !== undefined ? { project } : {}), limit: settings.maxRecords, ...(options.excludeInput !== undefined ? { exclude: options.excludeInput } : {}) });
   if (records.length) {
     const chosen = [...records];
     const prompt = () => buildResearchRecordsPrompt(hide(question), { report: webReport, webSources }, chosen);
@@ -364,10 +366,15 @@ export interface ResearchRequest { question: string; project?: string; useRecord
 export interface ResearchRequestResult { researchId: string; deduped: boolean }
 /** 依頼を「調べ待ち」として記録する（受付から使う。エージェントは呼ばない）。同じ受付IDの再送は同じ記録を返す。 */
 export async function requestResearch(config: HubConfig, request: ResearchRequest): Promise<ResearchRequestResult> {
+  const vault = new Vault(config);
+  return vault.withLock(() => requestResearchLocked(config, vault, request));
+}
+/** Writerロックを持つ呼び出し元（メモの保存など）から使う依頼の記録。 */
+export async function requestResearchLocked(config: HubConfig, vault: Vault, request: ResearchRequest): Promise<ResearchRequestResult> {
   if (!researchSettings(config).enabled) throw new ResearchError({ code: 'research-refused', cause: 'disabled' }, researchMessage({ code: 'research-refused', cause: 'disabled' }));
   researchQuestionSchema.parse(request.question);
-  const vault = new Vault(config), useRecords = request.useRecords !== false;
-  return vault.withLock(async () => {
+  const useRecords = request.useRecords !== false;
+  {
     const { records } = await readResearchRecords(vault);
     if (request.sourceEventId) {
       const previous = records.find(r => r.source === request.source && r.source_event_id === request.sourceEventId);
@@ -384,7 +391,7 @@ export async function requestResearch(config: HubConfig, request: ResearchReques
     };
     if (!await vault.create(researchPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('依頼の記録が競合しました');
     return { researchId: record.id, deduped: false };
-  });
+  }
 }
 
 export interface ResearchPendingResult { done: number; failed: number; waiting: number; limited: boolean; removed: number }
@@ -422,7 +429,7 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
       const started = Date.now(), opened: ResearchRecord = { ...record, attempts: record.attempts + 1, last_attempt_at: now().toISOString(), error: 'interrupted' };
       await write(opened);
       let outcome: ResearchResult;
-      try { outcome = await researchQuestion(config, agent, llm, record.question, { ...(record.project ? { project: record.project } : {}), useRecords: record.use_records }); }
+      try { outcome = await researchQuestion(config, agent, llm, record.question, { ...(record.project ? { project: record.project } : {}), useRecords: record.use_records, ...(record.source === 'memo' && record.source_event_id && inputIdSchema.safeParse(record.source_event_id).success ? { excludeInput: record.source_event_id } : {}) }); }
       catch (failure) { outcome = failed(failure instanceof ResearchError && failure.reason.cause === 'project-missing' ? 'project-missing' : 'agent-error'); }
       const finished = now().toISOString();
       const closed = researchRecordSchema.safeParse({ ...opened, status: outcome.status, finished_at: finished, title: outcome.title, report: outcome.report, web_sources: outcome.web_sources, record_sources: outcome.record_sources, records_error: outcome.records_error, tools: outcome.tools, tool_calls: outcome.tool_calls, model: outcome.model, cost_usd: outcome.cost_usd, error: outcome.error, error_detail: outcome.error_detail });
