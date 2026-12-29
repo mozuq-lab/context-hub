@@ -26,6 +26,8 @@ import { milestoneIdSchema } from '../../project-milestones.js';
 import { decidedTextSchema, decisionReasonSchema, decisionRequestSchema, itemOptionListSchema, optionsIdSchema, setItemOptions } from '../../item-options.js';
 import { answerDecisionCheck, decisionCheckIdSchema, decisionCheckNoteSchema, decisionCheckOutcomeSchema } from '../../item-decision-checks.js';
 import { foldKeySchema, foldScopeSchema, unfoldIdSchema, unfoldItem } from '../../item-folds.js';
+import { candidateDeclineActions, candidateSkipCauses, candidateTargetSchema, candidateTargetsSchema, declineCandidates } from '../../candidate-declines.js';
+import { candidateDeclineIdSchema } from '../../candidate-decline-fields.js';
 import { defineOperation } from '../operation.js';
 import { digest, requestBase } from '../fields.js';
 
@@ -255,4 +257,13 @@ export const itemDecisionMark = defineOperation({
     .refine(v => decisionMarkNeedsItem(v.action) === (v.item_key !== undefined), '似た未解決への返事だけ、項目を指定します'),
   result: z.object({ projectId: projectIdSchema, resolutionId: decisionResolutionIdSchema, action: decisionMarkActionSchema, decisionMarkId: decisionMarkIdSchema, deduped: z.boolean() }).strict(),
   run: ({ config, id, packet }) => setDecisionMark(config, { projectId: packet.project_id, resolutionId: packet.resolution_id, action: packet.action, ...(packet.item_key !== undefined ? { itemKey: packet.item_key } : {}), source: packet.source, sourceEventId: id }),
+});
+
+// AIの候補を「やらない」と断る（decline）・断った候補を戻す（restore）。1件ずつでも、まとめてでも1つの依頼で送る。
+// item_keyは、断るときは項目一覧のproposals・itemsのkey、戻すときはdeclinedのkey。当てはまらない候補は飛ばし、結果のskippedに理由を示す。
+export const candidateDecline = defineOperation({
+  operation: 'candidate-decline',
+  request: z.object({ ...requestBase, operation: z.literal('candidate-decline'), action: z.enum(candidateDeclineActions), candidates: candidateTargetsSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ action: z.enum(candidateDeclineActions), declineId: candidateDeclineIdSchema, candidates: z.array(candidateTargetSchema), skipped: z.array(candidateTargetSchema.extend({ cause: z.enum(candidateSkipCauses) }).strict()), deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => declineCandidates(config, { action: packet.action, candidates: packet.candidates, source: packet.source, sourceEventId: id }),
 });

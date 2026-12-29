@@ -19,6 +19,7 @@ import { readProjectConcerns } from './project-concerns.js';
 import { readGoals } from './goals.js';
 import { readKeywordHintDismissals } from './project-keyword-hints.js';
 import { readItemFolds, readItemUnfolds } from './item-folds.js';
+import { readCandidateDeclines } from './candidate-declines.js';
 import { readWaitReplyDismissals } from './item-wait-replies.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { readOrganizeRetries } from './organize-retries.js';
@@ -116,6 +117,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   try { for (const path of (await readKeywordHintDismissals(vault)).problems) issues.push(`キーワードの候補の「候補にしない」の記録が不正です: ${path}`); } catch { issues.push('キーワードの候補の「候補にしない」の記録を走査できません'); }
   try { for (const path of (await readItemFolds(vault)).problems) issues.push(`似た行のまとめの記録が不正です: ${path}`); } catch { issues.push('似た行のまとめの記録を走査できません'); }
   try { for (const path of (await readItemUnfolds(vault)).problems) issues.push(`似た行を分けた記録が不正です: ${path}`); } catch { issues.push('似た行を分けた記録を走査できません'); }
+  try { for (const path of (await readCandidateDeclines(vault)).problems) issues.push(`候補を「やらない」と断った記録が不正です: ${path}`); } catch { issues.push('候補を「やらない」と断った記録を走査できません'); }
   try { for (const path of (await readDayCloses(vault)).problems) issues.push(`1日の締めの記録が不正です: ${path}`); } catch { issues.push('1日の締めの記録を走査できません'); }
   try { for (const path of (await readReferenceMarks(vault)).problems) issues.push(`資料の記録が不正です: ${path}`); } catch { issues.push('資料の記録を走査できません'); }
   try { for (const path of (await readWeeklyReviews(vault)).problems) issues.push(`週次レビューの記録が不正です: ${path}`); } catch { issues.push('週次レビューの記録を走査できません'); }

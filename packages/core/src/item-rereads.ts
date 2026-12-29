@@ -5,7 +5,8 @@ import { readPolicies, formatPolicies } from './policies.js';
 import { readProjects, resolveProject } from './projects.js';
 import { candidateProjects } from './project-status.js';
 import { notDoingLines } from './project-not-doing.js';
-import { activeExclusions, itemMergeTargets, readItemResolutions, retargetItemRecord, wrongProjectsByInput, type ItemResolution } from './item-resolutions.js';
+import { activeExclusions, itemMergeTargets, readItemResolutions, retargetItemRecord, wrongProjectsByInput, UNASSIGNED_SCOPE, type ItemResolution } from './item-resolutions.js';
+import { noDeclines, readDeclineIndex, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
 import { rereadResultSchema, type ExcludedItemRef, type RereadResult } from './llm.js';
 import { evidenceUnchangedLocked } from './associations.js';
 import type { EffectiveInput } from './effective-inputs.js';
@@ -48,6 +49,8 @@ export interface ExclusionOverlays {
   exclusions: ItemResolution[]; wrongProjects: Map<string, Set<string>>; rereads: Map<string, Reread>; problems: string[];
   /** 統合元→統合先。外す記録は統合先のプロジェクトのものとして読むため、入力に本人が指定したプロジェクトも統合先へ読み替えて比べる。 */
   targets?: Map<string, string>;
+  /** 本人が「やらない」と断った候補。1件もなければ省く。 */
+  declines?: DeclineIndex;
 }
 /** 本人がこの入力に指定したプロジェクト（統合済みなら統合先）。 */
 function ownerOf(overlays: Pick<ExclusionOverlays, 'targets'>, root: { project?: string }): string | undefined {
@@ -55,11 +58,13 @@ function ownerOf(overlays: Pick<ExclusionOverlays, 'targets'>, root: { project?:
 }
 /** rawは、話ごとに分けたメモの読み替えをしない記録から作る（読み替えのもとを読むとき。memo-split-carry.ts）。 */
 export async function readExclusionOverlays(vault: Vault, options: { raw?: boolean } = {}): Promise<ExclusionOverlays> {
-  const read = await readItemResolutions(vault, options), targets = read.length ? await itemMergeTargets(vault) : new Map<string, string>();
+  // 「やらない」と断った候補（candidate-declines.ts）。読み直しは求めず、整理のときにモデルへ渡す。
+  const declines = options.raw ? noDeclines : await readDeclineIndex(vault);
+  const read = await readItemResolutions(vault, options), targets = read.length || declines.active.length ? await itemMergeTargets(vault) : new Map<string, string>();
   const exclusions = activeExclusions(options.raw && targets.size ? read.map(r => retargetItemRecord(r, targets)) : read);
   // 外す記録が1件もなければ、読み直しの記録は使われない。
   const { records, problems } = exclusions.length ? await readRereads(vault) : { records: new Map<string, Reread>(), problems: [] };
-  return { exclusions, wrongProjects: wrongProjectsByInput(exclusions), rereads: records, problems, targets: exclusions.length ? targets : new Map() };
+  return { exclusions, wrongProjects: wrongProjectsByInput(exclusions), rereads: records, problems, targets: exclusions.length || declines.active.length ? targets : new Map(), ...(declines.active.length ? { declines } : {}) };
 }
 /**
  * 読み直しを求める「外す」記録のID（古い順）。読み違いと、AIが推定した帰属に対する「別のプロジェクトの話」が対象。
@@ -94,10 +99,11 @@ export function overlayReread(result: OrganizeResult, reread: RereadResult): Org
 const EXCLUDED_OWN_MAX = 10, EXCLUDED_OTHERS_MAX = 10, EXCLUDED_TEXT_CHARS = 200;
 /**
  * 整理・読み直しのときにモデルへ見せる、本人が誤りとして外した項目。
+ * 「やらない」と断った候補（candidate-declines.ts）も、理由declinedとして同じ件数まで添える。
  * この入力から外された項目はすべての理由を、ほかの入力の例は読み違い・「別のプロジェクトの話」・「やらないと決めたこと」だけを、それぞれ新しい順に見せる。
  * 本人がプロジェクトを指定した入力にはそのプロジェクトの例だけ、指定のない入力には帰属候補として示すプロジェクトの例を見せる。
  */
-export function excludedRefsFor(overlays: Pick<ExclusionOverlays, 'exclusions' | 'targets'>, root: { id: string; project?: string }, offeredProjectIds: string[], projects: readonly Project[]): ExcludedItemRef[] {
+export function excludedRefsFor(overlays: Pick<ExclusionOverlays, 'exclusions' | 'targets' | 'declines'>, root: { id: string; project?: string }, offeredProjectIds: string[], projects: readonly Project[]): ExcludedItemRef[] {
   const { exclusions } = overlays, owner = ownerOf(overlays, root);
   const ref = (own: boolean) => (r: ItemResolution): ExcludedItemRef => ({ project: r.project_id, section: r.section, reason: r.reason!, text: r.text.slice(0, EXCLUDED_TEXT_CHARS), ...(r.note ? { note: r.note } : {}), ...(r.not_doing_line ? { not_doing: r.not_doing_line } : {}), own });
   const scope = new Set(owner ? [owner] : offeredProjectIds);
@@ -105,7 +111,14 @@ export function excludedRefsFor(overlays: Pick<ExclusionOverlays, 'exclusions' |
   // 「やらないと決めたこと」の例は、その行が今もプロジェクトのやらないことにあるときだけ渡す（本人が行を消したら、もう避けさせない）。
   const stillNotDoing = (r: ItemResolution) => r.reason !== 'out-of-scope' || (r.not_doing_line !== undefined && notDoingLines(projects.find(p => p.id === r.project_id)?.not_doing).includes(r.not_doing_line));
   const others = exclusions.filter(r => r.input_id !== root.id && scope.has(r.project_id) && (r.reason === 'misread' || r.reason === 'wrong-project' || r.reason === 'out-of-scope') && stillNotDoing(r)).slice(-EXCLUDED_OTHERS_MAX).reverse();
-  return [...own.map(ref(true)), ...others.map(ref(false))];
+  // 「やらない」と断った候補は、外した項目とは別に数える（多く断っても、読み違いの例を押し出さない）。代表の行と一緒に断った行は、この入力のものだけ渡す。
+  const declined = overlays.declines?.active ?? [], places = new Set(owner ? [owner] : [...offeredProjectIds, UNASSIGNED_SCOPE]);
+  const declinedRef = (own: boolean) => (d: DeclinedCandidate): ExcludedItemRef => ({ project: d.scope === UNASSIGNED_SCOPE ? null : d.scope, section: d.section, reason: 'declined', text: d.text.slice(0, EXCLUDED_TEXT_CHARS), own });
+  const refused = [
+    ...declined.filter(d => d.inputs.includes(root.id)).slice(0, EXCLUDED_OWN_MAX).map(declinedRef(true)),
+    ...declined.filter(d => !d.inputs.includes(root.id) && d.with === undefined && places.has(d.scope)).slice(0, EXCLUDED_OTHERS_MAX).map(declinedRef(false)),
+  ];
+  return [...own.map(ref(true)), ...others.map(ref(false)), ...refused];
 }
 /** この入力について、本人が「別のプロジェクトの話」として外したプロジェクト。本人が指定したプロジェクトは含めない。 */
 export function wrongProjectsFor(overlays: Pick<ExclusionOverlays, 'wrongProjects' | 'targets'>, root: { id: string; project?: string }): Set<string> {

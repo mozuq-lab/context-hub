@@ -594,6 +594,9 @@ Commands:
   exclude [options] <project> <key>                  AIの読み違いなどの誤りとして項目を外す（完了・解決とは数えない）。理由: wrong-project=別のプロジェクトの話、misread=読み違い、outdated=もう古い、out-of-scope=やらないと決めたこと。読み違いと、AIが推定した帰属への「別のプロジェクトの話」は、次のcycleで元のメモを読み直す。out-of-scopeは--not-doingで、当たったプロジェクトの「やらないこと」の行を指定する
   add [options] <project> [text]                     本人が決めた行動を次の一手に追加する（1行・200文字以内。モデルを使わない）。projectを_unassignedにすると、プロジェクト未定の次の一手に追加する。--openを付けると、決めたいことを問いとして未解決に追加する。AIが読み取った行を行動にするときは元の行を指定し、textを省くと元の本文のまま追加する
   move [options] <project> <key> <to>                本人が追加した行動を別の置き場へ移す（projectとtoはプロジェクトのIDか_unassigned）。期日・見直す日・繰り返し・手間の目安・連絡待ち・「いつかやる」は移した先の行動に引き継ぐ。問い（未解決）は未解決のまま移し、選択肢も引き継ぐ（_unassignedへは移せない）。戻すときは、移した先の行動をもう一度移す
+  decline [options] <scope> <keys...>                AIの候補（提案の行・AIが挙げた未解決・プロジェクト未定のメモの行）を「やらない」と断る（scopeはプロジェクトIDか_unassigned。keyは\`item candidates\`で確認。100件までまとめて指定できる）。元のメモは変えず、次からの整理でAIが同じ候補を挙げないように渡す
+  restore-candidate [options] <scope> <keys...>      「やらない」と断った候補を元の欄へ戻す（keyは\`item candidates\`のdeclinedで確認）
+  candidates <scope>                                 AIの候補と、「やらない」と断った候補をキー付きで表示（scopeはプロジェクトIDか_unassigned）
   dismiss-hint [options] <project> <key> <input-id>  「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
   unfold [options] <scope> <key>                     ほぼ同じ行としてまとめた行を分けて、元の欄へ戻す（scopeはプロジェクトID・_unassigned・_policies、keyは項目一覧のfoldsのkeyか方針の候補ID）
   decision-check                                     決めたことの答え合わせ: 解決にしたときに付けた答え合わせの日が来た決めごとを確かめ、よかった・まずかった・まだ分からないを残す（AIは評価しない）
@@ -670,6 +673,13 @@ Options:
   --confirm           質問を確認した本人による操作
   -h, --help          display help for command
 ",
+  "ctx item candidates": "Usage: ctx item candidates [options] <scope>
+
+AIの候補と、「やらない」と断った候補をキー付きで表示（scopeはプロジェクトIDか_unassigned）
+
+Options:
+  -h, --help  display help for command
+",
   "ctx item contexts": "Usage: ctx item contexts [options] <project> <key> [tags...]
 
 項目の場所・道具の札（例:
@@ -711,6 +721,15 @@ Options:
 
 Options:
   --answered  答えた答え合わせを出す
+  -h, --help  display help for command
+",
+  "ctx item decline": "Usage: ctx item decline [options] <scope> <keys...>
+
+AIの候補（提案の行・AIが挙げた未解決・プロジェクト未定のメモの行）を「やらない」と断る（scopeはプロジェクトIDか_unassigned。keyは\`item
+candidates\`で確認。100件までまとめて指定できる）。元のメモは変えず、次からの整理でAIが同じ候補を挙げないように渡す
+
+Options:
+  --confirm   候補を確認した本人による操作
   -h, --help  display help for command
 ",
   "ctx item delegate": "Usage: ctx item delegate [options] <project> <key>
@@ -890,6 +909,14 @@ Options:
                      のような月数。未解決を解決にするときだけ。その日にHOMEの「答え合わせ」に出る）
   --confirm          項目を確認した本人による報告
   -h, --help         display help for command
+",
+  "ctx item restore-candidate": "Usage: ctx item restore-candidate [options] <scope> <keys...>
+
+「やらない」と断った候補を元の欄へ戻す（keyは\`item candidates\`のdeclinedで確認）
+
+Options:
+  --confirm   候補を確認した本人による操作
+  -h, --help  display help for command
 ",
   "ctx item round-keep": "Usage: ctx item round-keep [options] <project> <key>
 

@@ -215,7 +215,7 @@ interface OrganizePlan { chain: CorrectionChain; input: Input; projects: Project
  * （除くのは読むとき。外す記録を戻せば、訂正を整理した後でも関連が戻る）。モデルには、外した項目の例として伝わる。
  */
 function exclusionContext(overlays: ExclusionOverlays | undefined, chain: CorrectionChain, projects: Project[]): ExclusionContext {
-  if (!overlays?.exclusions.length) return noExclusions;
+  if (!overlays?.exclusions.length && !overlays?.declines) return noExclusions;
   return { items: excludedRefsFor(overlays, chain.root, candidateProjects(projects, resolveProject(projects, chain.root.project)).map(p => p.id), projects), wrongProjects: new Set() };
 }
 async function policyRevision(config: HubConfig, projectId: string | undefined): Promise<string | undefined> {

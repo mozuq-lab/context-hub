@@ -1,5 +1,40 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`AIの候補を断る受領記録 > candidate-decline 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "candidate-decline",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "action": "decline",
+    "declineId": "CDC-<id1>",
+    "deduped": false,
+    "skipped": [
+      {
+        "project_id": "_unassigned",
+        "item_key": "<hash2>",
+        "cause": "missing"
+      }
+    ],
+    "candidates": [
+      {
+        "project_id": "hub",
+        "item_key": "<hash3>"
+      },
+      {
+        "project_id": "hub",
+        "item_key": "<hash4>"
+      }
+    ]
+  }
+}
+"
+`;
+
 exports[`NOWの競合の片付けの受領記録 > conflict-resolve 1`] = `
 "{
   "schema_version": 1,

@@ -41,6 +41,12 @@ export const blocksCleared = (r: Pick<ItemBlockRecord, 'after'>) => r.after === 
 /** 項目一覧（now-items）に載せる先の項目。idは効いている記録。先の項目の今の状態は、読む側が先の項目の一覧から決める。 */
 export interface NowItemAfter { id: string; items: { project_id: string; item_key: string; section: ItemSection; text: string; input_id: string }[] }
 
+/** ほかの項目の「先に済ませること」に、今指されている項目のキー（recordsは古い順）。 */
+export function blockTargetKeys(records: readonly ItemBlockRecord[]): Set<string> {
+  const latest = new Map<string, ItemBlockRecord>();
+  for (const r of records) latest.set(`${r.project_id}\n${r.item_key}`, r);
+  return new Set([...latest.values()].flatMap(r => (r.after ?? []).map(a => a.item_key)));
+}
 /**
  * 記録と、読めなかった記録のパス。不正な記録があってもNOWやHOMEの生成は止めず、HOMEとdoctorで示す。
  * 統合元のプロジェクトで付けた印は、ほかの記録と同じく統合先の項目の記録として読み替える。先の項目も、統合元のものは統合先の項目として指し直す

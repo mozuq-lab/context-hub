@@ -34,6 +34,7 @@ import { MetricError, metricMessage, metricRefusalCauses } from '../project-metr
 import { ConcernError, concernMessage, concernRefusalCauses } from '../project-concerns.js';
 import { GoalError, goalMessage, goalRefusalCauses } from '../goals.js';
 import { UnfoldError, unfoldMessage, unfoldRefusalCauses } from '../item-folds.js';
+import { CandidateDeclineError, candidateDeclineMessage, candidateDeclineRefusalCauses } from '../candidate-declines.js';
 import { ItemOptionsError, itemOptionsMessage, itemOptionsRefusalCauses } from '../item-options.js';
 import { QuestionError, questionMessage, questionRefusalCauses } from '../item-questions.js';
 import { DecisionMarkError, decisionMarkMessage, decisionMarkRefusalCauses } from '../decisions.js';
@@ -84,6 +85,7 @@ export const intakeReasonSchema=z.discriminatedUnion('code',[
  z.object({code:z.literal('concern-refused'),cause:z.enum(concernRefusalCauses)}).strict(),
  z.object({code:z.literal('goal-refused'),cause:z.enum(goalRefusalCauses)}).strict(),
  z.object({code:z.literal('unfold-refused'),cause:z.enum(unfoldRefusalCauses)}).strict(),
+ z.object({code:z.literal('candidate-decline-refused'),cause:z.enum(candidateDeclineRefusalCauses)}).strict(),
  z.object({code:z.literal('options-refused'),cause:z.enum(itemOptionsRefusalCauses)}).strict(),
  z.object({code:z.literal('decision-check-refused'),cause:z.enum(decisionCheckRefusalCauses)}).strict(),
  z.object({code:z.literal('decision-mark-refused'),cause:z.enum(decisionMarkRefusalCauses)}).strict(),
@@ -144,6 +146,7 @@ export function intakeErrorMessage(record:z.infer<typeof intakeErrorSchema>):str
  if(record.reason?.code==='goal-refused')return goalMessage(record.reason);
  if(record.reason?.code==='unfold-refused')return unfoldMessage(record.reason);
  if(record.reason?.code==='research-refused')return researchMessage(record.reason);
+ if(record.reason?.code==='candidate-decline-refused')return candidateDeclineMessage(record.reason);
  if(record.reason?.code==='options-refused')return itemOptionsMessage(record.reason);
  if(record.reason?.code==='decision-check-refused')return decisionCheckMessage(record.reason);
  if(record.reason?.code==='decision-mark-refused')return decisionMarkMessage(record.reason);
@@ -159,7 +162,7 @@ export type IntakeReason=z.infer<typeof intakeReasonSchema>;
  * 理由付きで断る例外（同じ内容で送り直しても結果が同じ、本人の答えで済むもの）。受付は理由を記録に残し、停止回復を片付ける。
  * 処理が新しい理由で断るときは、ここに例外を足し、{@link intakeReasonSchema}と{@link intakeErrorMessage}にも理由を足す。
  */
-const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,ProjectResumeError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError,QuestionError,DecisionMarkError,PeriodNoteError,MemoSplitError] as const;
+const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,ProjectResumeError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError,QuestionError,DecisionMarkError,PeriodNoteError,MemoSplitError,CandidateDeclineError] as const;
 /** 例外が理由付きの拒否なら、その理由。 */
 export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason:undefined;}
 /**

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { IntakeOperation } from '../operation.js';
 import { capture, correct, memoSplit, organizeRetry, recordExcerpt, recordRevisit, referenceMark } from './memos.js';
 import { knowledgeApprove, knowledgeReject, knowledgeRetire, policyKeep, projectApprove, projectReject } from './decisions.js';
-import { itemWaitReply, itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemMilestone, itemOccurrence, itemProgress, itemReferences, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait, itemPromise, itemDelegation, itemOptions, itemUnfold, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark } from './items.js';
+import { itemWaitReply, itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemMilestone, itemOccurrence, itemProgress, itemReferences, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait, itemPromise, itemDelegation, itemOptions, itemUnfold, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, candidateDecline } from './items.js';
 import { goals, keywordHintDismiss, metricValue, projectArea, projectCreate, projectDefinition, projectMerge, projectConcerns, projectCurrent, projectMetrics, projectMilestones, projectStatus, projectUnmerge } from './projects.js';
 import { dayClose, ideaLink, insightReaction, periodNote, somedayReview, weeklyReview } from './reviews.js';
 import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition, research } from './others.js';
@@ -18,7 +18,7 @@ export const intakeOperations = [
   gitDraftDismiss, projectCreate, conflictResolve, ideaLink, projectMerge, projectUnmerge, insightReaction, ask, clientPreferences, policyKeep,
   personDefinition, organizeRetry, projectArea, itemSteps, referenceMark, itemBlocks, dayClose, itemProgress, itemAgenda,
   itemRoundKeep, itemReferences, projectMilestones, itemMilestone, recordRevisit, itemPromise, itemDelegation,
-  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, periodNote, memoSplit, projectCurrent,
+  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, periodNote, memoSplit, projectCurrent, candidateDecline,
 ] as const;
 export type RegisteredIntakeOperation = (typeof intakeOperations)[number];
 export type IntakeOperationName = RegisteredIntakeOperation['operation'];
