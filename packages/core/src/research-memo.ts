@@ -7,39 +7,55 @@ import type { HubConfig } from './types.js';
  * - 見分けるのは決まった言い方だけ（モデルで判断しない）。自分でする予定（「調べる」「調べたい」）・済んだこと（「調べてくれた」「調べておいてよかった」）・
  *   人から頼まれた・人に頼んだ話（「調べてくださいと言われた」「調査をお願いした」）は頼みとみなさない。
  * - Webを調べるエージェントへ渡るのは、頼みを書いた段落（空行で区切ったまとまり）だけ（500文字まで）。ほかの記録はエージェントへ渡さない（2段階目で道具を持たないモデルへ渡す）。
- * - 資料として保存するメモ（調べた結果を直して保存したものを含む）・質問に答えてまとめたメモ・AIや道具が書いたメモ（toolやgitの下書きの印があるもの）は、
+ * - 資料として保存するメモ（調べた結果を直して保存したものを含む）・質問に答えてまとめたメモ・AIや道具が書いたメモ（toolやgitの下書きの印があるもの、出典がmac-agentのもの）は、
  *   本人が選んだとき（research: true）を除いて頼みとみなさない。「これ調べて」のように調べる中身が書かれていないものも依頼にしない。
  * - 依頼の出典は「memo」、受付IDはメモの入力IDにする。同じメモの再送では同じ依頼を返す。
  * - 本体で調べてまとめるを有効にし、research.fromMemosを切っていないときだけ。無効の間に書いたメモは、後から有効にしても調べない。
  */
 export const MEMO_RESEARCH_SOURCE = 'memo';
 
-/** 頼みの動詞。「調べて」と、「調べてまとめて」「調べて教えて」など、調べた後にしてほしいことを続けたもの。「リサーチ・調査して」も同じに扱う。 */
-const VERB = String.raw`(?:(?:調べ|しらべ)て(?:みて|まとめて|教えて|おしえて|報告して|知らせて)?|(?:リサーチ|調査)して(?:みて|まとめて)?)`;
+/** 頼みの動詞。「調べて」と、「調べてまとめて」「調べて、教えて」など、調べた後にしてほしいことを続けたもの。「リサーチ・調査して」も同じに扱う。 */
+const VERB = String.raw`(?:(?:調べ|しらべ)て(?:[、,]?\s*(?:みて|まとめて|教えて|おしえて|報告して|知らせて))?|(?:リサーチ|調査)して(?:みて|まとめて)?)`;
 /** 文の切れ目（文の終わり・行の終わり・問いかけ・呼びかけの終助詞）。 */
 const END = String.raw`(?=$|[\s。．.!！?？」』)）]|ね|よ(?![うか])|な(?![いくかっ]))`;
-/** 動詞の後に続く、頼む言い方。済んだこと（くれた・くださった・もらえることになった・おいてよかった）は続く形で外す。 */
+/** 問いかけの「か」「？」（「調べてくれるか心配」「調べてもらえるかどうか」のように、後に文が続くものは外す）。 */
+const ASK = String.raw`(?=\s*[?？]|か(?=$|[\s。．.!！?？]|な|ね))`;
+/** 「〜くださいました」（済んだこと）を除いた「ください」。 */
+const KUDASAI = String.raw`(?:くださ|下さ)(?=い(?!まし[たて]))`;
+/** 動詞の後に続く、頼む言い方。済んだこと（くれた・くださった・くださいました・もらえることになった・おいてよかった）は続く形で外す。 */
 const ENDING = [
-  'ほしい', '欲しい', 'ちょうだい', 'くださ(?=い)', '下さ(?=い)', 'いただきたい', '頂きたい', 'もらいたい', '貰いたい',
-  String.raw`くれ(?=$|[\s。．.!！?？]|る\s*[か?？]|ない\s*[か?？]|ません\s*か|ますか)`,
-  String.raw`もらえ(?:る|ます|ない|ません)?(?=\s*[か?？])`, String.raw`いただけ(?:る|ます|ない|ません)?(?=\s*[か?？])`, String.raw`頂け(?:る|ます|ない|ません)?(?=\s*[か?？])`,
+  'ほしい', '欲しい', 'ちょうだい', KUDASAI, 'いただきたい', '頂きたい', 'もらいたい', '貰いたい',
+  String.raw`(?:ね|よ)(?=$|[\s。．.!！?？])`,
+  String.raw`くれ(?=$|[\s。．.!！?？])`, String.raw`くれ(?:る|ない|ません|ます)${ASK}`,
+  String.raw`(?:もらえ|いただけ|頂け)(?:る|ます|ない|ません)?${ASK}`,
+  String.raw`(?:もらえ|くれ|いただけ|頂け)(?:る|ます)?と(?:助か|ありがた|有難|嬉し|うれし)`,
   String.raw`もらって(?:も)?(?:いい|良い|よい)`,
-  String.raw`(?:おいて|置いて|きて|来て)(?=$|[\s。．.!！?？]|ね|ほしい|欲しい|くださ|下さ|もらえ|いただけ)`,
+  String.raw`(?:おいて|置いて|きて|来て)(?=$|[\s。．.!！?？]|ね|ほしい|欲しい|(?:くださ|下さ)(?!いまし[たて]|った)|もらえ|いただけ)`,
 ].join('|');
 /** 調べた後にしてほしいことで終わる頼み（「調べて教えて」「調べてまとめて。」）。 */
-const AFTER = String.raw`(?:調べ|しらべ)て(?:まとめて|教えて|おしえて|報告して|知らせて)${END}`;
-/** 名詞の形の頼み（「調査をお願い」「リサーチを頼む」）。お願いした・お願いされた・頼んだは人に頼んだ・頼まれた話なので外す。 */
-const NOUN = String.raw`(?:リサーチ|調査|調べ(?:もの|物))(?:を)?(?:お願い(?!した|して|しました|され|でき|済)|頼む(?!と)|たのむ(?!と))`;
+const AFTER = String.raw`(?:調べ|しらべ)て[、,]?\s*(?:まとめて|教えて|おしえて|報告して|知らせて)${END}`;
+/** 名詞・敬語の形の頼み（「調査をお願い」「リサーチを頼む」「お調べください」）。お願いした・お願いされた・お願いしようか・頼んだは、人に頼んだ・頼まれた話か迷っていることなので外す。 */
+const NOUN = String.raw`(?:リサーチ|調査|調べ(?:もの|物))(?:を)?(?:お願い(?!した|して|しました|され|でき|済|しよう|する)|頼(?:む|みたい)(?![とか])|たの(?:む|みたい)(?![とか]))|お調べ(?:${KUDASAI}|いただけ|願)`;
 /** 「調べといて」の形。「調べといてくれた」は済んだこと。 */
-const TOITE = String.raw`(?:調べ|しらべ)とい(?:て(?:ほしい|欲しい|くださ(?=い)|下さ(?=い))|て(?=$|[\s。．.!！?？]|ね|よ(?![うか])))`;
+const TOITE = String.raw`(?:調べ|しらべ)とい(?:て(?:ほしい|欲しい|${KUDASAI})|て(?:くれ|もらえ)(?:る|ます)?${ASK}|て(?=$|[\s。．.!！?？]|ね|よ(?![うか])))`;
 const REQUEST_SOURCE = String.raw`${VERB}(?:${ENDING})|${AFTER}|${TOITE}|${NOUN}`;
-/** 人から頼まれた・人に頼んだ話として書いた言い方（頼みの後に、かなが少し続いてから「と言われた」「って頼まれた」など）。 */
-const REPORTED = /^[ぁ-ん]{0,5}?[\s」』"'”’]*(?:と|って|とか|旨を?|むねを?|との)[\s、]*(?:言われ|いわれ|頼まれ|たのまれ|言って|いって|頼ん|たのん|頼ま|言う|いう|言った|いった|お願いされ|お願いし|聞かれ|きかれ|メール|連絡|伝え|書いて|依頼|指示|相談|話|こと)/;
-/** メモの最初に書いた「調べて:」「調べて」＋改行。 */
-const HEAD = /^\s*(?:調べて|しらべて)[ \t]*(?:[:：]|\r?\n)/;
-/** 最後の行の終わりの「〜を調べて」「〜調べてまとめて」。箇条書きの行（自分用のやること）は外す。 */
+/**
+ * 頼みとして書いていない言い方（頼みの後に、かなが少し続いてから）。人から頼まれた・人に頼んだ話（「と言われた」「って頼まれた」）、
+ * 頼み方の話（「と書けば」「のような」）、頼まない・迷っている・済んだ話（「わけではない」「なら」「かどうか」「と思っていた」）。
+ */
+const NOT_REQUEST = /^[ぁ-ん]{0,5}?[\s」』"'”’、,]*(?:(?:と|って|とか|旨を?|むねを?|との)[\s、]*[^。．.!！?？\n]{0,8}?(?:言われ|いわれ|頼まれ|たのまれ|言って|いって|頼ん|たのん|頼ま|頼む|たのむ|言う|いう|言った|いった|お願いされ|お願いし|聞かれ|きかれ|メール|連絡|伝え|書[くけいいたっ]|かい|依頼|指示|相談|話|こと|(?:思|おも)って(?:い)?た)|のよう|みたい|わけ|なら|かどうか|か不安|か心配)/;
+/** かぎ括弧・引用符の中か（人の言葉や、頼み方そのものを書いたもの）。 */
+function quoted(text: string, index: number): boolean {
+  const before = text.slice(0, index);
+  const open = (o: string, c: string) => before.split(o).length - before.split(c).length > 0;
+  return open('「', '」') || open('『', '』') || open('“', '”') || ((before.match(/"/g)?.length ?? 0) % 2 === 1);
+}
+/** メモの最初に書いた「調べて:」「調べて」＋改行・「【調べて】」「#調べて」。 */
+const HEAD = /^\s*(?:(?:調べて|しらべて)[ \t]*(?:[:：]|\r?\n)|【(?:調べて|しらべて)】|[#＃](?:調べて|しらべて)(?=[\s:：]))/;
+/** 最後の行の終わりの「〜を調べて」「〜調べてまとめて」。箇条書きの行と、時を書いた行（「あとで調べて」「明日続きを調べて」のような自分用の覚え書き）は外す。 */
 const TAIL = new RegExp(String.raw`${VERB}[\s。．.!！?？]*$`);
 const BULLET = /^\s*(?:[-*+・•●○□☐✓]|\d{1,3}[.)、．]|\[[ xX]\])\s*/;
+const SELF_NOTE = /あとで|後で|明日|あした|明後日|週末|今度|来週|来月|今夜|今晩|帰ったら|帰宅後|続きを|そのうち|いつか|時間があれば|暇なとき|ひまなとき/;
 
 /** メモの文が、AIに調べものを頼む言い方を含むか。含むときは最初の頼みの位置（UTF-16）と長さを返す。 */
 export function memoResearchMatch(text: string): { index: number; length: number } | undefined {
@@ -48,22 +64,24 @@ export function memoResearchMatch(text: string): { index: number; length: number
   const pattern = new RegExp(REQUEST_SOURCE, 'g');
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const after = match.index + match[0].length;
-    if (!REPORTED.test(text.slice(after, after + 24))) return { index: match.index, length: match[0].length };
+    if (!quoted(text, match.index) && !NOT_REQUEST.test(text.slice(after, after + 32))) return { index: match.index, length: match[0].length };
   }
   const trimmed = text.replace(/\s+$/, ''), lastStart = trimmed.lastIndexOf('\n') + 1, last = trimmed.slice(lastStart);
-  if (BULLET.test(last)) return undefined;
+  if (BULLET.test(last) || SELF_NOTE.test(last)) return undefined;
   const tail = TAIL.exec(last);
-  return tail ? { index: lastStart + tail.index, length: tail[0].trimEnd().length } : undefined;
+  return tail && !quoted(text, lastStart + tail.index) ? { index: lastStart + tail.index, length: tail[0].trimEnd().length } : undefined;
 }
 
 /** 頼みの言い方・指示語・つなぎの語を除いて、調べる中身が残るか（「これ調べて」だけのメモは依頼にしない）。 */
 export function memoResearchHasSubject(question: string): boolean {
   const rest = question.replace(new RegExp(REQUEST_SOURCE, 'g'), '').replace(/調べといて|調べて|しらべて|調べ|リサーチ|調査/g, '')
-    .replace(/この件|その件|あの件|これら|それら|これ|それ|あれ|ここ|そこ|あそこ|件|ちょっと|ちょい|ぜひ|是非|あとで|後で|AI|ＡＩ|について|のこと|ことを|こと|お願い|します|ください|下さい|ほしい|欲しい|です|ます|[をはがもにでとねよかの]/g, '')
+    .replace(/この件|その件|あの件|これら|それら|これ|それ|あれ|ここ|そこ|あそこ|この|その|あの|上の|下記|以下|件|ちょっと|ちょい|ぜひ|是非|あとで|後で|詳しく|くわしく|ざっと|簡単に|かんたんに|さん|くん|ちゃん|AI|ＡＩ|Claude|ChatGPT|Codex|Gemini|について|のこと|ことを|こと|お願い|します|ください|下さい|ほしい|欲しい|です|ます|[をはがもにでとねよかのへ]/gi, '')
     .replace(/[\s\p{P}\p{S}]/gu, '');
   return rest.length > 0;
 }
 
+/** ほかの段落を指す語。 */
+const POINTER = /これ|それ|あれ|この|その|あの|上の|上記|下記|以下|前の|先の/;
 const highSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff, lowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 /** [start, end)を切り出す。両端が絵文字などの途中（サロゲートの組の間）にあれば、その文字を含めない。 */
 function sliceWhole(text: string, start: number, end: number): string {
@@ -85,7 +103,8 @@ export function memoResearchQuestion(text: string, match: { index: number; lengt
   if (paragraph) {
     const body = paragraph[0].trim();
     if (body.length > RESEARCH_QUESTION_CHARS) return window(paragraph.index, paragraph.index + paragraph[0].length);
-    if (memoResearchHasSubject(body)) return body;
+    // 「これについて」「上の記事を」のように、ほかの段落を指して頼んだときは、指した先もいるのでメモ全体を使う。
+    if (memoResearchHasSubject(body) && (paragraphs.length === 1 || !POINTER.test(body))) return body;
   }
   const whole = text.trim();
   return whole.length <= RESEARCH_QUESTION_CHARS ? whole : window(0, text.length);
@@ -95,6 +114,7 @@ export interface MemoResearchInput {
   inputId: string; text: string; project?: string; occurredAt: string;
   /** 本人がメモを書くときに選んだこと。trueは言い方に関係なく調べる、falseは調べない、省くと言い方で見分ける。 */ research?: boolean;
   reference?: boolean; tool?: string; meta?: Record<string, string>;
+  /** 出典。Vault向けの指示でAIが使う既定の出典（mac-agent）は、AIが書いたメモとみなす。 */ source?: string;
 }
 /** メモを調べものの依頼にするか。依頼にする文を返す。 */
 export function memoResearchRequest(config: Pick<HubConfig, 'research'>, memo: Omit<MemoResearchInput, 'inputId' | 'occurredAt' | 'project'>): string | undefined {
@@ -102,11 +122,13 @@ export function memoResearchRequest(config: Pick<HubConfig, 'research'>, memo: O
   if (!settings.enabled || settings.fromMemos === false || memo.research === false) return undefined;
   if (memo.reference === true || memo.meta?.research_id !== undefined || memo.meta?.capture_mode === 'guided') return undefined;
   if (memo.research === true) {
-    const question = memoResearchQuestion(memo.text, memoResearchMatch(memo.text) ?? { index: 0, length: 0 });
+    // 本人がメモごと調べると選んだときは、頼みの言い方があればその段落、なければメモ全体（長ければ先頭の500文字）を渡す。
+    const match = memoResearchMatch(memo.text);
+    const question = match ? memoResearchQuestion(memo.text, match) : sliceWhole(memo.text.trim(), 0, RESEARCH_QUESTION_CHARS).trim();
     return question ? question : undefined;
   }
   // AIや道具が書いたメモ（作業ツールの名前・gitの下書きの印があるもの）は、本人の頼みではないので言い方では見分けない。
-  if (memo.tool !== undefined || memo.meta?.git_draft !== undefined) return undefined;
+  if (memo.tool !== undefined || memo.meta?.git_draft !== undefined || memo.source === 'mac-agent') return undefined;
   const match = memoResearchMatch(memo.text);
   if (!match) return undefined;
   const question = memoResearchQuestion(memo.text, match);

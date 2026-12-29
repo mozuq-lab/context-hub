@@ -9,6 +9,8 @@ import { ingest, readIntakeReceipts } from '../src/intake.js';
 import { intakeFeatures } from '../src/intake/features.js';
 import { cancelResearch, readResearchRecords, requestResearch, researchPending, ResearchError, RESEARCH_DATA_MARKER, RESEARCH_QUESTION_CHARS } from '../src/research.js';
 import { setMemoSplit } from '../src/memo-split-actions.js';
+import { correctInput } from '../src/corrections.js';
+import { memoResearchRequest } from '../src/research-memo.js';
 import { hash } from '../src/storage.js';
 import { memoResearchMatch, memoResearchQuestion, MEMO_RESEARCH_SOURCE } from '../src/research-memo.js';
 import type { ResearchAgent, ResearchRun, ResearchRunOptions } from '../src/research-agent.js';
@@ -63,6 +65,18 @@ describe('頼む言い方の見分け', () => {
     'UPSの選び方、調べてくれる？',
     'UPSの選び方を調べてきて',
     'やること\nUPSの選び方を調べて',
+    'UPSの選び方を調べてね',
+    'UPSの選び方を調べてもらえると助かる',
+    'UPSの選び方を調べていただけると助かります',
+    'UPSの選び方、調べといてくれる？',
+    'UPSの選び方を調べて、まとめてほしい',
+    'UPSの選び方をお調べください',
+    '業者の比較の調査を頼みたい',
+    '【調べて】UPSの選び方',
+    '#調べて UPSの選び方',
+    'UPSを調べてほしいけど、急ぎではない',
+    'UPSの選び方を調べて欲しいと思っています',
+    'UPSについて調べてほしいことがある',
   ])('頼みとみなす: %s', text => { expect(memoResearchMatch(text)).toBeDefined(); });
 
   test.each([
@@ -94,6 +108,26 @@ describe('頼む言い方の見分け', () => {
     '調べて、わかったこと\n- 価格は高い',
     'やること\n- 保険のこと調べて\n- 牛乳',
     '先方で調べて\nくれるとのこと',
+    '「〜を調べて欲しい」のようなメモを作成したらAIが調べて報告してくれるかと期待したんですが駄目でした',
+    '「調べて欲しい」と書くとAIが調べてくれる',
+    '調べて欲しいと書けばAIが調べる機能',
+    '"調べて欲しい"って書いたのに動かない',
+    'メモに調べてほしいと書いたら調べてくれた',
+    '調べて欲しいと頼むと有料で調べてくれるらしい',
+    '佐藤さんから「次回までに予算を調べてきてください」',
+    '調べてください、とお客様にメールした',
+    '田中さんが丁寧に調べてくださいました',
+    '係の方が調べておいてくださいました',
+    '調査をお願いしようか迷う',
+    '業者に調査を頼むか検討',
+    '調べてくれないか不安',
+    'Rustのライフタイム、あとで調べて',
+    '今日は疲れたので早めに寝て、明日続きを調べて',
+    '調べてほしいわけではない',
+    '調べて欲しいなら自分で調べろと言われた',
+    'Claudeに調べてもらえるか試したい',
+    '調べてもらえるかどうか分からないけど',
+    '調べてほしいと思っていたことが解決した',
   ])('頼みとみなさない: %s', text => { expect(memoResearchMatch(text)).toBeUndefined(); });
 
   test('調べる中身のない頼みは依頼にしない', async () => {
@@ -232,5 +266,53 @@ describe('再送と取り消し', () => {
     await researchPending(config, agent, new LlmRecorder());
     await expect(cancelResearch(config, { researchId: other.researchId })).rejects.toMatchObject({ reason: { code: 'research-refused', cause: 'started' } });
     await expect(cancelResearch(config, { researchId: 'RSR-01JAAAAAAAAAAAAAAAAAAAAAAA' })).rejects.toBeInstanceOf(ResearchError);
+  });
+});
+
+describe('調べる前の待ちと確かめ直し', () => {
+  test('メモから頼んだ依頼は、書いてから15分は調べない', async () => {
+    const { config, memo } = await fixture();
+    await memo('UPSの選び方を調べて欲しい', { occurredAt: '2026-10-12T00:00:00Z' });
+    const agent = new Recorder();
+    expect(await researchPending(config, agent, new LlmRecorder(), { now: new Date('2026-10-12T00:10:00Z') })).toMatchObject({ done: 0, waiting: 1 });
+    expect(await researchPending(config, agent, new LlmRecorder(), { now: new Date('2026-10-12T00:16:00Z') })).toMatchObject({ done: 1 });
+  });
+
+  test('調べる前にメモを訂正したら、訂正した本文で見分け直す（頼みでなくなれば取り消す）。本人が選んだ依頼はそのまま', async () => {
+    const { config, vault, memo } = await fixture();
+    const a = await memo('UPSの選び方を調べて欲しい'), b = await memo('NASの静音化を調べて欲しい'), c = await memo('庭の水やり', { research: true });
+    await correctInput(config, a.inputId, { text: 'UPSの選び方を調べる', source: 'cli', occurredAt: '2026-10-12T01:00:00Z' });
+    await correctInput(config, b.inputId, { text: 'NASの静音化とファンの交換を調べて欲しい', source: 'cli', occurredAt: '2026-10-12T01:00:00Z' });
+    await correctInput(config, c.inputId, { text: '庭の水やりの時間', source: 'cli', occurredAt: '2026-10-12T01:00:00Z' });
+    config.research = { ...config.research!, maxPerCycle: 5 };
+    const agent = new Recorder();
+    await researchPending(config, agent, new LlmRecorder());
+    const byMemo = new Map((await readResearchRecords(vault)).records.map(r => [r.source_event_id, r]));
+    expect(byMemo.get(a.inputId)).toMatchObject({ status: 'failed', error: 'cancelled' });
+    expect(byMemo.get(b.inputId)).toMatchObject({ status: 'done', question: 'NASの静音化とファンの交換を調べて欲しい' });
+    expect(byMemo.get(c.inputId)).toMatchObject({ status: 'done', question: '庭の水やり' });
+    expect(agent.calls.map(call => payload(call.prompt).question).sort()).toEqual(['NASの静音化とファンの交換を調べて欲しい', '庭の水やり']);
+  });
+
+  test('調べている間に取り消された次の依頼は調べず、枠は後の依頼に回す', async () => {
+    const { config, vault } = await fixture();
+    config.research = { ...config.research!, maxPerCycle: 2, dailyLimit: 2 };
+    const ids: string[] = [];
+    for (const q of ['一つめ', '二つめ', '三つめ']) ids.push((await requestResearch(config, { question: q, source: 'cli', askedAt: '2026-10-12T00:00:00Z' })).researchId);
+    const agent = new Recorder();
+    const run = agent.run.bind(agent);
+    agent.run = async (prompt, options) => { if (agent.calls.length === 0) await cancelResearch(config, { researchId: ids[1]! }); return run(prompt, options); };
+    expect(await researchPending(config, agent, new LlmRecorder())).toMatchObject({ done: 2 });
+    expect(agent.calls.map(call => payload(call.prompt).question)).toEqual(['一つめ', '三つめ']);
+    expect((await readResearchRecords(vault)).records.find(r => r.id === ids[1])).toMatchObject({ status: 'failed', error: 'cancelled' });
+  });
+
+  test('本人が調べると選んだメモは、頼みの言い方がなければメモ全体（500文字まで）を渡す。AIの既定の出典のメモは言い方では見分けない。ほかの段落を指す頼みはメモ全体にする', () => {
+    const config = { research: { enabled: true, tools: ['web_search'] as ('web_search')[], maxRecords: 10, timeoutSec: 600, maxPerCycle: 1, dailyLimit: 10 } };
+    expect(memoResearchRequest(config, { text: '一行目\n\n二行目の話', research: true })).toBe('一行目\n\n二行目の話');
+    expect(memoResearchRequest(config, { text: 'あ'.repeat(700), research: true })).toBe('あ'.repeat(500));
+    expect(memoResearchRequest(config, { text: 'UPSの選び方を調べて欲しい', source: 'mac-agent' })).toBeUndefined();
+    expect(memoResearchRequest(config, { text: 'https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい' })).toBe('https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい');
+    expect(memoResearchRequest(config, { text: 'Claudeさん、これ調べてほしい' })).toBeUndefined();
   });
 });

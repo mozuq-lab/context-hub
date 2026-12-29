@@ -19,7 +19,7 @@
     "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
     "memo-research-match": "メモがAIに調べものを頼む言い方を含むか（memoResearchMatch）。最初の頼みの位置（UTF-16）と長さ。含まなければnull",
     "memo-research-subject": "依頼の文に、頼みの言い方・指示語・つなぎの語を除いて調べる中身が残るか（memoResearchHasSubject）",
-    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みの前後の500文字、段落に中身がなければメモ全体（500文字まで）",
+    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みまでの500文字（頼みの後は60文字まで）、段落に中身がない・ほかの段落を指すときはメモ全体（500文字まで。長ければ頼みまでの500文字）",
     "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
     "not-doing-lines": "project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く",
     "not-doing-normalize": "送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）",
@@ -10449,7 +10449,7 @@
       },
       "expected": {
         "index": 8,
-        "length": 5
+        "length": 6
       }
     },
     {
@@ -10461,6 +10461,201 @@
       "expected": {
         "index": 13,
         "length": 3
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "ne",
+      "input": {
+        "text": "UPSを調べてね"
+      },
+      "expected": {
+        "index": 4,
+        "length": 4
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "tasukaru",
+      "input": {
+        "text": "UPSを調べてもらえると助かる"
+      },
+      "expected": {
+        "index": 4,
+        "length": 10
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "toite-kureru",
+      "input": {
+        "text": "UPS、調べといてくれる？"
+      },
+      "expected": {
+        "index": 4,
+        "length": 8
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "comma-after",
+      "input": {
+        "text": "UPSを調べて、まとめてほしい"
+      },
+      "expected": {
+        "index": 4,
+        "length": 11
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "o-shirabe",
+      "input": {
+        "text": "UPSをお調べください"
+      },
+      "expected": {
+        "index": 4,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "bracket-head",
+      "input": {
+        "text": "【調べて】UPSの選び方"
+      },
+      "expected": {
+        "index": 1,
+        "length": 3
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "hash-head",
+      "input": {
+        "text": "#調べて UPSの選び方"
+      },
+      "expected": {
+        "index": 1,
+        "length": 3
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "about-feature",
+      "input": {
+        "text": "「調べて欲しい」と書くとAIが調べてくれる"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "kakeba",
+      "input": {
+        "text": "調べて欲しいと書けばAIが調べる機能"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "quote",
+      "input": {
+        "text": "佐藤さんから「次回までに予算を調べてきてください」"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "comma-mail",
+      "input": {
+        "text": "調べてください、とお客様にメールした"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "kudasaimashita",
+      "input": {
+        "text": "田中さんが丁寧に調べてくださいました"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "shiyouka",
+      "input": {
+        "text": "調査をお願いしようか迷う"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "kureruka-fuan",
+      "input": {
+        "text": "調べてくれないか不安"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "self-note",
+      "input": {
+        "text": "Rustのライフタイム、あとで調べて"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "wake",
+      "input": {
+        "text": "調べてほしいわけではない"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "naraba",
+      "input": {
+        "text": "調べて欲しいなら自分で調べろと言われた"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "kadouka",
+      "input": {
+        "text": "調べてもらえるかどうか分からない"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "omotteita",
+      "input": {
+        "text": "調べてほしいと思っていたことが解決した"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "omotteimasu",
+      "input": {
+        "text": "UPSを調べて欲しいと思っています"
+      },
+      "expected": {
+        "index": 4,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "koto-ga-aru",
+      "input": {
+        "text": "UPSについて調べてほしいことがある"
+      },
+      "expected": {
+        "index": 7,
+        "length": 6
       }
     },
     {
@@ -10496,6 +10691,22 @@
       "expected": true
     },
     {
+      "rule": "memo-research-subject",
+      "name": "addressed",
+      "input": {
+        "text": "Claudeさん、これ調べてほしい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "detail-only",
+      "input": {
+        "text": "これについて詳しく調べてほしい"
+      },
+      "expected": false
+    },
+    {
       "rule": "memo-research-question",
       "name": "short",
       "input": {
@@ -10518,6 +10729,18 @@
         }
       },
       "expected": "UPSの選び方を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer",
+      "input": {
+        "text": "https://example.com/a\n記事を読んだ。\n\nこれについてUPSの観点で調べてほしい",
+        "match": {
+          "index": 44,
+          "length": 6
+        }
+      },
+      "expected": "https://example.com/a\n記事を読んだ。\n\nこれについてUPSの観点で調べてほしい"
     },
     {
       "rule": "memo-research-question",

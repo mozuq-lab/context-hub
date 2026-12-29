@@ -31,7 +31,7 @@ const RULES = {
   'goal-phase': '目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）',
   'memo-research-match': 'メモがAIに調べものを頼む言い方を含むか（memoResearchMatch）。最初の頼みの位置（UTF-16）と長さ。含まなければnull',
   'memo-research-subject': '依頼の文に、頼みの言い方・指示語・つなぎの語を除いて調べる中身が残るか（memoResearchHasSubject）',
-  'memo-research-question': 'メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みの前後の500文字、段落に中身がなければメモ全体（500文字まで）',
+  'memo-research-question': 'メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みまでの500文字（頼みの後は60文字まで）、段落に中身がない・ほかの段落を指すときはメモ全体（500文字まで。長ければ頼みまでの500文字）',
   'today-in': '設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
   'not-doing-lines': 'project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く',
   'not-doing-normalize': '送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）',
@@ -182,11 +182,15 @@ export function buildRuleCases(core) {
     ['done-kureta', '田中さんが調べてくれた'], ['done-kudasatta', '先生が調べてくださった'], ['done-yokatta', '調べておいてよかった'], ['nobody', '誰も調べてくれない'], ['reported-kudasai', '「調べてください」と言われた'],
     ['reported-oite', '調べておいてほしいって言われた'], ['asked-other', '業者に雨漏りの調査をお願いした'], ['asked-polite', '期限の調査をお願いします'], ['mune', '部長に調べてほしい旨を伝えた'], ['head-comma', '調べて、注文した'],
     ['bullet-tail', 'やること\n- 保険のこと調べて\n- 牛乳'], ['wrapped', '先方で調べて\nくれるとのこと'], ['matome', '競合の価格を調べてまとめてほしい'], ['oshiete', 'UPSの価格を調べて教えて'], ['houkoku', 'UPSの価格を調べて報告して。'],
-    ['mitehoshii', '静音化の方法を調べてみてほしい'], ['moratte-ii', 'UPSを調べてもらってもいい？'], ['itadaki', 'UPSを調べていただきたいです'], ['kureru', 'UPSの選び方、調べてくれる？'], ['tail-line', 'やること\nUPSの選び方を調べて']];
+    ['mitehoshii', '静音化の方法を調べてみてほしい'], ['moratte-ii', 'UPSを調べてもらってもいい？'], ['itadaki', 'UPSを調べていただきたいです'], ['kureru', 'UPSの選び方、調べてくれる？'], ['tail-line', 'やること\nUPSの選び方を調べて'],
+    ['ne', 'UPSを調べてね'], ['tasukaru', 'UPSを調べてもらえると助かる'], ['toite-kureru', 'UPS、調べといてくれる？'], ['comma-after', 'UPSを調べて、まとめてほしい'], ['o-shirabe', 'UPSをお調べください'], ['bracket-head', '【調べて】UPSの選び方'], ['hash-head', '#調べて UPSの選び方'],
+    ['about-feature', '「調べて欲しい」と書くとAIが調べてくれる'], ['kakeba', '調べて欲しいと書けばAIが調べる機能'], ['quote', '佐藤さんから「次回までに予算を調べてきてください」'], ['comma-mail', '調べてください、とお客様にメールした'],
+    ['kudasaimashita', '田中さんが丁寧に調べてくださいました'], ['shiyouka', '調査をお願いしようか迷う'], ['kureruka-fuan', '調べてくれないか不安'], ['self-note', 'Rustのライフタイム、あとで調べて'], ['wake', '調べてほしいわけではない'],
+    ['naraba', '調べて欲しいなら自分で調べろと言われた'], ['kadouka', '調べてもらえるかどうか分からない'], ['omotteita', '調べてほしいと思っていたことが解決した'], ['omotteimasu', 'UPSを調べて欲しいと思っています'], ['koto-ga-aru', 'UPSについて調べてほしいことがある']];
   for (const [name, text] of researchTexts) add('memo-research-match', name, { text }, core.memoResearchMatch(text) ?? null);
-  for (const [name, text] of [['subject', 'UPSの選び方を調べて欲しい'], ['no-subject', 'これ調べといて'], ['no-subject-polite', 'あれ調べて欲しいです。'], ['subject-short', '車について調べて']])
+  for (const [name, text] of [['subject', 'UPSの選び方を調べて欲しい'], ['no-subject', 'これ調べといて'], ['no-subject-polite', 'あれ調べて欲しいです。'], ['subject-short', '車について調べて'], ['addressed', 'Claudeさん、これ調べてほしい'], ['detail-only', 'これについて詳しく調べてほしい']])
     add('memo-research-subject', name, { text }, core.memoResearchHasSubject(text));
-  for (const [name, text] of [['short', '  短いメモ。調べて欲しい  '], ['two-paragraphs', '通院の記録。\n\nUPSの選び方を調べて欲しい'], ['empty-paragraph', 'UPSの選び方\n\nこれ調べて欲しい'], ['emoji-end', `${'あ'.repeat(800)}UPSを調べて欲しいね${'🎯'.repeat(100)}`], ['paragraph', `${'あ'.repeat(400)}\n\nUPSの選び方を調べて欲しい。\n\n${'い'.repeat(300)}`], ['long-paragraph', `${'う'.repeat(800)}UPSの選び方を調べて欲しい。${'え'.repeat(800)}`],
+  for (const [name, text] of [['short', '  短いメモ。調べて欲しい  '], ['two-paragraphs', '通院の記録。\n\nUPSの選び方を調べて欲しい'], ['pointer', 'https://example.com/a\n記事を読んだ。\n\nこれについてUPSの観点で調べてほしい'], ['empty-paragraph', 'UPSの選び方\n\nこれ調べて欲しい'], ['emoji-end', `${'あ'.repeat(800)}UPSを調べて欲しいね${'🎯'.repeat(100)}`], ['paragraph', `${'あ'.repeat(400)}\n\nUPSの選び方を調べて欲しい。\n\n${'い'.repeat(300)}`], ['long-paragraph', `${'う'.repeat(800)}UPSの選び方を調べて欲しい。${'え'.repeat(800)}`],
     ['emoji-paragraph', `${'🎯'.repeat(300)}UPSを調べて欲しい`], ['emoji-odd', `${'🎯'.repeat(300)}UPSを調べて欲しいね`], ['crlf', `${'あ'.repeat(450)}\r\n\r\nUPSを調べて欲しい\r\n\r\n${'い'.repeat(100)}`]]) {
     const match = core.memoResearchMatch(text);
     add('memo-research-question', name, { text, match: match ?? null }, match ? core.memoResearchQuestion(text, match) : null);

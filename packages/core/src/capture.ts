@@ -307,10 +307,10 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
   // （無効の間やこの機能の前に保存したメモを、後の再送で調べない）。依頼を記録できなくても、メモの保存は失敗にしない。
   if ((request.kind ?? 'memo') === 'memo' && request.research !== false && (!saved.deduped || Date.now() - Date.parse(saved.receivedAt) < MEMO_RESEARCH_RECOVERY_MS)) {
     const { memoResearchRequest, requestMemoResearchLocked } = await import('./research-memo.js');
-    if (memoResearchRequest(config, { text: request.text, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(request.tool !== undefined ? { tool: request.tool } : {}), ...(request.meta ? { meta: request.meta } : {}) }) !== undefined) {
+    if (memoResearchRequest(config, { text: request.text, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(request.tool !== undefined ? { tool: request.tool } : {}), ...(request.meta ? { meta: request.meta } : {}), source: request.source }) !== undefined) {
       try {
         const memo = parseInput(saved.path, (await vault.read(saved.path))!);
-        if (memo.kind === 'memo' && memo.id === saved.inputId) await requestMemoResearchLocked(config, vault, { inputId: memo.id, text: memo.text, ...(memo.project !== undefined ? { project: memo.project } : {}), occurredAt: request.occurredAt, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(memo.tool !== undefined ? { tool: memo.tool } : {}), ...(memo.meta ? { meta: memo.meta } : {}) });
+        if (memo.kind === 'memo' && memo.id === saved.inputId) await requestMemoResearchLocked(config, vault, { inputId: memo.id, text: memo.text, ...(memo.project !== undefined ? { project: memo.project } : {}), occurredAt: request.occurredAt, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(memo.tool !== undefined ? { tool: memo.tool } : {}), ...(memo.meta ? { meta: memo.meta } : {}), source: memo.source });
       } catch (error) {
         process.stderr.write(`警告: メモは保存しましたが、調べものの依頼を記録できませんでした（${error instanceof Error ? error.message : String(error)}）。\n`);
       }

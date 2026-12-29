@@ -45,6 +45,8 @@ export const RESEARCH_MAX_RECORDS = 20;
 export const RESEARCH_MAX_ATTEMPTS = 2;
 /** 調べ終えた依頼を残す日数。これより古い結果は片付ける（依頼の受付ファイルと受領記録は残る）。 */
 export const RESEARCH_RETENTION_DAYS = 30;
+/** メモから頼んだ依頼を調べ始めるまで待つ時間（書いた時刻から）。頼んだつもりのない依頼を取り消す間。 */
+export const RESEARCH_MEMO_GRACE_MS = 15 * 60 * 1000;
 const DAY = 86_400_000;
 export const researchIdSchema = z.string().regex(/^RSR-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const researchQuestionSchema = z.string().refine(v => v.trim().length > 0 && v.length <= RESEARCH_QUESTION_CHARS, `調べることは1〜${RESEARCH_QUESTION_CHARS}文字にしてください`);
@@ -442,24 +444,49 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
     let budget = Math.max(0, settings.dailyLimit - recent), taken = 0;
     let projectIds: Set<string> | undefined;
     if (pending.some(r => r.project !== null)) try { projectIds = new Set((await readProjects(config)).map(p => p.id)); } catch { projectIds = undefined; }
-    for (const record of pending) {
-      const close = (error: ResearchErrorKind) => write({ ...record, status: 'failed', finished_at: now().toISOString(), error, error_detail: null });
-      if (record.project !== null && projectIds && !projectIds.has(record.project)) { await close('project-missing'); result.failed++; continue; }
-      if (record.attempts >= RESEARCH_MAX_ATTEMPTS) { await close('interrupted'); result.failed++; continue; }
+    // 一覧を読んだ後に書き換えられた（取り消された）依頼は書き換えない。取り消しは受付がWriterロックで書くので、同じロックの中で読み直して確かめる。
+    const transition = (record: ResearchRecord, next: ResearchRecord) => locked(async () => {
+      const text = await vault.read(researchPath(record.id));
+      const current = researchRecordSchema.safeParse((() => { try { return JSON.parse(text ?? ''); } catch { return undefined; } })());
+      if (!current.success || current.data.status !== 'pending' || current.data.attempts !== record.attempts) return false;
+      await vault.write(researchPath(next.id), save(next));
+      return true;
+    });
+    // メモから頼んだ依頼は、書いてから少し待ってから調べる（頼んだつもりのない依頼を取り消す間を置く）。
+    // 調べる前にメモを訂正していれば訂正した本文で見分け直し、頼みでなくなっていれば取り消したものとして閉じる
+    // （言い方で見分けた依頼だけ。本人が調べると選んだメモ（research: true）は、訂正しても依頼のまま）。
+    let memoChains: Map<string, { root: { text: string; source: string; tool?: string; meta?: Record<string, string> }; latest: string; corrected: boolean }> | undefined;
+    const memoNow = async (id: string) => {
+      if (!memoChains) {
+        memoChains = new Map();
+        for (const { chain } of await readEffectiveInputs(config)) if (chain.root.kind === 'memo') memoChains.set(chain.root.id, { root: { text: chain.root.text, source: chain.root.source, ...(chain.root.tool !== undefined ? { tool: chain.root.tool } : {}), ...(chain.root.meta ? { meta: chain.root.meta } : {}) }, latest: chain.latest.text, corrected: chain.latest.id !== chain.root.id });
+      }
+      return memoChains.get(id);
+    };
+    for (const listed of pending) {
+      let record = listed;
+      const close = async (error: ResearchErrorKind) => { if (await transition(record, { ...record, status: 'failed', finished_at: now().toISOString(), error, error_detail: null })) result.failed++; };
+      if (record.project !== null && projectIds && !projectIds.has(record.project)) { await close('project-missing'); continue; }
+      if (record.attempts >= RESEARCH_MAX_ATTEMPTS) { await close('interrupted'); continue; }
+      const fromMemo = record.source === 'memo' && record.source_event_id !== undefined && inputIdSchema.safeParse(record.source_event_id).success ? record.source_event_id : undefined;
+      if (fromMemo && record.attempts === 0) {
+        if (now().getTime() - Date.parse(record.asked_at) < RESEARCH_MEMO_GRACE_MS) { result.waiting++; continue; }
+        const memo = await memoNow(fromMemo);
+        if (memo?.corrected) {
+          const { memoResearchRequest } = await import('./research-memo.js');
+          if (memoResearchRequest(config, memo.root) === record.question) {
+            const question = memoResearchRequest(config, { ...memo.root, text: memo.latest });
+            if (question === undefined) { await close('cancelled'); continue; }
+            if (question !== record.question) record = { ...record, question };
+          }
+        }
+      }
       if (taken >= settings.maxPerCycle || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
       taken++; budget--;
       const started = Date.now(), opened: ResearchRecord = { ...record, attempts: record.attempts + 1, last_attempt_at: now().toISOString(), error: 'interrupted' };
-      // 一覧を読んだ後に取り消された依頼は調べない（取り消しは受付がWriterロックで書く）。
-      const stillPending = await locked(async () => {
-        const text = await vault.read(researchPath(record.id));
-        const current = researchRecordSchema.safeParse((() => { try { return JSON.parse(text ?? ''); } catch { return undefined; } })());
-        if (!current.success || current.data.status !== 'pending' || current.data.attempts !== record.attempts) return false;
-        await vault.write(researchPath(opened.id), save(opened));
-        return true;
-      });
-      if (!stillPending) { taken--; budget++; continue; }
+      if (!await transition(listed, opened)) { taken--; budget++; continue; }
       let outcome: ResearchResult;
-      try { outcome = await researchQuestion(config, agent, llm, record.question, { ...(record.project ? { project: record.project } : {}), useRecords: record.use_records, ...(record.source === 'memo' && record.source_event_id && inputIdSchema.safeParse(record.source_event_id).success ? { excludeInput: record.source_event_id } : {}) }); }
+      try { outcome = await researchQuestion(config, agent, llm, record.question, { ...(record.project ? { project: record.project } : {}), useRecords: record.use_records, ...(fromMemo ? { excludeInput: fromMemo } : {}) }); }
       catch (failure) { outcome = failed(failure instanceof ResearchError && failure.reason.cause === 'project-missing' ? 'project-missing' : 'agent-error'); }
       const finished = now().toISOString();
       const closed = researchRecordSchema.safeParse({ ...opened, status: outcome.status, finished_at: finished, title: outcome.title, report: outcome.report, web_sources: outcome.web_sources, record_sources: outcome.record_sources, records_error: outcome.records_error, tools: outcome.tools, tool_calls: outcome.tool_calls, model: outcome.model, cost_usd: outcome.cost_usd, error: outcome.error, error_detail: outcome.error_detail });
