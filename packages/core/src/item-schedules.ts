@@ -105,7 +105,7 @@ export function repeatForDue(current: Pick<ItemSchedule, 'due' | 'repeat'> | und
 const sameWeekdays = (a: number[] | undefined, b: number[] | undefined) => (a ?? []).join() === (b ?? []).join();
 /** 繰り返しの間隔と曜日が同じか（毎月の日は比べない）。 */
 const sameRule = (a: RepeatRule | null, b: RepeatRule | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && sameWeekdays(a.weekdays, b.weekdays));
-const sameRepeat = (a: ScheduleRepeat | null, b: ScheduleRepeat | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && a.day === b.day && sameWeekdays(a.weekdays, b.weekdays));
+export const sameRepeat = (a: ScheduleRepeat | null, b: ScheduleRepeat | null) => (a === null && b === null) || (a !== null && b !== null && a.unit === b.unit && a.every === b.every && a.day === b.day && sameWeekdays(a.weekdays, b.weekdays));
 /**
  * 項目一覧（NOWの項目一覧・プロジェクト未定の一覧）のscheduleに載せる繰り返し。曜日はrepeatの外（weekdays）に出す。
  * 曜日を知らない版のアプリはrepeatの知らない欄で一覧ごと読めなくなるため、repeatは「毎週」のまま読めるようにしておく。

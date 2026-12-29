@@ -247,6 +247,29 @@ test('途中で止まった取り消しは、同じ中身で書き足す。不�
 const daily = (config: HubConfig, projectId: string, itemKey: string, due: string) => setItemSchedule(config, { projectId, itemKey, due, reviewAfter: null, repeat: { unit: 'day', every: 1 }, source: 'cli' });
 const finish = async (config: HubConfig, projectId: string, itemKey: string, due: string) => { await pause(); const r = await completeOccurrence(config, { projectId, itemKey, action: 'done', due, source: 'cli' }); await pause(); return r; };
 
+test.each([
+  ['繰り返し', { repeat: { unit: 'week', every: 2 } }],
+  ['重み', { firmness: 'firm' }],
+  ['見直す日', { reviewAfter: 1 }],
+  ['繰り返し（別の置き場へ移した行動）', { repeat: { unit: 'week', every: 2 } }],
+] as const)('期日を変えずに%sだけを変えていれば、後の回を取り消しても、その前の回は断って本人の設定を残す', async (name, change) => {
+  const { config, vault } = await hub(), due = todayIn(config.timezone), moves = name.includes('移した');
+  await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '花に水をやる' });
+  await rebuildDashboard(config);
+  const { key } = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '花に水をやる')!;
+  const set = (at: string, over: object) => setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: key, due: at, reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli', ...over });
+  const shown = async (scope: string) => { const { id: _id, ...rest } = (await readNowItems(vault, scope))!.items.find(i => i.text === '花に水をやる')!.schedule!; return rest; };
+  await set(due, {});
+  const first = await finish(config, UNASSIGNED_SCOPE, key, due);
+  await set(first.nextDue, 'reviewAfter' in change ? { reviewAfter: addDays(first.nextDue, -change.reviewAfter) } : change);
+  const own = await shown(UNASSIGNED_SCOPE), second = await finish(config, UNASSIGNED_SCOPE, key, first.nextDue);
+  if (moves) { await moveAction(config, { from: UNASSIGNED_SCOPE, itemKey: key, to: 'hub', source: 'cli', occurredAt: new Date().toISOString() }); await pause(); }
+  await undoAnswer(config, { answerId: second.occurrenceId, ...NONE }); await pause();
+  expect(await shown(moves ? 'hub' : UNASSIGNED_SCOPE)).toEqual(own);
+  await expect(undoAnswer(config, { answerId: first.occurrenceId, ...NONE })).rejects.toMatchObject(refused('changed'));
+  expect(await shown(moves ? 'hub' : UNASSIGNED_SCOPE)).toEqual(own);
+});
+
 test('同じ作業要約の別の定例を、取り違えて戻さない', async () => {
   const { config, item, key } = await hub(), other = (await item('見積もりを取る')).key, due = todayIn(config.timezone);
   // 一覧で先に並ぶ方（A）の2回目を取り消してから、後に並ぶ方（B）の1回目を取り消す。

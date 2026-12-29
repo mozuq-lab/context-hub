@@ -7,7 +7,7 @@ import { readInputs } from './capture.js';
 import { readCorrectionChains } from './corrections.js';
 import { decisionCheckOutcomeLabels, decisionCheckPath, decisionCheckRecordSchema, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, effectiveSchedules, itemRecordScope, readItemOccurrences, readItemSchedules, repeatOf, schedulePath, type ItemSchedule } from './item-schedules.js';
+import { effectiveItemRecords, effectiveSchedules, itemRecordScope, readItemOccurrences, readItemSchedules, repeatOf, sameRepeat, schedulePath, type ItemSchedule } from './item-schedules.js';
 import { occurrenceEvent, readItemSteps, stepsCleared, stepsPath, type ItemStepsRecord } from './item-steps.js';
 import { readWaitReplyDismissals, rebuildWaitRepliesLocked } from './item-wait-replies.js';
 import { knowledgeCandidateSchema, readKnowledgeCandidate, readKnowledgeDecision } from './knowledge-candidates.js';
@@ -142,11 +142,13 @@ async function undoOccurrence({ config, vault, undos, answerId, source, created_
   // すぐ後の回を取り消して書いた記録も、この回が進めた期日を指す（2回片付けてから行動にした・移した項目には、この回の記録の写しがない）。
   const next = undone.filter(o => o.id > occurrence.id && o.due === occurrence.next_due && o.project_id === occurrence.project_id && o.item_key === occurrence.item_key).map(o => undoEvent(o.id));
   const returned = schedules.filter(s => next.includes(s.source_event_id ?? '')).flatMap(s => withCopies(schedules, s.id)), returnedIds = new Set(returned.map(s => s.id));
+  // 取り消した後の回より前に、本人が期日を変えずに繰り返し・重み・見直す日だけを変えていれば、取り消しで戻した記録にその値が残っている。この回が付けた値と違えば、本人の新しい指定として断る。
+  const unchanged = (r: ItemSchedule | undefined) => r !== undefined && returnedIds.has(r.id) && r.due === advanced[0]!.due && r.review_after === advanced[0]!.review_after && r.firmness === advanced[0]!.firmness && sameRepeat(repeatOf(r), repeatOf(advanced[0]!));
   const resolutions = await readItemResolutions(vault), open: NowItem[] = [];
   let found: { scope: string; list: NowItem[]; resolved: ReturnType<typeof activeResolutions>; item: NowItem } | undefined;
   for (const scope of new Set([occurrence.project_id, ...[...advanced, ...returned].map(s => s.project_id)])) {
     const list = (await readNowItems(vault, scope))?.items ?? [], resolved = activeResolutions(resolutions, scope), { byKey } = effectiveSchedules(kept(schedules), scope, list, resolved), now = effectiveSchedules(schedules, scope, list, resolved).byKey;
-    const alive = list.filter(i => !i.resolution && !resolved.has(i.key)), item = alive.find(i => ids.has(byKey.get(i.key)?.id ?? '') || returnedIds.has(now.get(i.key)?.id ?? ''));
+    const alive = list.filter(i => !i.resolution && !resolved.has(i.key)), item = alive.find(i => ids.has(byKey.get(i.key)?.id ?? '') || unchanged(now.get(i.key)));
     open.push(...alive);
     if (item) { found = { scope, list, resolved, item }; break; }
   }
