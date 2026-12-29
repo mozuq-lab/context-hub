@@ -92,8 +92,9 @@ function ordered(path: string, text: string): string {
  * 一時ファイルは読み取りが無視するので除く。
  */
 export function comparable(files: ReadonlyMap<string, string>, before: ReadonlyMap<string, string>): string[] {
-  const known = new Set<string>();
-  for (const [path, text] of before) for (const value of `${path}\n${text}`.match(volatile) ?? []) known.add(value);
+  // 「何時何分」までの日時（ふりかえりの期間など）は、作り直しても始める前と同じ分になることがあり、前からの値かを見分けられないので、いつも札にする。
+  const known = new Set<string>(), minute = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+  for (const [path, text] of before) for (const value of `${path}\n${text}`.match(volatile) ?? []) if (!minute.test(value)) known.add(value);
   // 受領記録の「前回の続きか」「今回片付けた件数」は、その回の受付の報告なので、続きから受け付けたときだけ変わる。
   const report = (path: string, text: string) => /^90_system\/intake\/REQ-[^/]+\.json$/.test(path) ? text.replace(/"deduped": (?:true|false)/, '"deduped": <run>').replace(/"archived": \d+/, '"archived": <run>') : text;
   const tag = (value: string) => value.replace(volatile, m => known.has(m) ? m : m.includes(':') ? '<time>' : m.length === 64 ? '<hash>' : '<id>');
