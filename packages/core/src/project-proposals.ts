@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { randomBytes } from 'node:crypto';
-import { hiddenBySplit, type MemoSplitState } from './memo-splits.js';
 import { Vault, hash, markdown, parseMarkdown } from './storage.js';
 import { generatedMarkdown, isGeneratedIntact } from './views.js';
 import { readCorrectionChains, type CorrectionChain } from './corrections.js';
@@ -57,15 +56,15 @@ function outdated(meta:z.infer<typeof candidateSchema>,chain:CorrectionChain|und
  return!chain||chain.evidenceHash!==meta.evidence_hash||JSON.stringify(meta.evidence_ids)!==JSON.stringify([chain.root,...chain.revisions].map(i=>i.id))||overlaps(meta.proposal,projects);
 }
 /**
- * 却下を取り消すとき、同じ中身の案を新しいIDで出し直すための記録（answer-undo-actions.ts）。
- * stale: もう選べない案 / split: 話ごとに分けた元のメモの案（分けたメモの方から出る）。案の記録か元のメモが未同期なら、同期後に再試行できるよう例外にする。
+ * 却下を取り消すとき、同じ中身の案を新しいIDで出し直すための記録（answer-undo-actions.ts）。もう選べない案・中身が壊れた案ならundefined。
+ * 案の記録か元のメモが未同期なら、同期後に再試行できるよう例外にする。
  */
-export function restoredProposal(from:string,raw:string|undefined,loaded:{chains:CorrectionChain[];projects:Project[];splits:MemoSplitState}):{id:string;writes:{path:string;content:string}[]}|'stale'|'split'{
+export function restoredProposal(from:string,raw:string|undefined,loaded:{chains:CorrectionChain[];projects:Project[]}):{id:string;writes:{path:string;content:string}[]}|undefined{
  if(raw===undefined)throw new Error('プロジェクト案が見つかりません。同期後に受け付け直します');
- const meta=parseCandidate(candidatePath(from),raw),chain=loaded.chains.find(c=>c.root.id===meta.root_input_id);
+ let meta:z.infer<typeof candidateSchema>;try{meta=parseCandidate(candidatePath(from),raw);}catch{return undefined;}
+ const chain=loaded.chains.find(c=>c.root.id===meta.root_input_id);
  if(!chain)throw new Error('プロジェクト案の元のメモが見つかりません。同期後に受け付け直します');
- if(hiddenBySplit(loaded.splits,chain.root))return'split';
- if(outdated(meta,chain,loaded.projects))return'stale';
+ if(outdated(meta,chain,loaded.projects))return undefined;
  const tail=ulid(),id=`PCAN-${tail}`,parsed=parseMarkdown(raw),content=generatedMarkdown({...parsed.meta,id,project_id:`project-${tail.toLowerCase()}`},parsed.text);
  return{id,writes:[{path:candidatePath(id),content},{path:confirmationPath(id),content:JSON.stringify({schema_version:1,candidate_id:id,candidate_hash:hash(content),confirmation_token:randomBytes(32).toString('hex')})+'\n'}]};
 }

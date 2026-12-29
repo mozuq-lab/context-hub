@@ -31,7 +31,8 @@ import { addProject, readProjects } from '../src/projects.js';
 import { packet } from './workflow-fixtures.js';
 import { ingest } from '../src/intake.js';
 import { dismissResolutionHint } from '../src/resolution-hints.js';
-import { hash } from '../src/storage.js';
+import { Vault, hash } from '../src/storage.js';
+import { readMemoSplitState } from '../src/memo-splits.js';
 import type { HubConfig, OrganizeResult } from '../src/types.js';
 
 const roots: string[] = [];
@@ -304,8 +305,12 @@ test('却下した後に話ごとに分けたメモは、分けた側の同じ�
   const pending = async () => (await readReviewCandidates(config)).filter(c => c.status === 'pending').map(c => c.claim);
   expect(await pending()).toEqual([]);
   const undone = await undoAnswer(config, { answerId: approvalId, ...NONE });
-  expect(undone.candidates).toBeUndefined();
+  // 分けている間は分けた側の候補だけが並び、分けるのをやめると、出し直した候補が並ぶ。
+  const rows = async () => (await readReviewCandidates(config)).filter(c => c.status === 'pending').map(c => c.id);
   expect(await pending()).toEqual(['配色は青で統一する']);
+  expect(await rows()).not.toContain(undone.candidates![0]!.to);
+  await setMemoSplit(config, { action: 'undo', inputId, splitId: (await readMemoSplitState(new Vault(config))).splits.get(inputId)!.id, source: 'cli', sourceEventId: 'u' });
+  expect(await rows()).toEqual([undone.candidates![0]!.to]);
 });
 
 test('根拠が未同期なら断らずに待ち、同期が済めば戻す', async () => {
@@ -348,4 +353,73 @@ test('統合を取り消した後に見送りを取り消すと、元のプロ�
   expect((await item('請求書を出す')).hints ?? []).toEqual([]);
   await undoAnswer(config, { answerId: dismissalId, ...NONE });
   expect((await item('請求書を出す')).hints).toHaveLength(1);
+});
+
+test('同じ文面の別の項目の手順と見直す日を、定例へ書き込まない', async () => {
+  const { config, vault, key } = await hub(), due = addDays(todayIn(config.timezone), 9), steps = (itemKey: string, items: string[], done: number) => setItemSteps(config, { projectId: 'hub', itemKey, steps: { items, done }, source: 'cli' });
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due, reviewAfter: addDays(due, -1), repeat: { unit: 'day', every: 1 }, source: 'cli' });
+  await steps(key, ['金額', '送る'], 1);
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-10-04T00:00:00Z', receivedAt: '2026-10-04T00:00:00Z', text: '請求書を出す' });
+  await rebuildDashboard(config);
+  const own = (await readNowItems(vault, 'hub'))!.items.find(i => i.action && i.text === '請求書を出す')!;
+  await setItemSchedule(config, { projectId: 'hub', itemKey: own.key, due, reviewAfter: addDays(due, -5), source: 'cli' });
+  await steps(own.key, ['甲', '乙', '丙'], 2);
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '## 次の一手\n- [確認済み] 請求書を出す' });
+  await organize(config, new MockLlm());
+  const row = async () => (await readNowItems(vault, 'hub'))!.items.find(i => !i.action && i.text === '請求書を出す' && i.schedule?.repeat)!, now = (await row()).key;
+  const done = await finish(config, 'hub', now, due);
+  expect(await undoAnswer(config, { answerId: done.occurrenceId, ...NONE })).toMatchObject({ itemKey: now });
+  expect(await row()).toMatchObject({ schedule: { due, review_after: addDays(due, -1) }, steps: { items: ['金額', '送る'], done: 1 } });
+});
+
+test('文面を直した行動でも、見直す日と手順を戻す', async () => {
+  const { config, vault } = await hub(), due = addDays(todayIn(config.timezone), 5);
+  const own = async () => (await readNowItems(vault, 'hub'))!.items.find(i => i.action)!;
+  const { inputId } = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-10-04T00:00:00Z', receivedAt: '2026-10-04T00:00:00Z', text: '花に水' });
+  await rebuildDashboard(config);
+  await setItemSchedule(config, { projectId: 'hub', itemKey: (await own()).key, due, reviewAfter: addDays(due, -1), repeat: { unit: 'day', every: 1 }, source: 'cli' });
+  await setItemSteps(config, { projectId: 'hub', itemKey: (await own()).key, steps: { items: ['ベランダ', '玄関'], done: 1 }, source: 'cli' });
+  await correctInput(config, inputId, { text: '花に水をやる', source: 'cli', occurredAt: '2026-10-06T00:00:00Z' });
+  await rebuildDashboard(config);
+  const done = await finish(config, 'hub', (await own()).key, due);
+  await undoAnswer(config, { answerId: done.occurrenceId, ...NONE });
+  expect(await own()).toMatchObject({ text: '花に水をやる', schedule: { due, review_after: addDays(due, -1) }, steps: { done: 1 } });
+});
+
+test.each(['移してから2回目を取り消す', '2回目を取り消してから移す'])('2回片付けた行動は、%s順でも1回目まで戻せる', async order => {
+  const { config, vault } = await hub(), due = todayIn(config.timezone);
+  await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '花に水をやる' });
+  await rebuildDashboard(config);
+  const { key } = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '花に水をやる')!;
+  await daily(config, UNASSIGNED_SCOPE, key, due);
+  const first = await finish(config, UNASSIGNED_SCOPE, key, due), second = await finish(config, UNASSIGNED_SCOPE, key, first.nextDue);
+  const move = async () => { const m = await moveAction(config, { from: UNASSIGNED_SCOPE, itemKey: key, to: 'hub', source: 'cli', occurredAt: new Date().toISOString() }); await pause(); return m; };
+  const undo = async () => { await undoAnswer(config, { answerId: second.occurrenceId, ...NONE }); await pause(); };
+  let moved;
+  if (order.startsWith('移して')) { moved = await move(); await undo(); } else { await undo(); moved = await move(); }
+  expect(await undoAnswer(config, { answerId: first.occurrenceId, ...NONE })).toMatchObject({ projectId: 'hub', itemKey: moved.itemKey, due });
+  expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === moved.itemKey)!.schedule!.due).toBe(due);
+});
+
+test('AIの行を2回片付けて「やることに確定」した後も、1回目まで戻せる', async () => {
+  const { config, vault, key } = await hub(), due = todayIn(config.timezone);
+  await daily(config, 'hub', key, due);
+  const first = await finish(config, 'hub', key, due), second = await finish(config, 'hub', key, first.nextDue), row = (await readNowItems(vault, 'hub'))!.items.find(i => i.key === key)!;
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: new Date().toISOString(), text: row.text, meta: { action_from_input: row.input_id, action_from_text: row.text, action_from_key: key } });
+  await rebuildDashboard(config);
+  const own = () => readNowItems(vault, 'hub').then(l => l!.items.find(i => i.action)!);
+  await pause();
+  await undoAnswer(config, { answerId: second.occurrenceId, ...NONE }); await pause();
+  expect(await undoAnswer(config, { answerId: first.occurrenceId, ...NONE })).toMatchObject({ itemKey: (await own()).key, due });
+  expect((await own()).schedule!.due).toBe(due);
+});
+
+test('次の回の日付の記録が未同期なら、断らずに待つ', async () => {
+  const { config, vault, key } = await hub(), due = todayIn(config.timezone);
+  await daily(config, 'hub', key, due);
+  const done = await finish(config, 'hub', key, due), path = join(config.vaultPath, `90_system/item-schedules/${(await readItemOccurrences(vault)).records[0]!.schedule_id}.json`);
+  await rename(path, `${path}.later`);
+  await expect(undoAnswer(config, { answerId: done.occurrenceId, ...NONE })).rejects.not.toHaveProperty('reason');
+  await rename(`${path}.later`, path);
+  expect(await undoAnswer(config, { answerId: done.occurrenceId, ...NONE })).toMatchObject({ due });
 });
