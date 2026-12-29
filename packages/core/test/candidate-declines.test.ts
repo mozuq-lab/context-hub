@@ -14,7 +14,7 @@ import { doctor } from '../src/doctor.js';
 import { correctInput } from '../src/corrections.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemBlocks } from '../src/item-blocks.js';
-import { setItemSchedule } from '../src/item-schedules.js';
+import { setItemSchedule, todayIn } from '../src/item-schedules.js';
 import { setItemSomeday } from '../src/item-somedays.js';
 import { unfoldItem } from '../src/item-folds.js';
 import { DECLINED_LISTED_MAX } from '../src/candidate-decline-fields.js';
