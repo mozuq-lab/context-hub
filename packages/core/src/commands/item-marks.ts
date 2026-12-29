@@ -7,6 +7,7 @@ import { setItemReferences, readItemReferences, ITEM_REFERENCES_MAX, type ItemRe
 import { setItemEffort, readItemEfforts, itemEfforts, itemEffortLabels, type ItemEffort } from '../item-efforts.js';
 import { setItemProgress, readItemProgress, effectiveProgress, PROGRESS_NOTE_CHARS, PROGRESS_STALE_DAYS, type ItemProgress } from '../item-progress.js';
 import { readNowItems, readItemResolutions, activeResolutions, UNASSIGNED_SCOPE } from '../item-resolutions.js';
+import { eventAfterUndos } from '../answer-undos.js';
 import { setItemSchedule, readItemSchedules, activeSchedules, effectiveSchedules, completeOccurrence, readItemOccurrences, repeatLabel, todayIn, dueFirmnessLabels, REPEAT_EVERY_MAX, type DueFirmness, type RepeatRule } from '../item-schedules.js';
 import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday } from '../item-somedays.js';
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
@@ -232,7 +233,7 @@ function waitReplyCommand(item: Command, config: LoadConfig): void {
     .requiredOption('--confirm', '候補を確認した本人による操作')
     .action(async (id, key, opts) => {
       const c = await config();
-      const result = await dismissWaitReply(c, { projectId: id, itemKey: key, inputId: opts.input, source: 'cli', sourceEventId: `cli:${key}:wait-reply:${opts.input}` });
+      const result = await dismissWaitReply(c, { projectId: id, itemKey: key, inputId: opts.input, source: 'cli', sourceEventId: await eventAfterUndos(new Vault(c), 'wait-reply', `cli:${key}:wait-reply:${opts.input}`) });
       await rebuildDashboard(c);
       output(result);
     });
@@ -489,7 +490,7 @@ function roundCommands(item: Command, config: LoadConfig): void {
         const current = list.find(i => i.key === key) ? effectiveSchedules((await readItemSchedules(vault)).records, id, list, activeResolutions(await readItemResolutions(vault), id)).byKey.get(key) : undefined;
         if (!current?.due || !current.repeat) throw new Error('この項目には繰り返しが付いていません。item listで確かめてください');
         // 直前の回の記録がCLIの同じ回・同じ操作で、次の回の日付をまだ作れていなければ（記録後の停止）、同じ受付IDで再送して続きを作る。
-        const due = current.due, last = (await readItemOccurrences(vault)).records.filter(o => o.project_id === id && o.item_key === key).at(-1);
+        const due = current.due, last = (await readItemOccurrences(vault, { undone: true })).records.filter(o => o.project_id === id && o.item_key === key).at(-1);
         const resume = last && last.source === 'cli' && last.due === due && last.action === action && last.source_event_id && (await vault.read(`90_system/item-schedules/${last.schedule_id}.json`)) === undefined;
         const event = resume ? last.source_event_id! : `cli:${key}:round:${due}:${action}:${last?.id ?? 'none'}`;
         const result = await completeOccurrence(c, { projectId: id, itemKey: key, action, due, source: 'cli', sourceEventId: event });

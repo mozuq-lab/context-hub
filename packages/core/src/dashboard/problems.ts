@@ -10,6 +10,7 @@ import { readRecordExcerpts } from '../record-excerpts.js';
 import { readMetricValues,readProjectMetrics } from '../project-metrics.js';
 import { readWeeklyReviews } from '../weekly-review.js';
 import { readItemFolds,readItemUnfolds } from '../item-folds.js';
+import { readAnswerUndos } from '../answer-undos.js';
 import { readCandidateDeclines } from '../candidate-declines.js';
 import { readDedupeChecked } from '../item-dedupe.js';
 import { readItemRoundKeeps } from '../item-rounds.js';
@@ -70,6 +71,7 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  for(const path of (await readItemUnfolds(vault).catch(()=>({problems:['90_system/unfolds']}))).problems)errors.push(`- [分けた行の記録が不正です](${path}) — 分けた行をまとめ直さないよう、ほぼ同じ行のまとめを止めています`);
  for(const path of (await readItemFolds(vault).catch(()=>({problems:['90_system/folds']}))).problems)errors.push(`- [似た行のまとめの記録が不正です](${path}) — この記録は無いものとしてまとめています`);
  for(const path of (await readCandidateDeclines(vault).catch(()=>({problems:['90_system/candidate-declines']}))).problems)errors.push(`- [候補を「やらない」と断った記録が不正です](${path}) — この記録は無いものとしているので、断った候補がまた並ぶことがあります`);
+ for(const path of (await readAnswerUndos(vault).catch(()=>({problems:['90_system/answer-undos']}))).problems)errors.push(`- [答えを取り消した記録が不正です](${path}) — この記録は無いものとしているので、取り消した見送りや定例の回が元の答えのまま数えられることがあります`);
  const dedupe=await readDedupeChecked(vault);
  if(dedupe?.failures)errors.push(`- 似た行の判定（AI）が${dedupe.failures}回続けて失敗しています — ${dedupe.retry_after?dateLabel(dedupe.retry_after,config.timezone)+'以降に':'次のcycleで'}もう一度試します。同じ文面のまとめは続けています`);
  // 資料を加える・外す記録の不正。不正な記録は無いものとして資料棚を作る。

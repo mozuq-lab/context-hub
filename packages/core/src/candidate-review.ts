@@ -1,5 +1,6 @@
 import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import {readProjectCatalog,type AdoptionTarget,type ReviewProject} from './knowledge-scope.js';
+import {readAnswerUndos} from './answer-undos.js';
 import type { HubConfig } from './types.js';
 import {unlink} from 'node:fs/promises';
 import {Vault,hash,parseMarkdown} from './storage.js';
@@ -33,6 +34,10 @@ export interface ReviewCandidate {
   foldedInto?:string;
   /** 確認待ちの方針の候補だけ。代表の候補に付く、まとめた候補のID（古い順）とまとめた理由（same-text: 同じ文面 / ai: AIが同じことと判定）。 */
   folded?:{id:string;source:'same-text'|'ai'}[];
+  /** 本人が却下を取り消した候補だけ。取り消した日時と、同じ中身で出し直した候補のID（もう選べない案は出し直さないので付かない）。 */
+  undoneAt?:string; undoneAs?:string;
+  /** 却下の取り消しで出し直した候補だけ。元の候補のID。 */
+  undoOf?:string;
   dependencies:Record<string,string|null>;
   /** 有効な方針（判断・好み）だけ。採用か前回「まだ有効」と確かめた日時（since）から、見直しの日数（reviewDays）が過ぎたか。0日の設定では付かない。 */
   policyReview?:{due:boolean;since:string;days:number;reviewDays:number;confirmedAt?:string};
@@ -108,11 +113,18 @@ export async function readReviewCandidates(config:HubConfig,options:{now?:Date}=
    }
   }catch{item.status='unavailable';item.reflected=false;item.warnings.push('一覧の取得中に根拠が変更されました。再読込してください。');}
  }
+ // 本人が取り消した却下に、取り消した日時と出し直した候補を添える。
+ const undos=(await readAnswerUndos(vault)).records,undoneBy=new Map([...undos.values()].flatMap(u=>(u.candidates??[]).map(c=>[c.to,c.from] as const)));
+ for(const item of items){
+  const undo=item.status==='rejected'&&item.decisionId?undos.get(item.decisionId):undefined,to=undo?.candidates?.find(c=>c.from===item.id)?.to,from=undoneBy.get(item.id);
+  if(undo)Object.assign(item,{undoneAt:undo.created_at,...(to?{undoneAs:to}:{})});
+  if(from)item.undoOf=from;
+ }
  // 話ごとに分けている元のメモ・分けるのをやめたメモから出た確認待ちの候補は出さない（分けたメモ・元のメモの方から出る。判断済みのものは残す）。
  // 同じ話から出た同じ内容の候補を本人がもう判断していれば、分けた後の整理で出直したものも確認待ちにしない。
  if(family.size){
-  const inputOf=(i:ReviewCandidate)=>i.id.replace(/^P?CAN-/,'IN-'),same=(i:ReviewCandidate)=>`${family.get(inputOf(i))}\n${i.kind==='project'?'project':'claim'}\n${i.claim.normalize('NFKC').replace(/\s+/g,' ').trim()}`;
-  const judged=new Set(items.filter(i=>(i.status==='approved'||i.status==='rejected')&&family.has(inputOf(i))).map(same));
+  const inputOf=(i:ReviewCandidate)=>(i.undoOf&&i.inputIds.at(-1))||i.id.replace(/^P?CAN-/,'IN-'),same=(i:ReviewCandidate)=>`${family.get(inputOf(i))}\n${i.kind==='project'?'project':'claim'}\n${i.claim.normalize('NFKC').replace(/\s+/g,' ').trim()}`;
+  const judged=new Set(items.filter(i=>(i.status==='approved'||i.status==='rejected')&&!i.undoneAt&&family.has(inputOf(i))).map(same));
   items.splice(0,items.length,...items.filter(i=>i.status!=='pending'||!(hidden.has(inputOf(i))||(family.has(inputOf(i))&&judged.has(same(i))))));
  }
  // 同じ対象を指す確認待ちのプロジェクト案をまとめる。まとめられた案も一覧に残し（まとめを知らない版の端末は個別に表示する）、代表の案を示す。

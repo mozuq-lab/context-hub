@@ -455,11 +455,14 @@ export type ItemOccurrence = z.infer<typeof itemOccurrenceSchema>;
 const occurrenceDir = '90_system/item-occurrences';
 const occurrencePath = (id: string) => `${occurrenceDir}/${id}.json`;
 
-/** 定例の記録。読めない記録はproblemsに返す（NOW・HOME・経緯の生成を止めない）。統合の読み替えは完了報告と同じ。 */
-export async function readItemOccurrences(vault: Vault, options: { raw?: boolean } = {}): Promise<{ records: ItemOccurrence[]; problems: string[] }> {
+/** 定例の記録。読めない記録はproblemsに返す（NOW・HOME・経緯の生成を止めない）。統合の読み替えは完了報告と同じ。取り消した回は除く（rawかundoneなら除かない）。 */
+export async function readItemOccurrences(vault: Vault, options: { raw?: boolean; undone?: boolean } = {}): Promise<{ records: ItemOccurrence[]; problems: string[] }> {
   // NOWの作り直しのたびに読むため（定例の完了日時）、Writerロックの1区間では1回だけ読む。
   const { records, problems } = await readOncePerLock(vault.config, 'item-occurrences', [occurrenceDir], () => loadItemOccurrences(vault));
-  return { records: options.raw ? records : await settleItemRecords(vault, records), problems };
+  if (options.raw) return { records, problems };
+  // 取り消しの記録はanswer-undos.tsにあり、項目の置き場の形を使うため、循環を避けて遅延読込する。
+  const { withoutUndone } = await import('./answer-undos.js');
+  return { records: await settleItemRecords(vault, options.undone ? records : await withoutUndone(vault, records)), problems };
 }
 async function loadItemOccurrences(vault: Vault): Promise<{ records: ItemOccurrence[]; problems: string[] }> {
   const records: ItemOccurrence[] = [], problems: string[] = [];

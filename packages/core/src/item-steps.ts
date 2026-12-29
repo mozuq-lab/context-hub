@@ -152,7 +152,7 @@ export async function writeStepsRecordLocked(vault: Vault, value: { projectId: s
 }
 
 /** 定例の回を終えたときに手順を最初に戻した記録の受付ID（回の記録のID）。 */
-const occurrenceEvent = (occurrenceId: string) => `occurrence:${occurrenceId}`;
+export const occurrenceEvent = (occurrenceId: string) => `occurrence:${occurrenceId}`;
 /**
  * 定例の今回を完了・見送りにしたとき、項目に手順があり1つでも終えていれば、手順を最初に戻す記録を書く（Writerロック内。NOWの再生成の前に呼ぶ）。
  * 同じ回の記録で既に戻していれば何もしない。手順の記録を読めないときは戻さない（doctorで示す）。

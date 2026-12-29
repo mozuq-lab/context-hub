@@ -18,6 +18,7 @@ import { registerDecisions } from './commands/decisions.js';
 import { registerMemo } from './commands/memo.js';
 import { registerPeriod } from './commands/periods.js';
 import { registerLinks } from './commands/links.js';
+import { registerUndo } from './commands/undo.js';
 import { registerFind, registerTags, registerAsk, registerResearch, registerRecent, registerPending, registerResume, registerContext, registerBundle } from './commands/retrieval.js';
 import { registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose } from './commands/knowledge.js';
 
@@ -31,7 +32,7 @@ const commands: RegisterCommand[] = [
   registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerPeriod, registerConflict,
   registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
   registerRecent, registerPending, registerResume, registerContext, registerBundle,
-  registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose,
+  registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose, registerUndo,
   registerBackup, registerDoctor,
 ];
 

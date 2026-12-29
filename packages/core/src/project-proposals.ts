@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ulid } from 'ulid';
 import { randomBytes } from 'node:crypto';
 import { Vault, hash, markdown, parseMarkdown } from './storage.js';
 import { generatedMarkdown, isGeneratedIntact } from './views.js';
@@ -49,6 +50,23 @@ function parseCandidate(path:string,raw:string){
  if(!isGeneratedIntact(raw))throw new Error('プロジェクト候補の内容が変更されています');
  const candidate=candidateSchema.parse(parseMarkdown(raw).meta);
  if(path!==candidatePath(candidate.id))throw new Error('候補IDとパスが一致しません');return candidate;
+}
+/** 根拠のメモが変わったか、同じ名前のプロジェクトがあって、もう選べない案か。 */
+function outdated(meta:z.infer<typeof candidateSchema>,chain:CorrectionChain|undefined,projects:Awaited<ReturnType<typeof readProjects>>):boolean{
+ return!chain||chain.evidenceHash!==meta.evidence_hash||JSON.stringify(meta.evidence_ids)!==JSON.stringify([chain.root,...chain.revisions].map(i=>i.id))||overlaps(meta.proposal,projects);
+}
+/**
+ * 却下を取り消すとき、同じ中身の案を新しいIDで出し直すための記録（answer-undo-actions.ts）。もう選べない案・中身が壊れた案ならundefined。
+ * 案の記録か元のメモが未同期なら、同期後に再試行できるよう例外にする。
+ */
+export function restoredProposal(from:string,raw:string|undefined,loaded:{chains:CorrectionChain[];projects:Project[]}):{id:string;writes:{path:string;content:string}[]}|undefined{
+ if(raw===undefined)throw new Error('プロジェクト案が見つかりません。同期後に受け付け直します');
+ let meta:z.infer<typeof candidateSchema>;try{meta=parseCandidate(candidatePath(from),raw);}catch{return undefined;}
+ const chain=loaded.chains.find(c=>c.root.id===meta.root_input_id);
+ if(!chain)throw new Error('プロジェクト案の元のメモが見つかりません。同期後に受け付け直します');
+ if(outdated(meta,chain,loaded.projects))return undefined;
+ const tail=ulid(),id=`PCAN-${tail}`,parsed=parseMarkdown(raw),content=generatedMarkdown({...parsed.meta,id,project_id:`project-${tail.toLowerCase()}`},parsed.text);
+ return{id,writes:[{path:candidatePath(id),content},{path:confirmationPath(id),content:JSON.stringify({schema_version:1,candidate_id:id,candidate_hash:hash(content),confirmation_token:randomBytes(32).toString('hex')})+'\n'}]};
 }
 async function readDecision(vault:Vault,id:string):Promise<Decision|undefined>{
  const raw=await vault.read(decisionPath(id));if(raw===undefined)return undefined;
@@ -156,7 +174,7 @@ export async function readProjectCandidate(config:HubConfig,id:string,coverage?:
   // 自分の判断記録がなくても、代表の案とまとめて判断されていれば、その判断を自分の状態にする。
   const index=decision?undefined:coverage??await readProjectCoverage(vault),covered=index?.covered.get(meta.id);
   // 読めない判断記録がある間は、まとめて判断済みの案かもしれないので、確認待ちには戻さない。
-  const stale=!confirmation||!chain||chain.evidenceHash!==meta.evidence_hash||JSON.stringify(meta.evidence_ids)!==JSON.stringify([chain.root,...chain.revisions].map(i=>i.id))||overlaps(meta.proposal,projects)||!!index?.unreadable.length;
+  const stale=!confirmation||outdated(meta,chain,projects)||!!index?.unreadable.length;
   return{candidateId:meta.id,projectId:meta.project_id,path,rootInputId:meta.root_input_id,evidenceHash:meta.evidence_hash,candidateHash:hash(raw),confirmationToken:confirmation?.confirmation_token??'',proposal:meta.proposal,generatedAt:meta.generated_at,status:decision?decision.action==='approve'?'approved':'rejected':covered?covered.action==='approve'?'approved':'rejected':stale?'stale':'pending',...(!decision&&!covered&&(!confirmation||!chain)?{unsynced:true}:{}),...(covered?{coveredBy:covered.by}:{}),...(decision?.covers?{duplicates:decision.covers.map(c=>c.candidate_id)}:{})};
 }
 export {readDecision as readProjectDecision};

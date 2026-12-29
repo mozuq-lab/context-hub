@@ -149,6 +149,14 @@ await cycle();
 const decided = (await items(HUB)).find(i => i.text === '対象の年代')?.resolution;
 if (decided) for (const action of ['exclude', 'include']) { await put({ operation: 'item-decision-mark', project_id: HUB, resolution_id: decided.id, action, confirmed: true }); await cycle(); }
 
+// 定例の次の回も片付けてから、取り消して前の期日に戻す。
+if (features.answer_undo) {
+  const round = await mark(HUB, '請求書を出す', { operation: 'item-occurrence', action: 'done', due: (await items(HUB)).find(i => i.text === '請求書を出す').schedule.due });
+  await cycle();
+  await put({ operation: 'answer-undo', answer_id: (await receipt(round)).occurrenceId, confirmed: true });
+  await cycle();
+} else skipped.add('answer-undo');
+
 // 1つの質問には答え、もう1つは答えを待ったままにする。
 const asked = (await items(HUB)).find(i => i.text === '競合を調べる').question;
 if (asked) await mark(HUB, '競合を調べる', { operation: 'item-answer', question_id: asked.ask_id, action: 'answer' }, '税込みで比べる');

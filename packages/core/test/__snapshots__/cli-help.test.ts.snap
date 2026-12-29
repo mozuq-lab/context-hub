@@ -73,6 +73,7 @@ Commands:
   approve [options] <id>
   reject [options] <id>
   propose [options] <claim>
+  undo [options] [answer-id]           反映されたあとの答えを取り消す（方針の候補を外した・プロジェクト案を作らない・「片付いたかも」「返事が来たかも」の見送り・定例の今回の完了と見送り・答え合わせの答え）。IDを省くと、最近の答えをIDと一緒に出す
   backup                               バックアップから復元できるかを確かめる（元のVaultは読むだけで、書き換えない）
   doctor [options]                     Vaultと処理記録を検査
   help [command]                       display help for command
@@ -1675,6 +1676,15 @@ Options:
 Options:
   --limit <n>  表示するタグの数（既定100）
   --json       JSONで出力（90_system/tags.json と同じ形）
+  -h, --help   display help for command
+",
+  "ctx undo": "Usage: ctx undo [options] [answer-id]
+
+反映されたあとの答えを取り消す（方針の候補を外した・プロジェクト案を作らない・「片付いたかも」「返事が来たかも」の見送り・定例の今回の完了と見送り・答え合わせの答え）。IDを省くと、最近の答えをIDと一緒に出す
+
+Options:
+  --confirm    取り消す答えを確認した本人による操作
+  --limit <n>  一覧の件数 (default: 20)
   -h, --help   display help for command
 ",
   "ctx weekly-review": "Usage: ctx weekly-review [options] [command]
