@@ -7,7 +7,7 @@ import { readInputs } from './capture.js';
 import { readCorrectionChains } from './corrections.js';
 import { decisionCheckOutcomeLabels, decisionCheckPath, decisionCheckRecordSchema, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, effectiveSchedules, itemRecordScope, readItemOccurrences, readItemSchedules, repeatOf, scheduleCleared, schedulePath, takenOverRecordIds, type ItemOccurrence, type ItemRecordLike, type ItemSchedule } from './item-schedules.js';
+import { effectiveItemRecords, effectiveSchedules, itemRecordScope, readItemOccurrences, readItemSchedules, repeatOf, scheduleCleared, schedulePath, type ItemOccurrence, type ItemRecordLike, type ItemSchedule } from './item-schedules.js';
 import { occurrenceEvent, readItemSteps, stepsCleared, stepsPath, type ItemStepsRecord } from './item-steps.js';
 import { readWaitReplyDismissals, rebuildWaitRepliesLocked } from './item-wait-replies.js';
 import { knowledgeCandidateSchema, readKnowledgeCandidate, readKnowledgeDecision } from './knowledge-candidates.js';
@@ -144,12 +144,7 @@ async function undoOccurrence({ config, vault, undos, answerId, source, created_
   };
   const schedules = filled((await readItemSchedules(vault)).records, schedulePath), steps = filled((await readItemSteps(vault)).records, stepsPath), resolutions = await readItemResolutions(vault), inputs = await readInputs(config);
   const actions = new Map(inputs.filter(i => i.kind === 'action').map(i => [i.id, i]));
-  // 一覧の各行に効く記録。AIの行が、同じ文面の本人の行動に付けた記録を引き継ぐことはない（別の項目の期日を動かさないように、AIの行には行動の記録を見せない。引き取られた印だけは残す）。
-  const effective = <T extends ItemRecordLike>(records: T[], cleared: (r: T) => boolean, scope: string, items: Former[]): Map<string, T> => {
-    const taken = takenOverRecordIds(records), resolved = activeResolutions(resolutions, scope), of = (rows: T[]) => effectiveItemRecords(rows, scope, items, resolved, r => cleared(r) || taken.has(r.id)).byKey;
-    const own = of(records), ai = of(records.filter(r => !actions.has(r.input_id)));
-    return new Map(items.flatMap(i => { const r = (i.action ? own : ai).get(i.key); return r ? [[i.key, r] as const] : []; }));
-  };
+  const effective = <T extends ItemRecordLike>(records: T[], cleared: (r: T) => boolean, scope: string, items: Former[]): Map<string, T> => effectiveItemRecords(records, scope, items, activeResolutions(resolutions, scope), cleared).byKey;
   const lists = new Map<string, NowItem[]>(), place = (r: { project_id: string; item_key: string }) => `${r.project_id} ${r.item_key}`;
   const listOf = async (scope: string) => { if (!lists.has(scope)) lists.set(scope, (await readNowItems(vault, scope))?.items ?? []); return lists.get(scope)!; };
   // 回を片付けたとき（idより前）に、その行に効いていた記録。行は回の記録から作るので、その後に移した・引き取った・キーが変わった項目でも引ける。
