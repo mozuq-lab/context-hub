@@ -60,7 +60,7 @@ const milestoneSchema = z.object({ ...inProject, title: text, on: calendarDateSc
 const goalSchema = z.object({ title: text, outcome: z.enum(goalOutcomes), on: calendarDateSchema, note: text.optional() }).strict();
 const decisionSchema = z.object({ ...inProject, resolution_id: z.string(), question: text, on: calendarDateSchema, chosen: text.optional(), reason: text.optional(), /** 後で決め直した日。 */ redecided_on: calendarDateSchema.optional() }).strict();
 const checkSchema = z.object({ ...inProject, resolution_id: z.string(), question: text, chosen: text.optional(), decided_on: calendarDateSchema, outcome: z.enum(['good', 'bad']), on: calendarDateSchema, note: text.optional() }).strict();
-/** 片付けた項目。progress_daysは取りかかり中にしてから片付けるまでの日数、reasonは選択肢から決めた理由（どちらもあれば先に並べる）。 */
+/** 片付けた項目。progress_daysは取りかかり中にしてから片付けるまでの日数、reasonは決めた理由（どちらもあれば先に並べる）。 */
 const resolvedSchema = z.object({ project_id: itemScopeSchema, project: text, section: z.enum(itemSections), text, on: calendarDateSchema, progress_days: z.number().int().nonnegative().optional(), reason: text.optional() }).strict();
 /** 数字の始めと終わり。startは期間の前の最後の値（なければ期間の最初の値）、endは期間の最後の値。 */
 const metricSchema = z.object({ ...inProject, metric_id: z.string(), name: text, unit: text.optional(), direction: z.enum(['up', 'down']), start: z.object({ on: calendarDateSchema, value: z.number() }).strict(), end: z.object({ on: calendarDateSchema, value: z.number() }).strict() }).strict();

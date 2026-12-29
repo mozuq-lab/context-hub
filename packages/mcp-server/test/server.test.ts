@@ -351,21 +351,28 @@ test('項目の詳細は本文の一部かキーで引き、CLIのitem showと�
 
 test('決めたことは一覧と現在地で返し、includePersonalNotesが無効なら問いと決めた日だけにする', async () => {
   const { config } = await setup(), vault = new Vault(config);
-  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'context-hub', occurredAt: '2026-09-20T00:00:00Z', receivedAt: '2026-09-20T00:00:00Z', text: '## 現在地\n- [確認済み] 動いた\n## 次の一手\n- [確認済み] 説明を書く\n## 未解決\n- 配布方法が決まっていない' });
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'context-hub', occurredAt: '2026-09-20T00:00:00Z', receivedAt: '2026-09-20T00:00:00Z', text: '## 現在地\n- [確認済み] 動いた\n## 次の一手\n- [確認済み] 説明を書く\n## 未解決\n- 配布方法が決まっていない\n- 会場をどこにするか' });
   await organize(config, new MockLlm());
   const itemKey = (await readNowItems(vault, 'context-hub'))!.items.find(i => i.text === '配布方法が決まっていない')!.key;
   await setItemOptions(config, { projectId: 'context-hub', itemKey, options: [{ label: 'ストアで配る' }, { label: '直接渡す' }], source: 'cli' });
   await setItemResolution(config, { projectId: 'context-hub', itemKey, action: 'resolve', decision: { chosen: '直接渡す', reason: `早く試せる ghp_${'a'.repeat(36)}` }, source: 'cli' });
+  // 選択肢を並べずに、決めたことを書いた未解決。
+  const venue = (await readNowItems(vault, 'context-hub'))!.items.find(i => i.text === '会場をどこにするか')!.key;
+  await setItemResolution(config, { projectId: 'context-hub', itemKey: venue, action: 'resolve', decision: { decided: '駅前の貸し会議室', reason: '歩いて行ける' }, source: 'cli' });
   const hidden = await connect(config);
+  for (const query of ['会場', '貸し会議室', '歩いて']) for (const personal of ['貸し会議室」', '（理由:']) expect((await call(hidden, 'contexthub_find', { query, kinds: ['done'] })).text).not.toContain(personal);
+  expect(JSON.stringify(JSON.parse((await call(hidden, 'contexthub_item', { project: 'context-hub', item: venue })).text))).not.toContain('貸し会議室');
   for (const [name, args] of [['contexthub_decisions', {}], ['contexthub_resume', {}], ['contexthub_context', {}]] as const) {
     const { text } = await call(hidden, name, { project: 'context-hub', ...args });
     expect(text, name).toContain('配布方法が決まっていない（決めています）');
-    for (const personal of ['直接渡す', '早く試せる', 'ストアで配る']) expect(text, name).not.toContain(personal);
+    expect(text, name).toContain('会場をどこにするか（決めています）');
+    for (const personal of ['直接渡す', '早く試せる', 'ストアで配る', '貸し会議室', '歩いて']) expect(text, name).not.toContain(personal);
   }
   config.mcp = { includePersonalNotes: true };
   const { text } = await call(await connect(config), 'contexthub_decisions', { project: 'context-hub' });
   expect(text).toContain('「直接渡す」（理由: 早く試せる [伏せ字');
   expect(text).toContain('見送った案: ストアで配る');
+  expect(text).toContain('「駅前の貸し会議室」（理由: 歩いて行ける）');
   expect((await call(await connect(config), 'contexthub_decisions', { project: 'context-hub', offset: 5 })).text).toContain('この位置から後ろに記録はありません');
 }, 30_000);
 

@@ -15,6 +15,7 @@ import { answerDecisionCheck, readDecisionChecks, readDueDecisionChecks } from '
 import { decisionText, readProjectDecisions, repeatText, setDecisionMark } from '../src/decisions.js';
 import { itemDetail } from '../src/item-detail.js';
 import { buildHistory } from '../src/history.js';
+import { periodView } from '../src/period-review.js';
 import { find } from '../src/retrieve.js';
 import { mergeProjects } from '../src/project-merges.js';
 import { hash } from '../src/storage.js';
@@ -108,6 +109,20 @@ test('答え合わせの日も一緒に付けられ、HOMEと経緯に書いた�
   await answerDecisionCheck(config, { projectId: 'hub', itemKey: open.key, resolutionId, outcome: 'good', source: 'cli' });
   expect((await readDecisionChecks(vault)).records.at(-1)).toMatchObject({ outcome: 'good' });
   expect(await buildHistory(config, 'hub')).toContain('答え合わせ: 「知り合いにだけ渡す」にした → 0日後: よかった');
+});
+
+test('答え合わせの日の記録を書いた後に止まっても、同じ受付IDの再送で同じIDの解決の記録に決めたことを残す', async () => {
+  const { config, vault, open } = await fixture();
+  const checkOn = addDays(todayIn(config.timezone), 30), send = () => decide(config, open.key, '知り合いにだけ渡す', { reason: '感想を先に聞きたい', checkOn, sourceEventId: 'REQ-9' });
+  const first = await send();
+  // 解決の記録を書く前に止まった状態を作る。
+  await vault.withLock(() => vault.remove(`90_system/item-resolutions/${first.resolutionId}.json`));
+  expect(await send()).toMatchObject({ resolutionId: first.resolutionId, deduped: false });
+  expect((await readItemResolutions(vault)).find(r => r.id === first.resolutionId)!.decided).toEqual({ text: '知り合いにだけ渡す', reason: '感想を先に聞きたい' });
+  expect((await readDecisionChecks(vault)).records).toHaveLength(1);
+  // 月と年のふりかえりにも、決めたことと理由が載る。
+  const month = await periodView(config, todayIn(config.timezone).slice(0, 7));
+  expect(month.decisions).toMatchObject([{ chosen: '知り合いにだけ渡す', reason: '感想を先に聞きたい' }]);
 });
 
 test('似た未解決が出たら書いた決めたことを示し、書いて決め直した後の「前の結論のまま」は断る', async () => {

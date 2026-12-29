@@ -334,7 +334,7 @@ export async function decisionsSection(config: HubConfig, vault: Vault, projectI
 export async function decisionsReport(config: HubConfig, projectId: string, { personal, limit = 50, offset = 0 }: { personal: boolean; limit?: number; offset?: number }): Promise<string> {
   const found = await readProjectDecisions(config, new Vault(config), projectId), all = [...found.current, ...found.redecided], shown = all.slice(offset, offset + limit), rest = all.length - offset - shown.length;
   const lines = [`# 決めたこと（今の結論${found.current.length}件・決め直した前の結論${found.redecided.length}件）`, ''];
-  if (!all.length) lines.push('決めたことの記録はありません。選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決が、ここに並びます。');
+  if (!all.length) lines.push('決めたことの記録はありません。選択肢から決めた・決めたことを書いた未解決と、答え合わせの日を付けて解決にした未解決が、ここに並びます。');
   else if (!shown.length) lines.push('この位置から後ろに記録はありません。');
   lines.push(...shown.map(d => `- ${decisionText(hideDecision(config, d), personal)}（${d.input_id}）`));
   if (rest > 0) lines.push('', `ほか${rest}件（offset: ${offset + shown.length} で続きを読めます）`);

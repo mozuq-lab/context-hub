@@ -152,6 +152,12 @@ describe('モデルを介さない問い合わせツール', () => {
     expect(result.content[0].text).toContain(wanted);
     expect(f.requests).toHaveLength(0);
   });
+  it.each([[undefined, false], [{ includePersonalNotes: true }, true]] as const)('決めたことなどの本人のメモは、設定を有効にしたときだけ検索と再開に渡す (%o)', async (mcp, personal) => {
+    const seen: unknown[] = [];
+    const f = fixture({ loadConfig: async () => ({ ...config, ...(mcp ? { mcp: { ...config.mcp, ...mcp } } : {}) }), find: async (_cfg, _query, options) => { seen.push(options?.personal); return ''; }, resume: async (_cfg, _project, options) => { seen.push(options?.personal); return ''; } });
+    for (const [name, command] of [['ctx_find', '同期'], ['ctx_resume', 'context-hub']] as const) await f.factories.get(name)!(toolContext)!.execute('cmd_fixture', { command });
+    expect(seen).toEqual([personal, personal]);
+  });
   it.each([{ requesterSenderId: 'other' }, { requesterSenderId: undefined }, { nativeChannelId: undefined }, { messageChannel: 'webchat' }])('ホストの本人情報が揃わないとツールを提供しない', (patch) => {
     const f = fixture();
     expect(f.factories.get('ctx_find')!({ ...toolContext, ...patch })).toBeNull();
