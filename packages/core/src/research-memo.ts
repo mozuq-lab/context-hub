@@ -80,8 +80,17 @@ export function memoResearchHasSubject(question: string): boolean {
   return rest.length > 0;
 }
 
-/** ほかの段落を指す語。 */
-const POINTER = /これ|それ|あれ|この|その|あの|上の|上記|下記|以下|前の|先の/;
+/** ほかの段落を指すときに「この・その・上の」などの後に続く、文書や話を表す語（語の頭だけで当たらないよう、後に助詞などが続くものだけ）。 */
+const POINTED = '(?:記事|ページ|リンク|URL|ＵＲＬ|サイト|動画|投稿|ツイート|ポスト|メモ|段落|文章|文|内容|件|話|こと|論文|資料|画像|写真|スクショ|スクリーンショット|ニュース|商品|製品|情報|主張|説|本|書籍|ブログ|コメント|発言|記載|部分|箇所|一覧|リスト|候補|表|図|データ|PDF|ファイル|メール|メッセージ|条件|項目|質問|点|とおり|通り)(?=[をはがのにでもと、。，．,.\\s?？!！]|について|って|$)';
+/**
+ * 頼みの段落が、ほかの段落を指しているか（「これについて」「この記事」「上の記事」「前の段落」「以下の」）。段落の先頭にある指す語だけを数える
+ * （段落の途中の「その製品」「この2つ」は、たいてい同じ段落の中を指す）。「この・その・上の・前の」などは、後に文書や話を表す語が続くときだけ、
+ * 「これ・それ」は「について」「って」「の」「を」などが続くときだけ数える（「その後の」「上の子の」「前の職場の」「これは個人的な興味だけど」
+ * 「それはさておき」は指す語ではない）。見落とすと頼みの段落だけを渡し、取り違えると無関係な段落まで渡すので、迷う形は数えない。
+ */
+const POINTER = new RegExp(`^[\\s　]*(?:(?:これ|それ|あれ)ら?(?:について|に関して|に関する|に書いて|って|本当|ホント|の(?!よう)|を(?!機に)|$)|(?:この|その|あの|こちらの|そちらの|上の|下の|前の|先の|先ほどの|先程の|さっきの|直前の|前述の|上述の|上記の?|下記の?|以下の|以上の)\\s*${POINTED}|(?:上記|下記|以下|以上)(?:を|が|は|について|、|\\s|$))`, 'iu');
+/** 指す語が後の段落を指すか（「以下の」「下記の」「下の」）。 */
+const POINTS_BELOW = /^[\s　]*(?:以下|下記|下の)/u;
 const highSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff, lowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 /** [start, end)を切り出す。両端が絵文字などの途中（サロゲートの組の間）にあれば、その文字を含めない。 */
 function sliceWhole(text: string, start: number, end: number): string {
@@ -91,20 +100,36 @@ function sliceWhole(text: string, start: number, end: number): string {
 }
 /**
  * メモから、エージェントへ渡す依頼の文を作る。頼みを書いた段落（空行で区切る）が500文字までならその段落、長ければ頼みの前を多めに含めて500文字にする。
- * 段落に調べる中身がなければ（「これ調べて欲しい」だけの段落）、500文字までのメモは全体を、長いメモは頼みの前の500文字を使う。
+ * 段落に調べる中身がないとき（「これ調べて欲しい」だけの段落）と、ほかの段落を指して頼んだときは、すぐ前の段落（「以下の」なら、すぐ後の段落）を足す。
+ * 頼みの段落が見つからないときだけ、500文字までのメモは全体を、長いメモは頼みの前の500文字を使う。
  */
 export function memoResearchQuestion(text: string, match: { index: number; length: number }): string {
   const window = (from: number, to: number) => {
     const end = Math.min(to, match.index + match.length + 60), start = Math.max(from, end - RESEARCH_QUESTION_CHARS);
     return sliceWhole(text, start, end).trim();
   };
-  const paragraphs = [...text.matchAll(/(?:[^\n]|\n(?![ \t\r]*\n))+/g)];
+  // 空白だけのまとまり（CRLFの空行が続くところなど）は段落に数えない。
+  const paragraphs = [...text.matchAll(/(?:[^\n]|\n(?![ \t\r]*\n))+/g)].filter(p => p[0].trim() !== '');
   const paragraph = paragraphs.find(p => p.index <= match.index && match.index < p.index + p[0].length);
   if (paragraph) {
     const body = paragraph[0].trim();
     if (body.length > RESEARCH_QUESTION_CHARS) return window(paragraph.index, paragraph.index + paragraph[0].length);
-    // 「これについて」「上の記事を」のように、ほかの段落を指して頼んだときは、指した先もいるのでメモ全体を使う。
-    if (memoResearchHasSubject(body) && (paragraphs.length === 1 || !POINTER.test(body))) return body;
+    // 頼みの段落にURLがあるときと、頼みの後に同じ段落の行が続くとき（「この記事を調べて」の次の行にURL、「以下の条件で」の次の行に箇条書き）は、
+    // 指した先は段落の中にある。
+    const below = POINTS_BELOW.test(body), pointer = POINTER.test(body) && !body.includes('\n') && !/https?:\/\//i.test(body), subject = memoResearchHasSubject(body);
+    if (subject && !pointer) return body;
+    // 段落に調べる中身がないときと、「これについて」「上の記事を」のようにほかの段落を指して頼んだときは、指した先もいるので、
+    // すぐ前の段落（「以下の」「下記の」「下の」なら、すぐ後の段落）を足す。メモのほかの段落は渡さない。指す向きがある頼みは、その向きに段落がなければ
+    // 足さない（逆の向きの段落は指していない）。逆の向きを見るのは、中身のない「これ調べて」が先頭の段落のときだけ。
+    const at = paragraphs.indexOf(paragraph);
+    const neighbor = paragraphs[below ? at + 1 : at - 1] ?? (pointer ? undefined : paragraphs[below ? at - 1 : at + 1]);
+    if (!neighbor) return body;
+    const room = RESEARCH_QUESTION_CHARS - body.length - 2, other = neighbor[0].trim();
+    if (room <= 0) return body;
+    // 長い段落は、頼みの段落に近い側を残す。
+    const near = other.length <= room ? other : neighbor.index < paragraph.index ? sliceWhole(other, other.length - room, other.length).trim() : sliceWhole(other, 0, room).trim();
+    if (!near) return body;
+    return neighbor.index < paragraph.index ? `${near}\n\n${body}` : `${body}\n\n${near}`;
   }
   const whole = text.trim();
   return whole.length <= RESEARCH_QUESTION_CHARS ? whole : window(0, text.length);

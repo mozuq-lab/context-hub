@@ -45,7 +45,7 @@ export const RESEARCH_MAX_RECORDS = 20;
 export const RESEARCH_MAX_ATTEMPTS = 2;
 /** 調べ終えた依頼を残す日数。これより古い結果は片付ける（依頼の受付ファイルと受領記録は残る）。 */
 export const RESEARCH_RETENTION_DAYS = 30;
-/** メモから頼んだ依頼を調べ始めるまで待つ時間（書いた時刻から）。頼んだつもりのない依頼を取り消す間。 */
+/** メモから頼んだ依頼を調べ始めるまで待つ時間（頼んだ時刻＝メモを書いた時刻と本体が受け取った時刻の遅い方から）。頼んだつもりのない依頼を取り消す間。 */
 export const RESEARCH_MEMO_GRACE_MS = 15 * 60 * 1000;
 const DAY = 86_400_000;
 export const researchIdSchema = z.string().regex(/^RSR-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -452,14 +452,14 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
       await vault.write(researchPath(next.id), save(next));
       return true;
     });
-    // メモから頼んだ依頼は、書いてから少し待ってから調べる（頼んだつもりのない依頼を取り消す間を置く）。
-    // 調べる前にメモを訂正していれば訂正した本文で見分け直し、頼みでなくなっていれば取り消したものとして閉じる
+    // メモから頼んだ依頼は、頼んだ時刻（メモを書いた時刻と本体が受け取った時刻の遅い方）から少し待ってから調べる（頼んだつもりのない依頼を取り消す間を置く）。
+    // 調べる前にメモを訂正していれば訂正した本文で見分け直し、頼みでなくなっていれば取り消したものとして閉じる。頼みの文が変わったときは、訂正を受け取ってからも同じだけ待つ
     // （言い方で見分けた依頼だけ。本人が調べると選んだメモ（research: true）は、訂正しても依頼のまま）。
-    let memoChains: Map<string, { root: { text: string; source: string; tool?: string; meta?: Record<string, string> }; latest: string; corrected: boolean }> | undefined;
+    let memoChains: Map<string, { root: { text: string; source: string; tool?: string; meta?: Record<string, string> }; latest: string; latestReceivedAt: string; corrected: boolean }> | undefined;
     const memoNow = async (id: string) => {
       if (!memoChains) {
         memoChains = new Map();
-        for (const { chain } of await readEffectiveInputs(config)) if (chain.root.kind === 'memo') memoChains.set(chain.root.id, { root: { text: chain.root.text, source: chain.root.source, ...(chain.root.tool !== undefined ? { tool: chain.root.tool } : {}), ...(chain.root.meta ? { meta: chain.root.meta } : {}) }, latest: chain.latest.text, corrected: chain.latest.id !== chain.root.id });
+        for (const { chain } of await readEffectiveInputs(config)) if (chain.root.kind === 'memo') memoChains.set(chain.root.id, { root: { text: chain.root.text, source: chain.root.source, ...(chain.root.tool !== undefined ? { tool: chain.root.tool } : {}), ...(chain.root.meta ? { meta: chain.root.meta } : {}) }, latest: chain.latest.text, latestReceivedAt: chain.latest.received_at, corrected: chain.latest.id !== chain.root.id });
       }
       return memoChains.get(id);
     };
@@ -477,7 +477,10 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
           if (memoResearchRequest(config, memo.root) === record.question) {
             const question = memoResearchRequest(config, { ...memo.root, text: memo.latest });
             if (question === undefined) { await close('cancelled'); continue; }
-            if (question !== record.question) record = { ...record, question };
+            if (question !== record.question) {
+              if (now().getTime() - Date.parse(memo.latestReceivedAt) < RESEARCH_MEMO_GRACE_MS) { result.waiting++; continue; }
+              record = { ...record, question };
+            }
           }
         }
       }

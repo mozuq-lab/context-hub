@@ -19,7 +19,7 @@
     "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
     "memo-research-match": "メモがAIに調べものを頼む言い方を含むか（memoResearchMatch）。最初の頼みの位置（UTF-16）と長さ。含まなければnull",
     "memo-research-subject": "依頼の文に、頼みの言い方・指示語・つなぎの語を除いて調べる中身が残るか（memoResearchHasSubject）",
-    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みまでの500文字（頼みの後は60文字まで）、段落に中身がない・ほかの段落を指すときはメモ全体（500文字まで。長ければ頼みまでの500文字）",
+    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みまでの500文字（頼みの後は60文字まで）、段落に中身がない・URLのない1行の段落の先頭でほかの段落を指すときは、すぐ前（以下・下記・下のなら後）の段落を足して500文字まで（指す向きに段落がなければ足さない）。段落が見つからなければメモ全体（500文字まで。長ければ頼みまでの500文字）",
     "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
     "not-doing-lines": "project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く",
     "not-doing-normalize": "送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）",
@@ -10741,6 +10741,234 @@
         }
       },
       "expected": "https://example.com/a\n記事を読んだ。\n\nこれについてUPSの観点で調べてほしい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-areba",
+      "input": {
+        "text": "今日は通院した。\n\n電気代の比較で安いものがあれば調べて欲しい",
+        "match": {
+          "index": 25,
+          "length": 6
+        }
+      },
+      "expected": "電気代の比較で安いものがあれば調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-sorezore",
+      "input": {
+        "text": "家族の予定。\n\n保険の種類をそれぞれ調べて欲しい",
+        "match": {
+          "index": 18,
+          "length": 6
+        }
+      },
+      "expected": "保険の種類をそれぞれ調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-kono",
+      "input": {
+        "text": "記事 https://example.com/a\n\nこの記事について調べて欲しい",
+        "match": {
+          "index": 34,
+          "length": 6
+        }
+      },
+      "expected": "記事 https://example.com/a\n\nこの記事について調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-neighbor-only",
+      "input": {
+        "text": "通院した。\n\n記事 https://example.com/a\n\nこの記事の主張を調べて欲しい",
+        "match": {
+          "index": 41,
+          "length": 6
+        }
+      },
+      "expected": "記事 https://example.com/a\n\nこの記事の主張を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-below",
+      "input": {
+        "text": "通院した。\n\n以下の記事の主張を調べて欲しい\n\n記事 https://example.com/a\n\n薬が変わった。",
+        "match": {
+          "index": 16,
+          "length": 6
+        }
+      },
+      "expected": "以下の記事の主張を調べて欲しい\n\n記事 https://example.com/a"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-url-upper",
+      "input": {
+        "text": "通院した。\n\n記事 https://example.com/a\n\nこのurlの主張を調べて欲しい",
+        "match": {
+          "index": 42,
+          "length": 6
+        }
+      },
+      "expected": "記事 https://example.com/a\n\nこのurlの主張を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-joushi",
+      "input": {
+        "text": "通院した。\n\n記事 https://example.com/a\n\n上記が本当か調べて欲しい",
+        "match": {
+          "index": 39,
+          "length": 6
+        }
+      },
+      "expected": "記事 https://example.com/a\n\n上記が本当か調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-long-neighbor",
+      "input": {
+        "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ\n\nこの記事の主張を調べて欲しい",
+        "match": {
+          "index": 610,
+          "length": 6
+        }
+      },
+      "expected": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ\n\nこの記事の主張を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-inside",
+      "input": {
+        "text": "通院した。\n\nAPC製のUPSを買いたい。その製品の寿命を調べて欲しい",
+        "match": {
+          "index": 29,
+          "length": 6
+        }
+      },
+      "expected": "APC製のUPSを買いたい。その製品の寿命を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-sonogo",
+      "input": {
+        "text": "通院した。\n\nその後の電気代の推移を調べて欲しい",
+        "match": {
+          "index": 18,
+          "length": 6
+        }
+      },
+      "expected": "その後の電気代の推移を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-uenoko",
+      "input": {
+        "text": "通院した。\n\n上の子の塾の費用を調べて欲しい",
+        "match": {
+          "index": 16,
+          "length": 6
+        }
+      },
+      "expected": "上の子の塾の費用を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-sorede",
+      "input": {
+        "text": "通院した。\n\nそれで、安い保険を調べて欲しい",
+        "match": {
+          "index": 16,
+          "length": 6
+        }
+      },
+      "expected": "それで、安い保険を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-namae",
+      "input": {
+        "text": "通院した。\n\n名前の由来を調べて欲しい",
+        "match": {
+          "index": 13,
+          "length": 6
+        }
+      },
+      "expected": "名前の由来を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-ika-list",
+      "input": {
+        "text": "通院した。\n\n以下の条件でUPSを調べて欲しい\n- 1万円以下\n- 静音",
+        "match": {
+          "index": 17,
+          "length": 6
+        }
+      },
+      "expected": "以下の条件でUPSを調べて欲しい\n- 1万円以下\n- 静音"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-url-inside",
+      "input": {
+        "text": "通院した。\n\nこの記事の主張を調べて欲しい\nhttps://example.com/a",
+        "match": {
+          "index": 15,
+          "length": 6
+        }
+      },
+      "expected": "この記事の主張を調べて欲しい\nhttps://example.com/a"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-word-head",
+      "input": {
+        "text": "通院した。\n\nこの本棚の耐震性を調べて欲しい",
+        "match": {
+          "index": 16,
+          "length": 6
+        }
+      },
+      "expected": "この本棚の耐震性を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-sateoki",
+      "input": {
+        "text": "通院した。\n\nそれはさておき、UPSの寿命を調べて欲しい",
+        "match": {
+          "index": 22,
+          "length": 6
+        }
+      },
+      "expected": "それはさておき、UPSの寿命を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-no-reverse",
+      "input": {
+        "text": "この記事の主張を調べて欲しい\n\n通院した。",
+        "match": {
+          "index": 8,
+          "length": 6
+        }
+      },
+      "expected": "この記事の主張を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-blank-paragraph",
+      "input": {
+        "text": "記事 https://example.com/a\r\n\r\n\r\nこの記事の主張を調べて欲しい",
+        "match": {
+          "index": 38,
+          "length": 6
+        }
+      },
+      "expected": "記事 https://example.com/a\n\nこの記事の主張を調べて欲しい"
     },
     {
       "rule": "memo-research-question",

@@ -39,7 +39,8 @@ async function fixture(enabled = true) {
   const { config, vault } = await workflowSetup(roots);
   config.research = { ...config.research!, enabled };
   await addProject(config, { id: 'hub', title: '集約ツール' });
-  const memo = (text: string, extra: Partial<Parameters<typeof capture>[1]> = {}) => capture(config, { source: 'cli', text, occurredAt: '2026-10-12T00:00:00Z', ...extra });
+  // 受け取った時刻は、指定がなければ書いた時刻と同じにする（調べる前の待ちを書いた時刻から数えられるように）。
+  const memo = (text: string, extra: Partial<Parameters<typeof capture>[1]> = {}) => capture(config, { source: 'cli', text, occurredAt: '2026-10-12T00:00:00Z', receivedAt: extra.occurredAt ?? '2026-10-12T00:00:00Z', ...extra });
   return { config, vault, memo };
 }
 
@@ -252,6 +253,17 @@ describe('再送と取り消し', () => {
     expect((await readResearchRecords(vault)).records).toHaveLength(0);
   });
 
+  test('再送で回復した依頼は、記録した時刻から15分待つ（受け取ってからの時間で待ちが終わらない）', async () => {
+    const { config, vault, memo } = await fixture(false);
+    const receivedAt = new Date(Date.now() - 20 * 60 * 1000).toISOString(), before = Date.now();
+    await memo('UPSの選び方を調べて欲しい', { sourceEventId: 'recover', occurredAt: receivedAt, receivedAt });
+    config.research = { ...config.research!, enabled: true };
+    await memo('UPSの選び方を調べて欲しい', { sourceEventId: 'recover', occurredAt: receivedAt, receivedAt });
+    const [record] = (await readResearchRecords(vault)).records;
+    expect(Date.parse(record!.asked_at)).toBeGreaterThanOrEqual(before);
+    expect(await researchPending(config, new Recorder(), new LlmRecorder())).toMatchObject({ done: 0, waiting: 1 });
+  });
+
   test('調べ待ちの依頼は取り消せる。取り消した依頼は調べない。調べ始めた・ない依頼は理由付きで断る', async () => {
     const { config, vault, memo } = await fixture();
     await memo('UPSの選び方を調べて欲しい');
@@ -278,7 +290,16 @@ describe('調べる前の待ちと確かめ直し', () => {
     expect(await researchPending(config, agent, new LlmRecorder(), { now: new Date('2026-10-12T00:16:00Z') })).toMatchObject({ done: 1 });
   });
 
-  test('調べる前にメモを訂正したら、訂正した本文で見分け直す（頼みでなくなれば取り消す）。本人が選んだ依頼はそのまま', async () => {
+  test('受け取りが遅れたメモでも、本体が受け取ってから15分は調べない', async () => {
+    const { config, vault, memo } = await fixture();
+    await memo('UPSの選び方を調べて欲しい', { occurredAt: '2026-10-12T00:00:00Z', receivedAt: '2026-10-12T03:00:00Z' });
+    expect((await readResearchRecords(vault)).records[0]?.asked_at).toBe('2026-10-12T03:00:00.000Z');
+    const agent = new Recorder();
+    expect(await researchPending(config, agent, new LlmRecorder(), { now: new Date('2026-10-12T03:05:00Z') })).toMatchObject({ done: 0, waiting: 1 });
+    expect(await researchPending(config, agent, new LlmRecorder(), { now: new Date('2026-10-12T03:16:00Z') })).toMatchObject({ done: 1 });
+  });
+
+  test('調べる前にメモを訂正したら、訂正した本文で見分け直す（頼みでなくなれば取り消す。文が変われば訂正から15分待つ）。本人が選んだ依頼はそのまま', async () => {
     const { config, vault, memo } = await fixture();
     const a = await memo('UPSの選び方を調べて欲しい'), b = await memo('NASの静音化を調べて欲しい'), c = await memo('庭の水やり', { research: true });
     await correctInput(config, a.inputId, { text: 'UPSの選び方を調べる', source: 'cli', occurredAt: '2026-10-12T01:00:00Z' });
@@ -286,7 +307,10 @@ describe('調べる前の待ちと確かめ直し', () => {
     await correctInput(config, c.inputId, { text: '庭の水やりの時間', source: 'cli', occurredAt: '2026-10-12T01:00:00Z' });
     config.research = { ...config.research!, maxPerCycle: 5 };
     const agent = new Recorder();
-    await researchPending(config, agent, new LlmRecorder());
+    // 頼みの文が変わる訂正は、訂正を受け取ってから15分待ってから、訂正した文で調べる。
+    expect(await researchPending(config, agent, new LlmRecorder())).toMatchObject({ waiting: 1 });
+    expect((await readResearchRecords(vault)).records.find(r => r.source_event_id === b.inputId)).toMatchObject({ status: 'pending', question: 'NASの静音化を調べて欲しい' });
+    await researchPending(config, agent, new LlmRecorder(), { now: new Date(Date.now() + 16 * 60 * 1000) });
     const byMemo = new Map((await readResearchRecords(vault)).records.map(r => [r.source_event_id, r]));
     expect(byMemo.get(a.inputId)).toMatchObject({ status: 'failed', error: 'cancelled' });
     expect(byMemo.get(b.inputId)).toMatchObject({ status: 'done', question: 'NASの静音化とファンの交換を調べて欲しい' });
@@ -307,12 +331,34 @@ describe('調べる前の待ちと確かめ直し', () => {
     expect((await readResearchRecords(vault)).records.find(r => r.id === ids[1])).toMatchObject({ status: 'failed', error: 'cancelled' });
   });
 
-  test('本人が調べると選んだメモは、頼みの言い方がなければメモ全体（500文字まで）を渡す。AIの既定の出典のメモは言い方では見分けない。ほかの段落を指す頼みはメモ全体にする', () => {
+  test('本人が調べると選んだメモは、頼みの言い方がなければメモ全体（500文字まで）を渡す。AIの既定の出典のメモは言い方では見分けない。ほかの段落を指す頼みは、すぐ前（「以下の」なら後）の段落を足す', () => {
     const config = { research: { enabled: true, tools: ['web_search'] as ('web_search')[], maxRecords: 10, timeoutSec: 600, maxPerCycle: 1, dailyLimit: 10 } };
     expect(memoResearchRequest(config, { text: '一行目\n\n二行目の話', research: true })).toBe('一行目\n\n二行目の話');
     expect(memoResearchRequest(config, { text: 'あ'.repeat(700), research: true })).toBe('あ'.repeat(500));
     expect(memoResearchRequest(config, { text: 'UPSの選び方を調べて欲しい', source: 'mac-agent' })).toBeUndefined();
     expect(memoResearchRequest(config, { text: 'https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい' })).toBe('https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい');
     expect(memoResearchRequest(config, { text: 'Claudeさん、これ調べてほしい' })).toBeUndefined();
+    // 「あれば」「それぞれ」「そのまま」のような語の中の「あれ・それ・その」は、ほかの段落を指す語ではない。
+    expect(memoResearchRequest(config, { text: '今日は通院した。薬が変わった。\n\n電気代の比較で安いものがあれば調べて欲しい' })).toBe('電気代の比較で安いものがあれば調べて欲しい');
+    expect(memoResearchRequest(config, { text: '家族の予定。\n\n保険の種類をそれぞれ調べて欲しい' })).toBe('保険の種類をそれぞれ調べて欲しい');
+    expect(memoResearchRequest(config, { text: '家族の予定。\n\n今の契約をそのまま続けるべきか調べて欲しい' })).toBe('今の契約をそのまま続けるべきか調べて欲しい');
+    expect(memoResearchRequest(config, { text: '記事のURL https://example.com/a\n\nこの記事について調べて欲しい' })).toBe('記事のURL https://example.com/a\n\nこの記事について調べて欲しい');
+    expect(memoResearchRequest(config, { text: '記事のURL https://example.com/a\n\n上の記事の主張を調べて欲しい' })).toBe('記事のURL https://example.com/a\n\n上の記事の主張を調べて欲しい');
+    expect(memoResearchRequest(config, { text: '記事のURL https://example.com/a\n\n前の記事の主張を調べて欲しい' })).toBe('記事のURL https://example.com/a\n\n前の記事の主張を調べて欲しい');
+    // つなぎの言葉や語の中の文字は、ほかの段落を指す語ではない。
+    expect(memoResearchRequest(config, { text: '家族の予定。\n\nそれで、安い保険を調べて欲しい' })).toBe('それで、安い保険を調べて欲しい');
+    expect(memoResearchRequest(config, { text: '家族の予定。\n\nそれから、電気代の比較を調べて欲しい' })).toBe('それから、電気代の比較を調べて欲しい');
+    expect(memoResearchRequest(config, { text: '家族の予定。\n\n名前の由来を調べて欲しい' })).toBe('名前の由来を調べて欲しい');
+    expect(memoResearchRequest(config, { text: '家族の予定。\n\n1万円以下で買えるUPSを調べて欲しい' })).toBe('1万円以下で買えるUPSを調べて欲しい');
+    // 段落の先頭にない指す語は、同じ段落の中を指す。「その後の」「上の子の」のように後に文書や話を表す語が続かないものは、指す語ではない。
+    for (const ask of ['APC製のUPSを買いたい。その製品の寿命を調べて欲しい', 'APC製とオムロン製、この2つの違いを調べて欲しい', 'その後の電気代の推移を調べて欲しい', '上の子の塾の費用を調べて欲しい', '前の職場の退職金の扱いを調べて欲しい', 'この春の電気代の値上げを調べて欲しい', 'これは急ぎではないが、UPSの寿命を調べて欲しい', 'それはそうと、UPSの寿命を調べて欲しい', 'その上で、UPSの寿命を調べて欲しい', '以下の条件でUPSを調べて欲しい\n- 1万円以下\n- 静音'])
+      expect(memoResearchRequest(config, { text: `通院した。薬が変わった。\n\n${ask}` })).toBe(ask);
+    // ほかの段落を指して頼んだときも、渡すのはすぐ前の段落（「以下の」なら、すぐ後の段落）までで、メモのほかの段落は渡さない。
+    expect(memoResearchRequest(config, { text: '通院した。薬が変わった。\n\n記事 https://example.com/a\n\nこの記事の主張を調べて欲しい' })).toBe('記事 https://example.com/a\n\nこの記事の主張を調べて欲しい');
+    expect(memoResearchRequest(config, { text: '通院した。\n\n以下の記事の主張を調べて欲しい\n\n記事 https://example.com/a\n\n薬が変わった。' })).toBe('以下の記事の主張を調べて欲しい\n\n記事 https://example.com/a');
+    expect(memoResearchRequest(config, { text: '通院した。\n\nUPSの選び方\n\nこれ調べて欲しい' })).toBe('UPSの選び方\n\nこれ調べて欲しい');
+    expect(memoResearchRequest(config, { text: `${'あ'.repeat(600)}\n\nこの記事の主張を調べて欲しい` })).toBe(`${'あ'.repeat(500 - 2 - 'この記事の主張を調べて欲しい'.length)}\n\nこの記事の主張を調べて欲しい`);
+    for (const ask of ['これって本当か調べて欲しい', 'このURLの主張を調べて欲しい', '上記が本当か調べて欲しい', '先ほどの記事の主張を調べて欲しい'])
+      expect(memoResearchRequest(config, { text: `通院した。\n\n記事 https://example.com/a\n\n${ask}` })).toBe(`記事 https://example.com/a\n\n${ask}`);
   });
 });
