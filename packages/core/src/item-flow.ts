@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { listText } from './markdown-text.js';
 import { Vault } from './storage.js';
-import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
+import { UNASSIGNED_SCOPE, activeResolutions, itemKey, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
 import { noDeclines, readDeclineIndex } from './candidate-declines.js';
 import { addDays, readItemOccurrences, takenOverRecordIds, todayIn, weekdayOf } from './item-schedules.js';
 import { readItemSomedays, somedayCleared } from './item-somedays.js';
@@ -149,7 +149,7 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
     if (wasSetAside(r)) { const k = `${r.project_id}\n${weekOf(todayIn(config.timezone, new Date(r.created_at)))}`; idle.set(k, (idle.get(k) ?? 0) + 1); }
   }
   // 「やらない」と断った未解決の行も、残りから外れるので、外した数に入れる（提案の行は残りに数えていないので入れない）。
-  for (const d of (await safe(() => readDeclineIndex(vault), noDeclines)).active) { const c = d.section === 'open' && d.with === undefined ? slot(d.scope, d.at) : undefined; if (c) c.excluded++; }
+  for (const d of (await safe(() => readDeclineIndex(vault), noDeclines)).active) { const c = d.section === 'open' && d.with === undefined ? slot(d.scope, d.at) : undefined; if (!c) continue; c.excluded++; if (wasSetAside({ project_id: d.scope, item_key: itemKey(d.scope, 'open', d.input_id, d.text), section: 'open', text: d.text, input_id: d.input_id, created_at: d.at })) { const k = `${d.scope}\n${weekOf(todayIn(config.timezone, new Date(d.at)))}`; idle.set(k, (idle.get(k) ?? 0) + 1); } }
   for (const o of (await safe(() => readItemOccurrences(vault), { records: [], problems: [] })).records) if (o.action === 'done') { const c = slot(o.project_id, o.created_at); if (c) c.rounds++; }
   // 「いつかやる」へ移した記録（見直した日のない記録）。見直し（そのまま）の記録と、行動にしたとき・移したときの写しは数えない。
   for (const r of somedays) {

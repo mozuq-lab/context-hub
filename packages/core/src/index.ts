@@ -56,6 +56,8 @@ export * from './project-concerns.js';
 export * from './goals.js';
 export * from './project-keyword-hints.js';
 export * from './item-folds.js';
+export * from './candidate-decline-fields.js';
+export * from './candidate-declines.js';
 export * from './item-dedupe.js';
 export * from './item-wait-replies.js';
 export * from './project-not-doing.js';

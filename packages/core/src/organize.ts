@@ -299,7 +299,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         // 方針はwriterロック内で読み、ロック外の書き込み途中の状態をモデルへ渡さない。
         const policies = await readPolicies(config,resolveProject(projects,chain.root.project));
         // 外した項目の例は補助なので、記録が壊れていても整理は止めない（壊れた記録はNOWの作り直しとdoctorで示す）。
-        let overlays: ExclusionOverlays | undefined; try { overlays = await readExclusionOverlays(vault); } catch { overlays = undefined; }
+        let overlays: ExclusionOverlays | undefined; try { overlays = await readExclusionOverlays(vault, { inputs }); } catch { overlays = undefined; }
         // 確認待ちのプロジェクト案も補助なので、読めないときは渡さずに整理を続ける。資料にしたメモからは案を作らないので渡さない。
         let pendingProposals: PendingProposalRef[] = []; if (!reference) try { pendingProposals = await pendingProposalRefs(config, vault, chain.root.id, { chains, projects }); } catch { pendingProposals = []; }
         return { chain, input, projects, registry, receipt, resumed: false, policyText: formatPolicies(policies), policyRevision: policies.revision, openItems: await openItemsFor(vault, chain, projects, inputs), excluded: exclusionContext(overlays, chain, projects), previous: previousMemoFor(config, chains, chain), pendingProposals, reference };
@@ -399,7 +399,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
     // 本人が「読み違い」または（AI推定の帰属に対して）「別のプロジェクトの話」として外した項目の入力を、理由と一言を添えて読み直す。
     // 処理記録は書き換えず、読み直しを上から重ねる記録として保存する。対象は1回のスナップショットで選ぶ。
     const rereads = await vault.withLock(async () => {
-      const state = await current(), plans: RereadPlan[] = [], overlays = await readExclusionOverlays(vault), previous = new Map<string, PreviousMemoRef>();
+      const state = await current(), plans: RereadPlan[] = [], overlays = await readExclusionOverlays(vault, { inputs: state.inputs }), previous = new Map<string, PreviousMemoRef>();
       if (!overlays.exclusions.length) return { plans, key: state.key, previous };
       for (const unit of await readEffectiveInputs(config)) {
         if (remaining <= 0) break;

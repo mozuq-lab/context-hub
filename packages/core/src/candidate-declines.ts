@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { monotonicFactory } from 'ulid';
-import { Vault } from './storage.js';
+import { Vault, readOncePerLock } from './storage.js';
 import { clipText } from './markdown-text.js';
-import { sourceRef } from './actions.js';
-import { UNASSIGNED_SCOPE, itemKey, itemMergeTargets, itemScopeSchema, readNowItems, type NowItems } from './item-resolutions.js';
+import { actionSource, sourceRef } from './actions.js';
+import { UNASSIGNED_SCOPE, activeResolutions, itemKey, itemMergeTargets, itemScopeSchema, readItemResolutions, readNowItems, type NowItems } from './item-resolutions.js';
 import { foldText, proposalFoldKey } from './item-folds.js';
-import { candidateDeclineIdSchema, candidateSections, type CandidateSection, type DeclinedEntry } from './candidate-decline-fields.js';
+import { DECLINED_LISTED_MAX, candidateDeclineIdSchema, candidateSections, type CandidateSection, type DeclinedEntry } from './candidate-decline-fields.js';
 import { readMemoSplitState, splitSuccessors, type MemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input } from './types.js';
 
@@ -18,9 +18,9 @@ import type { HubConfig, Input } from './types.js';
  * 「誤りとして外す」（item-resolutions.ts）とは別の記録にする。読み違いではなく「読み方は合っているが、やらない」で、メモの読み直しも
  * 関連の変更もしない。提案の行には項目キーがなく、旧版のアプリは「外す」の記録に知らない理由があると一覧全体を読めないため、理由の値も足さない。
  *
- * 断った候補は、元のメモと文面（[sourceRef]）で覚える。メモが別のプロジェクトに結び付いても、プロジェクトを統合しても、同じ行は出し直さない。
+ * 断った候補は、元のメモと文面（[declineRef]）で覚える。メモが別のプロジェクトに結び付いても、プロジェクトを統合しても、同じ行は出し直さない。
  * 別のメモから同じ文面（[foldText]でそろえた形）で挙がった行は、AIが書いた文（AIの提案・AIの作業要約）のときだけ出さない。本人が後から
- * もう一度メモに書いたら、気が変わったものとして出す。断った候補は整理のときにモデルへも渡し、言い換えて挙げ直さないよう伝える（item-rereads.ts）。
+ * もう一度メモに書いたら、気が変わったものとして出す。本人が印を付けた行・分けた行も、文面だけでは消さない。断った候補は整理のときにモデルへも渡し、言い換えて挙げ直さないよう伝える（item-rereads.ts）。
  */
 export const candidateDeclineActions = ['decline', 'restore'] as const;
 export type CandidateDeclineAction = typeof candidateDeclineActions[number];
@@ -74,18 +74,20 @@ export const candidateDeclineSchema = z.object({
 export type CandidateDecline = z.infer<typeof candidateDeclineSchema>;
 type RecordItem = CandidateDecline['items'][number];
 
-/** 記録を読む（古い順）。形式に合わない記録は飛ばしてproblemsに入れる（HOMEとdoctorで示す）。 */
+/** 記録を読む（古い順）。形式に合わない記録は飛ばしてproblemsに入れる（HOMEとdoctorで示す）。同じロックの中では1回だけ読む。 */
 export async function readCandidateDeclines(vault: Vault): Promise<{ records: CandidateDecline[]; problems: string[] }> {
-  const records: CandidateDecline[] = [], problems: string[] = [];
-  for (const path of await vault.files(declineDir)) {
-    if (!recordPattern.test(path)) continue;
-    try {
-      const record = candidateDeclineSchema.parse(JSON.parse((await vault.read(path))!));
-      if (path !== `${declineDir}/${record.id}.json`) throw new Error('パスが一致しません');
-      records.push(record);
-    } catch { problems.push(path); }
-  }
-  return { records: records.sort((a, b) => a.id.localeCompare(b.id)), problems };
+  return readOncePerLock(vault.config, 'candidate-declines', [declineDir], async () => {
+    const records: CandidateDecline[] = [], problems: string[] = [];
+    for (const path of await vault.files(declineDir)) {
+      if (!recordPattern.test(path)) continue;
+      try {
+        const record = candidateDeclineSchema.parse(JSON.parse((await vault.read(path))!));
+        if (path !== `${declineDir}/${record.id}.json`) throw new Error('パスが一致しません');
+        records.push(record);
+      } catch { problems.push(path); }
+    }
+    return { records: records.sort((a, b) => a.id.localeCompare(b.id)), problems };
+  });
 }
 
 /** 今も断っている候補。 */
@@ -97,27 +99,30 @@ export interface DeclinedCandidate {
 }
 export interface DeclineIndex {
   /** 新しく断った順。 */ active: DeclinedCandidate[];
-  /** [sourceRef]から引く。 */ refs: ReadonlyMap<string, DeclinedCandidate>;
+  /** メモと文面（[declineRef]）から引く。 */ refs: ReadonlyMap<string, DeclinedCandidate>;
   /** 置き場とそろえた文面から引く（AIが書いた文だけに使う）。 */ texts: ReadonlyMap<string, DeclinedCandidate>;
+  /** 断った後に戻した候補（[declineRef]）。同じ文面の別の候補を断っていても、本人が戻した行は出す。 */ restored: ReadonlySet<string>;
+  /** 統合元→統合先。 */ targets: ReadonlyMap<string, string>;
 }
-export const noDeclines: DeclineIndex = { active: [], refs: new Map(), texts: new Map() };
+export const noDeclines: DeclineIndex = { active: [], refs: new Map(), texts: new Map(), restored: new Set(), targets: new Map() };
+/** 候補の見分け方（元のメモと文面）。プロジェクト未定の一覧は空白をそろえた文で並べるので、空白の違いは見ない。 */
+const declineRef = (inputId: string, text: string): string => sourceRef(inputId, text.trim().replace(/\s+/g, ' '));
 const textKey = (scope: string, text: string): string | undefined => { const t = foldText(text); return t ? `${scope}\n${t}` : undefined; };
+const byText = (active: readonly DeclinedCandidate[]) => new Map([...active].reverse().flatMap(d => { const key = textKey(d.scope, d.text); return key ? [[key, d] as const] : []; }));
 
 /** 記録（古い順）から、今も断っている候補を求める。同じ候補は最後の記録で決まる。 */
 export function buildDeclineIndex(records: readonly CandidateDecline[], targets: ReadonlyMap<string, string> = new Map(), splits?: Pick<MemoSplitState, 'splits' | 'withdrawn'>): DeclineIndex {
-  const latest = new Map<string, DeclinedCandidate>(), texts = new Map<string, DeclinedCandidate>();
+  const latest = new Map<string, DeclinedCandidate>(), restored = new Set<string>();
+  const inputsOf = (id: string) => [id, ...(splits ? splitSuccessors(splits, id) : [])];
   for (const r of records) for (const item of r.items) {
-    const ref = sourceRef(item.input_id, item.text), scope = targets.get(item.project_id) ?? item.project_id, key = textKey(scope, item.text);
+    const ref = declineRef(item.input_id, item.text), inputs = inputsOf(item.input_id);
     latest.delete(ref);
-    if (key) texts.delete(key);
-    if (r.action !== 'decline') continue;
-    const declined: DeclinedCandidate = { id: r.id, at: r.created_at, scope, section: item.section, text: item.text, input_id: item.input_id, inputs: [item.input_id, ...(splits ? splitSuccessors(splits, item.input_id) : [])], item_key: item.item_key, ...(item.with !== undefined ? { with: item.with } : {}) };
-    latest.set(ref, declined);
-    if (key) texts.set(key, declined);
+    for (const id of inputs) if (r.action === 'restore') restored.add(declineRef(id, item.text)); else restored.delete(declineRef(id, item.text));
+    if (r.action === 'decline') latest.set(ref, { id: r.id, at: r.created_at, scope: targets.get(item.project_id) ?? item.project_id, section: item.section, text: item.text, input_id: item.input_id, inputs, item_key: item.item_key, ...(item.with !== undefined ? { with: item.with } : {}) });
   }
-  const refs = new Map<string, DeclinedCandidate>();
-  for (const d of latest.values()) for (const id of d.inputs) refs.set(sourceRef(id, d.text), d);
-  return { active: [...latest.values()].reverse(), refs, texts };
+  const active = [...latest.values()].reverse(), refs = new Map<string, DeclinedCandidate>();
+  for (const d of [...active].reverse()) for (const id of d.inputs) refs.set(declineRef(id, d.text), d);
+  return { active, refs, texts: byText(active), restored, targets };
 }
 /** Vaultの記録から求める。読めない記録は無いものとする（HOMEとdoctorで示す）。 */
 export async function readDeclineIndex(vault: Vault): Promise<DeclineIndex> {
@@ -126,15 +131,35 @@ export async function readDeclineIndex(vault: Vault): Promise<DeclineIndex> {
   return records.length ? buildDeclineIndex(records, await itemMergeTargets(vault), await readMemoSplitState(vault)) : noDeclines;
 }
 /**
- * この行を、断った候補として出さないか。出さないなら、当たった候補を返す。
- * aiWrittenは、行の文をAIが書いたか（AIの提案・AIの作業要約）。そのときだけ、別のメモから同じ文面で挙がった行も出さない。
+ * 断った後に本人が行動にした候補（元の行を指した行動・同じ置き場に同じ文面で足した行動）を、断った候補から外す。
+ * 気が変わってやることにしたものなので、「もう一度提案しないで」と伝えない。元の行は、行動の写しなので出さないままにする（refsは残す）。
  */
-export function declinedFor(index: DeclineIndex, scope: string, inputId: string, text: string, aiWritten: boolean): DeclinedCandidate | undefined {
-  if (!index.active.length) return undefined;
-  const same = index.refs.get(sourceRef(inputId, text));
-  if (same || !aiWritten) return same;
-  const key = textKey(scope, text);
-  return key ? index.texts.get(key) : undefined;
+export function withoutTaken(index: DeclineIndex, inputs: readonly Input[]): DeclineIndex {
+  if (!index.active.length) return index;
+  const refs = new Set<string>(), texts = new Map<string, number>();
+  for (const input of inputs) {
+    if (input.kind !== 'action') continue;
+    const from = actionSource(input), key = textKey(input.project === undefined ? UNASSIGNED_SCOPE : index.targets.get(input.project) ?? input.project, input.text);
+    if (from) refs.add(declineRef(from.input_id, from.text));
+    if (key) texts.set(key, Math.max(texts.get(key) ?? 0, Date.parse(input.received_at)));
+  }
+  const active = index.active.filter(d => !d.inputs.some(id => refs.has(declineRef(id, d.text))) && !((texts.get(textKey(d.scope, d.text) ?? '') ?? 0) > Date.parse(d.at)));
+  return active.length === index.active.length ? index : { ...index, active, texts: byText(active) };
+}
+/** 断った行そのもの（元のメモと文面が同じ）か。 */
+export function declinedRow(index: DeclineIndex, inputId: string, text: string): DeclinedCandidate | undefined {
+  return index.refs.size ? index.refs.get(declineRef(inputId, text)) : undefined;
+}
+/**
+ * 別のメモから同じ文面で挙がった、断った候補の出し直しか。AIが書いた文（[aiWritten]）のときだけ当たる。
+ * 断った後に届いたメモの本文に、本人がその文を書いているときは、気が変わったものとして当てない。
+ * 本人が印を付けた行・分けた行かどうかは、呼び出し側で確かめる（当たっても隠さない）。
+ */
+export function declinedAgain(index: DeclineIndex, scope: string, input: Pick<Input, 'id' | 'kind' | 'received_at'>, latestText: string, text: string, suggestion = false): DeclinedCandidate | undefined {
+  if (!index.texts.size || !aiWritten(input, suggestion) || index.restored.has(declineRef(input.id, text))) return undefined;
+  const key = textKey(scope, text), hit = key ? index.texts.get(key) : undefined;
+  if (hit && input.kind !== 'work-summary' && Date.parse(input.received_at) > Date.parse(hit.at) && foldText(latestText).includes(foldText(text))) return undefined;
+  return hit;
 }
 /** 行の文をAIが書いたか。AIの提案は、いつもAIの文。そのほかは作業要約（AIの自己申告）のときだけ。 */
 export const aiWritten = (input: Pick<Input, 'kind'>, suggestion = false): boolean => suggestion || input.kind === 'work-summary';
@@ -150,13 +175,31 @@ const candidateKey = (scope: string, section: CandidateSection, inputId: string,
 /**
  * 置き場の、断った候補の一覧（新しい順）。hiddenは、この一覧を作ったときに出さなかった候補と、その欄。
  * この置き場で断った候補と、ほかの置き場で断ったがここで出さなかった候補（断った後にメモがこのプロジェクトへ結び付いたなど）を載せる。
- * 代表の行と一緒に断った行は載せない（代表の行を戻せば一緒に戻る）。
+ * 代表の行と一緒に断った行は、代表の行が一覧にあれば載せない（代表の行を戻せば一緒に戻る）。
  */
 export function declinedEntries(index: DeclineIndex, scope: string, hidden: ReadonlyMap<DeclinedCandidate, CandidateSection>): DeclinedEntry[] {
-  return index.active.filter(d => d.with === undefined && (d.scope === scope || hidden.has(d))).map(d => {
+  const here = (d: DeclinedCandidate) => d.scope === scope || hidden.has(d), leadId = (id: string, key: string) => `${id}\n${key}`;
+  const leads = new Set(index.active.filter(d => d.with === undefined && here(d)).map(d => leadId(d.id, d.item_key)));
+  const member = (d: DeclinedCandidate) => d.with !== undefined && leads.has(leadId(d.id, d.with));
+  // 代表の行のメモを訂正して代表の行がなくなっていても、一緒に断った行があれば、戻すとその行が現れる。
+  const shownWith = new Set(index.active.filter(d => member(d) && hidden.has(d)).map(d => leadId(d.id, d.with!)));
+  return index.active.filter(d => !member(d) && (d.with === undefined ? here(d) : hidden.has(d))).map(d => {
     const section = hidden.get(d) ?? d.section;
-    return { key: candidateKey(scope, section, d.input_id, d.text), section, text: d.text, input_id: d.input_id, id: d.id, at: d.at, ...(hidden.has(d) ? {} : { gone: true as const }) };
+    return { key: candidateKey(scope, section, d.input_id, d.text), section, text: d.text, input_id: d.input_id, id: d.id, at: d.at, ...(hidden.has(d) || shownWith.has(leadId(d.id, d.item_key)) ? {} : { gone: true as const }) };
   });
+}
+/** 項目一覧に載せる分（新しい順に[DECLINED_LISTED_MAX]件）。戻すと行が現れる候補を先に入れる。 */
+export function listedDeclines(entries: readonly DeclinedEntry[]): DeclinedEntry[] {
+  if (entries.length <= DECLINED_LISTED_MAX) return [...entries];
+  const kept = new Set([...entries.filter(e => !e.gone), ...entries.filter(e => e.gone)].slice(0, DECLINED_LISTED_MAX));
+  return entries.filter(e => kept.has(e));
+}
+/** 置き場の、断った候補のすべて（項目一覧の上限を超えた分も。CLIの一覧に使う）。 */
+export async function allDeclined(config: HubConfig, scope: string): Promise<DeclinedEntry[]> {
+  const vault = new Vault(config), { readInputs } = await import('./capture.js');
+  const listed = (await readNowItems(vault, scope))?.declined ?? [], known = new Set(listed.map(e => declineRef(e.input_id, e.text)));
+  const rest = declinedEntries(withoutTaken(await readDeclineIndex(vault), await readInputs(config)), scope, new Map()).filter(e => !known.has(declineRef(e.input_id, e.text)));
+  return [...listed, ...rest.map(({ gone: _gone, ...e }) => e)].sort((a, b) => b.id.localeCompare(a.id));
 }
 
 export interface CandidateDeclineRequest { action: CandidateDeclineAction; candidates: CandidateTarget[]; source: string; sourceEventId?: string }
@@ -189,16 +232,16 @@ export async function declineCandidates(config: HubConfig, request: CandidateDec
   const r = requestSchema.parse(request), vault = new Vault(config);
   const { readProjects, mergeTargets } = await import('./projects.js'), { blockTargetKeys, readItemBlocks } = await import('./item-blocks.js');
   return vault.withLock(async () => {
-    const projects = await readProjects(config), targets = mergeTargets(projects), { records } = await readCandidateDeclines(vault);
+    const projects = await readProjects(config), targets = mergeTargets(projects), { records } = await readCandidateDeclines(vault), splits = await readMemoSplitState(vault);
     const result = (record: CandidateDecline, deduped: boolean): CandidateDeclineResult => ({
       action: record.action, declineId: record.id, deduped, skipped: record.skipped ?? [],
       candidates: record.items.filter(i => i.with === undefined).map(({ project_id, item_key }) => ({ project_id, item_key })),
     });
     // 同じ候補を前に別の置き場で断っていれば（断った後にメモがプロジェクトへ結び付いたなど）、その置き場の断った候補の一覧も変わる。
     const rebuild = async (items: readonly RecordItem[]) => {
-      const refs = new Set(items.map(i => sourceRef(i.input_id, i.text)));
-      const scopes = [...items, ...records.flatMap(x => x.items.filter(i => refs.has(sourceRef(i.input_id, i.text))))].map(i => targets.get(i.project_id) ?? i.project_id);
-      await rebuildCandidatesLocked(config, vault, projects.map(p => p.id), new Set(scopes), new Set(items.map(i => i.input_id)));
+      const refs = new Set(items.map(i => declineRef(i.input_id, i.text)));
+      const scopes = [...items, ...records.flatMap(x => x.items.filter(i => refs.has(declineRef(i.input_id, i.text))))].map(i => targets.get(i.project_id) ?? i.project_id);
+      await rebuildCandidatesLocked(config, vault, projects.map(p => p.id), new Set(scopes), new Set(items.flatMap(i => [i.input_id, ...splitSuccessors(splits, i.input_id)])));
     };
     if (r.sourceEventId) {
       const previous = records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
@@ -209,8 +252,10 @@ export async function declineCandidates(config: HubConfig, request: CandidateDec
         return recorded;
       }
     }
-    const index = buildDeclineIndex(records, targets, await readMemoSplitState(vault));
-    const lists = new Map<string, NowItems | undefined>(), inUse = blockTargetKeys((await readItemBlocks(vault)).records);
+    const index = buildDeclineIndex(records, targets, splits);
+    // 待っている側が片付いていれば、先に済ませることの設定は残っていても断れる（片付いた項目の設定は、本人が外せないため）。
+    const done = activeResolutions(await readItemResolutions(vault), undefined);
+    const lists = new Map<string, NowItems | undefined>(), inUse = blockTargetKeys((await readItemBlocks(vault)).records.filter(b => !done.has(b.item_key)));
     const byKey = new Map<string, Map<string, DeclinedCandidate>>(), declinedByKey = (projectId: string) => {
       let map = byKey.get(projectId);
       if (!map) byKey.set(projectId, map = new Map([...index.active].reverse().flatMap(d => candidateSections.map(s => [candidateKey(projectId, s, d.input_id, d.text), d] as const))));
@@ -256,8 +301,8 @@ export async function declineCandidates(config: HubConfig, request: CandidateDec
 async function rebuildCandidatesLocked(config: HubConfig, vault: Vault, projectIds: string[], scopes: ReadonlySet<string>, inputIds: ReadonlySet<string>): Promise<void> {
   const { rebuildNowsForInputLocked, readReceipts } = await import('./views.js'), { readInputs } = await import('./capture.js');
   await rebuildNowsForInputLocked(vault, config, projectIds, [...inputIds], [...scopes], await readInputs(config), await readReceipts(config));
-  if (!scopes.has(UNASSIGNED_SCOPE)) return;
   const { ensureUnassignedItemsSince, rebuildUnassignedLocked } = await import('./unassigned-actions.js'), now = new Date();
   await rebuildUnassignedLocked(config, vault, now);
-  await ensureUnassignedItemsSince(vault, now.toISOString(), now);
+  // 未定の一覧は中身が変わったときだけ書く。アプリが反映を確かめられるよう、未定の候補を扱ったときは作成時刻を進める。
+  if (scopes.has(UNASSIGNED_SCOPE)) await ensureUnassignedItemsSince(vault, now.toISOString(), now);
 }

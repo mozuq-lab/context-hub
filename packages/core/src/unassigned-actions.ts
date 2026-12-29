@@ -22,8 +22,8 @@ import { delegationLabel, effectiveDelegations, readItemDelegations, type ItemDe
 import { effectiveQuestions, readItemQuestions, type ItemQuestionRecord } from './item-questions.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
 import { computeScopeFolds, foldRecordsFor, noFoldRecords, readFoldRecords, type FoldRecords, type FoldRow } from './item-folds.js';
-import { DECLINED_LISTED_MAX, type CandidateSection } from './candidate-decline-fields.js';
-import { aiWritten, declinedEntries, declinedFor, noDeclines, readDeclineIndex, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
+import { type CandidateSection } from './candidate-decline-fields.js';
+import { declinedAgain, declinedEntries, declinedRow, listedDeclines, noDeclines, readDeclineIndex, withoutTaken, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
 import { convertedAliases, readMemoSplitState, type MemoSplitState } from './memo-splits.js';
 import { readInputs } from './capture.js';
 import type { HubConfig, Input } from './types.js';
@@ -100,7 +100,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
   const memos: UnassignedMemo[] = [], openRows: NowItem[][] = [], closedRows: NowItem[] = [], seen = new Set<string>();
-  const found: { memo: UnassignedMemo; rows: NowItem[] }[] = [], declines = records.declines ?? noDeclines, hidden = new Map<DeclinedCandidate, CandidateSection>();
+  const found: { memo: UnassignedMemo; rows: NowItem[] }[] = [], declines = withoutTaken(records.declines ?? noDeclines, units.map(u => u.chain.root)), hidden = new Map<DeclinedCandidate, CandidateSection>(), again = new Map<string, DeclinedCandidate>();
   const resolutionOf = (key: string): NowItem['resolution'] => {
     const r = closed.get(key);
     return r ? { id: r.id, at: r.created_at, source: r.source, ...(r.action === 'exclude' ? { action: 'exclude' as const, reason: r.reason, ...(r.note ? { note: r.note } : {}) } : {}) } : null;
@@ -184,9 +184,11 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
       const key = unassignedItemKey(memo.input_id, value);
       // 行動にした行は、片付けた行とも分けて一覧から外す（項目一覧にも残さない。行動の側で完了・却下を扱う）。
       if (converted.has(sourceRef(memo.input_id, value)) || convertedKeys.has(key)) return [];
-      const resolution = resolutionOf(key), refused = resolution ? undefined : declinedFor(declines, UNASSIGNED_SCOPE, memo.input_id, value, aiWritten(chain.root, suggestion));
+      const resolution = resolutionOf(key), refused = resolution ? undefined : declinedRow(declines, memo.input_id, value), repeated = resolution || refused ? undefined : declinedAgain(declines, UNASSIGNED_SCOPE, chain.root, chain.latest.text, value, suggestion);
       // 本人が「やらない」と断った候補も一覧から外す（項目一覧のdeclinedに載せ、そこから戻せる）。
       if (refused) { hidden.set(refused, 'next'); return []; }
+      // 別のメモから同じ文面で挙がり直した行は、本人がメモを付けたか・分けたかが分かってから外す。
+      if (repeated) again.set(key, repeated);
       return [{ key, section: 'next', label, text: value, input_id: memo.input_id, resolution }];
     };
     const rows = [...(task ? row(own !== undefined ? '' : UNASSIGNED_SUMMARY_LABEL, text) : []), ...suggestions.flatMap(s => row(UNASSIGNED_SUGGESTION_LABEL, s, true))];
@@ -197,11 +199,13 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const listed = [...ownItems, ...found.flatMap(f => f.rows)], notes = effectiveNotes(records.notes ?? [], UNASSIGNED_SCOPE, listed, closed, records.noteInputs ?? units.map(u => u.chain.root), config.timezone);
   for (const item of listed) { const n = notes.get(item.key); if (n) item.notes = n; }
   // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、一覧から外す（item-folds.ts）。本人の行動と、項目についてのメモのある行はまとめない。
+  const scopeFolds = foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE);
+  if (again.size) for (const entry of found) entry.rows = entry.rows.filter(r => { const hit = again.get(r.key); if (!hit || r.notes || scopeFolds.unfolded.has(r.key)) return true; hidden.set(hit, 'next'); return false; });
   const foldRows = new Map<string, FoldRow>(), ownAt = new Map(own.map(u => [u.chain.root.id, Date.parse(u.chain.root.occurred_at)]));
   const foldResolution = (r: NowItem['resolution']) => r ? { at: r.at, ...(r.action === 'exclude' ? { action: 'exclude' as const } : {}) } : null;
   for (const i of ownItems) foldRows.set(i.key, { key: i.key, section: 'next', text: i.text, input_id: i.input_id, at: ownAt.get(i.input_id) ?? 0, own: true, resolution: foldResolution(i.resolution) });
   for (const { memo, rows } of found) for (const r of rows) if (!foldRows.has(r.key)) foldRows.set(r.key, { key: r.key, section: 'next', text: r.text, input_id: memo.input_id, at: Date.parse(memo.occurred_at), ...(r.notes ? { locked: true } : {}), resolution: foldResolution(r.resolution) });
-  const folded = computeScopeFolds([...foldRows.values()], foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE));
+  const folded = computeScopeFolds([...foldRows.values()], scopeFolds);
   for (const entry of found) entry.rows = entry.rows.filter(r => !folded.into.has(r.key));
   for (const { memo, rows } of found) {
     // 同じ本文の行（メモの本文と提案が同じなど）は同じ項目になる。1回だけ数える。
@@ -215,7 +219,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   }
   closedRows.sort((a, b) => b.resolution!.id.localeCompare(a.resolution!.id));
   ownClosed.sort((a, b) => b.resolution!.id.localeCompare(a.resolution!.id));
-  const generatedAt = now.toISOString(), declined = declinedEntries(declines, UNASSIGNED_SCOPE, hidden).slice(0, DECLINED_LISTED_MAX);
+  const generatedAt = now.toISOString(), declined = listedDeclines(declinedEntries(declines, UNASSIGNED_SCOPE, hidden));
   const items: NowItems = { schema_version: 1, project: UNASSIGNED_SCOPE, generated_at: generatedAt, items: [...ownOpen, ...openRows.slice(0, UNASSIGNED_ITEM_MEMOS_MAX).flat(), ...ownClosed, ...closedRows.slice(0, UNASSIGNED_CLOSED_MAX)], ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(declined.length ? { declined } : {}) };
   return { actions: { schema_version: 1, generated_at: generatedAt, total_memos: memos.length, memos: memos.slice(0, UNASSIGNED_MEMOS_MAX) }, items };
 }

@@ -9,7 +9,7 @@ import { lifecycleOf, projectStatusLabels } from './project-status.js';
 import { daysSince } from './dashboard.js';
 import { lastEvidenceAt } from './views.js';
 import { insightFeedbackSection, insightsSection, readInsights } from './insights.js';
-import { aiWritten, buildDeclineIndex, declinedFor, noDeclines, readCandidateDeclines } from './candidate-declines.js';
+import { buildDeclineIndex, declinedAgain, declinedRow, noDeclines, readCandidateDeclines } from './candidate-declines.js';
 import { readMemoSplitState } from './memo-splits.js';
 import { UNASSIGNED_SCOPE, activeResolutions, exclusionReasonLabels, itemKey, readItemResolutions, readNowItems } from './item-resolutions.js';
 import { WAITING_LONG_DAYS, waitingDays } from './item-waits.js';
@@ -171,10 +171,12 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     }
     // 本人が足した問い（整理しない）も、作業要約・メモの未解決と一緒に数える。
     const askedBefore = units.filter(u => u.projects.includes(project.id) && u.input.kind === 'action' && actionSection(u.input) === 'open' && before(u.input.received_at) && !movedAt.has(u.input.id)).map(u => ({ text: u.unit.chain.latest.text, input: u.input }));
+    // 断った候補と同じ文面でも、本人が印を付けた・分けた行はNOWに残しているので、項目一覧に残っているかで決める。
+    let listedOpen = new Set<string>(); if (declines.texts.size) try { listedOpen = new Set((await readNowItems(vault, project.id))?.items.map(i => i.key)); } catch { /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
     const carried = [...askedBefore, ...mine.filter(u => before(u.input.received_at)).flatMap(u => {
       const result = u.unit.receipt!.result!;
       return [...(result.category === 'question' ? [result.summary] : []), ...result.extracted.open.map(i => i.text)].map(text => ({ text, input: u.input }));
-    })].sort((a, b) => Date.parse(a.input.occurred_at) - Date.parse(b.input.occurred_at) || a.input.id.localeCompare(b.input.id)).filter(item => !resolvedNow.has(itemKey(project.id, 'open', item.input.id, item.text)) && !takenOver.has(sourceRef(item.input.id, item.text)) && !takenOver.has(itemKey(project.id, 'open', item.input.id, item.text)) && !declinedFor(declines, project.id, item.input.id, item.text, aiWritten(item.input)));
+    })].sort((a, b) => Date.parse(a.input.occurred_at) - Date.parse(b.input.occurred_at) || a.input.id.localeCompare(b.input.id)).filter(item => !resolvedNow.has(itemKey(project.id, 'open', item.input.id, item.text)) && !takenOver.has(sourceRef(item.input.id, item.text)) && !takenOver.has(itemKey(project.id, 'open', item.input.id, item.text)) && !declinedRow(declines, item.input.id, item.text) && !(declinedAgain(declines, project.id, item.input, item.input.text, item.text) && !listedOpen.has(itemKey(project.id, 'open', item.input.id, item.text))));
     if (carried.length) {
       out.push(`- 期間より前からの未解決（解決済みかは未確認・古い順に最大5件 / 全${carried.length}件）:`);
       for (const item of carried.slice(0, 5)) out.push(`  - ${clip(item.text)} ${ref(item.input)}（${daysSince(item.input.occurred_at, now)}日前）`);

@@ -6,11 +6,11 @@ import { readProjects, resolveProject } from './projects.js';
 import { candidateProjects } from './project-status.js';
 import { notDoingLines } from './project-not-doing.js';
 import { activeExclusions, itemMergeTargets, readItemResolutions, retargetItemRecord, wrongProjectsByInput, UNASSIGNED_SCOPE, type ItemResolution } from './item-resolutions.js';
-import { noDeclines, readDeclineIndex, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
+import { noDeclines, readDeclineIndex, withoutTaken, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
 import { rereadResultSchema, type ExcludedItemRef, type RereadResult } from './llm.js';
 import { evidenceUnchangedLocked } from './associations.js';
 import type { EffectiveInput } from './effective-inputs.js';
-import type { HubConfig, OrganizeResult, Project, Receipt } from './types.js';
+import type { HubConfig, Input, OrganizeResult, Project, Receipt } from './types.js';
 
 /**
  * 本人が「誤り」として外した項目の入力を、理由と一言を添えてAIに読み直させた結果。
@@ -57,9 +57,9 @@ function ownerOf(overlays: Pick<ExclusionOverlays, 'targets'>, root: { project?:
   return root.project === undefined ? undefined : overlays.targets?.get(root.project) ?? root.project;
 }
 /** rawは、話ごとに分けたメモの読み替えをしない記録から作る（読み替えのもとを読むとき。memo-split-carry.ts）。 */
-export async function readExclusionOverlays(vault: Vault, options: { raw?: boolean } = {}): Promise<ExclusionOverlays> {
+export async function readExclusionOverlays(vault: Vault, options: { raw?: boolean; /** 渡すと、断った後に本人が行動にした候補を、モデルへ渡す断った候補から外す。 */ inputs?: readonly Input[] } = {}): Promise<ExclusionOverlays> {
   // 「やらない」と断った候補（candidate-declines.ts）。読み直しは求めず、整理のときにモデルへ渡す。
-  const declines = options.raw ? noDeclines : await readDeclineIndex(vault);
+  const declines = options.raw ? noDeclines : withoutTaken(await readDeclineIndex(vault), options.inputs ?? []);
   const read = await readItemResolutions(vault, options), targets = read.length || declines.active.length ? await itemMergeTargets(vault) : new Map<string, string>();
   const exclusions = activeExclusions(options.raw && targets.size ? read.map(r => retargetItemRecord(r, targets)) : read);
   // 外す記録が1件もなければ、読み直しの記録は使われない。

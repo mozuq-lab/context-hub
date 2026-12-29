@@ -10,7 +10,7 @@ import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons,
 import { dueFirmnessLabels, repeatLabel, repeatOfListed } from '../item-schedules.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { unfoldItem } from '../item-folds.js';
-import { CANDIDATE_DECLINES_MAX, declineCandidates, readCandidateDeclines } from '../candidate-declines.js';
+import { CANDIDATE_DECLINES_MAX, allDeclined, declineCandidates, readCandidateDeclines } from '../candidate-declines.js';
 import { Vault, hash } from '../storage.js';
 import { DECIDED_CHARS, DECISION_REASON_CHARS, decisionsByResolution, readItemOptions } from '../item-options.js';
 import { DECISION_CHECK_MAX_DAYS, DECISION_CHECK_NOTE_CHARS, answerDecisionCheck, decisionCheckViews, readDecisionChecks, type DecisionCheckOutcome } from '../item-decision-checks.js';
@@ -232,7 +232,7 @@ function declineCommands(item: Command, config: LoadConfig): void {
       const items = await readNowItems(new Vault(await config()), scope);
       if (!items) throw new Error('NOW項目の記録がありません。cycleを実行してください');
       const rows = items.items.filter(i => !i.action && !i.resolution && (i.section === 'open' || scope === UNASSIGNED_SCOPE));
-      output({ candidates: [...(items.proposals ?? []).map(p => ({ key: p.key, section: 'proposal', text: p.text, input_id: p.input_id })), ...rows.map(i => ({ key: i.key, section: i.section, text: i.text, input_id: i.input_id }))], declined: items.declined ?? [] });
+      output({ candidates: [...(items.proposals ?? []).map(p => ({ key: p.key, section: 'proposal', text: p.text, input_id: p.input_id })), ...rows.map(i => ({ key: i.key, section: i.section, text: i.text, input_id: i.input_id }))], declined: await allDeclined(await config(), scope) });
     });
 }
 

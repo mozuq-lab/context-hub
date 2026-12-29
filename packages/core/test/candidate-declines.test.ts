@@ -14,10 +14,14 @@ import { doctor } from '../src/doctor.js';
 import { correctInput } from '../src/corrections.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemBlocks } from '../src/item-blocks.js';
+import { setItemSchedule } from '../src/item-schedules.js';
+import { setItemSomeday } from '../src/item-somedays.js';
+import { unfoldItem } from '../src/item-folds.js';
+import { DECLINED_LISTED_MAX } from '../src/candidate-decline-fields.js';
 import { mergeProjects, unmergeProject } from '../src/project-merges.js';
 import { setMemoSplit } from '../src/memo-split-actions.js';
 import { proposalFoldKey } from '../src/item-folds.js';
-import { CANDIDATE_DECLINES_MAX, CandidateDeclineError, declineCandidates, readCandidateDeclines, type CandidateTarget } from '../src/candidate-declines.js';
+import { CANDIDATE_DECLINES_MAX, CandidateDeclineError, allDeclined, declineCandidates, readCandidateDeclines, type CandidateTarget } from '../src/candidate-declines.js';
 import { hash } from '../src/storage.js';
 import type { HubConfig, LlmClient, OrganizeResult } from '../src/types.js';
 
@@ -219,6 +223,12 @@ await mergeProjects(config, { fromId: 'hub', intoId: 'main', fromHash: await pro
   expect(await proposals('main')).toEqual([]);
   await send('restore', [old, other]);
   expect((await proposals('main')).sort()).toEqual(['チラシを作る', '会場を予約する']);
+  // 統合先で断ってから統合を取り消しても、元のプロジェクトで断ったままになる。
+  await send('decline', [await target('会場を予約する', 'main')]);
+  await unmergeProject(config, { fromId: 'hub', intoId: 'main', fromHash: await projectHash('hub'), intoHash: await projectHash('main'), source: 'cli' });
+  await rebuildDashboard(config);
+  expect(await proposals()).toEqual(['チラシを作る']);
+  expect((await list()).declined).toMatchObject([{ key: proposalFoldKey('hub', id, '会場を予約する'), text: '会場を予約する' }]);
 });
 
 test('受付ファイルから断れる。当てはまる候補がなければ理由付きで断り、壊れた記録はdoctorとHOMEで示す', async () => {
@@ -255,4 +265,159 @@ test('断ったメモを話ごとに分けても、分けたメモから同じ�
   await send('restore', [await target('会場を予約する')]);
   expect(await proposals()).toEqual(['会場を予約する', '土を買う']);
   expect((await readCandidateDeclines(vault)).problems).toEqual([]);
+});
+
+const summary = (config: HubConfig, at: string, ...texts: string[]) => memo(config, `## 未解決\n${texts.map(t => `- ${t}`).join('\n')}`, at, result(open(...texts)), { project: 'hub', kind: 'work-summary' });
+
+test('同じ文面の別の行でも、本人が印を付けた行・先に済ませることに選んだ行・分けた行は消さない', async () => {
+  const { config, list, proposals, send } = await fixture();
+  const old = await summary(config, '2026-11-01T00:00:00Z', '色を決める', '名前を決める', '値段を決める'), fresh = await summary(config, '2026-11-02T00:00:00Z', '色を決める', '名前を決める', '値段を決める', '印刷の日を決める');
+  const key = async (input: string, text: string) => { const l = await list(); return [...l.items, ...(l.folds ?? [])].find(i => i.input_id === input && i.text === text)!.key; };
+  const colour = await key(fresh, '色を決める'), name = await key(fresh, '名前を決める');
+  // 期日を付けるため、まとめから分けておく。
+  for (const k of [colour, name]) await unfoldItem(config, { scope: 'hub', key: k, text: '', source: 'cli' });
+  await setItemSchedule(config, { projectId: 'hub', itemKey: colour, due: '2027-01-10', reviewAfter: null, source: 'cli' });
+  await setItemBlocks(config, { projectId: 'hub', itemKey: await key(fresh, '印刷の日を決める'), after: [{ projectId: 'hub', itemKey: name }], source: 'cli' });
+  await send('decline', [{ project_id: 'hub', item_key: await key(old, '色を決める') }, { project_id: 'hub', item_key: await key(old, '名前を決める') }, { project_id: 'hub', item_key: await key(old, '値段を決める') }]);
+  expect((await list()).items.map(i => [i.input_id, i.text]).sort()).toEqual([[fresh, '印刷の日を決める'], [fresh, '名前を決める'], [fresh, '色を決める']].sort());
+  // 分けた提案は、片方を断ってももう片方は残る。
+  const one = await memo(config, '準備', '2026-11-03T00:00:00Z', result({ next_action_suggestions: ['会場を予約する'] }), { project: 'hub' });
+  const two = await memo(config, 'また準備', '2026-11-04T00:00:00Z', result({ next_action_suggestions: ['会場を予約する'] }), { project: 'hub' });
+  await unfoldItem(config, { scope: 'hub', key: proposalFoldKey('hub', two, '会場を予約する'), text: '', source: 'cli' });
+  await send('decline', [{ project_id: 'hub', item_key: proposalFoldKey('hub', one, '会場を予約する') }]);
+  expect((await list()).proposals!.map(p => p.input_id)).toEqual([two]);
+  expect(await proposals()).toHaveLength(1);
+});
+
+test('待っている側が片付いていれば、先に済ませることの設定が残っていても断れる', async () => {
+  const { config, target, send } = await fixture();
+  await memo(config, '話', '2026-11-02T00:00:00Z', result(open('色を決める', '印刷の日を決める')), { project: 'hub' });
+  const colour = await target('色を決める'), print = await target('印刷の日を決める');
+  await setItemBlocks(config, { projectId: 'hub', itemKey: print.item_key, after: [{ projectId: 'hub', itemKey: colour.item_key }], source: 'cli' });
+  await expect(send('decline', [colour])).rejects.toMatchObject({ reason: { cause: 'in-use' } });
+  await setItemResolution(config, { projectId: 'hub', itemKey: print.item_key, action: 'resolve', source: 'cli' });
+  expect((await send('decline', [colour])).candidates).toEqual([colour]);
+});
+
+test('別の置き場から戻しても、同じ文面の除外が残らない。同じ文面を別々に断って片方だけ戻せば、その行は出る', async () => {
+  const { config, list, proposals, target, send } = await fixture();
+  const id = await memo(config, '発表の準備', '2026-11-01T00:00:00Z', result({ next_action_suggestions: ['会場を予約する', '本を借りる'] }));
+  await rebuildDashboard(config);
+  await send('decline', [await target('会場を予約する', UNASSIGNED_SCOPE), await target('本を借りる', UNASSIGNED_SCOPE)]);
+  await correctInput(config, id, { text: '集約ツールの発表の準備', source: 'cli', occurredAt: '2026-11-03T00:00:00Z' });
+  await organize(config, new MockLlm([result({ project_candidates: [{ id: 'hub', confidence: 0.95 }], next_action_suggestions: ['会場を予約する', '本を借りる'] })]));
+  await send('restore', [await target('会場を予約する')]);
+  await memo(config, '別の催し', '2026-11-04T00:00:00Z', result({ next_action_suggestions: ['会場を予約する'] }));
+  await rebuildDashboard(config);
+  expect((await list(UNASSIGNED_SCOPE)).items.map(i => i.text)).toEqual(['会場を予約する']);
+
+  const [first, second] = [await memo(config, '一', '2026-11-05T00:00:00Z', result({ next_action_suggestions: ['司会を頼む'] }), { project: 'hub' }), await memo(config, '二', '2026-11-06T00:00:00Z', result({ next_action_suggestions: ['司会を頼む'] }), { project: 'hub' })];
+  await send('decline', [{ project_id: 'hub', item_key: proposalFoldKey('hub', first, '司会を頼む') }]);
+  const item_key = proposalFoldKey('hub', second, '司会を頼む');
+  expect(await proposals()).not.toContain('司会を頼む');
+  // 一緒に断った行だけを戻しても、残りの断りと同じ文面だからといって隠さない。
+  await send('restore', [{ project_id: 'hub', item_key }]);
+  expect((await list()).proposals!.filter(p => p.text === '司会を頼む').map(p => p.input_id)).toEqual([second]);
+  await send('restore', [{ project_id: 'hub', item_key: proposalFoldKey('hub', first, '司会を頼む') }]);
+  expect((await list()).proposals!.filter(p => p.text === '司会を頼む').map(p => p.input_id)).toEqual([first]);
+  expect((await list()).declined!.map(d => d.text)).toEqual(['本を借りる']);
+});
+
+test('別々のプロジェクトに分けたメモの候補を戻すと、どちらの一覧も作り直す', async () => {
+  const { config, list, proposals, target, send } = await fixture();
+  await addProject(config, { id: 'garden', title: '庭' });
+  const text = '発表の準備をする。\n\n庭の手入れをする。', id = await memo(config, text, '2026-11-01T00:00:00Z', result({ next_action_suggestions: ['土を買う'] }), { project: 'hub' });
+  const soil = await target('土を買う');
+  await send('decline', [soil]);
+  await setMemoSplit(config, { action: 'split', inputId: id, textInputId: id, textHash: hash(text), parts: [{ start: 0, end: 9, project: 'hub' }, { start: 11, end: text.length, project: 'garden' }], source: 'cli', sourceEventId: 's-1' });
+  await organize(config, new MockLlm([result(), result({ next_action_suggestions: ['土を買う'] })]));
+  expect(await proposals('garden')).toEqual([]);
+  expect((await list('garden')).declined).toMatchObject([{ text: '土を買う' }]);
+  await send('restore', [soil]);
+  expect(await proposals('garden')).toEqual(['土を買う']);
+  expect(await list('garden')).not.toHaveProperty('declined');
+});
+
+test('断った候補が多くても、戻せるものを先に一覧へ載せ、CLIの一覧には全部を出す', async () => {
+  const { config, list, send, now } = await fixture();
+  const texts = (from: number, n: number) => Array.from({ length: n }, (_, i) => `候補その${from + i}を試す`);
+  const targets: CandidateTarget[] = [];
+  for (let i = 0; i < 11; i++) await memo(config, `案${i}`, `2026-11-${String(i + 1).padStart(2, '0')}T00:00:00Z`, result({ next_action_suggestions: texts(i * 10, 10) }), { project: 'hub' });
+  for (const p of (await list()).proposals!) targets.push({ project_id: 'hub', item_key: p.key });
+  await send('decline', targets.slice(0, 100)); await send('decline', targets.slice(100));
+  // いちばん新しく断った候補のメモを読み直し、候補がなくなった。
+  const last = (await list()).declined![0]!;
+  await correctInput(config, last.input_id, { text: '案は取り下げ', source: 'cli', occurredAt: '2026-11-20T00:00:00Z' });
+  await organize(config, new MockLlm([result()]));
+  const declined = (await list()).declined!;
+  expect(declined).toHaveLength(DECLINED_LISTED_MAX);
+  expect(declined.filter(d => d.gone)).toEqual([]);
+  expect(await allDeclined(config, 'hub')).toHaveLength(110);
+  expect(await now()).toContain('- ほか100件');
+  expect((await send('restore', [{ project_id: 'hub', item_key: last.key }])).candidates).toHaveLength(1);
+}, 30_000);
+
+test('代表と一緒に断った行が別のプロジェクトへ移っても、そこから戻せる。代表の行がなくなっても、戻すと現れる行があれば印を付けない', async () => {
+  const { config, list, proposals, target, send } = await fixture();
+  await addProject(config, { id: 'garden', title: '庭' });
+  const lead = await memo(config, '一回目', '2026-11-01T00:00:00Z', result({ next_action_suggestions: ['会場を予約する'] }), { project: 'hub' });
+  const moved = await memo(config, '二回目', '2026-11-02T00:00:00Z', result({ project_candidates: [{ id: 'hub', confidence: 0.95 }], next_action_suggestions: ['会場を予約する。'] }));
+  await memo(config, '三回目', '2026-11-03T00:00:00Z', result({ next_action_suggestions: ['会場を 予約する'] }), { project: 'hub' });
+  expect((await list()).folds).toHaveLength(2);
+  await send('decline', [await target('会場を予約する')]);
+  await correctInput(config, moved, { text: '庭の二回目', source: 'cli', occurredAt: '2026-11-04T00:00:00Z' });
+  await organize(config, new MockLlm([result({ project_candidates: [{ id: 'garden', confidence: 0.95 }], next_action_suggestions: ['会場を予約する。'] })]));
+  expect(await proposals('garden')).toEqual([]);
+  expect((await list('garden')).declined).toMatchObject([{ text: '会場を予約する。' }]);
+  await correctInput(config, lead, { text: '一回目は取り下げ', source: 'cli', occurredAt: '2026-11-05T00:00:00Z' });
+  await organize(config, new MockLlm([result()]));
+  const [entry] = (await list()).declined!;
+  expect(entry).not.toHaveProperty('gone');
+  await send('restore', [{ project_id: 'hub', item_key: entry!.key }]);
+  expect(await proposals()).toEqual(['会場を 予約する']);
+  expect(await proposals('garden')).toEqual(['会場を予約する。']);
+});
+
+test('断った後に本人がまた書いた・行動にした候補は、気が変わったものとして扱う', async () => {
+  const { config, list, proposals, target, send, now } = await fixture();
+  await memo(config, '発表の準備', '2026-11-01T00:00:00Z', result({ next_action_suggestions: ['会場を予約する', 'チラシを作る', '司会を頼む'] }), { project: 'hub' });
+  const flyer = await target('チラシを作る');
+  await send('decline', [await target('会場を予約する'), flyer, await target('司会を頼む')]);
+  // 断った後に届いたメモの本文に、本人がその文を書いている。
+  const later = new Date(Date.now() + 60_000).toISOString();
+  await memo(config, 'やっぱり会場を予約することにした。広い所がよい。ほかは変わらず進める。長めに書いておく。', later, result({ next_action_suggestions: ['会場を予約する', 'チラシを作る'] }), { project: 'hub' });
+  expect(await proposals()).toEqual(['会場を予約する']);
+  // 本人が同じ文面の行動を足した候補は、断った候補から外れ、AIへも「やらない」と伝えない。
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: 'チラシを作る', occurredAt: later, receivedAt: later });
+  expect((await list()).declined!.map(d => d.text)).toEqual(['司会を頼む', '会場を予約する']);
+  const section = (await now()).split('# やらないと断った候補')[1]!.split('\n# ')[0]!;
+  expect(section).not.toContain('チラシを作る');
+  const llm = recording(result()); await capture(config, { source: 'cli', occurredAt: later, receivedAt: later, text: '次の話', project: 'hub' }); await organize(config, llm);
+  expect(llm.data().excluded_items.map((e: { text: string }) => e.text)).toEqual(['司会を頼む', '会場を予約する']);
+});
+
+test('空白や改行の違う同じ候補は、プロジェクト未定からプロジェクトへ移っても出し直さない', async () => {
+  const { config, proposals, target, send } = await fixture();
+  const id = await memo(config, '発表の準備', '2026-11-01T00:00:00Z', result({ next_action_suggestions: ['候補日を\n 決める'] }));
+  await rebuildDashboard(config);
+  await send('decline', [await target('候補日を 決める', UNASSIGNED_SCOPE)]);
+  await correctInput(config, id, { text: '集約ツールの発表の準備', source: 'cli', occurredAt: '2026-11-03T00:00:00Z' });
+  await organize(config, new MockLlm([result({ project_candidates: [{ id: 'hub', confidence: 0.95 }], next_action_suggestions: ['候補日を\n 決める'] })]));
+  expect(await proposals()).toEqual([]);
+  await send('restore', [await target('候補日を 決める')]);
+  expect(await proposals()).toEqual(['候補日を\n 決める']);
+});
+
+test('「いつかやる」の未解決を断っても、増えた数に足し戻さない', async () => {
+  const { config, vault, target, send } = await fixture();
+  await memo(config, '話', '2026-11-02T00:00:00Z', result(open('色を決める', '名前を決める')), { project: 'hub' });
+  const colour = await target('色を決める');
+  const now = new Date(), week = 7 * 86_400_000;
+  await setItemSomeday(config, { projectId: 'hub', itemKey: colour.item_key, someday: { since: now.toISOString().slice(0, 10) }, source: 'cli' });
+  const { rebuildItemFlowLocked } = await import('../src/item-flow.js');
+  await vault.withLock(() => rebuildItemFlowLocked(config, vault, new Date(now.getTime() - week)));
+  const flow = async () => (await buildItemFlow(config, vault, now)).scopes.find(s => s.scope === 'hub')!.weeks.at(-1)!;
+  const before = await flow();
+  await send('decline', [colour]);
+  expect(await flow()).toMatchObject({ open: before.open, added: before.added, closed: { excluded: 1 } });
 });
