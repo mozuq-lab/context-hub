@@ -12,7 +12,8 @@
   "launchd": {
     "syncPlist": "/path/to/LaunchAgents/com.context-hub.syncthing.plist",
     "backupPlist": "/path/to/LaunchAgents/com.context-hub.vault-backup.plist",
-    "backupVerifyPlist": null
+    "backupVerifyPlist": null,
+    "intakeWatchPlist": null
   },
   "workspacePath": "/path/to/openclaw/workspace-hub",
   "preserveAssets": []

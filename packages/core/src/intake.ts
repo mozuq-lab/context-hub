@@ -22,7 +22,7 @@ export { archiveIntake,readIntakeArchive,INTAKE_ARCHIVE_DIR,INTAKE_ARCHIVE_BATCH
 export { intakeOperations,intakeOperationNames,findIntakeOperation,type IntakeOperationName } from './intake/operations/index.js';
 export type { IntakeOperation,IntakeRunContext } from './intake/operation.js';
 
-export interface IntakeRunResult { accepted:number; rejected:number; deferred:number; deduped:number; conflicts:string[]; requestIds:string[]; dryRun:boolean }
+export interface IntakeRunResult { accepted:number; rejected:number; deferred:number; deduped:number; conflicts:string[]; requestIds:string[]; dryRun:boolean; /** 別の受付が動いているか受付ロックの残骸があり、依頼を処理せずに保留した。 */ blocked?:true }
 const pendingSchema=z.object({schema_version:z.literal(1),request_id:requestIdSchema,request_hash:digest,path:z.string(),raw:z.string()}).strict();
 /**
  * 受け付ける前に端末が取り下げた（本人が消した）依頼の失敗か。Input直下の依頼で、ファイルがもうなく、理由付きの拒否でも停止回復中でもないもの。
@@ -35,8 +35,9 @@ export async function withdrawnIntake(vault:Vault,record:z.infer<typeof intakeEr
 }
 export async function readIntakeReceipts(config:HubConfig){const vault=new Vault(config),result:IntakeReceipt[]=[];for(const path of await vault.files('90_system/intake'))if(/^90_system\/intake\/REQ-[A-Za-z0-9]{32}\.json$/.test(path)){const receipt=intakeReceiptSchema.parse(JSON.parse((await vault.read(path))!));if(path!==ackPath(receipt.request_id)||receipt.path!==`Input/${receipt.request_id}.md`)throw new Error('受付記録とパスが一致しません');result.push(receipt);}return result;}
 export function parseIntakePending(path:string,raw:string,max:number){const snapshot=pendingSchema.parse(JSON.parse(raw));const packet=parseIntake(snapshot.path,snapshot.raw,max);if(path!==pendingPath(packet.request_id)||snapshot.request_id!==packet.request_id||snapshot.request_hash!==hash(snapshot.raw))throw new Error('受付の停止回復記録が一致しません');return{snapshot,packet};}
-export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boolean}={}):Promise<IntakeRunResult>{
- z.object({limit:z.number().int().min(1).optional(),dryRun:z.boolean().optional()}).strict().parse(options);
+export interface IngestOptions { limit?:number; dryRun?:boolean; /** この受付ファイル（Input/…）だけを受け付ける。見張り（intake/watch.ts）が、届いて間もない依頼を残すのに使う。 */ paths?:ReadonlySet<string> }
+export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<IntakeRunResult>{
+ z.object({limit:z.number().int().min(1).optional(),dryRun:z.boolean().optional(),paths:z.instanceof(Set).optional()}).strict().parse(options);
  const vault=new Vault(config),outcome:IntakeRunResult={accepted:0,rejected:0,deferred:0,deduped:0,conflicts:[],requestIds:[],dryRun:options.dryRun===true},maxBytes=config.capture.maxInputChars*4+8192;
  const work=new Map<string,{packet:IntakeRequest;raw:string;path:string;recovery:boolean}>();
  const problem=async(path:string,fileHash:string,status:'error'|'conflict',code:string,retried=false,reason?:IntakeReason)=>{
@@ -82,6 +83,7 @@ export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boo
  };
  const done=new Set<string>();
  for(const path of await intakePaths(vault)){
+  if(options.paths&&!options.paths.has(path))continue;
   if(path.includes('.sync-conflict-')){await problem(path,'sync-conflict','conflict','同期の競合コピーです。通常受付から除外しました');continue;}
   let raw:string|undefined;
   try{
@@ -107,7 +109,9 @@ export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boo
  }
  for(const path of await vault.files('90_system/intake/pending')){
   if(!/^90_system\/intake\/pending\/REQ-[A-Za-z0-9]{32}\.json$/.test(path))continue;
-  try{const{snapshot,packet}=parseIntakePending(path,(await vault.read(path))!,config.capture.maxInputChars);
+  try{const saved=await vault.read(path);if(saved===undefined)continue;/* 一覧を読んだ後に、別の受付が処理し終えて片付けた。 */
+   const{snapshot,packet}=parseIntakePending(path,saved,config.capture.maxInputChars);
+   if(options.paths&&!options.paths.has(snapshot.path))continue;
    // 受付が終わった後に残った停止回復記録（受領の直後に停止した場合など）は、受領記録と一致すれば片付ける。
    if(await acked(packet.request_id,snapshot.path,snapshot.request_hash)){
     if(!done.has(packet.request_id)){done.add(packet.request_id);outcome.deduped++;}
@@ -119,7 +123,7 @@ export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boo
    work.set(packet.request_id,{packet,raw:snapshot.raw,path:snapshot.path,recovery:true});
   }}catch{await problem(path,'invalid-pending','error','受付の停止回復記録が不正です。doctorで確認してください');}
  }
- const ordered=[];
+ const ordered:{packet:IntakeRequest;raw:string;path:string;recovery:boolean;failedAt:number|undefined}[]=[];
  for(const item of work.values()){
   const raw=await vault.read(`90_system/intake-errors/${hash(item.path)}.json`);let failedAt:number|undefined;
   let permanent=false;
@@ -130,6 +134,8 @@ export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boo
  }
  // 未試行を先に受け付け、失敗の再試行は古い試行から順に回す。
  ordered.sort((a,b)=>Number(a.failedAt!==undefined)-Number(b.failedAt!==undefined)||(a.failedAt!==undefined&&b.failedAt!==undefined?a.failedAt-b.failedAt:0)||Number(a.recovery)-Number(b.recovery)||a.path.localeCompare(b.path));
+ // 別の受付（見張りとcycle）が同じ依頼を同時に処理しないよう、処理の間は受付ロックを持つ。待っている間に受け付けられた依頼は、受領記録を見て飛ばす。
+ const handle=async()=>{
  let attempts=0;
  for(const item of ordered){
   const {packet,raw,path}=item,id=packet.request_id,requestHash=hash(raw);
@@ -163,6 +169,12 @@ export async function ingest(config:HubConfig,options:{limit?:number;dryRun?:boo
    // 理由付きの拒否は同じ内容では結果が変わらず、停止回復も要らない。停止回復記録を残すと「回復待ち」がdoctorに残り続けるため片付ける。
    if(reason&&!conflict){await dropPending(id,path,requestHash);if(packet.operation==='capture'&&packet.attachment)await dropTransport(id,{path,requestHash});}
   }
+ }
+ };
+ if(ordered.length){
+  let entered=false;
+  try{await (options.dryRun?handle():vault.withLock(()=>{entered=true;return handle();},'intake'));}
+  catch(error){if(entered||!(error instanceof LockTimeoutError))throw error;/* 依頼の誤りではないため記録せず、次の受付に回す。 */outcome.deferred+=ordered.length;outcome.blocked=true;}
  }
  // 受領記録がある依頼のファイルが残っていれば片付ける（受領の直後に停止した場合など）。
  if(!options.dryRun){

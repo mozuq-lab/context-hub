@@ -19,6 +19,10 @@ test('空白を含むリポジトリ外の運用先を許可し、サービス�
  const f=await fixture(),c=await loadConfig(f.file,f.repository);
  expect(c.installDir).toBe(join(f.root,'runtime area'));expect(c.vaultPath).toBe(f.vault);expect(c.openclaw).toBeNull();
 });
+test('受付の見張りの項目がない設定（前の版で書いた設定）も、使っていないものとして読む',async()=>{
+ const f=await fixture();expect((await loadConfig(f.file,f.repository)).launchd).toEqual({syncPlist:null,backupPlist:null,backupVerifyPlist:null,intakeWatchPlist:null});
+ f.config.launchd.unknownPlist=null;await writeFile(f.file,JSON.stringify(f.config));await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/サービス/);
+});
 test.each(['vault','source','legacy'])('workspaceと%sの包含、および旧checkout内の運用先を拒否する',async kind=>{
  const f=await fixture();const legacy=join(f.root,'legacy');await mkdir(legacy);f.config.previousRuntimePath=legacy;
  f.config.workspacePath=join(kind==='vault'?f.vault:kind==='source'?f.repository:legacy,'nested');await writeFile(f.file,JSON.stringify(f.config));
@@ -81,13 +85,13 @@ test.for([
  await writeFile(f.config.hubConfigPath,JSON.stringify(hub));await writeFile(f.file,JSON.stringify(f.config));
  await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/外|重な|包含/);
 });
-test.for(['deployment','hub','syncPlist','backupPlist','backupVerifyPlist','openclawConfig','gatewayPlist'])('Vaultの大小文字alias内の制御ファイル%sを拒否する',async(kind,ctx)=>{
+test.for(['deployment','hub','syncPlist','backupPlist','backupVerifyPlist','intakeWatchPlist','openclawConfig','gatewayPlist'])('Vaultの大小文字alias内の制御ファイル%sを拒否する',async(kind,ctx)=>{
  const f=await fixture();if(!await hasCaseAlias(f.vault))ctx.skip();
  const canonical=join(f.vault,'control.json'),alias=join(caseAlias(f.vault),'control.json');let file=f.file;
  if(kind==='deployment')file=alias;
  else if(kind==='hub'){
   await writeFile(canonical,await readFile(f.config.hubConfigPath));f.config.hubConfigPath=alias;
- }else if(['syncPlist','backupPlist','backupVerifyPlist'].includes(kind))f.config.launchd[kind]=alias;
+ }else if(['syncPlist','backupPlist','backupVerifyPlist','intakeWatchPlist'].includes(kind))f.config.launchd[kind]=alias;
  else f.config.openclaw={executable:join(f.root,'openclaw'),configPath:kind==='openclawConfig'?alias:join(f.root,'openclaw.json'),gatewayPlist:kind==='gatewayPlist'?alias:join(f.root,'gateway.plist'),automationId:null};
  await writeFile(file,JSON.stringify(f.config));
  await expect(loadConfig(file,f.repository)).rejects.toThrow(/外|重な|包含/);

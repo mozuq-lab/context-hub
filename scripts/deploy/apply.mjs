@@ -27,7 +27,7 @@ export async function applyPlan(planPath,confirmation,deps={}){
   const m=p.manifest.assets.find(v=>v.id===a.id),root=a.scope==='vault'?c.vaultPath:c.workspacePath;
   if(!m||!root||m.source!==a.source||m.target!==a.relative||m.scope!==a.scope||a.path!==join(root,m.target)||c.preserveAssets.includes(a.id))throw new Error('配布物とplanの対応が不正です');
  }
- const allowedControls=[c.openclaw?.configPath,c.launchd.backupPlist,c.launchd.backupVerifyPlist].filter(Boolean);
+ const allowedControls=[c.openclaw?.configPath,c.launchd.backupPlist,c.launchd.backupVerifyPlist,c.launchd.intakeWatchPlist].filter(Boolean);
  for(const a of p.controlChanges){if(!allowedControls.includes(a.path)||!/^after-\d+\.data$/.test(a.afterFile))throw new Error('設定変更の対象が不正です');await matches(join(folder,a.afterFile),a.afterHash);}
  for(const a of p.snapshot.agents){const expected=a.role==='gateway'?c.openclaw?.gatewayPlist:c.launchd[a.role];if(a.path!==expected)throw new Error('サービス制御の対象が不正です');}
  return withUpdateLock(c.installDir,p.planId,async()=>{

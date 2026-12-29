@@ -1,0 +1,124 @@
+import { lstat } from 'node:fs/promises';
+import { hash, LockTimeoutError, Vault, waitingForLocks } from '../storage.js';
+import { ingest, intakePaths } from '../intake.js';
+import { rebuildDashboard } from '../dashboard.js';
+import { userFacingError } from '../error-message.js';
+import type { HubConfig } from '../types.js';
+import { ackPath } from './paths.js';
+
+/** 最後の依頼が届いてから受け付けるまでの待ち時間。アプリの「取り消す」（12秒）より長くする。 */
+export const INTAKE_SETTLE_MS = 20_000;
+/** 受付フォルダーを見る間隔。 */
+export const INTAKE_POLL_MS = 3_000;
+/** 受け付けられなかった（添えたファイルの到着待ち・ロックの混雑）依頼を試し直す間隔の上限。その間もcycleの受付は続く。 */
+const RETRY_MAX_MS = 600_000;
+const HOME_RETRY_MS = 60_000;
+
+/** 1回の受付の結果。件数だけを持ち、依頼の中身は持たない。 */
+export interface IntakeWatchRun {
+  accepted: number; rejected: number; conflicts: number; deferred: number;
+  /** HOMEを作り直したか。failedは後で試し直す。 */ home: 'written' | 'unchanged' | 'failed';
+  /** 知らせる失敗（利用者向けの文）。 */ problem?: string;
+}
+interface Waiting { signature: string; /** 中身が最後に変わった（届いた）時刻。 */ changedAt: number; tries: number; retryAt: number }
+
+/**
+ * 受付フォルダー（Input）の見張り。届いた依頼が落ち着いたら、受付とHOMEの作り直しだけを行う（モデルは呼ばない）。
+ * フォルダーの通知ではなく一覧の読み直しで見る（同期の一時ファイルからの置き換えや、通知の取りこぼしに左右されないため）。
+ * 起動の前から残っている依頼も、受け付けていなければ届いたものとして扱う。失敗した依頼の再試行はcycleに任せる。
+ */
+export class IntakeWatcher {
+  private readonly handled = new Set<string>();
+  private readonly waiting = new Map<string, Waiting>();
+  private home: { due: boolean; retryAt: number } = { due: false, retryAt: 0 };
+  constructor(private readonly load: () => Promise<HubConfig>, private readonly settleMs = INTAKE_SETTLE_MS) {}
+
+  /** 1回見る。nowは単調に増える時刻（ミリ秒）。受付かHOMEの作り直しをした回だけ結果を返す。 */
+  async tick(now: number): Promise<IntakeWatchRun | undefined> {
+    // 設定（伏せ字の規則など）の変更に起動し直さず従うため、毎回読む。
+    const config = await this.load(), vault = new Vault(config);
+    await this.scan(vault, now);
+    const fresh = [...this.waiting].filter(([, w]) => w.tries === 0), settled = fresh.every(([, w]) => now - w.changedAt >= this.settleMs);
+    // 続けて操作している間は受け付けず、最後の1件から待つ（取り消せる時間を残し、HOMEの作り直しも1回にまとめる）。
+    const ready = settled ? [...fresh, ...[...this.waiting].filter(([, w]) => w.tries > 0 && now >= w.retryAt)].map(([path]) => path) : [];
+    if (!ready.length && !(settled && this.home.due && now >= this.home.retryAt)) return undefined;
+    return waitingForLocks(() => this.run(config, vault, ready, now));
+  }
+
+  private async scan(vault: Vault, now: number): Promise<void> {
+    const present = new Set(await intakePaths(vault));
+    for (const path of this.handled) if (!present.has(path)) this.handled.delete(path);
+    for (const path of this.waiting.keys()) if (!present.has(path)) this.waiting.delete(path);
+    for (const path of present) {
+      if (this.handled.has(path)) continue;
+      let signature: string;
+      try { const info = await lstat(await vault.path(path)); signature = `${info.ino}:${info.size}:${info.mtimeMs}`; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') { this.waiting.delete(path); continue; }
+        // symlinkなど、受付が形式の誤りとして記録するもの。
+        signature = 'unreadable';
+      }
+      const known = this.waiting.get(path);
+      if (known) { if (known.signature !== signature) this.waiting.set(path, { signature, changedAt: now, tries: 0, retryAt: 0 }); }
+      else if (await answered(vault, path)) this.handled.add(path);
+      else this.waiting.set(path, { signature, changedAt: now, tries: 0, retryAt: 0 });
+    }
+  }
+
+  private async run(config: HubConfig, vault: Vault, ready: string[], now: number): Promise<IntakeWatchRun> {
+    const run: IntakeWatchRun = { accepted: 0, rejected: 0, conflicts: 0, deferred: 0, home: 'unchanged' }, problems: string[] = [];
+    if (ready.length) {
+      try {
+        // 1回の受付の上限（organize.maxItemsPerRun）を超えた分も、受け付けられる間は続ける。
+        for (;;) {
+          const result = await ingest(config, { paths: new Set(ready) });
+          run.accepted += result.accepted; run.rejected += result.rejected; run.conflicts = result.conflicts.length; run.deferred = result.deferred;
+          if (!result.accepted || !result.deferred) break;
+        }
+      } catch (error) { problems.push(userFacingError(error)); }
+      for (const path of ready) {
+        const entry = this.waiting.get(path)!;
+        if (await answered(vault, path)) {
+          // 待っている間にcycleが受け付けた依頼も数える（cycleがHOMEを作るのは、整理が終わった後になるため）。
+          this.waiting.delete(path); this.handled.add(path); this.home = { due: true, retryAt: 0 };
+        } else {
+          entry.tries++;
+          entry.retryAt = now + Math.min(this.settleMs * 2 ** Math.min(entry.tries, 10), RETRY_MAX_MS);
+        }
+      }
+    }
+    if (this.home.due && now >= this.home.retryAt) {
+      try { const written = await rebuildDashboard(config); this.home = { due: false, retryAt: 0 }; run.home = 'written'; if (written.conflict) problems.push('HOME.mdが手で変更されているため、作り直しを退避しました。ctx conflict listで確認してください'); }
+      catch (error) { this.home = { due: true, retryAt: now + HOME_RETRY_MS }; run.home = 'failed'; problems.push(error instanceof LockTimeoutError ? error.message : userFacingError(error)); }
+    }
+    if (problems.length) run.problem = problems.join(' / ');
+    return run;
+  }
+}
+
+/** 受け付けたか、断った・失敗したと記録した依頼か（失敗の再試行はcycleが行う）。 */
+async function answered(vault: Vault, path: string): Promise<boolean> {
+  const id = /^Input\/(REQ-[A-Za-z0-9]{32})\.md$/.exec(path)?.[1];
+  return (id !== undefined && await vault.exists(ackPath(id))) || vault.exists(`90_system/intake-errors/${hash(path)}.json`);
+}
+
+export interface IntakeWatchOptions {
+  settleMs?: number; pollMs?: number;
+  /** 受付かHOMEの作り直しをした回の結果。 */ onRun?: (run: IntakeWatchRun) => void;
+  /** 見張り自体の失敗（フォルダーを読めないなど）。続けて同じ文なら1回だけ呼ぶ。 */ onProblem?: (message: string) => void;
+  signal?: AbortSignal;
+}
+/** 見張りを続ける。1回の失敗（同期中のフォルダーの異常・設定の書きかけなど）では止めず、次の回に見直す。 */
+export async function watchIntake(load: () => Promise<HubConfig>, options: IntakeWatchOptions = {}): Promise<void> {
+  const watcher = new IntakeWatcher(load, options.settleMs ?? INTAKE_SETTLE_MS), pollMs = options.pollMs ?? INTAKE_POLL_MS;
+  let last: string | undefined;
+  while (!options.signal?.aborted) {
+    try { const run = await watcher.tick(performance.now()); if (run) options.onRun?.(run); last = undefined; }
+    catch (error) { const message = userFacingError(error); if (message !== last) options.onProblem?.(message); last = message; }
+    await new Promise<void>(done => {
+      const finish = () => { clearTimeout(timer); options.signal?.removeEventListener('abort', finish); done(); };
+      const timer = setTimeout(finish, pollMs);
+      options.signal?.addEventListener('abort', finish, { once: true });
+    });
+  }
+}

@@ -3,7 +3,7 @@ import { doctor } from '../doctor.js';
 import { userFacingError } from '../error-message.js';
 import { verifyBackup, readBackupChecks, backupStatus } from '../backup-check.js';
 import { listConflicts, resolveConflict } from '../conflicts.js';
-import { Vault, unlockVault, LOCK_SCOPES } from '../storage.js';
+import { Vault, unlockVault, LOCK_SCOPES, lockScopeNames } from '../storage.js';
 import { output, type RegisterCommand } from '../cli-shared.js';
 
 /** conflict: 手で書き換えた生成物（NOW・HOME・REVIEW）の競合を確かめ、生成版へ戻す。 */
@@ -61,7 +61,7 @@ export const registerDoctor: RegisterCommand = (program, config) => {
             await unlockVault(c, scope);
           } catch (error) {
             /* 稼働中・判断不能なロックは回収せず、下のdoctorの検査結果で報告する。 */
-            process.stderr.write(`警告: ${scope === 'organize' ? '整理' : 'Writer'}ロックを回収しませんでした: ${userFacingError(error)}\n`);
+            process.stderr.write(`警告: ${lockScopeNames[scope]}ロックを回収しませんでした: ${userFacingError(error)}\n`);
             process.exitCode = 1;
           }
         }
