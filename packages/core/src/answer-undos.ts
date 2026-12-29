@@ -74,9 +74,9 @@ export const undoneBy = (record: { source_event_id?: unknown }): string | undefi
 
 /**
  * 取り消せない理由。missing: 答えの記録がない / adopted: 方針・プロジェクトとして採用した答え / stale: 候補の元のメモを直した、同じ名前のプロジェクトがあるなどで、出し直しても選べない /
- * changed: その後に別の答えや日付の変更がある / closed: 項目が片付いているか一覧にない / event-conflict: 同じ受付IDで別の答えを取り消している
+ * changed: その後に別の答えや日付の変更がある / closed: 項目が片付いているか一覧にない / unreadable: 取り消しの記録があるが読めない / event-conflict: 同じ受付IDで別の答えを取り消している
  */
-export const answerUndoRefusalCauses = ['missing', 'adopted', 'stale', 'changed', 'closed', 'event-conflict'] as const;
+export const answerUndoRefusalCauses = ['missing', 'adopted', 'stale', 'changed', 'closed', 'unreadable', 'event-conflict'] as const;
 export type AnswerUndoReason = { code: 'answer-undo-refused'; cause: typeof answerUndoRefusalCauses[number] };
 const refusalMessages: Record<AnswerUndoReason['cause'], string> = {
   missing: 'この答えの記録が見つかりません。同期して今の状態を確かめてください。',
@@ -84,6 +84,7 @@ const refusalMessages: Record<AnswerUndoReason['cause'], string> = {
   stale: 'この候補は、元のメモを直した、同じ名前のプロジェクトがあるなどの理由で、もう選べないため戻せません。',
   changed: 'この答えのあとに、同じ項目への別の答えか日付の変更があるため戻せません。新しい方から順に戻してください。',
   closed: 'この項目は片付いているか、今の一覧にないため戻せません。先に項目を未解決へ戻してください。',
+  unreadable: 'この答えを取り消した記録がありますが、読めません。Macでdoctorを実行して確かめてください。',
   'event-conflict': '同じ受付IDで別の答えを取り消した記録があります。保存と反映から依頼を確かめてください。',
 };
 export function answerUndoMessage(reason: AnswerUndoReason): string { return refusalMessages[reason.cause]; }

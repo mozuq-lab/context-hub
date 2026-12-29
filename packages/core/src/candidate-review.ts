@@ -34,7 +34,7 @@ export interface ReviewCandidate {
   foldedInto?:string;
   /** 確認待ちの方針の候補だけ。代表の候補に付く、まとめた候補のID（古い順）とまとめた理由（same-text: 同じ文面 / ai: AIが同じことと判定）。 */
   folded?:{id:string;source:'same-text'|'ai'}[];
-  /** 本人が却下を取り消した候補だけ。取り消した日時と、同じ中身で出し直した候補のID（まとめて却下した案で、もう選べず出し直していなければ付かない）。 */
+  /** 本人が却下を取り消した候補だけ。取り消した日時と、同じ中身で出し直した候補のID（もう選べない案と、話ごとに分けたメモの候補は出し直さないので付かない）。 */
   undoneAt?:string; undoneAs?:string;
   /** 却下の取り消しで出し直した候補だけ。元の候補のID。 */
   undoOf?:string;

@@ -5,7 +5,7 @@ import { AnswerUndoError, answerIdSchema, answerUndoKind, answerUndoPath, answer
 import { readInputs } from './capture.js';
 import { readCorrectionChains } from './corrections.js';
 import { decisionCheckOutcomeLabels, decisionCheckPath, decisionCheckRecordSchema, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
-import { activeResolutions, readItemResolutions, readNowItems } from './item-resolutions.js';
+import { activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
 import { effectiveItemRecords, effectiveSchedules, itemRecordScope, readItemOccurrences, readItemSchedules, repeatOf, schedulePath, type ItemSchedule } from './item-schedules.js';
 import { occurrenceEvent, readItemSteps, stepsCleared, stepsPath, type ItemStepsRecord } from './item-steps.js';
 import { readWaitReplyDismissals, rebuildWaitRepliesLocked } from './item-wait-replies.js';
@@ -14,7 +14,7 @@ import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import { readProjectDecision, restoredProposal } from './project-proposals.js';
 import { mergeTargets, readProjects } from './projects.js';
 import { readHintDismissals } from './resolution-hints.js';
-import { generatedMarkdown, readReceipts, rebuildNowLocked } from './views.js';
+import { generatedMarkdown, readReceipts, rebuildNowsForInputLocked } from './views.js';
 import type { HubConfig } from './types.js';
 
 export interface AnswerUndoRequest { answerId: string; source: string; sourceEventId?: string; /** 今日（検証用）。 */ now?: Date }
@@ -34,7 +34,8 @@ const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 export async function undoAnswer(config: HubConfig, request: AnswerUndoRequest): Promise<AnswerUndoResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
   return vault.withLock(async () => {
-    const undos = (await readAnswerUndos(vault)).records;
+    const { records: undos, problems } = await readAnswerUndos(vault);
+    if (problems.includes(answerUndoPath(r.answerId))) throw new AnswerUndoError('unreadable');
     if (r.sourceEventId && [...undos.values()].some(u => u.source === r.source && u.source_event_id === r.sourceEventId && u.answer_id !== r.answerId)) throw new AnswerUndoError('event-conflict');
     let undo = undos.get(r.answerId);
     const deduped = undo !== undefined;
@@ -60,8 +61,9 @@ async function rebuildAfterUndo(config: HubConfig, vault: Vault, undo: AnswerUnd
   // 一覧の作り直しは記録の後の手間で、失敗しても記録は残る（次のHOMEの作成で作り直す）。
   if (undo.kind === 'wait-reply') try { await rebuildWaitRepliesLocked(config, vault, now); } catch { /* 上のとおり。 */ }
   if (undo.kind === 'hint') {
-    const projects = await readProjects(config), target = mergeTargets(projects).get(undo.project_id!) ?? undo.project_id!;
-    if (projects.some(p => p.id === target)) await rebuildNowLocked(vault, config, target, await readInputs(config), await readReceipts(config));
+    // 見送った後に統合した・統合を取り消した置き場にも反映するよう、根拠のメモが載るプロジェクトも作り直す。
+    const projects = await readProjects(config), target = mergeTargets(projects).get(undo.project_id!) ?? undo.project_id!, dismissal = (await readHintDismissals(vault, { raw: true })).find(d => d.id === undo.answer_id);
+    await rebuildNowsForInputLocked(vault, config, projects.map(p => p.id), dismissal ? [dismissal.input_id] : [], target, await readInputs(config), await readReceipts(config));
   }
 }
 
@@ -85,11 +87,13 @@ async function undoPolicyReject({ config, vault, answerId }: PlanInput): Promise
   if (!decision) throw new AnswerUndoError('missing');
   if (decision.action !== 'reject') throw new AnswerUndoError('adopted');
   const { meta, text } = parseMarkdown(decision.snapshot), root = knowledgeCandidateSchema.parse(meta).input_ids[0];
-  // 話ごとに分けた元のメモの候補は、分けたメモの方から出る。
+  // 話ごとに分けた元のメモの候補は出し直さない。取り消しの記録があれば、分けたメモの方から出た同じ内容の候補が確認待ちに並ぶ（candidate-review.ts）。
   const chain = root === undefined ? undefined : (await readCorrectionChains(config)).find(c => c.root.id === root);
-  if (chain && hiddenBySplit(await readMemoSplitState(vault), chain.root)) throw new AnswerUndoError('stale');
-  const to = `CAN-${ulid()}`, content = generatedMarkdown({ ...meta, id: to }, text);
-  if ((await readKnowledgeCandidate(config, to, content)).status !== 'pending') throw new AnswerUndoError('stale');
+  if (chain && hiddenBySplit(await readMemoSplitState(vault), chain.root)) return { writes: [] };
+  const to = `CAN-${ulid()}`, content = generatedMarkdown({ ...meta, id: to }, text), { status, warnings } = await readKnowledgeCandidate(config, to, content);
+  // 根拠の原文や整理記録が未同期なら、同期が進めば戻せるので、断らずに再試行する。
+  if (status === 'unavailable') throw new Error(`候補を今は確かめられません。${warnings[0] ?? ''}`);
+  if (status !== 'pending') throw new AnswerUndoError('stale');
   return { candidates: [{ from, to }], writes: [{ path: `90_system/candidates/${to}.md`, content }] };
 }
 
@@ -100,41 +104,65 @@ async function undoProjectReject({ config, vault, answerId }: PlanInput): Promis
   if (decision.action !== 'reject') throw new AnswerUndoError('adopted');
   const loaded = { chains: await readCorrectionChains(config), projects: await readProjects(config), splits: await readMemoSplitState(vault) };
   const candidates: RestoredCandidate[] = [], writes: AnswerUndo['writes'] = [];
+  let split = false;
   for (const from of [lead, ...(decision.covers ?? []).map(c => c.candidate_id)]) {
-    const raw = from === lead ? decision.candidate_snapshot : await vault.read(`90_system/project-candidates/${from}.md`);
-    const restored = raw === undefined ? undefined : restoredProposal(from, raw, loaded);
-    if (!restored) continue;
+    const restored = restoredProposal(from, from === lead ? decision.candidate_snapshot : await vault.read(`90_system/project-candidates/${from}.md`), loaded);
+    // 話ごとに分けた元のメモの案は出し直さない（方針の候補と同じ）。もう選べない案は飛ばす。
+    if (restored === 'split') { split = true; continue; }
+    if (restored === 'stale') continue;
     candidates.push({ from, to: restored.id });
     writes.push(...restored.writes);
   }
-  if (!candidates.length) throw new AnswerUndoError('stale');
-  return { candidates, writes };
+  if (!candidates.length && !split) throw new AnswerUndoError('stale');
+  return { ...(candidates.length ? { candidates } : {}), writes };
 }
 
-/** 定例の今回の完了・見送り。期日を片付ける前に戻す。その後に日付が動いていれば、本人の新しい指定を保つために断る。 */
+type ItemRecord = { id: string; project_id: string; source_event_id?: string | undefined };
+/** 記録と、行動にした・別の置き場へ移したときに写した記録（take-over:）。 */
+function withCopies<T extends ItemRecord>(records: readonly T[], id: string): T[] {
+  const found = records.filter(r => r.id === id), ids = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const r of records) if (!ids.has(r.id) && r.source_event_id?.startsWith('take-over:') && ids.has(r.source_event_id.slice(r.source_event_id.lastIndexOf(':') + 1))) { ids.add(r.id); found.push(r); grew = true; }
+  }
+  return found;
+}
+
+/**
+ * 定例の今回の完了・見送り。期日を片付ける前に戻す。その後に日付が動いていれば、本人の新しい指定を保つために断る。
+ * 後の回を取り消していれば、その回と取り消しで足した記録はないものとして、この回が進めた期日が今も効いているかを見る。
+ */
 async function undoOccurrence({ vault, undos, answerId, source, created_at }: PlanInput): Promise<Plan> {
-  const occurrence = (await readItemOccurrences(vault, { undone: true })).records.find(o => o.id === answerId);
+  const occurrences = (await readItemOccurrences(vault, { undone: true })).records, occurrence = occurrences.find(o => o.id === answerId);
   if (!occurrence) throw new AnswerUndoError('missing');
-  const scope = occurrence.project_id, list = (await readNowItems(vault, scope))?.items ?? [], resolved = activeResolutions(await readItemResolutions(vault), scope);
-  const schedules = (await readItemSchedules(vault)).records, { byKey } = effectiveSchedules(schedules, scope, list, resolved);
-  // 後の回を取り消して書いた記録は、その回の前の期日（この回が進めた期日）に戻っているので、続けて取り消せる。
-  const advanced = (s: ItemSchedule): boolean => {
-    if (s.id === occurrence.schedule_id) return true;
-    const undone = undoneBy(s);
-    return undone !== undefined && undos.has(undone) && s.due === occurrence.next_due && s.input_id === occurrence.input_id && s.section === occurrence.section && s.id > occurrence.schedule_id;
-  };
-  const item = list.find(i => !resolved.has(i.key) && byKey.has(i.key) && advanced(byKey.get(i.key)!));
-  if (!item) throw new AnswerUndoError(list.some(i => i.key === occurrence.item_key && !resolved.has(i.key)) ? 'changed' : 'closed');
+  const undone = occurrences.filter(o => undos.has(o.id)), dropped = new Set([...undone.map(o => o.schedule_id), ...undone.map(o => occurrenceEvent(o.id))]);
+  const kept = <T extends ItemRecord>(records: T[]): T[] => records.filter(r => !dropped.has(r.id) && !dropped.has(r.source_event_id ?? '') && !undos.has(undoneBy(r) ?? ''));
+  const schedules = (await readItemSchedules(vault)).records, advanced = withCopies(schedules, occurrence.schedule_id), ids = new Set(advanced.map(s => s.id));
+  const resolutions = await readItemResolutions(vault), open: NowItem[] = [];
+  let found: { scope: string; list: NowItem[]; resolved: ReturnType<typeof activeResolutions>; item: NowItem } | undefined;
+  for (const scope of new Set([occurrence.project_id, ...advanced.map(s => s.project_id)])) {
+    const list = (await readNowItems(vault, scope))?.items ?? [], resolved = activeResolutions(resolutions, scope), { byKey } = effectiveSchedules(kept(schedules), scope, list, resolved);
+    const alive = list.filter(i => !i.resolution && !resolved.has(i.key)), item = alive.find(i => ids.has(byKey.get(i.key)?.id ?? ''));
+    open.push(...alive);
+    if (item) { found = { scope, list, resolved, item }; break; }
+  }
+  if (!found) {
+    const same = (i: NowItem) => i.key === occurrence.item_key || (i.section === occurrence.section && (i.text === occurrence.text || (i.action !== undefined && i.input_id === occurrence.input_id)));
+    throw new AnswerUndoError(open.some(same) ? 'changed' : 'closed');
+  }
+  const { scope, list, resolved, item } = found;
   const base = { project_id: scope, item_key: item.key, section: item.section, text: item.text, input_id: item.input_id }, event = { source, source_event_id: undoEvent(answerId), created_at };
-  const before = effectiveSchedules(schedules.filter(s => s.id < occurrence.schedule_id), scope, list, resolved).byKey.get(item.key), same = before?.due === occurrence.due ? before : undefined;
+  // 片付ける前の記録は、片付けたときの置き場と行で引く（その後に行動にした・移した項目は、元の置き場にもうない）。
+  const former = [{ key: occurrence.item_key, section: occurrence.section, text: occurrence.text, input_id: occurrence.input_id, resolution: null }];
+  const before = effectiveSchedules(schedules.filter(s => s.id < occurrence.schedule_id), occurrence.project_id, former, new Map()).byKey.get(occurrence.item_key), same = before?.due === occurrence.due ? before : undefined;
   const repeat = (same && repeatOf(same)) ?? occurrence.repeat, firmness = same ? same.firmness : occurrence.firmness;
   const schedule: ItemSchedule = { schema_version: 1, id: `SCH-${ulid()}`, ...base, due: occurrence.due, review_after: same?.review_after ?? null, repeat, ...(firmness ? { firmness } : {}), ...event };
   const writes = [{ path: schedulePath(schedule.id), content: json(schedule) }];
   // 回を片付けたときに手順を最初に戻していて、その後に手を付けていなければ、終えていた手順まで戻す。
   const steps = (await readItemSteps(vault)).records, reset = steps.find(s => s.source_event_id === occurrenceEvent(answerId));
-  const effective = (records: ItemStepsRecord[]) => effectiveItemRecords(records, scope, list, resolved, stepsCleared).byKey.get(item.key);
-  if (reset && effective(steps)?.id === reset.id) {
-    const done = effective(steps.filter(s => s.id < reset.id));
+  const current = reset && effectiveItemRecords(kept(steps), scope, list, resolved, stepsCleared).byKey.get(item.key);
+  if (reset && current && withCopies(steps, reset.id).some(s => s.id === current.id)) {
+    const done = effectiveItemRecords(steps.filter(s => s.id < reset.id), occurrence.project_id, former, new Map(), stepsCleared).byKey.get(occurrence.item_key);
     if (done?.steps) { const record: ItemStepsRecord = { schema_version: 1, id: `STP-${ulid()}`, ...base, steps: done.steps, ...event }; writes.push({ path: stepsPath(record.id), content: json(record) }); }
   }
   return { project_id: scope, item_key: item.key, writes };
