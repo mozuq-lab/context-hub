@@ -170,6 +170,15 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     const [candidate] = index.candidates;
     await accept(config, { operation: 'idea-link', idea_ids: candidate!.ideas, idea_hashes: candidate!.hashes, action: 'link', confirmed: true });
   } },
+  { name: 'AIの候補を断る受領記録', run: async (accept, roots) => {
+    const { config, vault } = await workflowSetup(roots);
+    await addProject(config, { id: 'hub', title: '集約ツール' });
+    await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-01T00:00:00Z', receivedAt: '2026-10-01T00:00:00Z', text: '## 次の一手\n- [提案] 会場を予約する\n- [提案] チラシを作る\n## 未解決\n- 配布方法が決まっていない' });
+    await organize(config, new MockLlm());
+    const list = (await readNowItems(vault, 'hub'))!, key = (text: string) => (list.proposals!.find(p => p.text === text) ?? list.items.find(i => i.text === text))!.key;
+    const target = (text: string) => ({ project_id: 'hub', item_key: key(text) });
+    await accept(config, { operation: 'candidate-decline', action: 'decline', candidates: [target('会場を予約する'), target('配布方法が決まっていない'), { project_id: '_unassigned', item_key: 'a'.repeat(64) }], confirmed: true });
+  } },
   { name: '今週の気づきへの反応の受領記録', run: async (accept, roots) => {
     const { config, vault } = await workflowSetup(roots);
     config.organize.maxItemsPerRun = 200;

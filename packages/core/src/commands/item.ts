@@ -10,6 +10,7 @@ import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons,
 import { dueFirmnessLabels, repeatLabel, repeatOfListed } from '../item-schedules.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { unfoldItem } from '../item-folds.js';
+import { CANDIDATE_DECLINES_MAX, allDeclined, declineCandidates, readCandidateDeclines } from '../candidate-declines.js';
 import { Vault, hash } from '../storage.js';
 import { DECIDED_CHARS, DECISION_REASON_CHARS, decisionsByResolution, readItemOptions } from '../item-options.js';
 import { DECISION_CHECK_MAX_DAYS, DECISION_CHECK_NOTE_CHARS, answerDecisionCheck, decisionCheckViews, readDecisionChecks, type DecisionCheckOutcome } from '../item-decision-checks.js';
@@ -29,6 +30,7 @@ export const registerItem: RegisterCommand = (program, config) => {
   excludeCommand(item, config);
   addCommand(item, config);
   moveCommand(item, config);
+  declineCommands(item, config);
   dismissHintCommand(item, config);
   unfoldCommand(item, config);
   decisionCheckCommands(item, config);
@@ -205,6 +207,32 @@ function unfoldCommand(item: Command, config: LoadConfig): void {
       const result = await unfoldItem(c, { scope, key, text: '', source: 'cli', sourceEventId: `cli:${scope}:${key}:unfold` });
       await rebuildDashboard(c);
       output(result);
+    });
+}
+
+// AIの候補を断る・戻す。複数のキーを並べると、まとめて1つの記録にする。
+function declineCommands(item: Command, config: LoadConfig): void {
+  const run = async (action: 'decline' | 'restore', scope: string, keys: string[]) => {
+    const c = await config(), vault = new Vault(c), candidates = [...new Set(keys)].map(item_key => ({ project_id: scope, item_key }));
+    // 直前がCLIの同じ依頼なら同じ受付IDで再送し、記録後の停止から回復する。
+    const { records } = await readCandidateDeclines(vault), last = records.at(-1), before = records.at(-2)?.id ?? 'none', id = (previous: string) => `cli:${hash([action, scope, previous, ...candidates.map(t => t.item_key).sort()].join('\n'))}`;
+    const repeated = last?.source === 'cli' && last.source_event_id === id(before);
+    const result = await declineCandidates(c, { action, candidates, source: 'cli', sourceEventId: repeated ? id(before) : id(last?.id ?? 'none') });
+    await rebuildDashboard(c);
+    output(result);
+  };
+  item.command('decline <scope> <keys...>').description(`AIの候補（提案の行・AIが挙げた未解決・プロジェクト未定のメモの行）を「やらない」と断る（scopeはプロジェクトIDか${UNASSIGNED_SCOPE}。keyは\`item candidates\`で確認。${CANDIDATE_DECLINES_MAX}件までまとめて指定できる）。元のメモは変えず、次からの整理でAIが同じ候補を挙げないように渡す`)
+    .requiredOption('--confirm', '候補を確認した本人による操作')
+    .action(async (scope, keys, _opts) => run('decline', scope, keys));
+  item.command('restore-candidate <scope> <keys...>').description('「やらない」と断った候補を元の欄へ戻す（keyは`item candidates`のdeclinedで確認）')
+    .requiredOption('--confirm', '候補を確認した本人による操作')
+    .action(async (scope, keys, _opts) => run('restore', scope, keys));
+  item.command('candidates <scope>').description(`AIの候補と、「やらない」と断った候補をキー付きで表示（scopeはプロジェクトIDか${UNASSIGNED_SCOPE}）`)
+    .action(async scope => {
+      const items = await readNowItems(new Vault(await config()), scope);
+      if (!items) throw new Error('NOW項目の記録がありません。cycleを実行してください');
+      const rows = items.items.filter(i => !i.action && !i.resolution && (i.section === 'open' || scope === UNASSIGNED_SCOPE));
+      output({ candidates: [...(items.proposals ?? []).map(p => ({ key: p.key, section: 'proposal', text: p.text, input_id: p.input_id })), ...rows.map(i => ({ key: i.key, section: i.section, text: i.text, input_id: i.input_id }))], declined: await allDeclined(await config(), scope) });
     });
 }
 

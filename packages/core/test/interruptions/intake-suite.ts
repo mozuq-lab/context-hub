@@ -18,6 +18,17 @@ import { hash, Vault } from '../../src/storage.js';
 
 /** 全種類の代表の依頼（intake-scenarios.ts）では通らない書き込みの道筋。 */
 const more: readonly IntakeScenario[] = [
+  { name: 'プロジェクトとプロジェクト未定の候補をまとめて断り、戻す', run: async (accept, roots) => {
+    const { config, vault } = await workflowSetup(roots);
+    await addProject(config, { id: 'hub', title: '集約ツール' });
+    await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-01T00:00:00Z', receivedAt: '2026-10-01T00:00:00Z', text: '## 次の一手\n- [提案] 会場を予約する\n- [提案] チラシを作る' });
+    await organize(config, new MockLlm());
+    await capture(config, { source: 'cli', occurredAt: '2026-10-02T00:00:00Z', receivedAt: '2026-10-02T00:00:00Z', text: '歯医者を予約する' });
+    await organize(config, new MockLlm([{ category: 'task', summary: '歯医者を予約する', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null }]));
+    await rebuildDashboard(config);
+    const candidates = [{ project_id: 'hub', item_key: (await readNowItems(vault, 'hub'))!.proposals![0]!.key }, { project_id: UNASSIGNED_SCOPE, item_key: (await readNowItems(vault, UNASSIGNED_SCOPE))!.items[0]!.key }];
+    for (const action of ['decline', 'restore']) await accept(config, { operation: 'candidate-decline', action, candidates, confirmed: true });
+  } },
   { name: 'ファイルを添えたメモと、項目についてのメモ', run: async (accept, roots) => {
     const { config, vault } = await workflowSetup(roots);
     await addProject(config, { id: 'hub', title: '集約ツール' });

@@ -22,6 +22,8 @@ import { delegationLabel, effectiveDelegations, readItemDelegations, type ItemDe
 import { effectiveQuestions, readItemQuestions, type ItemQuestionRecord } from './item-questions.js';
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
 import { computeScopeFolds, foldRecordsFor, noFoldRecords, readFoldRecords, type FoldRecords, type FoldRow } from './item-folds.js';
+import { type CandidateSection } from './candidate-decline-fields.js';
+import { declinedAgain, declinedEntries, declinedRow, listedDeclines, noDeclines, readDeclineIndex, withoutTaken, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
 import { convertedAliases, readMemoSplitState, type MemoSplitState } from './memo-splits.js';
 import { readInputs } from './capture.js';
 import type { HubConfig, Input } from './types.js';
@@ -39,6 +41,7 @@ import type { HubConfig, Input } from './types.js';
  * （移す先に同じ文面の行動を追加し、元の行動を元の行として指す）、付けていた記録を写して一覧から外す。メモの一覧（unassigned-actions.json）には載せない
  * （旧版のアプリが読む形を変えないため。HOMEには載せる）。
  * 行動にしたAIの読み取り（タスク候補・AIの提案）は、本人が引き取ったものとして一覧から外す（プロジェクトのNOWと同じ扱い）。
+ * 本人が「やらない」と断った候補（candidate-declines.ts）も外し、項目一覧のdeclinedに載せる。
  */
 export const unassignedActionsPath = '90_system/unassigned-actions.json';
 /** 一覧のファイルに載せるメモの上限。新しい順に載せ、全体の件数はtotal_memosで示す。 */
@@ -92,12 +95,12 @@ export function buildUnassignedActions(config: HubConfig, units: EffectiveInput[
   return buildUnassigned(config, units, now, resolutions).actions;
 }
 /** 本人が行動に付けた記録（期日・見直す日・手間の目安・連絡待ち）。読めなかったときは空として一覧を作る。 */
-export interface UnassignedRecords { splits?: MemoSplitState; noteInputs?: Input[]; schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; questions?: ItemQuestionRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords; /** 項目についてのメモ（item-notes.ts）。 */ notes?: ItemNote[] }
+export interface UnassignedRecords { splits?: MemoSplitState; noteInputs?: Input[]; schedules?: ItemSchedule[]; efforts?: ItemEffortRecord[]; contexts?: ItemContextRecord[]; references?: ItemReferenceRecord[]; waits?: ItemWaitRecord[]; agendas?: ItemAgendaRecord[]; promises?: ItemPromiseRecord[]; delegations?: ItemDelegationRecord[]; questions?: ItemQuestionRecord[]; somedays?: ItemSomedayRecord[]; steps?: ItemStepsRecord[]; progress?: ItemProgressRecord[]; occurrences?: ItemOccurrence[]; roundKeeps?: ItemRoundKeep[]; folds?: FoldRecords; /** 本人が「やらない」と断った候補（candidate-declines.ts）。 */ declines?: DeclineIndex; /** 項目についてのメモ（item-notes.ts）。 */ notes?: ItemNote[] }
 export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now = new Date(), resolutions: ItemResolution[] = [], records: UnassignedRecords = {}): { actions: UnassignedActions; items: NowItems } {
   const settings = secretSettings(config), hide = (s: string) => settings.enabled ? redactText(s, settings).text : s;
   const closed = activeResolutions(resolutions, UNASSIGNED_SCOPE);
   const memos: UnassignedMemo[] = [], openRows: NowItem[][] = [], closedRows: NowItem[] = [], seen = new Set<string>();
-  const found: { memo: UnassignedMemo; rows: NowItem[] }[] = [];
+  const found: { memo: UnassignedMemo; rows: NowItem[] }[] = [], declines = withoutTaken(records.declines ?? noDeclines, units.map(u => u.chain.root)), hidden = new Map<DeclinedCandidate, CandidateSection>(), again = new Map<string, DeclinedCandidate>();
   const resolutionOf = (key: string): NowItem['resolution'] => {
     const r = closed.get(key);
     return r ? { id: r.id, at: r.created_at, source: r.source, ...(r.action === 'exclude' ? { action: 'exclude' as const, reason: r.reason, ...(r.note ? { note: r.note } : {}) } : {}) } : null;
@@ -177,13 +180,18 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     const memo: UnassignedMemo = { input_id: chain.root.id, path: chain.root.path, occurred_at: chain.root.occurred_at, text, own_words: own !== undefined, task, suggestions };
     // 形式に合わないメモは載せない。一覧のファイルを、読む側がいつも検証できる形に保つ。
     if (!memoSchema.safeParse(memo).success) continue;
-    const row = (label: string, value: string): NowItem[] => {
+    const row = (label: string, value: string, suggestion = false): NowItem[] => {
       const key = unassignedItemKey(memo.input_id, value);
       // 行動にした行は、片付けた行とも分けて一覧から外す（項目一覧にも残さない。行動の側で完了・却下を扱う）。
       if (converted.has(sourceRef(memo.input_id, value)) || convertedKeys.has(key)) return [];
-      return [{ key, section: 'next', label, text: value, input_id: memo.input_id, resolution: resolutionOf(key) }];
+      const resolution = resolutionOf(key), refused = resolution ? undefined : declinedRow(declines, memo.input_id, value), repeated = resolution || refused ? undefined : declinedAgain(declines, UNASSIGNED_SCOPE, chain.root, chain.latest.text, value, suggestion);
+      // 本人が「やらない」と断った候補も一覧から外す（項目一覧のdeclinedに載せ、そこから戻せる）。
+      if (refused) { hidden.set(refused, 'next'); return []; }
+      // 別のメモから同じ文面で挙がり直した行は、本人がメモを付けたか・分けたかが分かってから外す。
+      if (repeated) again.set(key, repeated);
+      return [{ key, section: 'next', label, text: value, input_id: memo.input_id, resolution }];
     };
-    const rows = [...(task ? row(own !== undefined ? '' : UNASSIGNED_SUMMARY_LABEL, text) : []), ...suggestions.flatMap(s => row(UNASSIGNED_SUGGESTION_LABEL, s))];
+    const rows = [...(task ? row(own !== undefined ? '' : UNASSIGNED_SUMMARY_LABEL, text) : []), ...suggestions.flatMap(s => row(UNASSIGNED_SUGGESTION_LABEL, s, true))];
     if (rows.length) found.push({ memo, rows });
   }
   found.sort((a, b) => Date.parse(b.memo.occurred_at) - Date.parse(a.memo.occurred_at) || b.memo.input_id.localeCompare(a.memo.input_id));
@@ -191,11 +199,13 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const listed = [...ownItems, ...found.flatMap(f => f.rows)], notes = effectiveNotes(records.notes ?? [], UNASSIGNED_SCOPE, listed, closed, records.noteInputs ?? units.map(u => u.chain.root), config.timezone);
   for (const item of listed) { const n = notes.get(item.key); if (n) item.notes = n; }
   // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、一覧から外す（item-folds.ts）。本人の行動と、項目についてのメモのある行はまとめない。
+  const scopeFolds = foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE);
+  if (again.size) for (const entry of found) entry.rows = entry.rows.filter(r => { const hit = again.get(r.key); if (!hit || r.notes || scopeFolds.unfolded.has(r.key)) return true; hidden.set(hit, 'next'); return false; });
   const foldRows = new Map<string, FoldRow>(), ownAt = new Map(own.map(u => [u.chain.root.id, Date.parse(u.chain.root.occurred_at)]));
   const foldResolution = (r: NowItem['resolution']) => r ? { at: r.at, ...(r.action === 'exclude' ? { action: 'exclude' as const } : {}) } : null;
   for (const i of ownItems) foldRows.set(i.key, { key: i.key, section: 'next', text: i.text, input_id: i.input_id, at: ownAt.get(i.input_id) ?? 0, own: true, resolution: foldResolution(i.resolution) });
   for (const { memo, rows } of found) for (const r of rows) if (!foldRows.has(r.key)) foldRows.set(r.key, { key: r.key, section: 'next', text: r.text, input_id: memo.input_id, at: Date.parse(memo.occurred_at), ...(r.notes ? { locked: true } : {}), resolution: foldResolution(r.resolution) });
-  const folded = computeScopeFolds([...foldRows.values()], foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE));
+  const folded = computeScopeFolds([...foldRows.values()], scopeFolds);
   for (const entry of found) entry.rows = entry.rows.filter(r => !folded.into.has(r.key));
   for (const { memo, rows } of found) {
     // 同じ本文の行（メモの本文と提案が同じなど）は同じ項目になる。1回だけ数える。
@@ -209,8 +219,8 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   }
   closedRows.sort((a, b) => b.resolution!.id.localeCompare(a.resolution!.id));
   ownClosed.sort((a, b) => b.resolution!.id.localeCompare(a.resolution!.id));
-  const generatedAt = now.toISOString();
-  const items: NowItems = { schema_version: 1, project: UNASSIGNED_SCOPE, generated_at: generatedAt, items: [...ownOpen, ...openRows.slice(0, UNASSIGNED_ITEM_MEMOS_MAX).flat(), ...ownClosed, ...closedRows.slice(0, UNASSIGNED_CLOSED_MAX)], ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}) };
+  const generatedAt = now.toISOString(), declined = listedDeclines(declinedEntries(declines, UNASSIGNED_SCOPE, hidden));
+  const items: NowItems = { schema_version: 1, project: UNASSIGNED_SCOPE, generated_at: generatedAt, items: [...ownOpen, ...openRows.slice(0, UNASSIGNED_ITEM_MEMOS_MAX).flat(), ...ownClosed, ...closedRows.slice(0, UNASSIGNED_CLOSED_MAX)], ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(declined.length ? { declined } : {}) };
   return { actions: { schema_version: 1, generated_at: generatedAt, total_memos: memos.length, memos: memos.slice(0, UNASSIGNED_MEMOS_MAX) }, items };
 }
 
@@ -251,6 +261,7 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   try { records.occurrences = (await readItemOccurrences(vault)).records; } catch { /* 上のとおり。 */ }
   try { records.roundKeeps = (await readItemRoundKeeps(vault)).records; } catch { /* 上のとおり。 */ }
   records.folds = await readFoldRecords(vault);
+  records.declines = await readDeclineIndex(vault);
   records.splits = await readMemoSplitState(vault);
   // 項目についてのメモは、話ごとに分けた元のメモでも項目のメモとして残す。
   records.noteInputs = await readInputs(config);

@@ -75,6 +75,7 @@ const summary = (...next) => `## 現在地\n- [確認済み] 試作が動いた\
 const NEXT = ['利用者に見せる', '請求書を出す', '見積もりを取る', '配布先を探す', '説明を書く', '競合を調べる', '写真を選ぶ', '印刷所に聞く'];
 await put({ kind: 'work-summary', source: 'mac-agent', tool: 'codex', project: HUB, occurred_at: at(-20) }, summary(...NEXT));
 const memo = await put({ project: HUB, occurred_at: at(-15) }, '鈴木さんと話した。画面は1枚にまとめたい。\n2行目は細かい話。');
+await put({ kind: 'work-summary', source: 'mac-agent', tool: 'codex', project: SIDE, occurred_at: at(-15) }, '## 次の一手\n- [提案] 次の本を選ぶ\n- [提案] 会費を集める');
 const mixedText = '配布の話\n\n写真の話\n\n雑談', mixed = await put({ occurred_at: at(-14) }, mixedText);
 await put({ occurred_at: at(-14) }, '開発を再開しやすくする仕組みがあると面白そう');
 await put({ project: SIDE, happened_on: day(-10) }, '前回の会は5人だった', 'happened_on');
@@ -137,6 +138,9 @@ if (shoes.delegation) await put({ operation: 'item-question', source: 'mac-agent
 if (features.operations.includes('item-options')) await mark(HUB, '対象の年代', { operation: 'item-resolution', action: 'resolve', chosen: '大人', decision_reason: '試してもらいやすい' });
 if (features.item_decided) await mark(HUB, '問い合わせの受け方', { operation: 'item-resolution', action: 'resolve', decided: 'メールだけにする', decision_reason: '1人で返せる' });
 else skipped.add('item-resolution.decided');
+// AIの候補を1つ断る（提案の行は、項目一覧のproposalsで指す）。
+if (features.candidate_declines) await put({ operation: 'candidate-decline', action: 'decline', candidates: [{ project_id: SIDE, item_key: JSON.parse(await read(`90_system/now-items/${SIDE}.json`)).proposals.find(p => p.text === '会費を集める').key }], confirmed: true });
+else skipped.add('candidate-decline');
 await mark(HUB, '名前の候補を出す', { operation: 'item-resolution', action: 'exclude', reason: 'outdated' });
 await put({ kind: 'memo', project: HUB, continues: memoId }, 'その後、もう一度話した', 'continues');
 await cycle();

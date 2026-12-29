@@ -12,6 +12,7 @@ import { projectResumeOn } from './project-resumes.js';
 import { readSomedayReviews, type SomedayReview } from './someday.js';
 import { notDoingLines, notDoingOneLine } from './project-not-doing.js';
 import { exclusionReasonText, readItemResolutions, readNowItems, type ItemResolution } from './item-resolutions.js';
+import { readCandidateDeclines, type CandidateDecline } from './candidate-declines.js';
 import { readItemOccurrences, repeatLabel, type ItemOccurrence } from './item-schedules.js';
 import { decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
 import { decidedText, decisionCheckOutcomeLabels, elapsedLabel, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
@@ -54,7 +55,7 @@ export const historyPath = (projectId: string) => `10_projects/${projectId}/HIST
 
 interface Event { at: string; order: number; line: string }
 interface HistorySources {
-  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[]; /** 休止中の見直しのうち、再開を考える日を決めた・外したもの。 */ resumes: SomedayReview[];
+  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; /** AIの候補を断った・戻した記録。 */ declines: CandidateDecline[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[]; /** 休止中の見直しのうち、再開を考える日を決めた・外したもの。 */ resumes: SomedayReview[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
   milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[]; goals: GoalsRecord[]; currents: ProjectCurrentRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
@@ -86,6 +87,7 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
     resolutions,
     // 選択肢から決めた記録と、本人が書いた決めたこと（解決の行に「◯◯にした」を添える）。読めない記録があっても、読めた記録の決め方は載せる（不正な記録はHOMEとdoctorで示す）。
     decisions: decisionsByResolution(await tolerant('選択肢', async () => (await readItemOptions(vault)).records), resolutions),
+    declines: await tolerant('断った候補', async () => { const read = await readCandidateDeclines(vault); if (read.problems.length) throw new Error(); return read.records; }),
     // 決めたことの答え合わせ（答えた記録だけを載せる）。読めない記録があっても、読めた記録は載せる（不正な記録はHOMEとdoctorで示す）。
     decisionChecks: await tolerant('答え合わせ', async () => (await readDecisionChecks(vault)).records),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
@@ -117,6 +119,7 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     return u.receipt ? associatedProjects(root, u.receipt, config).includes(id) : root.project === id;
   }).sort((a, b) => Date.parse(a.chain.root.occurred_at) - Date.parse(b.chain.root.occurred_at) || a.chain.root.id.localeCompare(b.chain.root.id));
   const state = (u: EffectiveInput) => { const latest = sources.receipts.find(r => r.input_id === u.chain.latest.id); return latest?.status === 'organized' ? 'organized' : latest?.status === 'failed' ? 'failed' : 'waiting'; };
+  const merged = mergeTargets(sources.projects);
   const events: Event[] = [], inputsByMonth = new Map<string, EffectiveInput[]>();
   for (const u of mine) { const key = month(u.chain.root.occurred_at); const list = inputsByMonth.get(key); if (list) list.push(u); else inputsByMonth.set(key, [u]); }
 
@@ -145,6 +148,11 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     // 決めたことのある解決には、選んだ選択肢か本人が書いた決めたこと・理由・見送った案を添える。
     const decided = r.action === 'resolve' ? sources.decisions.get(r.id) : undefined;
     events.push({ at: r.created_at, order: 2, line: `- ${day(r.created_at)} ${r.action === 'resolve' ? (r.section === 'next' ? '完了' : '解決') : r.action === 'exclude' ? `誤りとして外した（${r.reason ? exclusionReasonText(r.reason, r.not_doing_line) : '理由なし'}）` : '未解決に戻した'}: ${clip(r.text)}（本人報告 ${r.id}）${decided ? `\n  - ${plain(decisionLabel(decided))}` : ''}` });
+  }
+  // AIの候補を「やらない」と断った・戻した記録。まとめて断った分は1行にする。
+  for (const r of sources.declines) {
+    const texts = r.items.filter(i => i.with === undefined && (merged.get(i.project_id) ?? i.project_id) === id).map(i => clip(i.text, 60));
+    if (texts.length) events.push({ at: r.created_at, order: 2, line: `- ${day(r.created_at)} AIの候補を${r.action === 'decline' ? '「やらない」と断った' : '断るのをやめて戻した'}: ${texts.slice(0, CHANGES_PER_SUMMARY).join(' / ')}${texts.length > CHANGES_PER_SUMMARY ? ` ほか${texts.length - CHANGES_PER_SUMMARY}件` : ''}（本人 ${r.id}）` });
   }
   // 決めたことの答え合わせ。答えた（よかった・まずかった・まだ分からない）記録を、答えた日に載せる。
   const resolvedAt = new Map(sources.resolutions.map(r => [r.id, r.created_at]));

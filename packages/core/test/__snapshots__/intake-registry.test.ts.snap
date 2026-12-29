@@ -65,7 +65,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "item-decision-mark",
     "period-note",
     "memo-split",
-    "project-current"
+    "project-current",
+    "candidate-decline"
   ],
   "capture_fields": [
     "happened_on",
@@ -295,6 +296,9 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "from": "12-28",
       "until": "01-07"
     }
+  },
+  "candidate_declines": {
+    "max": 100
   },
   "memo_split": {
     "path": "90_system/memo-splits",

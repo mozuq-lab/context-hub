@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { foldEntrySchema, foldProposalSchema } from './item-folds.js';
+import { DECLINED_LISTED_MAX, declinedEntrySchema } from './candidate-decline-fields.js';
 import { projectCurrentIdSchema, projectCurrentLinesSchema } from './project-current.js';
 import { decidedSchema } from './item-decided-fields.js';
 import { nowItemQuestionSchema } from './item-question-fields.js';
@@ -115,6 +116,8 @@ const nowItemSchema = z.object({
 export type NowItem = z.infer<typeof nowItemSchema>;
 // foldsは、ほぼ同じ行として代表の行へまとめた行（item-folds.ts）。まとめた行はitemsに載らない。まとめのない一覧と旧版の一覧にはない。
 export const nowItemsSchema = z.object({ schema_version: z.literal(1), project: itemScopeSchema, generated_at: z.string().datetime({ offset: true }), items: z.array(nowItemSchema), folds: z.array(foldEntrySchema).max(2000).optional(), proposals: z.array(foldProposalSchema).max(500).optional(),
+  // 本人が「やらない」と断った候補（candidate-declines.ts。新しい順）。断った候補がない置き場と、旧版の一覧にはない。
+  declined: z.array(declinedEntrySchema).max(DECLINED_LISTED_MAX).optional(),
   // 本人が書いた現在地（project-current.ts）。書いていないプロジェクトと、旧版の一覧にはない。
   current: z.object({ id: projectCurrentIdSchema, lines: projectCurrentLinesSchema.min(1), written_at: z.string().datetime({ offset: true }) }).strict().optional() }).strict();
 export type NowItems = z.infer<typeof nowItemsSchema>;
