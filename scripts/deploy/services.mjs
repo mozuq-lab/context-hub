@@ -5,6 +5,8 @@ import {run,checked,readJson,fileHash,sha,atomicWrite} from './common.mjs';
 // OpenClawのread viewに追加される実行状態と派生revisionを、設定本体から分ける。
 const jobViewFields=['state','status','updatedAtMs','effectiveAgentId','configRevision','nextRunAtMs','lastRunAtMs','lastRunStatus','lastRunError','lastDelivered','lastDeliveryStatus','lastDeliveryError','deliverySuppressionReason','lastFailureNotificationDelivered','lastFailureNotificationDeliveryStatus','lastFailureNotificationDeliveryError'];
 export const jobHash=job=>{const v=structuredClone(job);for(const key of jobViewFields)delete v[key];return sha(JSON.stringify(v));};
+// 動き続けるサービス。停止・再開の後に、登録だけでなく稼働中であることまで確かめる。
+const residentRoles=['gateway','syncPlist','intakeWatchPlist'];
 const environment=c=>({...process.env,OPENCLAW_CONFIG_PATH:c.openclaw.configPath,OPENCLAW_CONFIG_READONLY:'1'});
 async function command(c,args,deps={}){const r=await checked(deps.run??run,c.openclaw.executable,args,{env:environment(c),logFile:deps.logFile});return r.stdout;}
 async function job(c,deps){const v=JSON.parse(await command(c,['automations','show',c.openclaw.automationId,'--json'],deps));return v.job??v;}
@@ -33,7 +35,7 @@ export async function inspectServices(c,fromRoot,deps={}){
   if(typeof value.Label!=='string'||!/^[a-zA-Z0-9_.-]+$/.test(value.Label)||!Array.isArray(value.ProgramArguments)||labels.has(value.Label))throw new Error('LaunchAgentのLabel・引数を確認してください');
   labels.add(value.Label);
   if(role==='gateway'&&(!value.ProgramArguments.includes('gateway')||!value.ProgramArguments.some(s=>typeof s==='string'&&/openclaw\/(?:dist\/index\.js|openclaw\.mjs)$/.test(s))))throw new Error('GatewayのLaunchAgentが既知の構成ではありません');
-  const state=await loaded(value.Label,deps);if((role==='gateway'||role==='syncPlist')&&state.loaded&&!state.running)throw new Error('常駐サービスが安定していません。停止状態を確認してください');
+  const state=await loaded(value.Label,deps);if(residentRoles.includes(role)&&state.loaded&&!state.running)throw new Error('常駐サービスが安定していません。停止状態を確認してください');
   snapshot.agents.push({role,path,label:value.Label,value,hash:await fileHash(path),...state});
  }
  if(c.openclaw){
@@ -67,10 +69,11 @@ export async function serviceChanges(c,s,fromRoot,folder,deps={}){
   await add(c.openclaw.configPath,Buffer.from(JSON.stringify(v,null,2)+'\n'),['plugins.load.paths']);
  }
  for(const a of s.agents){
-  if(!['backupPlist','backupVerifyPlist'].includes(a.role))continue;
+  if(!['backupPlist','backupVerifyPlist','intakeWatchPlist'].includes(a.role))continue;
   const old=join(fromRoot,a.role==='backupPlist'?'scripts/vault-backup.sh':'packages/core/dist/cli.js');
-  if(a.value.ProgramArguments.filter(p=>p===old).length!==1)throw new Error('バックアップの既存コード参照が一致しません');
+  if(a.value.ProgramArguments.filter(p=>p===old).length!==1)throw new Error('LaunchAgentの既存コード参照が一致しません');
   if(a.role==='backupVerifyPlist'&&(!a.value.ProgramArguments.includes(c.hubConfigPath)||!a.value.ProgramArguments.includes('verify')))throw new Error('backup-verifyの設定を確認してください');
+  if(a.role==='intakeWatchPlist'&&![c.hubConfigPath,'ingest','--watch'].every(v=>a.value.ProgramArguments.includes(v)))throw new Error('受付の見張り（ingest --watch）の設定を確認してください');
   const v=structuredClone(a.value);v.ProgramArguments=v.ProgramArguments.map(p=>p===old?join(runtime,a.role==='backupPlist'?'scripts/vault-backup.sh':'packages/core/dist/cli.js'):p);
   if(old===v.ProgramArguments[a.value.ProgramArguments.indexOf(old)])continue;
   const temp=join(folder,'plist-conversion.json');await atomicWrite(temp,JSON.stringify(v));await checked(deps.run??run,'plutil',['-convert','xml1',temp]);
@@ -90,7 +93,7 @@ async function setLoaded(a,want,deps){
 }
 async function resumeAgent(a,deps){
  await setLoaded(a,a.loaded,deps);
- const now=deps.now??Date.now,wait=deps.pause??pause,end=now()+25000,needRunning=a.loaded&&a.running&&['gateway','syncPlist'].includes(a.role);
+ const now=deps.now??Date.now,wait=deps.pause??pause,end=now()+25000,needRunning=a.loaded&&a.running&&residentRoles.includes(a.role);
  for(;;){
   const current=await loaded(a.label,deps);
   if(current.loaded===a.loaded&&(!needRunning||current.running))return;

@@ -3,10 +3,12 @@ import { runCycle, cycleOutcome } from '../cycle.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { rebuildDigest } from '../digest.js';
 import { ingest, archiveIntake, INTAKE_ARCHIVE_DIR, INTAKE_ARCHIVE_MIN_DAYS, INTAKE_ARCHIVE_DEFAULT_DAYS, INTAKE_ARCHIVE_BATCH } from '../intake.js';
+import { INTAKE_SETTLE_MS, watchIntake } from '../intake/watch.js';
 import { vaultUsage } from '../vault-usage.js';
 import { organize } from '../organize.js';
 import { requestOrganizeRetry } from '../organize-retries.js';
 import { previewSynthesis, runSynthesis } from '../synthesis.js';
+import { waitingForLocks } from '../storage.js';
 import { readReceipts } from '../views.js';
 import { askClient, organizeClient, output, positive, researchAgent, synthesisClient, type RegisterCommand } from '../cli-shared.js';
 
@@ -47,10 +49,20 @@ export const registerIngest: RegisterCommand = (program, config) => {
   program.command('ingest').description('同期受付ファイルを正式保存')
     .option('--limit <n>', '受付操作の上限', positive)
     .option('--dry-run', '書き込みなし')
+    .option('--watch', '動き続けて受付フォルダーを見張り、依頼が届いて落ち着いたら受付とHOMEの作り直しだけを行う（モデルは呼ばない）')
+    .option('--settle <秒>', `--watchで、最後の依頼が届いてから受け付けるまでの秒数（既定${INTAKE_SETTLE_MS / 1000}。アプリの「取り消す」の12秒より長くする）`, positive)
     .action(async opts => {
-      const result = await ingest(await config(), { limit: opts.limit, dryRun: opts.dryRun });
+      if (opts.settle !== undefined && !opts.watch) throw new Error('--settleは--watchと一緒に指定してください');
+      if (opts.watch) {
+        if (opts.limit !== undefined || opts.dryRun) throw new Error('--watchは--limit・--dry-runと一緒に指定できません');
+        await config(); // 起動時の設定の誤りは、見張りを始めずに終わる。
+        const line = (value: object) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`);
+        await watchIntake(() => config(), { ...(opts.settle ? { settleMs: opts.settle * 1000 } : {}), onRun: line, onProblem: problem => line({ problem }) });
+        return;
+      }
+      const result = await waitingForLocks(async () => ingest(await config(), { limit: opts.limit, dryRun: opts.dryRun }));
       output(result);
-      if (result.rejected) process.exitCode = 1;
+      if (result.rejected || result.blocked) process.exitCode = 1;
     });
 };
 

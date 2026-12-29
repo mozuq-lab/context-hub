@@ -14,7 +14,8 @@ export async function loadConfig(file,repository){
  if(c.schema_version!==1)throw new Error('設定の形式が未対応です');
  const config={...c,file,repository,hubConfigPath:path(c.hubConfigPath),installDir:path(c.installDir),previousRuntimePath:optionalPath(c.previousRuntimePath??null),workspacePath:optionalPath(c.workspacePath??null),preserveAssets:c.preserveAssets??[]};
  if(!Array.isArray(config.preserveAssets)||config.preserveAssets.some(v=>typeof v!=='string')||new Set(config.preserveAssets).size!==config.preserveAssets.length)throw new Error('設定のpreserveAssetsを確認してください');
- keys(c.launchd,['syncPlist','backupPlist','backupVerifyPlist']);config.launchd=Object.fromEntries(Object.entries(c.launchd).map(([k,v])=>[k,optionalPath(v)]));
+ // intakeWatchPlistは後から足した項目。書いていない設定は、受付の見張りを使っていないものとして扱う。
+ keys(c.launchd,['syncPlist','backupPlist','backupVerifyPlist','intakeWatchPlist'],['syncPlist','backupPlist','backupVerifyPlist']);config.launchd=Object.fromEntries(Object.entries({intakeWatchPlist:null,...c.launchd}).map(([k,v])=>[k,optionalPath(v)]));
  if(c.openclaw!==null){
   keys(c.openclaw,['executable','configPath','gatewayPlist','automationId']);
   if(c.openclaw.automationId!==null&&(typeof c.openclaw.automationId!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(c.openclaw.automationId)))throw new Error('設定のautomationIdを確認してください');

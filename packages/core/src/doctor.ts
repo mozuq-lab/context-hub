@@ -2,7 +2,7 @@ import {readPolicies,policyRootProblems} from './policies.js';
 import {knowledgePaths,readKnowledge} from './knowledge-scope.js';
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Vault, VAULT_DIRS, LOCK_SCOPES, parseMarkdown, lockPath, hash } from './storage.js';
+import { Vault, VAULT_DIRS, LOCK_SCOPES, lockScopeNames, parseMarkdown, lockPath, hash } from './storage.js';
 import { parseInput, eventMarker } from './capture.js';
 import { readProjects,inspectProjects,describeProjectIssue,mergeIssues,normalizeOutcome,cleanOutcome,PROJECT_OUTCOME_CHARS } from './projects.js';
 import { readProjectMerges } from './project-merges.js';
@@ -212,7 +212,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
     try { await lstat(path); } catch { continue; }
     let alive=false;
     try{const owner=JSON.parse(await readFile(join(path,'owner.json'),'utf8'));if(Number.isSafeInteger(owner.pid)&&owner.pid>0){process.kill(owner.pid,0);alive=true;}}catch{}
-    issues.push(`${alive?(scope==='organize'?'整理実行中':'Writer実行中'):'ロック残骸（停止状態を確認）'}: ${path}`);
+    issues.push(`${alive?`${lockScopeNames[scope]}実行中`:'ロック残骸（停止状態を確認）'}: ${path}`);
   }}} catch {issues.push('ロック場所を確認できません');}
   const settings=secretSettings(config);
   const secrets=inputs.map(i=>({input:i,findings:findSecrets(i.text,settings)})).filter(x=>x.findings.length).map(x=>({input_id:x.input.id,path:x.input.path,found:describeFindings(x.findings)}));

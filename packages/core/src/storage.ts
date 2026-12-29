@@ -75,15 +75,19 @@ async function validateLockRoot(): Promise<void> {
 /**
  * writer: Vaultへ書き込む短い区間の排他。capture・承認・受付・整理の書き込みが共有する。
  * organize: 整理実行全体の排他。モデル呼び出し中はwriterを解放し、整理同士の重複送信だけを防ぐ。
+ * intake: 受付（ingest）で依頼を処理する区間の排他。見張り（ingest --watch）とcycleが、同じ依頼を同時に処理しないようにする。
+ *   取る順は intake → writer（writerを持ったままintakeを取らない）。
  */
-export type LockScope = 'writer' | 'organize';
-export const LOCK_SCOPES: readonly LockScope[] = ['writer', 'organize'];
+export type LockScope = 'writer' | 'organize' | 'intake';
+export const LOCK_SCOPES: readonly LockScope[] = ['writer', 'organize', 'intake'];
+/** ロックの表示名（警告・doctor用）。 */
+export const lockScopeNames: Record<LockScope, string> = { writer: 'Writer', organize: '整理', intake: '受付' };
 /** statePathやTMPDIRが変わっても同じ実Vaultには同じ利用者ローカルロックを使う。 */
 export async function lockPath(config: HubConfig, scope: LockScope = 'writer'): Promise<string> {
   const root = await vaultRoot(config);
   outsideVault(root, localLockRoot());
   await validateLockRoot();
-  return join(localLockRoot(), `${hash(root).slice(0, 24)}${scope === 'organize' ? '.organize' : ''}.lock`);
+  return join(localLockRoot(), `${hash(root).slice(0, 24)}${scope === 'writer' ? '' : `.${scope}`}.lock`);
 }
 async function ensureLockRoot(): Promise<void> {
   try { await mkdir(localLockRoot(), { mode: 0o700 }); }
@@ -205,9 +209,29 @@ export async function fileDigest(path: string, maxBytes: number): Promise<{ byte
 /** ロックを待ち時間内に取れなかったこと。一時的な混雑として、呼び出し側が次回へ回せるように区別する。 */
 export class LockTimeoutError extends Error {
   constructor(readonly scope: LockScope) {
-    super(scope === 'organize' ? '別の整理処理が実行中か、整理ロックの残骸があります。ctx doctorで確認してください' : '別のWriterまたはロック残骸があります。ctx doctorで確認してください');
+    super({ writer: '別のWriterまたはロック残骸があります。ctx doctorで確認してください', organize: '別の整理処理が実行中か、整理ロックの残骸があります。ctx doctorで確認してください', intake: '別の受付処理が実行中か、受付ロックの残骸があります。ctx doctorで確認してください' }[scope]);
     this.name = 'LockTimeoutError';
   }
+}
+/** ロックを待つ時間。通常は10秒で諦め、裏で動く処理は、相手が動いている間だけ長く待てる。 */
+const LOCK_WAIT_MS = 10_000;
+const lockPatience = new AsyncLocalStorage<{ /** 通常の10秒を超えて待てる残りの時間（fnの中のすべてのロックの合計）。 */ extraMs: number }>();
+/** 裏で動く処理（cycle・受付の見張り）どうしが重なったときに待つ時間。 */
+export const BACKGROUND_LOCK_WAIT_MS = 60_000;
+/**
+ * fnの中で取るロックを、持ち主の処理が動いている間はwaitMsまで待つ。長く待つ分はfn全体で1つの持ち時間から使い、
+ * 使い切った後は通常の待ち時間に戻す。持ち主がいない残骸には、通常の待ち時間を過ぎたら諦める
+ * （どちらも、待ち続けて定期処理の制限時間を使い切らないため）。
+ */
+export function waitingForLocks<T>(fn: () => Promise<T>, waitMs = BACKGROUND_LOCK_WAIT_MS): Promise<T> { return lockPatience.run({ extraMs: Math.max(0, waitMs - LOCK_WAIT_MS) }, fn); }
+/** ロックの持ち主が動いているか。ロックがもうないときも、取り直せるのでtrue。所有者の記録を読めない・回収中（の残骸）のときはfalse。 */
+async function lockHolderAlive(lock: string): Promise<boolean> {
+  try {
+    if (await directoryInfo(`${lock}.reap`)) return false;
+    if (!await directoryInfo(lock)) return true;
+    const { owner } = await readLockOwner(lock);
+    try { process.kill(owner.pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+  } catch { return false; }
 }
 export class Vault {
   constructor(readonly config: HubConfig) {}
@@ -388,10 +412,16 @@ export class Vault {
     await mkdir(this.config.statePath, { recursive: true, mode: 0o700 });
     if ((await lstat(this.config.statePath)).isSymbolicLink()) throw new Error('状態ディレクトリのsymlinkは禁止です');
     outsideVault(root, await realpath(this.config.statePath));
-    const lock = await lockPath(this.config, scope), reaper = `${lock}.reap`, token = randomUUID(), deadline = performance.now() + 10_000;
+    const lock = await lockPath(this.config, scope), reaper = `${lock}.reap`, token = randomUUID(), patience = lockPatience.getStore();
+    let deadline = performance.now() + LOCK_WAIT_MS;
     await ensureLockRoot();
     while (true) {
-      if (performance.now() >= deadline) throw new LockTimeoutError(scope);
+      if (performance.now() >= deadline) {
+        // 所有者の記録を書く直前・消した直後に当たることがあるため、少し置いてもう一度だけ確かめる。
+        if (!patience || patience.extraMs <= 0 || !(await lockHolderAlive(lock) || (await pause(100), await lockHolderAlive(lock)))) throw new LockTimeoutError(scope);
+        const step = Math.min(1000, patience.extraMs);
+        patience.extraMs -= step; deadline = performance.now() + step;
+      }
       if (await directoryInfo(reaper)) { await pause(20); continue; }
       try {
         await mkdir(lock, { mode: 0o700 });

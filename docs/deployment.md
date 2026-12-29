@@ -7,7 +7,7 @@
 ## 対応範囲
 
 - Node 24以上、npm、Git、tarを使用します。サービス制御はmacOSの利用者LaunchAgentとOpenClaw **2026.9.9**・**2026.12.13**が対象です。pluginのSDK互換範囲とは別の対応条件です。
-- 既存のOpenClaw plugin、1つの`cycle` command automation、指定した同期・日次backup・週次backup-verifyのLaunchAgentを扱います。ジョブや認証は新規登録しません。
+- 既存のOpenClaw plugin、1つの`cycle` command automation、指定した同期・日次backup・週次backup-verify・[受付の見張り](setup.md#保存したらすぐ受け取る任意)のLaunchAgentを扱います。ジョブや認証は新規登録しません。
 - OpenClawを使わない構成では`openclaw: null`を明示できます。各LaunchAgentも未使用なら`null`にします。外部のWriterや同期を使っているのに未使用と指定しないでください。宣言したサービスだけを停止します。
 - Vault形式の変換、Windows/Linuxのサービス管理、Flutterアプリ更新、Codex/Claude Codeのグローバル設定・hook、独自の起動スクリプトは対象外です。
 
@@ -21,7 +21,7 @@
 | `installDir` | 運用コード・更新記録の保存先。Vaultと取得元checkoutの外 |
 | `previousRuntimePath` | 初回移行前にplugin・ジョブ・backupが参照しているリポジトリの絶対パス |
 | `openclaw` | 実行ファイル、実設定、既存Gatewayのplist、既存automation ID。使用しなければ`null` |
-| `launchd` | 制御する同期・backup・backup-verifyのplist。それぞれ使用しなければ`null` |
+| `launchd` | 制御する同期・backup・backup-verify・受付の見張り（`intakeWatchPlist`）のplist。それぞれ使用しなければ`null`。`intakeWatchPlist`は省略でき、省略は`null`と同じ |
 | `workspacePath` | 配布するhub workspaceの絶対パス。配布しなければ`null` |
 | `preserveAssets` | 独自管理として更新対象から外す配布IDの配列 |
 
@@ -32,6 +32,8 @@ Hub設定の`statePath`と`logging.dir`は、入れ替える`runtime`や`updates
 automationを指定する場合は、Gatewayの稼働中に始めます。`payload.argv`がNode・旧CLI・`cycle`で始まり、`payload.env.CONTEXT_HUB_CONFIG`が同じHub設定を参照する既存ジョブが対象です。それ以外は既存構成を変更せず停止します。
 
 初回には、版が記録されていない既存環境も「既存版不明・初回の基準登録」として確認します。明示した旧参照との一致と新版の`doctor`を確認し、適用前バックアップ後に移行します。旧checkoutやその未コミット変更は保持します。
+
+受付の見張りを後から足すときは、見張りに対応した版（`ctx ingest --help`に`--watch`がある版）へ先に更新します。その後でplistの`cli.js`を`installDir/runtime/packages/core/dist/cli.js`にして登録し、`launchd.intakeWatchPlist`へ書きます。書いた後の更新では、ほかのサービスと同じく停止してから入れ替え、稼働中に戻ったことまで確かめます。
 
 ## 2. 更新内容を確認する
 

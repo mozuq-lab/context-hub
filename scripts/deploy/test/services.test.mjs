@@ -1,7 +1,9 @@
 import {afterEach,expect,test} from 'vitest';
 import {fixture,fakeServices} from './fixtures.mjs';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {loadConfig} from '../config.mjs';
-import {inspectServices,stopServices,resumeServices,verifyServices,jobHash} from '../services.mjs';
+import {inspectServices,stopServices,resumeServices,serviceChanges,verifyServices,jobHash} from '../services.mjs';
 const fs=[];afterEach(async()=>{for(const f of fs.splice(0))await f.cleanup();});
 const hashJob={id:'fixture-job',enabled:true,createdAtMs:1,schedule:{kind:'every',everyMs:3600000},payload:{kind:'command',argv:['node','/fake/cli.js','cycle'],env:{CONTEXT_HUB_CONFIG:'/fake/hub.json'}},delivery:{mode:'none'}};
 test('OpenClawのread viewに付く実行履歴・予定・revisionはジョブ設定のhashから除く',()=>{
@@ -111,4 +113,27 @@ test.each(['2026.9.9-beta.1','2026.12.13-rc.1','2026.12.14','2026.12.13.1'])('�
  const f=await fixture();fs.push(f);
  const fake=await fakeServices(f,version),c=await loadConfig(f.file,f.repository);
  await expect(inspectServices(c,f.repository,{run:fake.execute,platform:'darwin'})).rejects.toThrow(/未対応/);
+});
+
+async function watchFixture(args){
+ const f=await fixture();fs.push(f);const fake=await fakeServices(f),path=join(f.root,'watch.plist'),cli=join(f.repository,'packages/core/dist/cli.js');
+ await writeFile(path,JSON.stringify({Label:'com.context-hub.intake-watch',ProgramArguments:['/fake/node',cli,...(args??['--config',f.config.hubConfigPath,'ingest','--watch'])],KeepAlive:true}));
+ fake.serviceState.set('com.context-hub.intake-watch',true);f.config.launchd.intakeWatchPlist=path;await writeFile(f.file,JSON.stringify(f.config));
+ return{f,fake,path,c:await loadConfig(f.file,f.repository),deps:{run:fake.execute,platform:'darwin',ready:fake.ready}};
+}
+test('受付の見張りも停止・再開し、コードの参照を運用先へ移す',async()=>{
+ const{f,fake,path,c,deps}=await watchFixture(),snapshot=await inspectServices(c,f.repository,deps),folder=join(f.root,'plan');await mkdir(folder);
+ const change=(await serviceChanges(c,snapshot,f.repository,folder,deps)).find(v=>v.path===path);
+ expect(JSON.parse(await readFile(join(folder,change.afterFile),'utf8')).ProgramArguments).toEqual(['/fake/node',join(c.installDir,'runtime/packages/core/dist/cli.js'),'--config',c.hubConfigPath,'ingest','--watch']);
+ await stopServices(c,snapshot,deps);expect(fake.serviceState.get('com.context-hub.intake-watch')).toBe(false);
+ await resumeServices(c,snapshot,deps);expect(fake.serviceState.get('com.context-hub.intake-watch')).toBe(true);
+});
+test('受付の見張りは常駐なので、登録だけで動いていないときは再開の完了にしない',async()=>{
+ const agent={role:'intakeWatchPlist',path:'/fake/watch.plist',label:'com.context-hub.intake-watch',loaded:true,running:true};let elapsed=0;
+ const execute=async(_exe,args)=>args[0]==='print'?{code:0,stdout:'state = waiting\n',stderr:''}:{code:0,stdout:'',stderr:''};
+ await expect(resumeServices({openclaw:null},{agents:[agent],job:null},{run:execute,now:()=>elapsed,pause:async()=>{elapsed+=250;}})).rejects.toThrow(/再開/);
+});
+test('受付の見張りのplistが別の設定や別のコマンドを指すときは準備で止める',async()=>{
+ const{f,c,deps}=await watchFixture(['--config','/other/hub.json','ingest','--watch']),snapshot=await inspectServices(c,f.repository,deps);
+ await expect(serviceChanges(c,snapshot,f.repository,f.root,deps)).rejects.toThrow(/見張り/);
 });

@@ -543,9 +543,11 @@ Options:
 同期受付ファイルを正式保存
 
 Options:
-  --limit <n>  受付操作の上限
-  --dry-run    書き込みなし
-  -h, --help   display help for command
+  --limit <n>   受付操作の上限
+  --dry-run     書き込みなし
+  --watch       動き続けて受付フォルダーを見張り、依頼が届いて落ち着いたら受付とHOMEの作り直しだけを行う（モデルは呼ばない）
+  --settle <秒>  --watchで、最後の依頼が届いてから受け付けるまでの秒数（既定20。アプリの「取り消す」の12秒より長くする）
+  -h, --help    display help for command
 ",
   "ctx init": "Usage: ctx init [options]
 

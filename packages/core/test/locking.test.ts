@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultConfig } from '../src/config.js';
-import { Vault, lockPath, unlockVault } from '../src/storage.js';
+import { Vault, lockPath, unlockVault, waitingForLocks } from '../src/storage.js';
 import type { HubConfig } from '../src/types.js';
 
 const roots: string[] = [];
@@ -132,6 +132,38 @@ describe('Vault単位の単一Writer', () => {
     expect(entered).toBe(0);
     expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(owner);
   }, 12_000);
+});
+
+describe('裏で動く処理どうしの待ち直し', () => {
+  test('持ち主が動いている間は10秒を過ぎても待ち、空いたら続ける', async () => {
+    const { config } = await setup(), entered = deferred(), release = deferred();
+    const holder = new Vault(config).withLock(async () => { entered.resolve(); await release.promise; });
+    await entered.promise;
+    const usual = new Vault(config).withLock(async () => '入った').catch(error => (error as Error).name);
+    const patient = waitingForLocks(() => new Vault(config).withLock(async () => '入った'));
+    expect(await usual).toBe('LockTimeoutError');
+    release.resolve(); await holder;
+    expect(await patient).toBe('入った');
+  }, 20_000);
+
+  test('持ち主のいない残骸は、長く待つ処理でも10秒ほどで諦める', async () => {
+    const { config } = await setup(); await ownerFixture(config, await deadPid());
+    const started = performance.now();
+    await expect(waitingForLocks(() => new Vault(config).withLock(async () => {}))).rejects.toThrow('Writer');
+    expect(performance.now() - started).toBeLessThan(11_500);
+  }, 20_000);
+
+  test('長く待つ時間は1回の実行の合計で、回収の残骸だけがあるときは長く待たない', async () => {
+    const { config } = await setup(); await ownerFixture(config, process.pid);
+    const vault = new Vault(config), waited: number[] = [];
+    const attempt = async () => { const started = performance.now(); await expect(vault.withLock(async () => {})).rejects.toThrow('Writer'); waited.push(performance.now() - started); };
+    await waitingForLocks(async () => { await attempt(); await attempt(); }, 13_000);
+    expect(waited[0]).toBeGreaterThan(12_500); expect(waited[1]).toBeLessThan(11_500);
+    const other = await setup(), reaper = `${await lockPath(other.config)}.reap`; await mkdir(reaper); lockArtifacts.push(reaper);
+    const started = performance.now();
+    await expect(waitingForLocks(() => new Vault(other.config).withLock(async () => {}))).rejects.toThrow('Writer');
+    expect(performance.now() - started).toBeLessThan(11_500);
+  }, 45_000);
 });
 
 test.each(['SIGTERM', 'SIGINT'] as const)('CLIが%sで終了するときは保持中のロックを解放し、後続のWriterが待たずに書ける', async signal => {

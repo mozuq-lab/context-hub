@@ -13,7 +13,7 @@ import { readNowItems } from '../../src/item-resolutions.js';
 import { MockLlm } from '../../src/llm.js';
 import { organize } from '../../src/organize.js';
 import { addProject } from '../../src/projects.js';
-import { hash, lockPath, unlockVault, Vault } from '../../src/storage.js';
+import { hash, lockPath, LOCK_SCOPES, unlockVault, Vault } from '../../src/storage.js';
 import type { HubConfig } from '../../src/types.js';
 
 /**
@@ -48,6 +48,7 @@ test.each(requests)('%sの受付を強制終了しても、ロックを解除し
     // 強制終了でロックが残る。解除するまで書き込まず、doctorは読み取りだけで動く。
     await expect(doctor(work)).resolves.toBeDefined();
     expect(await unlockVault(work), `${stop}回目`).toBe(true);
+    for (const scope of LOCK_SCOPES) await unlockVault(work, scope);
     // 受領記録を書いた後に止まったときは、受付済みとして扱う（もう一度は処理しない）。
     const again = await ingest(work);
     expect({ rejected: again.rejected, settled: again.accepted + again.deduped }, `${stop}回目`).toEqual({ rejected: 0, settled: 1 });
