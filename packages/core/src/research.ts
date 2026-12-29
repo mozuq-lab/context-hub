@@ -51,9 +51,9 @@ export const researchQuestionSchema = z.string().refine(v => v.trim().length > 0
 const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 /**
  * 調べられなかった理由。tool-policy: 許していない道具が使われた記録があった（結果は使わない） / project-missing: 調べる前に選んだプロジェクトがなくなった /
- * interrupted: 調べている途中で止められた。
+ * interrupted: 調べている途中で止められた / cancelled: 調べる前に本人が取り消した（research-cancel）。
  */
-export const RESEARCH_ERROR_KINDS = ['invalid-output', 'timeout', 'agent-error', 'tool-policy', 'interrupted', 'project-missing'] as const;
+export const RESEARCH_ERROR_KINDS = ['invalid-output', 'timeout', 'agent-error', 'tool-policy', 'interrupted', 'project-missing', 'cancelled'] as const;
 export type ResearchErrorKind = typeof RESEARCH_ERROR_KINDS[number];
 /** 記録との突き合わせ（2段階目）ができなかった理由。下書きはWebの結果だけで残る。 */
 export const RESEARCH_RECORDS_ERROR_KINDS = ['invalid-output', 'timeout', 'prompt-too-large', 'llm-error'] as const;
@@ -258,8 +258,9 @@ const recordsErrorOf = (error: unknown): ResearchRecordsErrorKind => error insta
 export async function researchRecords(config: HubConfig, question: string, options: { project?: string; limit: number; exclude?: string }): Promise<(ResearchRecordInput & { recordSource: ResearchRecord['record_sources'][number] })[]> {
   if (options.limit < 1) return [];
   const settings = secretSettings(config), hide = (text: string) => settings.enabled ? redactText(text, settings).text : text;
-  // excludeは依頼にしたメモの入力ID。依頼そのものなので、記録としては渡さない（分けたメモの部分・訂正も同じ元をたどって外す）。
-  const sources = askSourcesFrom(await readEffectiveInputs(config), config).filter(s => options.exclude === undefined || (s.inputId !== options.exclude && s.rootId !== options.exclude));
+  // excludeは依頼にしたメモの入力ID。依頼そのものなので、記録としては渡さない（訂正した後の本文と、話ごとに分けた部分も外す）。
+  const excluded = (u: Awaited<ReturnType<typeof readEffectiveInputs>>[number]) => options.exclude !== undefined && (u.chain.root.id === options.exclude || u.chain.latest.id === options.exclude || u.chain.root.split_from?.input_id === options.exclude);
+  const sources = askSourcesFrom((await readEffectiveInputs(config)).filter(u => !excluded(u)), config);
   return selectAskSources(question, sources, { ...(options.project !== undefined ? { project: options.project } : {}), limit: Math.min(options.limit, RESEARCH_MAX_RECORDS) }).map(s => {
     const part = askExcerptPart(hide(s.text), question, RESEARCH_RECORD_CHARS);
     const excerpt = `${part.cutStart ? ASK_EXCERPT_MARK : ''}${part.body}${part.cutEnd ? ASK_EXCERPT_MARK : ''}`;
@@ -351,15 +352,37 @@ export async function readResearchRecords(vault: Vault): Promise<{ records: Rese
 }
 
 /** 依頼を受け付けない理由。設定や依頼を変えずに送り直しても同じ結果になるため、受付は再試行しない。 */
-export const researchRefusalCauses = ['disabled', 'project-missing'] as const;
+/** missing: 取り消す依頼が見つからない（片付けた・まだ同期されていない） / started: もう調べ始めた・調べ終えた（取り消せない）。 */
+export const researchRefusalCauses = ['disabled', 'project-missing', 'missing', 'started'] as const;
 export type ResearchReason = { code: 'research-refused'; cause: typeof researchRefusalCauses[number] };
 export class ResearchError extends Error {
   constructor(readonly reason: ResearchReason, message: string) { super(message); this.name = 'ResearchError'; }
 }
 export function researchMessage(reason: ResearchReason): string {
-  return reason.cause === 'disabled'
-    ? 'この本体では「調べてまとめる」が無効になっています（設定のresearch.enabled）。有効にしてから、もう一度頼んでください。'
-    : '指定したプロジェクトが見つかりませんでした。プロジェクトを選び直して、もう一度頼んでください。';
+  return reason.cause === 'disabled' ? 'この本体では「調べてまとめる」が無効になっています（設定のresearch.enabled）。有効にしてから、もう一度頼んでください。'
+    : reason.cause === 'project-missing' ? '指定したプロジェクトが見つかりませんでした。プロジェクトを選び直して、もう一度頼んでください。'
+    : reason.cause === 'missing' ? '取り消す調べものの依頼が見つかりませんでした。片付けられたか、まだ同期されていない可能性があります。'
+    : 'この調べものは、もう調べ始めているか調べ終えているため、取り消せません。';
+}
+
+export interface ResearchCancelResult { researchId: string; cancelled: true; deduped: boolean }
+/**
+ * 調べ待ちの依頼を取り消す（受付から使う。メモから頼んだつもりのない依頼を止められるようにする）。調べ始めた（試した回数がある）・調べ終えた依頼は取り消せない。
+ * 取り消した依頼は失敗（cancelled）として閉じ、結果と同じく30日で片付ける。取り消し済みの依頼への再送は同じ結果を返す。
+ */
+export async function cancelResearch(config: HubConfig, request: { researchId: string }): Promise<ResearchCancelResult> {
+  researchIdSchema.parse(request.researchId);
+  const vault = new Vault(config);
+  return vault.withLock(async () => {
+    const raw = await vault.read(researchPath(request.researchId));
+    const parsed = raw === undefined ? undefined : researchRecordSchema.safeParse((() => { try { return JSON.parse(raw); } catch { return undefined; } })());
+    if (!parsed?.success || parsed.data.id !== request.researchId) throw new ResearchError({ code: 'research-refused', cause: 'missing' }, researchMessage({ code: 'research-refused', cause: 'missing' }));
+    const record = parsed.data;
+    if (record.status === 'failed' && record.error === 'cancelled') return { researchId: record.id, cancelled: true, deduped: true };
+    if (record.status !== 'pending' || record.attempts > 0) throw new ResearchError({ code: 'research-refused', cause: 'started' }, researchMessage({ code: 'research-refused', cause: 'started' }));
+    await vault.write(researchPath(record.id), JSON.stringify({ ...record, status: 'failed', finished_at: new Date().toISOString(), error: 'cancelled', error_detail: null } satisfies ResearchRecord, null, 2) + '\n');
+    return { researchId: record.id, cancelled: true, deduped: false };
+  });
 }
 
 export interface ResearchRequest { question: string; project?: string; useRecords?: boolean; source: string; sourceEventId?: string; askedAt?: string }
@@ -374,24 +397,22 @@ export async function requestResearchLocked(config: HubConfig, vault: Vault, req
   if (!researchSettings(config).enabled) throw new ResearchError({ code: 'research-refused', cause: 'disabled' }, researchMessage({ code: 'research-refused', cause: 'disabled' }));
   researchQuestionSchema.parse(request.question);
   const useRecords = request.useRecords !== false;
-  {
-    const { records } = await readResearchRecords(vault);
-    if (request.sourceEventId) {
-      const previous = records.find(r => r.source === request.source && r.source_event_id === request.sourceEventId);
-      if (previous) {
-        if (previous.question !== request.question || previous.project !== (request.project ?? null) || previous.use_records !== useRecords) throw new Error('同じ受付IDで別の依頼が記録されています');
-        return { researchId: previous.id, deduped: true };
-      }
+  const { records } = await readResearchRecords(vault);
+  if (request.sourceEventId) {
+    const previous = records.find(r => r.source === request.source && r.source_event_id === request.sourceEventId);
+    if (previous) {
+      if (previous.question !== request.question || previous.project !== (request.project ?? null) || previous.use_records !== useRecords) throw new Error('同じ受付IDで別の依頼が記録されています');
+      return { researchId: previous.id, deduped: true };
     }
-    if (request.project !== undefined && !(await readProjects(config)).some(p => p.id === request.project)) throw new ResearchError({ code: 'research-refused', cause: 'project-missing' }, researchMessage({ code: 'research-refused', cause: 'project-missing' }));
-    const record: ResearchRecord = {
-      schema_version: 1, id: `RSR-${ulid()}`, status: 'pending', question: request.question, project: request.project ?? null, use_records: useRecords, source: request.source,
-      ...(request.sourceEventId ? { source_event_id: request.sourceEventId } : {}), asked_at: request.askedAt ?? new Date().toISOString(),
-      attempts: 0, last_attempt_at: null, finished_at: null, title: '', report: '', web_sources: [], record_sources: [], records_error: null, tools: null, tool_calls: null, model: null, cost_usd: null, error: null, error_detail: null,
-    };
-    if (!await vault.create(researchPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('依頼の記録が競合しました');
-    return { researchId: record.id, deduped: false };
   }
+  if (request.project !== undefined && !(await readProjects(config)).some(p => p.id === request.project)) throw new ResearchError({ code: 'research-refused', cause: 'project-missing' }, researchMessage({ code: 'research-refused', cause: 'project-missing' }));
+  const record: ResearchRecord = {
+    schema_version: 1, id: `RSR-${ulid()}`, status: 'pending', question: request.question, project: request.project ?? null, use_records: useRecords, source: request.source,
+    ...(request.sourceEventId ? { source_event_id: request.sourceEventId } : {}), asked_at: request.askedAt ?? new Date().toISOString(),
+    attempts: 0, last_attempt_at: null, finished_at: null, title: '', report: '', web_sources: [], record_sources: [], records_error: null, tools: null, tool_calls: null, model: null, cost_usd: null, error: null, error_detail: null,
+  };
+  if (!await vault.create(researchPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('依頼の記録が競合しました');
+  return { researchId: record.id, deduped: false };
 }
 
 export interface ResearchPendingResult { done: number; failed: number; waiting: number; limited: boolean; removed: number }
@@ -405,12 +426,13 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
   // 無効にする前に受け付けた依頼は調べ待ちのまま残し、有効に戻すと調べる。
   if (!settings.enabled) return result;
   const now = () => options.now ?? new Date(), save = (r: ResearchRecord) => JSON.stringify(r, null, 2) + '\n';
-  const write = async (record: ResearchRecord) => {
+  const locked = async <T>(work: () => Promise<T>): Promise<T> => {
     for (let tries = 1; ; tries++) {
-      try { await vault.withLock(() => vault.write(researchPath(record.id), save(record))); return; }
+      try { return await vault.withLock(work); }
       catch (failure) { if (!(failure instanceof LockTimeoutError) || tries >= 3) throw failure; }
     }
   };
+  const write = (record: ResearchRecord) => locked(() => vault.write(researchPath(record.id), save(record)));
   return vault.withLock(async () => {
     const { records } = await readResearchRecords(vault);
     const cutoff = now().getTime() - RESEARCH_RETENTION_DAYS * DAY;
@@ -427,7 +449,15 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
       if (taken >= settings.maxPerCycle || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
       taken++; budget--;
       const started = Date.now(), opened: ResearchRecord = { ...record, attempts: record.attempts + 1, last_attempt_at: now().toISOString(), error: 'interrupted' };
-      await write(opened);
+      // 一覧を読んだ後に取り消された依頼は調べない（取り消しは受付がWriterロックで書く）。
+      const stillPending = await locked(async () => {
+        const text = await vault.read(researchPath(record.id));
+        const current = researchRecordSchema.safeParse((() => { try { return JSON.parse(text ?? ''); } catch { return undefined; } })());
+        if (!current.success || current.data.status !== 'pending' || current.data.attempts !== record.attempts) return false;
+        await vault.write(researchPath(opened.id), save(opened));
+        return true;
+      });
+      if (!stillPending) { taken--; budget++; continue; }
       let outcome: ResearchResult;
       try { outcome = await researchQuestion(config, agent, llm, record.question, { ...(record.project ? { project: record.project } : {}), useRecords: record.use_records, ...(record.source === 'memo' && record.source_event_id && inputIdSchema.safeParse(record.source_event_id).success ? { excludeInput: record.source_event_id } : {}) }); }
       catch (failure) { outcome = failed(failure instanceof ResearchError && failure.reason.cause === 'project-missing' ? 'project-missing' : 'agent-error'); }

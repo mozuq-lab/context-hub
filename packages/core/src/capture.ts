@@ -254,15 +254,8 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
   // 本人が追加した行動を指す行動（別の置き場へ移す依頼）は、元の行動を確かめてから保存する。
   const movedKey = request.kind === 'action' ? await (await import('./take-over-records.js')).movedActionSourceLocked(config, vault, request) : undefined;
   if (request.research !== undefined && (request.kind ?? 'memo') !== 'memo') throw new Error('調べものを頼めるのはメモだけです');
+  if (request.research === true && request.reference === true) throw new Error('資料として保存するメモは、調べものの依頼にできません');
   const saved = await captureLocked(config, vault, request);
-  // 「調べて欲しい」のように頼む言い方で書いたメモ（または本人が調べると選んだメモ）は、調べてまとめるの依頼にもする。調べるのはcycle。
-  // 依頼の受付IDはメモの入力IDなので、再送では同じ依頼を返す。
-  if ((request.kind ?? 'memo') === 'memo') {
-    const { memoResearchMatch, requestMemoResearchLocked } = await import('./research-memo.js');
-    const raw = request.research === true || (request.research === undefined && memoResearchMatch(request.text)) ? await vault.read(saved.path) : undefined;
-    const memo = raw === undefined ? undefined : parseInput(saved.path, raw);
-    if (memo && memo.kind === 'memo' && memo.id === saved.inputId) await requestMemoResearchLocked(config, vault, { inputId: memo.id, text: memo.text, ...(memo.project !== undefined ? { project: memo.project } : {}), occurredAt: request.occurredAt, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(memo.meta ? { meta: memo.meta } : {}) });
-  }
   // 資料として保存したメモは、資料の記録を一緒に書く（資料棚はcycleが作り直す）。再送では同じ受付IDの記録があれば書かない。
   if (request.reference === true) {
     const { writeReferenceMarkLocked } = await import('./reference-marks.js');
@@ -309,8 +302,24 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
       await rebuildUnassignedLocked(config, vault);
     }
   }
+  // 「調べて欲しい」のように頼む言い方で書いたメモ（または本人が調べると選んだメモ）は、調べてまとめるの依頼にもする。調べるのはcycle。
+  // 依頼の受付IDはメモの入力IDなので、再送では同じ依頼を返す。再送で新しく依頼にするのは、保存の直後に止まった場合の回復（受け取ってから1時間以内）だけにする
+  // （無効の間やこの機能の前に保存したメモを、後の再送で調べない）。依頼を記録できなくても、メモの保存は失敗にしない。
+  if ((request.kind ?? 'memo') === 'memo' && request.research !== false && (!saved.deduped || Date.now() - Date.parse(saved.receivedAt) < MEMO_RESEARCH_RECOVERY_MS)) {
+    const { memoResearchRequest, requestMemoResearchLocked } = await import('./research-memo.js');
+    if (memoResearchRequest(config, { text: request.text, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(request.tool !== undefined ? { tool: request.tool } : {}), ...(request.meta ? { meta: request.meta } : {}) }) !== undefined) {
+      try {
+        const memo = parseInput(saved.path, (await vault.read(saved.path))!);
+        if (memo.kind === 'memo' && memo.id === saved.inputId) await requestMemoResearchLocked(config, vault, { inputId: memo.id, text: memo.text, ...(memo.project !== undefined ? { project: memo.project } : {}), occurredAt: request.occurredAt, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(memo.tool !== undefined ? { tool: memo.tool } : {}), ...(memo.meta ? { meta: memo.meta } : {}) });
+      } catch (error) {
+        process.stderr.write(`警告: メモは保存しましたが、調べものの依頼を記録できませんでした（${error instanceof Error ? error.message : String(error)}）。\n`);
+      }
+    }
+  }
   return saved;
 }
+/** 再送で、メモからの調べものの依頼を新しく記録してよい時間（保存の直後に止まった場合の回復）。 */
+const MEMO_RESEARCH_RECOVERY_MS = 60 * 60 * 1000;
 export async function capture(config: HubConfig, request: CaptureRequest): Promise<CaptureResult> {
   const vault = new Vault(config);
   const started = Date.now();

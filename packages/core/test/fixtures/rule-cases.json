@@ -18,7 +18,8 @@
     "goal-title": "目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
     "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
     "memo-research-match": "メモがAIに調べものを頼む言い方を含むか（memoResearchMatch）。最初の頼みの位置（UTF-16）と長さ。含まなければnull",
-    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。500文字までのメモはそのまま、長いメモは頼みを書いた段落か、頼みの前後の500文字",
+    "memo-research-subject": "依頼の文に、頼みの言い方・指示語・つなぎの語を除いて調べる中身が残るか（memoResearchHasSubject）",
+    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みの前後の500文字、段落に中身がなければメモ全体（500文字まで）",
     "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
     "not-doing-lines": "project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く",
     "not-doing-normalize": "送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）",
@@ -10134,7 +10135,7 @@
       },
       "expected": {
         "index": 2,
-        "length": 3
+        "length": 4
       }
     },
     {
@@ -10145,7 +10146,7 @@
       },
       "expected": {
         "index": 0,
-        "length": 4
+        "length": 3
       }
     },
     {
@@ -10276,6 +10277,225 @@
       }
     },
     {
+      "rule": "memo-research-match",
+      "name": "done-kureta",
+      "input": {
+        "text": "田中さんが調べてくれた"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "done-kudasatta",
+      "input": {
+        "text": "先生が調べてくださった"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "done-yokatta",
+      "input": {
+        "text": "調べておいてよかった"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "nobody",
+      "input": {
+        "text": "誰も調べてくれない"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "reported-kudasai",
+      "input": {
+        "text": "「調べてください」と言われた"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "reported-oite",
+      "input": {
+        "text": "調べておいてほしいって言われた"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "asked-other",
+      "input": {
+        "text": "業者に雨漏りの調査をお願いした"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "asked-polite",
+      "input": {
+        "text": "期限の調査をお願いします"
+      },
+      "expected": {
+        "index": 3,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "mune",
+      "input": {
+        "text": "部長に調べてほしい旨を伝えた"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "head-comma",
+      "input": {
+        "text": "調べて、注文した"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "bullet-tail",
+      "input": {
+        "text": "やること\n- 保険のこと調べて\n- 牛乳"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "wrapped",
+      "input": {
+        "text": "先方で調べて\nくれるとのこと"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "matome",
+      "input": {
+        "text": "競合の価格を調べてまとめてほしい"
+      },
+      "expected": {
+        "index": 6,
+        "length": 10
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "oshiete",
+      "input": {
+        "text": "UPSの価格を調べて教えて"
+      },
+      "expected": {
+        "index": 7,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "houkoku",
+      "input": {
+        "text": "UPSの価格を調べて報告して。"
+      },
+      "expected": {
+        "index": 7,
+        "length": 7
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "mitehoshii",
+      "input": {
+        "text": "静音化の方法を調べてみてほしい"
+      },
+      "expected": {
+        "index": 7,
+        "length": 8
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "moratte-ii",
+      "input": {
+        "text": "UPSを調べてもらってもいい？"
+      },
+      "expected": {
+        "index": 4,
+        "length": 10
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "itadaki",
+      "input": {
+        "text": "UPSを調べていただきたいです"
+      },
+      "expected": {
+        "index": 4,
+        "length": 9
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "kureru",
+      "input": {
+        "text": "UPSの選び方、調べてくれる？"
+      },
+      "expected": {
+        "index": 8,
+        "length": 5
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "tail-line",
+      "input": {
+        "text": "やること\nUPSの選び方を調べて"
+      },
+      "expected": {
+        "index": 13,
+        "length": 3
+      }
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "subject",
+      "input": {
+        "text": "UPSの選び方を調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "no-subject",
+      "input": {
+        "text": "これ調べといて"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "no-subject-polite",
+      "input": {
+        "text": "あれ調べて欲しいです。"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "subject-short",
+      "input": {
+        "text": "車について調べて"
+      },
+      "expected": true
+    },
+    {
       "rule": "memo-research-question",
       "name": "short",
       "input": {
@@ -10286,6 +10506,42 @@
         }
       },
       "expected": "短いメモ。調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "two-paragraphs",
+      "input": {
+        "text": "通院の記録。\n\nUPSの選び方を調べて欲しい",
+        "match": {
+          "index": 16,
+          "length": 6
+        }
+      },
+      "expected": "UPSの選び方を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "empty-paragraph",
+      "input": {
+        "text": "UPSの選び方\n\nこれ調べて欲しい",
+        "match": {
+          "index": 11,
+          "length": 6
+        }
+      },
+      "expected": "UPSの選び方\n\nこれ調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "emoji-end",
+      "input": {
+        "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああUPSを調べて欲しいね🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯",
+        "match": {
+          "index": 804,
+          "length": 6
+        }
+      },
+      "expected": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああUPSを調べて欲しいね🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
     },
     {
       "rule": "memo-research-question",

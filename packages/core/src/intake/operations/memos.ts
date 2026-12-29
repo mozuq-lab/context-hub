@@ -47,7 +47,8 @@ export const capture = defineOperation({
     .refine(v => v.kind !== 'action' || v.reference === undefined, '行動は資料として保存できません')
     .refine(v => v.reference_title === undefined || v.reference === true, '資料の名前は資料として保存するときだけ付けられます')
     .refine(v => v.attachment === undefined || (v.kind === 'memo' && v.reference === true), 'ファイルはメモに添え、資料として保存します')
-    .refine(v => v.research === undefined || v.kind === 'memo', '調べものを頼めるのはメモだけです'),
+    .refine(v => v.research === undefined || v.kind === 'memo', '調べものを頼めるのはメモだけです')
+    .refine(v => v.research !== true || v.reference === undefined, '資料として保存するメモは、調べものの依頼にできません'),
   result: inputResult,
   checkText: (text, _packet, max) => requireMemoText(text, max),
   async run({ config, vault, id, packet }) {

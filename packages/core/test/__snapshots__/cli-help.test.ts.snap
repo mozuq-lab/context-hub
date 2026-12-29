@@ -53,6 +53,7 @@ Commands:
   ask [options] <question...>          記録だけを根拠に、問いへ引用付きで答える（AI生成・未検証。引用は記録と一致するものだけを残す）。整理と同じモデルを1回呼ぶ
   research [options] <question...>     エージェントにWebを調べさせて資料の下書きを書かせ、依頼に近い記録との関係を加える（AI生成・未検証。メモにはしない）。OpenClawのagent
                                        execを1回動かし、記録はエージェントへ渡さず道具のないモデルで突き合わせる。設定のresearch.enabledが必要
+  research-cancel <research-id>        調べ待ちの調べものの依頼（アプリや「調べて欲しい」と書いたメモから頼んだもの）を取り消す。調べ始めた・調べ終えた依頼は取り消せない
   retry-organize [options] <input-id>  整理（AIの読み取り）に失敗したメモ1件のやり直しを頼み、次の整理（cycle）で1回だけ試す。organize
                                        --retry-failedと違い、選んだ1件だけを対象にし、organize.maxAttemptsには縛られない
   ingest [options]                     同期受付ファイルを正式保存
@@ -1540,6 +1541,13 @@ Options:
   --dry-run       突き合わせる記録だけを表示。エージェントもモデルも動かさない
   --json          JSONで出力
   -h, --help      display help for command
+",
+  "ctx research-cancel": "Usage: ctx research-cancel [options] <research-id>
+
+調べ待ちの調べものの依頼（アプリや「調べて欲しい」と書いたメモから頼んだもの）を取り消す。調べ始めた・調べ終えた依頼は取り消せない
+
+Options:
+  -h, --help  display help for command
 ",
   "ctx resume": "Usage: ctx resume [options] <project>
 

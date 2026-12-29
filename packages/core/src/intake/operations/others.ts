@@ -4,7 +4,7 @@ import { projectIdSchema } from '../../projects.js';
 import { dismissGitDraft } from '../../git-drafts.js';
 import { conflictResolutionIdSchema, resolvableTargetSchema, resolveConflict } from '../../conflicts.js';
 import { ASK_QUESTION_CHARS, askIdSchema, requestAnswer } from '../../ask.js';
-import { RESEARCH_QUESTION_CHARS, requestResearch, researchIdSchema } from '../../research.js';
+import { cancelResearch, RESEARCH_QUESTION_CHARS, requestResearch, researchIdSchema } from '../../research.js';
 import { parsePreferencesPayload, preferenceGroups, setClientPreferences } from '../../client-preferences.js';
 import { PERSON_ALIASES_MAX, PERSON_NAME_CHARS, personActions, personChangeIdSchema, personIdSchema, setPerson } from '../../people.js';
 import { defineOperation } from '../operation.js';
@@ -60,4 +60,12 @@ export const research = defineOperation({
   result: z.object({ researchId: researchIdSchema, deduped: z.boolean() }).strict(),
   checkText: text => { if (!text.trim() || text.length > RESEARCH_QUESTION_CHARS) throw new Error(`調べることは1〜${RESEARCH_QUESTION_CHARS}文字にしてください`); },
   run: ({ config, id, packet }) => requestResearch(config, { question: packet.text, ...(packet.project ? { project: packet.project } : {}), ...(packet.records === false ? { useRecords: false } : {}), source: packet.source, sourceEventId: id, askedAt: new Date(packet.occurred_at).toISOString() }),
+});
+
+// 調べてまとめるの調べ待ちの依頼を取り消す（メモから頼んだつもりのない依頼を止める）。調べ始めた・調べ終えた依頼は理由付きで断る。
+export const researchCancel = defineOperation({
+  operation: 'research-cancel',
+  request: z.object({ ...requestBase, operation: z.literal('research-cancel'), research_id: researchIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ researchId: researchIdSchema, cancelled: z.literal(true), deduped: z.boolean() }).strict(),
+  run: ({ config, packet }) => cancelResearch(config, { researchId: packet.research_id }),
 });

@@ -66,7 +66,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "period-note",
     "memo-split",
     "project-current",
-    "candidate-decline"
+    "candidate-decline",
+    "research-cancel"
   ],
   "capture_fields": [
     "happened_on",
