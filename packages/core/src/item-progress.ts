@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
+import { isActionInput } from './action-inputs.js';
 import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
 import { blockSettled, prerequisiteLists, prerequisiteState } from './item-blocks.js';
 import { waitingDays } from './item-waits.js';
@@ -197,14 +198,14 @@ export async function setItemProgress(config: HubConfig, request: ItemProgressRe
 /**
  * 片付いた項目について、片付けた時点で効いていた最後の印。ふりかえりで「始めてから何日で済んだか」を示すのに使う。
  * 印は作業要約が届いてキーが変わっても同じ欄・同じ本文で引き継ぐため、キーか本文で探す。本人が追加した行動（inputIdを渡す）は、
- * 文面を直してキーが変わっても同じ行動なので、同じ入力の記録も探す。
+ * 文面を直してキーが変わっても同じ行動なので、同じ入力の記録も探す。本人の行動に付けた印は、本文が同じでもほかの項目の印として数えない。
  * 片付けた記録より後に書いた記録（未解決へ戻した後に付け直したもの）は数えない。本文で見つけた別のキーの記録のうち、
  * その項目自身がその後に片付いたもの（同じ本文の別の項目の印）も数えない。
  */
 export function progressBeforeResolution(records: ItemProgressRecord[], item: { projectId: string; itemKey: string; section: ItemSection; text: string; inputId?: string }, resolvedAt: string, resolutions: readonly Pick<ItemResolution, 'project_id' | 'item_key' | 'action' | 'created_at'>[] = []): ItemProgress | undefined {
   const at = Date.parse(resolvedAt);
   const closedItself = (r: ItemProgressRecord) => resolutions.some(x => x.project_id === item.projectId && x.item_key === r.item_key && x.action !== 'reopen' && Date.parse(x.created_at) >= Date.parse(r.created_at) && Date.parse(x.created_at) <= at);
-  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.section === item.section && (r.text === item.text || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r)))).at(-1);
+  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.section === item.section && ((r.text === item.text && !isActionInput(r.input_id)) || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r)))).at(-1);
   return latest?.progress ?? undefined;
 }
 

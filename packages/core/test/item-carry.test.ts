@@ -5,8 +5,11 @@ import { moveAction } from '../src/action-moves.js';
 import { capture } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
 import { rebuildDashboard } from '../src/dashboard.js';
-import { UNASSIGNED_SCOPE, readNowItems } from '../src/item-resolutions.js';
-import { addDays, setItemSchedule, todayIn } from '../src/item-schedules.js';
+import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
+import { addDays, completeOccurrence, setItemSchedule, todayIn } from '../src/item-schedules.js';
+import { locatePrerequisite, prerequisiteLists, prerequisiteState, setItemBlocks } from '../src/item-blocks.js';
+import { progressBeforeResolution, readItemProgress, setItemProgress } from '../src/item-progress.js';
+import { promiseBeforeResolution, readItemPromises, setItemPromise } from '../src/item-promises.js';
 import { setItemSteps } from '../src/item-steps.js';
 import { MockLlm } from '../src/llm.js';
 import { organize } from '../src/organize.js';
@@ -32,7 +35,7 @@ async function twins() {
   const own = (await row(true)).key;
   await setItemSchedule(config, { projectId: 'hub', itemKey: own, due: addDays(today, 1), reviewAfter: null, source: 'cli' });
   await setItemSteps(config, { projectId: 'hub', itemKey: own, steps: { items: ['金額', '送る'], done: 1 }, source: 'cli' });
-  return { config, today, send, row, inputId, own };
+  return { config, vault, today, send, row, inputId, own };
 }
 
 test.each(['p2', UNASSIGNED_SCOPE])('同じ文面の行動を%sへ移した後に作業要約が届き直しても、AIの行の期日は残り、行動の印は付かない', async to => {
@@ -54,4 +57,43 @@ test('同じ文面の行動の文面を直した後に作業要約が届き直�
   expect(ai.schedule?.due).toBe(addDays(today, 6));
   expect(ai.steps).toBeUndefined();
   expect(await row(true)).toMatchObject({ text: `${TEXT}（控えも）`, schedule: { due: addDays(today, 1) }, steps: { done: 1 } });
+});
+
+test('文面を直した行動の定例の続き具合は、同じ文面のAIの行に付かない', async () => {
+  const { config, today, row, inputId, own } = await twins();
+  for (const itemKey of [own, (await row(false)).key]) await setItemSchedule(config, { projectId: 'hub', itemKey, due: today, reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli' });
+  let due = today;
+  for (let i = 0; i < 3; i++) due = (await completeOccurrence(config, { projectId: 'hub', itemKey: own, action: 'skip', due, source: 'cli' })).nextDue;
+  await correctInput(config, inputId, { text: `${TEXT}（控えも）`, source: 'cli', occurredAt: '2026-10-06T00:00:00Z' });
+  await rebuildDashboard(config);
+  expect((await row(true)).rounds).toMatchObject({ skip_streak: 3 });
+  expect((await row(false)).rounds).toBeUndefined();
+});
+
+test('先に済ませる行動の文面を直しても、同じ文面のAIの行を待つことにならない', async () => {
+  const { config, vault, row, inputId, own } = await twins();
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-10-03T00:00:00Z', receivedAt: '2026-10-03T00:00:00Z', text: '経費を締める' });
+  await rebuildDashboard(config);
+  const waiting = async () => (await readNowItems(vault, 'hub'))!.items.find(i => i.text === '経費を締める')!;
+  await setItemBlocks(config, { projectId: 'hub', itemKey: (await waiting()).key, after: [{ projectId: 'hub', itemKey: own }], source: 'cli' });
+  await correctInput(config, inputId, { text: `${TEXT}（控えも）`, source: 'cli', occurredAt: '2026-10-06T00:00:00Z' });
+  await rebuildDashboard(config);
+  const state = async () => { const { lists, resolutions, targets } = await prerequisiteLists(vault, ['hub']), ref = (await waiting()).after!.items[0]!; return { key: locatePrerequisite(ref, lists, targets).key, state: prerequisiteState(ref, lists, resolutions, targets) }; };
+  expect(await state()).toEqual({ key: (await row(true)).key, state: 'open' });
+  await setItemResolution(config, { projectId: 'hub', itemKey: (await row(false)).key, action: 'resolve', source: 'cli' });
+  expect(await state()).toMatchObject({ state: 'open' });
+  await setItemResolution(config, { projectId: 'hub', itemKey: (await row(true)).key, action: 'resolve', source: 'cli' });
+  expect(await state()).toMatchObject({ state: 'done' });
+});
+
+test('AIの行を片付けたとき、同じ文面の行動の「取りかかり中」「頼まれたこと」を、その行の印として数えない', async () => {
+  const { config, vault, today, row, own } = await twins(), ai = await row(false), at = new Date(Date.now() + 60_000).toISOString();
+  await setItemProgress(config, { projectId: 'hub', itemKey: own, progress: { since: addDays(today, -20) }, source: 'cli' });
+  await setItemPromise(config, { projectId: 'hub', itemKey: own, promise: { who: '佐藤', since: addDays(today, -3) }, source: 'cli' });
+  const progress = (await readItemProgress(vault)).records, promises = (await readItemPromises(vault)).records;
+  const of = (i: typeof ai) => ({ projectId: 'hub', itemKey: i.key, section: i.section, text: i.text, ...(i.action ? { inputId: i.input_id } : {}) });
+  expect([progressBeforeResolution(progress, of(ai), at), promiseBeforeResolution(promises, of(ai), at)]).toEqual([undefined, undefined]);
+  const action = await row(true);
+  expect(progressBeforeResolution(progress, of(action), at)).toMatchObject({ since: addDays(today, -20) });
+  expect(promiseBeforeResolution(promises, of(action), at)).toMatchObject({ who: '佐藤' });
 });
