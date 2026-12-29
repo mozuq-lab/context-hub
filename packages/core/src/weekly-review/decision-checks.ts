@@ -6,7 +6,7 @@ import { ROWS_MAX, defineStage, nestedRows, place, type DigestContext } from './
 
 /**
  * 答え合わせの日が来た決めごと。scopeは今の置き場（統合先）、resolution_idは答え合わせの日を付けた解決の記録、textは解決した項目の本文、
- * chosenは選択肢から決めたときの選んだ名前、resolved_onは解決した日、check_onは答え合わせの日、postponedは前回「まだ分からない」と延ばしたもの。
+ * chosenは選んだ選択肢の名前か本人が書いた決めたこと、resolved_onは解決した日、check_onは答え合わせの日、postponedは前回「まだ分からない」と延ばしたもの。
  */
 const decisionCheckRowSchema = z.object({ scope: z.string(), item_key: z.string().regex(/^[a-f0-9]{64}$/), resolution_id: z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/), text: z.string(), chosen: z.string().optional(), resolved_on: scheduleDateSchema, check_on: scheduleDateSchema, postponed: z.boolean() }).strict();
 type DecisionCheckRow = z.infer<typeof decisionCheckRowSchema>;

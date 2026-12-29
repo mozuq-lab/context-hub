@@ -32,8 +32,8 @@ export interface PluginApi {
 export interface HubDependencies {
   loadConfig(path?: string): Promise<HubConfig>;
   capture(config: HubConfig, request: CaptureRequest): Promise<CaptureResult>;
-  /** hideは抜粋を切る前の本文にかける伏せ字。 */
-  find(config: HubConfig, query: string, options?: { hide?: (text: string) => string }): Promise<string>;
+  /** hideは抜粋を切る前の本文にかける伏せ字。personalがfalseなら、決めたことと理由を載せず、探す対象にもしない。 */
+  find(config: HubConfig, query: string, options?: { hide?: (text: string) => string; personal?: boolean }): Promise<string>;
   resume(config: HubConfig, project: string, options?: { personal?: boolean }): Promise<string>;
   recent(config: HubConfig, n?: number, options?: { hide?: (text: string) => string }): Promise<string>;
   pending(config: HubConfig, options?: { hide?: (text: string) => string }): Promise<string>;

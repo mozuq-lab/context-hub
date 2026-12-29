@@ -71,7 +71,7 @@ await cycle();
 for (const [project, text] of [[HUB, '名前の候補を出す'], [SIDE, '会場を予約する'], [OLD, '古い画面を消す']]) await put({ kind: 'action', project, occurred_at: at(-25) }, text);
 await put({ operation: 'person-definition', person_id: 'person-01jabcdefghjkmnpqrstvwxyz0', action: 'add', name: '鈴木さん', aliases: ['鈴木'], confirmed: true });
 await cycle();
-const summary = (...next) => `## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n${next.map(n => `- [確認済み] ${n}`).join('\n')}\n## 未解決\n- 配布方法が決まっていない\n- 料金の決め方\n- 対象の年代`;
+const summary = (...next) => `## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n${next.map(n => `- [確認済み] ${n}`).join('\n')}\n## 未解決\n- 配布方法が決まっていない\n- 料金の決め方\n- 対象の年代\n- 問い合わせの受け方`;
 const NEXT = ['利用者に見せる', '請求書を出す', '見積もりを取る', '配布先を探す', '説明を書く', '競合を調べる', '写真を選ぶ', '印刷所に聞く'];
 await put({ kind: 'work-summary', source: 'mac-agent', tool: 'codex', project: HUB, occurred_at: at(-20) }, summary(...NEXT));
 const memo = await put({ project: HUB, occurred_at: at(-15) }, '鈴木さんと話した。画面は1枚にまとめたい。\n2行目は細かい話。');
@@ -135,6 +135,8 @@ await mark(HUB, '動画を撮る', { operation: 'item-resolution', action: 'reso
 const shoes = (await items(LOOSE)).find(i => i.text === '靴を直す');
 if (shoes.delegation) await put({ operation: 'item-question', source: 'mac-agent', project_id: LOOSE, item_key: shoes.key, question: '色は黒ですか', tool: 'codex' });
 if (features.operations.includes('item-options')) await mark(HUB, '対象の年代', { operation: 'item-resolution', action: 'resolve', chosen: '大人', decision_reason: '試してもらいやすい' });
+if (features.item_decided) await mark(HUB, '問い合わせの受け方', { operation: 'item-resolution', action: 'resolve', decided: 'メールだけにする', decision_reason: '1人で返せる' });
+else skipped.add('item-resolution.decided');
 await mark(HUB, '名前の候補を出す', { operation: 'item-resolution', action: 'exclude', reason: 'outdated' });
 await put({ kind: 'memo', project: HUB, continues: memoId }, 'その後、もう一度話した', 'continues');
 await cycle();

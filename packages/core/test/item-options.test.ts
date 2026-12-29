@@ -86,7 +86,7 @@ test('選んで解決にすると、経緯・項目の詳細に選んだ案と�
 
   const done = await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', decision: { chosen: '直接渡す', reason: '今月中に試してほしい' }, source: 'cli' });
   const { records } = await readItemOptions(vault);
-  const decided = decisionsByResolution(records).get(done.resolutionId)!;
+  const decided = decisionsByResolution(records, []).get(done.resolutionId)!;
   expect(decided).toMatchObject({ chosen: { label: '直接渡す', pros: 'すぐ渡せる' }, reason: '今月中に試してほしい', others: [{ label: 'ストアで配る' }, { label: 'まだ配らない' }] });
   const detail = await itemDetail(config, 'hub', open.key);
   expect(detail.item.resolution?.id).toBe(done.resolutionId);
@@ -103,8 +103,8 @@ test('選んで解決にすると、経緯・項目の詳細に選んだ案と�
   await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'reopen', source: 'cli' });
   expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === open.key)!.options!.list).toEqual(choices);
   const again = await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', decision: { chosen: 'まだ配らない' }, source: 'cli' });
-  expect(decisionsByResolution((await readItemOptions(vault)).records).get(again.resolutionId)).toMatchObject({ chosen: { label: 'まだ配らない' } });
-  expect(decisionsByResolution((await readItemOptions(vault)).records).get(done.resolutionId)).toMatchObject({ chosen: { label: '直接渡す' } });
+  expect(decisionsByResolution((await readItemOptions(vault)).records, []).get(again.resolutionId)).toMatchObject({ chosen: { label: 'まだ配らない' } });
+  expect(decisionsByResolution((await readItemOptions(vault)).records, []).get(done.resolutionId)).toMatchObject({ chosen: { label: '直接渡す' } });
 });
 
 test('決めた記録を書いた後に止まっても、同じ受付IDの再送で同じIDの解決の記録を書き、別の決め方は断る', async () => {
@@ -136,7 +136,7 @@ test('止まった後に別の報告で解決・再開されていたら、再�
   expect(resent.resolutionId).not.toBe('RES-01JABCDEFGHJKMNPQRSTVWXYZ0');
   // 書き直した解決の記録は再開より新しく、項目は解決済みになる。
   expect((await readNowItems(vault, 'hub'))!.items.find(i => i.key === open.key)!.resolution?.id).toBe(resent.resolutionId);
-  expect(decisionsByResolution((await readItemOptions(vault)).records).get(resent.resolutionId)).toMatchObject({ chosen: { label: '直接渡す' } });
+  expect(decisionsByResolution((await readItemOptions(vault)).records, []).get(resent.resolutionId)).toMatchObject({ chosen: { label: '直接渡す' } });
   // 書き直した後の再送は、同じ結果を返す。
   expect(await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', decision: { chosen: '直接渡す' }, source: 'flutter', sourceEventId: 'REQ-2' })).toMatchObject({ resolutionId: resent.resolutionId, deduped: true });
 });
@@ -163,7 +163,7 @@ test('統合すると、統合元で並べた選択肢は統合先の項目に�
   // 統合元のIDでは並べ直せない。
   await expect(setItemOptions(config, { projectId: 'hub', itemKey: open.key, options: null, source: 'cli' })).rejects.toThrow();
   const done = await setItemResolution(config, { projectId: 'ops', itemKey: moved.key, action: 'resolve', decision: { chosen: 'ストアで配る' }, source: 'cli' });
-  expect(decisionsByResolution((await readItemOptions(vault)).records).get(done.resolutionId)).toMatchObject({ chosen: { label: 'ストアで配る' }, others: [{ label: '直接渡す' }, { label: 'まだ配らない' }] });
+  expect(decisionsByResolution((await readItemOptions(vault)).records, []).get(done.resolutionId)).toMatchObject({ chosen: { label: 'ストアで配る' }, others: [{ label: '直接渡す' }, { label: 'まだ配らない' }] });
   expect(await buildHistory(config, 'ops')).toContain('「ストアで配る」にした');
 });
 
@@ -183,7 +183,7 @@ test('受付から選択肢を並べ、選んで解決にでき、断った理�
   expect(await request({ operation: 'item-resolution', project_id: 'hub', item_key: open.key, action: 'resolve', chosen: ' 直接渡す', confirmed: true })).toMatchObject({ accepted: 0 });
   expect(await request({ operation: 'item-resolution', project_id: 'hub', item_key: open.key, action: 'resolve', chosen: '直接渡す', decision_reason: '早く試せる', confirmed: true })).toMatchObject({ accepted: 1 });
   const receipt = (await readIntakeReceipts(config)).find(r => r.operation === 'item-resolution')!;
-  const decided = decisionsByResolution((await readItemOptions(vault)).records).get((receipt.result as { resolutionId: string }).resolutionId);
+  const decided = decisionsByResolution((await readItemOptions(vault)).records, []).get((receipt.result as { resolutionId: string }).resolutionId);
   expect(decided).toMatchObject({ chosen: { label: '直接渡す' }, reason: '早く試せる' });
 });
 

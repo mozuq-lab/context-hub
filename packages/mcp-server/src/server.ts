@@ -162,7 +162,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_decisions', {
     title: '決めたことの一覧',
-    description: `プロジェクトで本人が決めたこと（選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決など）を新しい順に返す（ctx decisionsと同じ記録）。問い・選んだ案・理由・見送った案・決めた日・答え合わせの結果と、決め直した前の結論を含む。案を勧める前に、もう決めた問いか、見送った案かを確かめるのに使う。前に見送った案を勧めるときは、前の結論と理由に触れてから、何が変わったかを示す。採用済みの方針はcontexthub_policiesで読む。${personal ? '' : personalNotice}${dataNotice}`,
+    description: `プロジェクトで本人が決めたこと（選択肢から決めた・本人が決めたことを書いた未解決と、答え合わせの日を付けて解決にした未解決など）を新しい順に返す（ctx decisionsと同じ記録）。問い・選んだ案・理由・見送った案・決めた日・答え合わせの結果と、決め直した前の結論を含む。案を勧める前に、もう決めた問いか、見送った案かを確かめるのに使う。前に見送った案を勧めるときは、前の結論と理由に触れてから、何が変わったかを示す。採用済みの方針はcontexthub_policiesで読む。${personal ? '' : personalNotice}${dataNotice}`,
     inputSchema: {
       project: projectArg,
       limit: z.number().int().min(1).max(200).optional().describe('返す件数（省くと50）'),
@@ -177,7 +177,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_find', {
     title: '記録を探す',
-    description: `原文・アイデア・知識・NOW・片付けた項目（完了・解決にした項目。kinds: done）を検索する（ctx findと同じ）。projectを省くとすべてのプロジェクトから探す（作業フォルダーでは絞らない）。${personal ? '' : '選択肢から決めた未解決の、選んだ案と理由は返しません（設定mcp.includePersonalNotesを有効にしたときだけ返します）。'}${dataNotice}`,
+    description: `原文・アイデア・知識・NOW・片付けた項目（完了・解決にした項目。kinds: done）を検索する（ctx findと同じ）。projectを省くとすべてのプロジェクトから探す（作業フォルダーでは絞らない）。${personal ? '' : '決めたことのある未解決の、選んだ案（か本人が書いた決めたこと）と理由は返しません（設定mcp.includePersonalNotesを有効にしたときだけ返します）。'}${dataNotice}`,
     inputSchema: {
       query: z.string().max(500).optional().describe('検索語。絞り込み条件があれば省略可'),
       project: projectIdSchema.optional().describe('このプロジェクトに帰属・関連する記録だけにする'),

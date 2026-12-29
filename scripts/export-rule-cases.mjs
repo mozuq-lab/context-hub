@@ -39,6 +39,8 @@ const RULES = {
   'record-link-key': '[[ ]] の名前を比べる形（linkKey）。NFKC・小文字・前後の空白を除き、続く空白を1つに',
   'record-link-id': '[[ ]] の先がIDの形か（linkIdOf）。IN-…・日付_IN-…・IDEA-…（末尾の .md と前のフォルダーは除く）',
   'decision-check-date': '答え合わせの日として受け付けるか（decisionCheckDateAllowed）。明日から731日以内',
+  'decided-text': '選択肢を使わずに書く決めたこと（decidedTextSchema。100文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
+  'decided-label': '解決の記録に残した決めたこと（item-resolutionsのdecided）を、経緯に示す文（decisionLabel）',
   'project-resume-date': '休止したプロジェクトの再開を考える日として受け付けるか（projectResumeDateAllowed）。決めた日の翌日から731日以内',
   'someday-stale': '「いつかやる」の行を見直していないと数えるか（somedayStale）。見直してから30日以上か、見直した記録がない行。再開を考える日を決めたプロジェクトは数えない',
   'progress-stale': '取りかかり中が止まっているか（progressStale・progressTouched）。印の更新・作業したAIの名指し・項目についてのメモの最後の日から14日以上',
@@ -131,6 +133,10 @@ export function buildRuleCases(core) {
     add('elapsed-label', `${from}..${to}`, { from, to }, core.elapsedLabel(from, to));
   for (const date of ['2026-12-21', '2026-12-22', '2028-12-21', '2028-12-22', '2026-12-20', '2026-02-30'])
     add('decision-check-date', date, { date, today: '2026-12-21' }, core.decisionCheckDateAllowed(date, '2026-12-21'));
+  for (const [name, text] of [['plain', '知り合いにだけ渡す'], ['empty', ''], ['spaces', '  '], ['lead', ' 直接渡す'], ['trail', '直接渡す\u3000'], ['newline', '一\n二'], ['tab', '一\t二'], ['separator', '区切り\u2028です'], ['max', 'あ'.repeat(100)], ['over', 'あ'.repeat(101)], ['emoji', '🎯'.repeat(100)], ['emoji-over', '🎯'.repeat(101)]])
+    add('decided-text', name, { text }, core.decidedTextSchema.safeParse(text).success);
+  for (const [name, decided] of [['text', { text: '知り合いにだけ渡す' }], ['reason', { text: '知り合いにだけ渡す', reason: '感想を先に聞きたい' }], ['passed', { text: '来年まで待つ', passed: ['ストアで配る', '直接渡す'] }], ['both', { text: '来年まで待つ', reason: '手が足りない', passed: ['ストアで配る'] }]])
+    add('decided-label', name, { decided }, core.decisionLabel(core.decisionsByResolution([], [{ id: 'RES-01JABCDEFGHJKMNPQRSTVWXYZ0', decided }]).get('RES-01JABCDEFGHJKMNPQRSTVWXYZ0')));
   for (const date of ['2026-12-22', '2026-12-23', '2028-12-22', '2028-12-23', '2026-12-21', '2027-02-29'])
     add('project-resume-date', date, { date, decided_on: '2026-12-22' }, core.projectResumeDateAllowed(date, '2026-12-22'));
   for (const [name, reviewed, resume_on] of [['29-days', '2026-11-23', null], ['30-days', '2026-11-22', null], ['never', null, null], ['resume-later', '2026-01-01', '2027-03-01'], ['resume-due', '2026-01-01', '2026-12-22'], ['never-with-resume', null, '2027-03-01']])

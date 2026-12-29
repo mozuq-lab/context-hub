@@ -1,30 +1,30 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
-import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
+import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
 import { effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
 import { waitingDays } from './item-waits.js';
+import { DECISION_REASON_CHARS, ITEM_OPTIONS_MAX, OPTION_LABEL_CHARS, decidedTextSchema, decisionReasonSchema, oneLine } from './item-decided-fields.js';
 import type { HubConfig } from './types.js';
+
+export { DECIDED_CHARS, DECISION_REASON_CHARS, ITEM_OPTIONS_MAX, OPTION_LABEL_CHARS, decidedSchema, decidedTextSchema, decisionReasonSchema } from './item-decided-fields.js';
 
 /**
  * NOWの「未解決」の項目に本人が並べた選択肢（「AとBのどちらにするか」を比べて決めるための候補）。
  * 選択肢は2〜4個で、それぞれ名前と、任意の良い点・気になる点のひとことを持つ。sinceは最初に並べた日（並べ直しても変えない）。
  * 決めるときは、完了・解決の報告（item-resolution）に選んだ選択肢の名前と理由を添える。決めた記録は、そのときの選択肢の並びに
  * decision（選んだ名前・理由・解決の記録ID）を足した記録としてここに残し、経緯（HISTORY.md）と項目の詳細に「◯◯にした」として示す。
+ * 選択肢を並べていない未解決や、並べた案のどれでもないものに決めたときは、本人が決めたことを1行で書ける。こちらは解決の記録（item-resolutions）の
+ * decidedに残し（選択肢の並びがなくても残せるように）、表示では選択肢から決めたものと同じに扱う（decisionsByResolution）。
  * AIは選択肢を作らず、選ばない。選択肢は本人のためのもので、NOW.md（別AI向けのcontext・bundleの元）と整理用のモデルへ渡す資料には
  * 載せない。NOWには「選択肢N個」の件数だけを示し、中身は項目一覧（now-items）・項目の詳細・アプリにだけ示す（決めた選択肢と理由・見送った案はHISTORY.mdにも残す）。
  * 並べられるのはプロジェクトの「未解決」の項目だけ（次の一手・プロジェクト未定の行動は、決めることではなくやることのため）。
  */
 export const ITEM_OPTIONS_MIN = 2;
-export const ITEM_OPTIONS_MAX = 4;
-export const OPTION_LABEL_CHARS = 40;
 export const OPTION_NOTE_CHARS = 80;
-export const DECISION_REASON_CHARS = 200;
 /** 選択肢を並べてから、この日数がたっても決めていない未解決を、週次レビューに「決めかねている問い」として出す。 */
 export const OPTIONS_UNDECIDED_DAYS = 14;
 
-const oneLine = (name: string, max: number) => z.string().min(1, `${name}が空です`).max(max, `${name}は${max}文字以内にしてください`)
-  .regex(/^[^\p{Cc}\u2028\u2029]+$/u, `${name}は1行で書いてください`).refine(v => v.trim() === v, `${name}の前後に空白は付けられません`);
 /** 選択肢1つ。labelは名前、prosは良い点、consは気になる点（どちらも任意）。 */
 export const itemOptionSchema = z.object({ label: oneLine('選択肢の名前', OPTION_LABEL_CHARS), pros: oneLine('良い点', OPTION_NOTE_CHARS).optional(), cons: oneLine('気になる点', OPTION_NOTE_CHARS).optional() }).strict();
 export type ItemOption = z.infer<typeof itemOptionSchema>;
@@ -34,8 +34,6 @@ export const itemOptionListSchema = z.array(itemOptionSchema).min(ITEM_OPTIONS_M
 /** 印の全体。sinceは最初に並べた日（設定のタイムゾーンでの暦日）、listは選択肢の並び。 */
 export const itemOptionsSchema = z.object({ since: scheduleDateSchema, list: itemOptionListSchema }).strict();
 export type ItemOptions = z.infer<typeof itemOptionsSchema>;
-/** 決めた理由のひとこと。1行で、制御文字を含めず、前後に空白を付けない。 */
-export const decisionReasonSchema = oneLine('理由', DECISION_REASON_CHARS);
 const resolutionIdSchema = z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/);
 /** 決めた記録。chosenは選んだ選択肢の名前、reasonは理由（任意）、resolutionは同時に書いた解決の記録のID。 */
 export const itemDecisionSchema = z.object({ chosen: oneLine('選んだ選択肢', OPTION_LABEL_CHARS), reason: decisionReasonSchema.optional(), resolution: resolutionIdSchema }).strict();
@@ -58,8 +56,8 @@ export const optionsCleared = (r: Pick<ItemOptionsRecord, 'options'>) => r.optio
 /** 項目一覧（now-items）に載せる選択肢。idは効いている記録。 */
 export interface NowItemOptions { id: string; since: string; list: ItemOption[] }
 
-/** 断った理由。not-open: 未解決ではない / unassigned: プロジェクト未定の行 / no-options: 選択肢を並べていない / choice-missing: 選んだ名前が今の並びにない / not-resolve: 解決以外の報告に選択肢を添えた。 */
-export const itemOptionsRefusalCauses = ['not-open', 'unassigned', 'no-options', 'choice-missing', 'not-resolve'] as const;
+/** 断った理由。not-open: 未解決ではない / unassigned: プロジェクト未定の行 / no-options: 選択肢を並べていない / choice-missing: 選んだ名前が今の並びにない / not-resolve: 解決以外の報告に選択肢を添えた / decided-target: 決めたことを、プロジェクトの未解決を解決にする以外の報告に添えた。 */
+export const itemOptionsRefusalCauses = ['not-open', 'unassigned', 'no-options', 'choice-missing', 'not-resolve', 'decided-target'] as const;
 export type ItemOptionsReason = { code: 'options-refused'; cause: typeof itemOptionsRefusalCauses[number] };
 export class ItemOptionsError extends Error {
   constructor(readonly reason: ItemOptionsReason) { super(itemOptionsMessage(reason)); this.name = 'ItemOptionsError'; }
@@ -71,6 +69,7 @@ export function itemOptionsMessage(reason: ItemOptionsReason): string {
     case 'no-options': return 'この項目には選択肢が並んでいません。同期して今の項目を確かめてください。';
     case 'choice-missing': return '選んだ選択肢が、今の並びにありません。別の端末などで選択肢が直された可能性があります。同期して今の選択肢から選び直してください。';
     case 'not-resolve': return '選んだ選択肢を添えられるのは、解決にするときだけです。';
+    case 'decided-target': return '決めたことを書けるのは、プロジェクトの「未解決」を解決にするときだけです。次の一手とプロジェクト未定の行は、そのまま完了にしてください。';
   }
 }
 
@@ -108,11 +107,13 @@ export const optionsLabel = (options: Pick<NowItemOptions, 'list'>): string => `
 /** 選択肢を並べてOPTIONS_UNDECIDED_DAYS日以上たっても決めていないか（週次レビューで、決める・選択肢を直す・外すを選ぶ）。 */
 export const optionsUndecided = (options: Pick<NowItemOptions, 'since'>, today: string): boolean => waitingDays(options.since, today) >= OPTIONS_UNDECIDED_DAYS;
 
-/** 解決の記録に結び付いた決めた記録（その解決が選択肢から決めたものでなければundefined）。 */
-export interface ResolvedDecision { chosen: ItemOption; reason?: string; others: ItemOption[]; id: string }
-/** 決めた記録を、解決の記録IDで引く表。経緯（HISTORY.md）と項目の詳細で、解決の行に「◯◯にした」を添えるのに使う。 */
-export function decisionsByResolution(records: readonly ItemOptionsRecord[]): Map<string, ResolvedDecision> {
+/** 解決に結び付いた決めたこと（ふつうに解決にしただけならない）。writtenは、選択肢から選ばずに本人が書いたもの（chosen.labelが書いた文で、othersは並んでいた選択肢）。idは残した記録のID。 */
+export interface ResolvedDecision { chosen: ItemOption; reason?: string; others: ItemOption[]; id: string; written?: true }
+/** 決めたことを、解決の記録IDで引く表。選択肢から決めた記録と、解決の記録に本人が書いた決めたことを合わせる。経緯（HISTORY.md）と項目の詳細で、解決の行に「◯◯にした」を添えるのに使う。 */
+export function decisionsByResolution(records: readonly ItemOptionsRecord[], resolutions: readonly Pick<ItemResolution, 'id' | 'decided'>[]): Map<string, ResolvedDecision> {
   const result = new Map<string, ResolvedDecision>();
+  for (const { id, decided } of resolutions) if (decided)
+    result.set(id, { chosen: { label: decided.text }, ...(decided.reason !== undefined ? { reason: decided.reason } : {}), others: (decided.passed ?? []).map(label => ({ label })), id, written: true });
   for (const r of records) {
     if (!r.decision || !r.options) continue;
     const chosen = r.options.list.find(o => o.label === r.decision!.chosen)!;
@@ -124,6 +125,9 @@ export function decisionsByResolution(records: readonly ItemOptionsRecord[]): Ma
 export function decisionLabel(d: Pick<ResolvedDecision, 'chosen' | 'reason' | 'others'>): string {
   return `「${d.chosen.label}」にした${d.reason ? `（理由: ${d.reason}）` : ''}${d.others.length ? `。見送った案: ${d.others.map(o => o.label).join('・')}` : ''}`;
 }
+
+/** 本人のメモを含めないときに、解決の行に添える文（何に決めたかは示さない）。 */
+export const decisionHowLabel = (d: Pick<ResolvedDecision, 'written'>): string => d.written ? '決めたことを書いた' : '並べた選択肢から決めた';
 
 /** 選択肢を置く項目の確かめ（プロジェクトの、未解決の、片付いていない項目）。 */
 function assertOptionsTarget(projectId: string, item: Pick<NowItem, 'section'>): void {
@@ -189,9 +193,18 @@ export async function setItemOptions(config: HubConfig, request: ItemOptionsRequ
   });
 }
 
-/** 決めるときに解決の報告へ添えるもの。chosenは選んだ選択肢の名前、reasonは理由（任意）。 */
+/** 選択肢から決めるときに解決の報告へ添えるもの。chosenは選んだ選択肢の名前、reasonは理由（任意）。 */
 export const decisionRequestSchema = z.object({ chosen: oneLine('選んだ選択肢', OPTION_LABEL_CHARS), reason: decisionReasonSchema.optional() }).strict();
 export type DecisionRequest = z.infer<typeof decisionRequestSchema>;
+/** 選択肢を使わずに決めたことを書くときに、解決の報告へ添えるもの。decidedは決めたこと、reasonは理由（任意）。 */
+export const writtenDecisionSchema = z.object({ decided: decidedTextSchema, reason: decisionReasonSchema.optional() }).strict();
+export type WrittenDecision = z.infer<typeof writtenDecisionSchema>;
+
+/** 項目に今効いている選択肢の名前（Writerロック内）。決めたことを書いて解決にするとき、見送った案として残す。 */
+export async function optionLabelsLocked(vault: Vault, projectId: string, item: Pick<NowItem, 'key'>, items: NowItem[], resolvedKeys: { has(key: string): boolean }): Promise<string[]> {
+  const current = effectiveItemRecords((await readItemOptions(vault)).records, projectId, items, resolvedKeys, optionsCleared).byKey.get(item.key);
+  return current?.options?.list.map(o => o.label) ?? [];
+}
 
 /**
  * Writerロック内で、解決の報告に添えた「決めた記録」を用意する（item-resolutions.tsのsetItemResolutionから呼ぶ）。

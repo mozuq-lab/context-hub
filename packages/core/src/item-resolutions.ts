@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { foldEntrySchema, foldProposalSchema } from './item-folds.js';
 import { projectCurrentIdSchema, projectCurrentLinesSchema } from './project-current.js';
+import { decidedSchema } from './item-decided-fields.js';
 import { nowItemQuestionSchema } from './item-question-fields.js';
 import { ulid } from 'ulid';
 import { Vault, hash, readOncePerLock } from './storage.js';
@@ -55,7 +56,10 @@ export const itemResolutionSchema = z.object({
   text: z.string().max(4000), input_id: inputIdSchema, action: z.enum(itemActions), source: z.string().min(1).max(200),
   source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
   reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional(), not_doing_line: notDoingLineSchema.optional(),
-}).strict().refine(exclusionFields, '理由は誤りとして外す記録にだけ指定します（やらないことに当たる行は、その理由のときだけ）');
+  // 未解決を解決にしたときに本人が書いた決めたこと（選択肢から選んだときはここではなくitem-optionsに残す）。
+  decided: decidedSchema.optional(),
+}).strict().refine(exclusionFields, '理由は誤りとして外す記録にだけ指定します（やらないことに当たる行は、その理由のときだけ）')
+  .refine(r => r.decided === undefined || (r.action === 'resolve' && r.section === 'open'), '決めたことは、未解決を解決にした記録にだけ書きます');
 export type ItemResolution = z.infer<typeof itemResolutionSchema>;
 const nowItemSchema = z.object({
   key: digest, section: z.enum(itemSections), label: z.string().max(200), text: z.string().max(4000), input_id: inputIdSchema,
@@ -270,12 +274,12 @@ export async function readNowItems(vault: Vault, projectId: string): Promise<Now
 export interface ItemResolutionRequest {
   projectId: string; itemKey: string; action: ItemAction; source: string; sourceEventId?: string; /** 誤りとして外す理由（action: exclude のときだけ、必須）。 */ reason?: ExclusionReason; /** 本人の一言（任意）。 */ note?: string;
   /** やらないことに当たるとして外すときの、当たった行（reason: out-of-scope のときだけ、必須。今のproject.mdのnot_doingの行であること）。 */ notDoingLine?: string;
-  /** 並べた選択肢から決めて解決にするときの、選んだ選択肢の名前と理由（action: resolve の未解決だけ。item-options.ts）。 */ decision?: { chosen: string; reason?: string };
+  /** 決めて解決にするときの、並べた選択肢から選んだ名前（chosen）か本人が書いた決めたこと（decided）と、理由（action: resolve のプロジェクトの未解決だけ。item-options.ts）。 */ decision?: { chosen: string; reason?: string } | { decided: string; reason?: string };
   /** 答え合わせの日（action: resolve のプロジェクトの未解決だけ。明日から2年以内。item-decision-checks.ts）。 */ checkOn?: string;
   /** 今日（検証用）。 */ now?: Date;
 }
 export interface ItemResolutionResult { projectId: string; itemKey: string; action: ItemAction; resolutionId: string; deduped: boolean }
-const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), notDoingLine: notDoingLineSchema.optional(), decision: z.object({ chosen: z.string(), reason: z.string().optional() }).strict().optional(), checkOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), now: z.date().optional() }).strict();
+const requestSchema = z.object({ projectId: itemScopeSchema, itemKey: digest, action: z.enum(itemActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteRequestSchema.optional(), notDoingLine: notDoingLineSchema.optional(), decision: z.union([z.object({ chosen: z.string(), reason: z.string().optional() }).strict(), z.object({ decided: z.string(), reason: z.string().optional() }).strict()]).optional(), checkOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), now: z.date().optional() }).strict();
 
 /**
  * 直近に生成したNOW項目の一覧にある項目だけを、完了・解決にする、誤りとして外す、または未解決へ戻す。
@@ -291,10 +295,12 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
   // プロジェクト未定の行は、メモの読み直しや関連の変更をしない。外す理由は「もう古い」（行動ではない・もうやらない）だけ。
   if (unassigned && r.action === 'exclude' && r.reason !== UNASSIGNED_EXCLUSION_REASON) throw new Error('プロジェクト未定の行は、「もう古い」としてだけ外せます（メモの読み直しはしません）');
   const { rebuildUnassignedLocked } = unassigned ? await import('./unassigned-actions.js') : { rebuildUnassignedLocked: undefined };
-  // 選択肢から決める報告は、決めた記録（item-options）も書く。item-options.tsはこのファイルを読み込むため、循環を避けて遅延読込する。
+  // 選択肢から決める報告は、決めた記録（item-options）も書く。本人が書いた決めたことは、解決の記録そのものに残す。item-options.tsはこのファイルを読み込むため、循環を避けて遅延読込する。
   const decide = r.decision ? await import('./item-options.js') : undefined;
-  if (decide && r.action !== 'resolve') throw new decide.ItemOptionsError({ code: 'options-refused', cause: 'not-resolve' });
-  const decision = decide && r.decision ? decide.decisionRequestSchema.parse(r.decision) : undefined;
+  if (decide && r.action !== 'resolve') throw new decide.ItemOptionsError({ code: 'options-refused', cause: 'decided' in r.decision! ? 'decided-target' : 'not-resolve' });
+  const decision = decide && r.decision && 'chosen' in r.decision ? decide.decisionRequestSchema.parse(r.decision) : undefined;
+  const written = decide && r.decision && 'decided' in r.decision ? decide.writtenDecisionSchema.parse(r.decision) : undefined;
+  if (decide && written && unassigned) throw new decide.ItemOptionsError({ code: 'options-refused', cause: 'decided-target' });
   // 答え合わせの日を添えた報告は、答え合わせの記録（item-decision-checks）も解決の記録より先に書く。
   const check = r.checkOn !== undefined ? await import('./item-decision-checks.js') : undefined;
   if (check && (r.action !== 'resolve' || unassigned)) throw new check.DecisionCheckError({ code: 'decision-check-refused', cause: 'target' });
@@ -316,12 +322,12 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
       // 再送の照合は記録のままで行う（受け付けた後にプロジェクトが統合されても、同じ依頼として扱う）。
       const previous = (await readItemResolutions(vault, { raw: true })).find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
-        if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey || previous.action !== r.action || previous.reason !== r.reason || previous.note !== r.note || previous.not_doing_line !== r.notDoingLine) throw new Error('同じ受付IDで別の解決報告が記録されています');
+        if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey || previous.action !== r.action || previous.reason !== r.reason || previous.note !== r.note || previous.not_doing_line !== r.notDoingLine || previous.decided?.text !== written?.decided || previous.decided?.reason !== written?.reason) throw new Error('同じ受付IDで別の解決報告が記録されています');
         // 決めた記録は解決の記録より先に書くので、解決の記録があれば決めた記録もある。同じ決め方かを確かめる。
         if (decision || previous.action === 'resolve') {
           const { readItemOptions } = decide ?? await import('./item-options.js');
-          const written = (await readItemOptions(vault, { raw: true })).records.find(x => x.decision?.resolution === previous.id);
-          if ((written?.decision?.chosen ?? null) !== (decision?.chosen ?? null) || written?.decision?.reason !== decision?.reason) throw new Error('同じ受付IDで別の解決報告が記録されています');
+          const recorded = (await readItemOptions(vault, { raw: true })).records.find(x => x.decision?.resolution === previous.id);
+          if ((recorded?.decision?.chosen ?? null) !== (decision?.chosen ?? null) || recorded?.decision?.reason !== decision?.reason) throw new Error('同じ受付IDで別の解決報告が記録されています');
           // 答え合わせの日も解決の記録より先に書くので、同じ日かを確かめる。
           const { readDecisionChecks } = check ?? await import('./item-decision-checks.js');
           const checked = (await readDecisionChecks(vault, { raw: true })).records.find(x => x.resolution === previous.id && x.outcome === null);
@@ -343,6 +349,7 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     if (r.action === 'exclude' && item.action && r.reason !== 'outdated') throw new Error('本人が追加した行動は、「もう古い」としてだけ外せます（読み違い・別のプロジェクトの話・やらないと決めたことはAIの読み取りに使います）');
     // 「やらないと決めたこと」は、今の定義にある行に当たるときだけ（行を消した・書き換えた後の依頼は、定義を確かめ直してもらう）。
     if (r.notDoingLine !== undefined && !notDoingLines(projects.find(p => p.id === r.projectId)?.not_doing).includes(r.notDoingLine)) throw new ProjectChangeError('changed', 'やらないことの行が見つかりません。プロジェクトの定義を確かめ直してください');
+    if (decide && written && item.section !== 'open') throw new decide.ItemOptionsError({ code: 'options-refused', cause: 'decided-target' });
     let id = `RES-${ulid()}`;
     const superseded = (resolution: string) => records.some(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.id > resolution);
     // 答え合わせの日は、同じ受付IDで先に書いた記録がなければ確かめる（書いた後の停止からの再送は、日が過ぎても同じ記録を使う）。
@@ -360,10 +367,13 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
       const prepared = await check.prepareDecisionCheckLocked(vault, { projectId: r.projectId, item, checkOn: r.checkOn!, resolutionId: id, source: r.source, ...(r.sourceEventId ? { sourceEventId: r.sourceEventId } : {}) });
       if (prepared) await check.writeDecisionCheckLocked(vault, prepared);
     }
+    // 並んでいた選択肢は、見送った案として名前だけを残す（書いた文と同じ名前の選択肢は、選んだものなので除く）。
+    const passed = decide && written ? (await decide.optionLabelsLocked(vault, r.projectId, item, items!.items, activeResolutions(records, r.projectId))).filter(label => label !== written.decided) : [];
     const record: ItemResolution = {
       schema_version: 1, id, project_id: r.projectId, item_key: r.itemKey, section: item.section, text: item.text, input_id: item.input_id,
       action: r.action, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
       ...(r.reason ? { reason: r.reason } : {}), ...(r.note ? { note: r.note } : {}), ...(r.notDoingLine !== undefined ? { not_doing_line: r.notDoingLine } : {}),
+      ...(written ? { decided: { text: written.decided, ...(written.reason !== undefined ? { reason: written.reason } : {}), ...(passed.length ? { passed } : {}) } } : {}),
     };
     if (!await vault.create(`${resolutionDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('解決記録が競合しました');
     await rebuild(wide(record, active));

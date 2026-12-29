@@ -11,7 +11,7 @@ import { dueFirmnessLabels, repeatLabel, repeatOfListed } from '../item-schedule
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { unfoldItem } from '../item-folds.js';
 import { Vault, hash } from '../storage.js';
-import { DECISION_REASON_CHARS, decisionsByResolution, readItemOptions } from '../item-options.js';
+import { DECIDED_CHARS, DECISION_REASON_CHARS, decisionsByResolution, readItemOptions } from '../item-options.js';
 import { DECISION_CHECK_MAX_DAYS, DECISION_CHECK_NOTE_CHARS, answerDecisionCheck, decisionCheckViews, readDecisionChecks, type DecisionCheckOutcome } from '../item-decision-checks.js';
 import { todayIn } from '../item-schedules.js';
 import { readDueLoad } from '../today.js';
@@ -77,20 +77,23 @@ function loadCommand(item: Command, config: LoadConfig): void {
 
 function resolveCommands(item: Command, config: LoadConfig): void {
   for (const action of ['resolve', 'reopen'] as const) {
-    const command = item.command(`${action} <project> <key>`).description(action === 'resolve' ? `項目を完了・解決にする。未解決に並べた選択肢（item options）から決めるときは--chooseで選んだ選択肢の名前を添える（経緯に「◯◯にした」と見送った案が残る）` : '解決済み、または誤りとして外した項目を未解決へ戻す');
+    const command = item.command(`${action} <project> <key>`).description(action === 'resolve' ? `項目を完了・解決にする。未解決に並べた選択肢（item options）から決めるときは--chooseで選んだ選択肢の名前を、選択肢を使わずに決めたときは--decidedで決めたことを添える（経緯に「◯◯にした」と見送った案が残る）` : '解決済み、または誤りとして外した項目を未解決へ戻す');
     if (action === 'resolve') command
       .option('--choose <label>', '並べた選択肢から選んだ選択肢の名前（選択肢を並べた未解決だけ）')
-      .option('--reason <text>', `選んだ理由（任意・1行${DECISION_REASON_CHARS}文字以内。--chooseと一緒に使う）`)
+      .option('--decided <text>', `決めたこと（1行${DECIDED_CHARS}文字以内。選択肢を並べていなくても書ける。プロジェクトの未解決だけで、--chooseとは一緒に使えない）`)
+      .option('--reason <text>', `決めた理由（任意・1行${DECISION_REASON_CHARS}文字以内。--chooseか--decidedと一緒に使う）`)
       .option('--check-on <date>', `答え合わせの日（YYYY-MM-DD か 1m・3m のような月数。未解決を解決にするときだけ。その日にHOMEの「答え合わせ」に出る）`);
     command
       .requiredOption('--confirm', '項目を確認した本人による報告')
-      .action(async (id, key, opts: { choose?: string; reason?: string; checkOn?: string }) => {
-        if (opts.reason !== undefined && opts.choose === undefined) throw new Error('--reasonは--chooseと一緒に指定してください');
+      .action(async (id, key, opts: { choose?: string; decided?: string; reason?: string; checkOn?: string }) => {
+        if (opts.choose !== undefined && opts.decided !== undefined) throw new Error('--chooseと--decidedは、どちらか1つを指定してください');
+        if (opts.reason !== undefined && opts.choose === undefined && opts.decided === undefined) throw new Error('--reasonは、--chooseか--decidedと一緒に指定してください');
         const c = await config(), vault = new Vault(c);
         const checkOn = opts.checkOn === undefined ? undefined : checkOnArg(opts.checkOn, todayIn(c.timezone));
         // 直前の記録を含めて受付IDにする。直前がCLIの同じ操作なら同じ受付IDで再送し、記録後の停止から回復する。
-        // 選択肢から決めるときは、内容の短いハッシュも受付IDに入れる（決めた記録を書いた後の停止から、同じ内容の再送で回復する）。
-        const decision = opts.choose !== undefined ? { chosen: opts.choose, ...(opts.reason !== undefined ? { reason: opts.reason } : {}) } : undefined;
+        // 決めたことを添えるときは、内容の短いハッシュも受付IDに入れる（決めた記録を書いた後の停止から、同じ内容の再送で回復する）。
+        const reason = opts.reason !== undefined ? { reason: opts.reason } : {};
+        const decision = opts.choose !== undefined ? { chosen: opts.choose, ...reason } : opts.decided !== undefined ? { decided: opts.decided, ...reason } : undefined;
         const tag = decision || checkOn ? `:${hash(JSON.stringify({ ...decision, ...(checkOn ? { checkOn } : {}) })).slice(0, 16)}` : '';
         const last = (await readItemResolutions(vault)).filter(r => r.project_id === id && r.item_key === key).at(-1);
         const event = last && last.source === 'cli' && last.action === action && last.source_event_id && (/:[0-9a-f]{16}$/.exec(last.source_event_id)?.[0] ?? '') === tag ? last.source_event_id : `cli:${key}:${action}:${last?.id ?? 'none'}${tag}`;
@@ -225,7 +228,7 @@ function decisionCheckCommands(item: Command, config: LoadConfig): void {
     .option('--answered', '答えた答え合わせを出す')
     .action(async (opts: { answered?: boolean }) => {
       const c = await config(), vault = new Vault(c);
-      const views = decisionCheckViews((await readDecisionChecks(vault)).records, await readItemResolutions(vault), decisionsByResolution((await readItemOptions(vault)).records), c.timezone);
+      const resolutions = await readItemResolutions(vault), views = decisionCheckViews((await readDecisionChecks(vault)).records, resolutions, decisionsByResolution((await readItemOptions(vault)).records, resolutions), c.timezone);
       const today = todayIn(c.timezone);
       output((opts.answered ? views.answered : views.pending).map(v => ({ ...v, due: v.outcome === 'good' || v.outcome === 'bad' ? false : v.checkOn <= today })));
     });

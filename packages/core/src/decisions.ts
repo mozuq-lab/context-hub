@@ -5,7 +5,7 @@ import { assertNotMerged, mergeTargets, projectIdSchema, readProjects } from './
 import { lifecycleOf } from './project-status.js';
 import { ItemTargetError, activeResolutions, itemKeySchema, readItemResolutions, readNowItems, type ItemResolution, type NowItem } from './item-resolutions.js';
 import { scheduleDateSchema, todayIn } from './item-schedules.js';
-import { DECISION_REASON_CHARS, OPTION_LABEL_CHARS, decisionsByResolution, readItemOptions, type ItemOptionsRecord } from './item-options.js';
+import { DECIDED_CHARS, DECISION_REASON_CHARS, OPTION_LABEL_CHARS, decisionsByResolution, readItemOptions, type ItemOptionsRecord } from './item-options.js';
 import { DECISION_CHECK_NOTE_CHARS, decisionCheckOutcomeLabels, elapsedLabel, latestDecisionChecks, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { ideaGrams } from './idea-links.js';
 import { clipText } from './markdown-text.js';
@@ -14,7 +14,7 @@ import type { HubConfig, Project } from './types.js';
 
 /**
  * 決めたことの一覧と、同じ問いの蒸し返しの検出。モデルは使わず、今ある記録（完了・解決の報告・選択肢から決めた記録・答え合わせ）から組み立てる。
- * - 一覧に入れるのは、選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決。ふつうに解決にしただけのものは件数と直近の数件だけを持ち、
+ * - 一覧に入れるのは、選択肢から決めた未解決と、本人が決めたことを書いて解決にした未解決と、答え合わせの日を付けて解決にした未解決。ふつうに解決にしただけのものは件数と直近の数件だけを持ち、
  *   本人が「決めたことに入れる」を選ぶと加わる（外すこともできる）。
  * - 今の未解決が、同じプロジェクトの前に決めた問いとよく似ていれば「前に決めています」として示す。自動では何も変えず、本人が
  *   「前の結論のまま」（今までの解決の報告。考え直すとした後なら、先にkeepで取り消す）・「考え直す」・「別の問い」を選ぶ。
@@ -149,10 +149,10 @@ const checkSchema = z.object({
   /** waiting: まだ答えていない（「まだ分からない」で延ばしたものを含む） / good: よかった / bad: まずかった。 */ state: z.enum(['waiting', 'good', 'bad']),
   check_on: scheduleDateSchema, note: z.string().max(DECISION_CHECK_NOTE_CHARS).optional(), answered_on: scheduleDateSchema.optional(),
 }).strict();
-/** 決めたこと1件。questionは解決した未解決の本文。chosen・reason・passed（見送った案の名前）は選択肢から決めたときだけ。redecidedは、後で決め直した結論とその日。 */
+/** 決めたこと1件。questionは解決した未解決の本文。chosen・reason・passed（見送った案の名前）は、選択肢から決めたか、本人が決めたことを書いたときだけ（書いたときのchosenは書いた文で、選択肢の名前より長いことがある）。redecidedは、後で決め直した結論とその日。 */
 const decisionEntrySchema = z.object({
   resolution_id: decisionResolutionIdSchema, project_id: projectIdSchema, item_key: digest, input_id: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/), question: z.string().max(4000), decided_on: scheduleDateSchema,
-  chosen: z.string().max(OPTION_LABEL_CHARS).optional(), reason: z.string().max(DECISION_REASON_CHARS).optional(), passed: z.array(z.string().max(OPTION_LABEL_CHARS)).optional(),
+  chosen: z.string().max(DECIDED_CHARS).optional(), reason: z.string().max(DECISION_REASON_CHARS).optional(), passed: z.array(z.string().max(OPTION_LABEL_CHARS)).optional(),
   check: checkSchema.optional(), redecided: z.object({ resolution_id: decisionResolutionIdSchema, on: scheduleDateSchema }).strict().optional(),
 }).strict();
 export type DecisionEntry = z.infer<typeof decisionEntrySchema>;
@@ -189,7 +189,7 @@ function latestReplies(marks: readonly DecisionMark[], question: QuestionOf): Ma
 
 /** プロジェクトごとの決めたこと（新しい順）。記録は統合先に読み替えたものを渡す（marksは記録のまま。解決の記録IDで結ぶ）。 */
 export function collectDecisions({ resolutions, options, checks, marks, timezone }: DecisionSources): Map<string, ProjectDecisions> {
-  const chosen = decisionsByResolution(options), checked = latestDecisionChecks(checks), live = new Set([...activeResolutions([...resolutions]).values()].map(r => r.id));
+  const chosen = decisionsByResolution(options, resolutions), checked = latestDecisionChecks(checks), live = new Set([...activeResolutions([...resolutions]).values()].map(r => r.id));
   const listed = new Map<string, boolean>();
   for (const m of marks) if (m.action === 'include' || m.action === 'exclude') listed.set(m.resolution, m.action === 'include');
   // 「考え直す」は、その後の最初の解決1回だけに効く（同じ本文の未解決がまた出て、ふつうに解決にしただけなら決め直しではない）。
@@ -334,7 +334,7 @@ export async function decisionsSection(config: HubConfig, vault: Vault, projectI
 export async function decisionsReport(config: HubConfig, projectId: string, { personal, limit = 50, offset = 0 }: { personal: boolean; limit?: number; offset?: number }): Promise<string> {
   const found = await readProjectDecisions(config, new Vault(config), projectId), all = [...found.current, ...found.redecided], shown = all.slice(offset, offset + limit), rest = all.length - offset - shown.length;
   const lines = [`# 決めたこと（今の結論${found.current.length}件・決め直した前の結論${found.redecided.length}件）`, ''];
-  if (!all.length) lines.push('決めたことの記録はありません。選択肢から決めた未解決と、答え合わせの日を付けて解決にした未解決が、ここに並びます。');
+  if (!all.length) lines.push('決めたことの記録はありません。選択肢から決めた・決めたことを書いた未解決と、答え合わせの日を付けて解決にした未解決が、ここに並びます。');
   else if (!shown.length) lines.push('この位置から後ろに記録はありません。');
   lines.push(...shown.map(d => `- ${decisionText(hideDecision(config, d), personal)}（${d.input_id}）`));
   if (rest > 0) lines.push('', `ほか${rest}件（offset: ${offset + shown.length} で続きを読めます）`);
@@ -381,8 +381,8 @@ export async function setDecisionMark(config: HubConfig, request: DecisionMarkRe
       if (!item || item.section !== 'open') throw new ItemTargetError({ code: 'item-missing' }, 'NOWに該当する未解決がありません。最新のNOWで確認してください');
       const closed = activeResolutions(resolutions, r.projectId).get(r.itemKey);
       // 「前の結論のまま」は、keepと解決の報告を続けて送る。受付はパス順なので、解決が先でもkeepを受け付け、決め直しとして残さない
-      // （選択肢から決めた解決は、本人が新しい結論を選んでいるので取り消さない）。
-      const kept = r.action === 'keep' && closed?.action === 'resolve' && !decisionsByResolution((await readItemOptions(vault)).records).has(closed.id);
+      // （選択肢から決めた・決めたことを書いた解決は、本人が新しい結論を出しているので取り消さない）。
+      const kept = r.action === 'keep' && closed?.action === 'resolve' && !decisionsByResolution((await readItemOptions(vault)).records, resolutions).has(closed.id);
       if (closed && !kept) throw new ItemTargetError({ code: 'item-closed', state: closed.action === 'exclude' ? 'excluded' : 'resolved' }, 'この項目は既に解決済みか、誤りとして外しています');
     } else if (r.action === 'include' && activeResolutions(resolutions, r.projectId).get(resolution.item_key)?.id !== resolution.id) throw new DecisionMarkError({ code: 'decision-mark-refused', cause: 'reopened' });
     // 別の端末や二度押しで同じ操作が重なったら、望んだ状態になっているので記録を増やさずに受け付ける。
