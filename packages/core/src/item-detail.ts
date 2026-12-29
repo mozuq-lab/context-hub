@@ -1,3 +1,4 @@
+import { undoneBy } from './answer-undos.js';
 import { readInputs } from './capture.js';
 import { locatePrerequisite, prerequisiteLists, prerequisiteState, type PrerequisiteState } from './item-blocks.js';
 import { itemEffortLabels, type ItemEffort } from './item-efforts.js';
@@ -78,7 +79,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     Promise.all(marks.map(k => read(k.kind, k.read(vault)))),
     read('round-keep', readItemRoundKeeps(vault)),
     read('resolution', readItemResolutions(vault).then(records => ({ records, problems: [] }))),
-    read('occurrence', readItemOccurrences(vault)) as unknown as Promise<ItemOccurrence[]>,
+    read('occurrence', readItemOccurrences(vault, { undone: true })) as unknown as Promise<ItemOccurrence[]>,
     read('decision-check', readDecisionChecks(vault)),
   ]);
   const records = [
@@ -196,6 +197,7 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
     case 'schedule': {
       const due = r.due, review = r.review_after, repeat = (r.repeat ?? null) as ScheduleRepeat | null;
       if (due === null && review === null) return '期日・見直す日を外した';
+      if (undoneBy(r) && isDate(due)) return `定例の回を片付けたのを取り消し、前の期日に戻した（期日 ${due}）`;
       // 定例の回を片付けると、次の期日の記録が書かれる（occurrenceは、その回を完了したか見送ったか）。
       if (r.occurrence === 'done' && isDate(due)) return `定例の今回を完了し、次の回へ進んだ（期日 ${due}）`;
       if (r.occurrence === 'skip' && isDate(due)) return `定例の今回を見送り、次の回へ進んだ（期日 ${due}）`;
@@ -216,6 +218,7 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       const steps = stepsOf(r.steps);
       if (!steps) return '手順を外した';
       if (typeof r.source_event_id === 'string' && r.source_event_id.startsWith('occurrence:')) return '定例の回を終えて、手順を最初に戻した';
+      if (undoneBy(r)) return `定例の回を片付けたのを取り消し、手順を戻した（${steps.done}/${steps.items.length}）`;
       const before = stepsOf(previous?.steps);
       if (!before) return `手順に分けた（${steps.items.length}個）`;
       const same = JSON.stringify(before.items) === JSON.stringify(steps.items);
@@ -288,6 +291,7 @@ export function historyLabel(kind: ItemHistoryKind, r: Record<string, unknown>, 
       return '続いていない定例を、そのままにした';
     case 'decision-check': {
       const note = personal && typeof r.note === 'string' ? `「${r.note}」` : '';
+      if (undoneBy(r)) return `答え合わせの答えを取り消した（答え合わせの日 ${String(r.check_on)}）`;
       if (r.outcome === null) return `答え合わせの日を付けた：${String(r.check_on)}`;
       if (r.outcome === 'unsure') return `答え合わせ：まだ分からない（次は${String(r.check_on)}）${note}`;
       return `答え合わせ：${decisionCheckOutcomeLabels[r.outcome as 'good' | 'bad']}${note}`;

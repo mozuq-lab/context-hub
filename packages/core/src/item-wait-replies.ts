@@ -9,6 +9,7 @@ import { findMention, inspectPeople, mentionExcerpt, personTerms, type Person } 
 import { keywordTermKey, keywordTerms } from './project-keyword-hints.js';
 import { redactText, secretSettings } from './secrets.js';
 import { localDate } from './happened.js';
+import { withoutUndone } from './answer-undos.js';
 import type { HubConfig, Project } from './types.js';
 
 /**
@@ -44,8 +45,8 @@ export const waitReplyDismissalSchema = z.object({
 }).strict();
 export type WaitReplyDismissal = z.infer<typeof waitReplyDismissalSchema>;
 
-/** 「違う」の記録。読めない記録はproblemsに返し、ほかの記録で一覧を作る（HOMEとdoctorで示す）。 */
-export async function readWaitReplyDismissals(vault: Vault): Promise<{ records: WaitReplyDismissal[]; problems: string[] }> {
+/** 「違う」の記録（取り消したものは除く。rawなら除かない）。読めない記録はproblemsに返し、ほかの記録で一覧を作る（HOMEとdoctorで示す）。 */
+export async function readWaitReplyDismissals(vault: Vault, options: { raw?: boolean } = {}): Promise<{ records: WaitReplyDismissal[]; problems: string[] }> {
   const records: WaitReplyDismissal[] = [], problems: string[] = [];
   for (const path of await vault.files(dismissalDir)) {
     if (!/^90_system\/wait-reply-dismissals\/WREP-[0-9A-HJKMNP-TV-Z]{26}\.json$/.test(path)) continue;
@@ -55,7 +56,8 @@ export async function readWaitReplyDismissals(vault: Vault): Promise<{ records: 
       records.push(record);
     } catch { problems.push(path); }
   }
-  return { records: records.sort((a, b) => a.id.localeCompare(b.id)), problems };
+  records.sort((a, b) => a.id.localeCompare(b.id));
+  return { records: options.raw ? records : await withoutUndone(vault, records), problems };
 }
 
 /** 連絡待ちの項目（置き場ごと）。 */
@@ -172,7 +174,7 @@ export async function dismissWaitReply(config: HubConfig, request: WaitReplyDism
       if (!project) throw new Error('プロジェクトが見つかりません');
       assertNotMerged(projects, project.id);
     }
-    const { records } = await readWaitReplyDismissals(vault);
+    const { records } = await readWaitReplyDismissals(vault, { raw: true });
     const result = (id: string, deduped: boolean): WaitReplyDismissResult => ({ projectId: r.projectId, itemKey: r.itemKey, inputId: r.inputId, dismissalId: id, deduped });
     // 一覧の作り直しは記録の後の手間で、失敗しても記録は残る（次のHOMEの作成で作り直す）。
     const rebuild = async () => { try { await rebuildWaitRepliesLocked(config, vault, r.now ?? new Date()); } catch { /* HOMEの作成で作り直し、失敗はそこで示す */ } };
@@ -184,7 +186,7 @@ export async function dismissWaitReply(config: HubConfig, request: WaitReplyDism
         return result(previous.id, true);
       }
     }
-    const same = records.find(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.input_id === r.inputId);
+    const same = (await withoutUndone(vault, records)).find(x => x.project_id === r.projectId && x.item_key === r.itemKey && x.input_id === r.inputId);
     if (same) { await rebuild(); return result(same.id, true); }
     const record: WaitReplyDismissal = { schema_version: 1, id: `WREP-${ulid()}`, project_id: r.projectId, item_key: r.itemKey, input_id: r.inputId, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
     if (!await vault.create(`${dismissalDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('「違う」の記録が競合しました');

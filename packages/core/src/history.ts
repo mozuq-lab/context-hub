@@ -15,6 +15,7 @@ import { exclusionReasonText, readItemResolutions, readNowItems, type ItemResolu
 import { readCandidateDeclines, type CandidateDecline } from './candidate-declines.js';
 import { readItemOccurrences, repeatLabel, type ItemOccurrence } from './item-schedules.js';
 import { decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
+import { withoutUndone } from './answer-undos.js';
 import { decidedText, decisionCheckOutcomeLabels, elapsedLabel, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { readProjectCreations } from './project-creations.js';
 import { readProjectDefinitionChanges } from './project-definition.js';
@@ -89,7 +90,7 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
     decisions: decisionsByResolution(await tolerant('選択肢', async () => (await readItemOptions(vault)).records), resolutions),
     declines: await tolerant('断った候補', async () => { const read = await readCandidateDeclines(vault); if (read.problems.length) throw new Error(); return read.records; }),
     // 決めたことの答え合わせ（答えた記録だけを載せる）。読めない記録があっても、読めた記録は載せる（不正な記録はHOMEとdoctorで示す）。
-    decisionChecks: await tolerant('答え合わせ', async () => (await readDecisionChecks(vault)).records),
+    decisionChecks: await tolerant('答え合わせ', async () => withoutUndone(vault, (await readDecisionChecks(vault)).records)),
     occurrences: await tolerant('定例の回', async () => { const read = await readItemOccurrences(vault); if (read.problems.length) throw new Error(); return read.records; }), statuses: await tolerant('状態の切り替え', () => readProjectStatusChanges(vault)),
     // 読めない見直しの記録は、HOMEの「失敗と競合」とdoctorで示す。
     resumes: (await readSomedayReviews(vault)).records.filter(r => r.target === 'project'),

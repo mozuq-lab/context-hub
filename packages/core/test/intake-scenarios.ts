@@ -13,7 +13,7 @@ import { MockLlm } from '../src/llm.js';
 import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { addDays, todayIn } from '../src/item-schedules.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
-import { propose } from '../src/approvals.js';
+import { propose, reject } from '../src/approvals.js';
 import { listProjectCandidates } from '../src/project-proposals.js';
 import { readGitDrafts } from '../src/git-drafts.js';
 import { runCycle } from '../src/cycle.js';
@@ -109,6 +109,10 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     const definition = async (id: string) => hash((await vault.read(`10_projects/${id}/project.md`))!);
     await accept(config, { operation: 'project-merge', project_id: 'tool', project_hash: await definition('tool'), into_id: 'hub', into_hash: await definition('hub'), confirmed: true });
     await accept(config, { operation: 'project-unmerge', project_id: 'tool', project_hash: await definition('tool'), into_id: 'hub', into_hash: await definition('hub'), confirmed: true });
+  } },
+  { name: '反映されたあとの答えの取り消しの受領記録', run: async (accept, roots) => {
+    const { config } = await workflowSetup(roots), drop = await propose(config, { claim: '使わない方針', kind: 'decision', rationale: '試し' });
+    await accept(config, { operation: 'answer-undo', answer_id: (await reject(config, drop.candidateId, drop.hash)).approvalId, confirmed: true });
   } },
   { name: '知識の候補の採用・見送り・取り下げと、方針の「まだ有効」の受領記録', run: async (accept, roots) => {
     const { config, vault } = await workflowSetup(roots);

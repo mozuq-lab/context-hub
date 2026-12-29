@@ -7,6 +7,10 @@ import { ASK_QUESTION_CHARS, askIdSchema, requestAnswer } from '../../ask.js';
 import { RESEARCH_QUESTION_CHARS, requestResearch, researchIdSchema } from '../../research.js';
 import { parsePreferencesPayload, preferenceGroups, setClientPreferences } from '../../client-preferences.js';
 import { PERSON_ALIASES_MAX, PERSON_NAME_CHARS, personActions, personChangeIdSchema, personIdSchema, setPerson } from '../../people.js';
+import { answerIdSchema, answerUndoKinds, restoredCandidateSchema } from '../../answer-undos.js';
+import { undoAnswer } from '../../answer-undo-actions.js';
+import { itemScopeSchema } from '../../item-resolutions.js';
+import { scheduleDateSchema } from '../../item-schedules.js';
 import { defineOperation } from '../operation.js';
 import { digest, requestBase } from '../fields.js';
 
@@ -60,4 +64,12 @@ export const research = defineOperation({
   result: z.object({ researchId: researchIdSchema, deduped: z.boolean() }).strict(),
   checkText: text => { if (!text.trim() || text.length > RESEARCH_QUESTION_CHARS) throw new Error(`調べることは1〜${RESEARCH_QUESTION_CHARS}文字にしてください`); },
   run: ({ config, id, packet }) => requestResearch(config, { question: packet.text, ...(packet.project ? { project: packet.project } : {}), ...(packet.records === false ? { useRecords: false } : {}), source: packet.source, sourceEventId: id, askedAt: new Date(packet.occurred_at).toISOString() }),
+});
+
+// 反映されたあとの答えを取り消す。answer_idは、答えの受領記録にある記録ID（approvalId・decisionId・dismissalId・occurrenceId・decisionCheckId）。種類はIDの頭文字で決まる。
+export const answerUndo = defineOperation({
+  operation: 'answer-undo',
+  request: z.object({ ...requestBase, operation: z.literal('answer-undo'), answer_id: answerIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ answerId: answerIdSchema, kind: z.enum(answerUndoKinds), deduped: z.boolean(), projectId: itemScopeSchema.optional(), itemKey: digest.optional(), due: scheduleDateSchema.optional(), candidates: z.array(restoredCandidateSchema).optional() }).strict(),
+  run: ({ config, id, packet }) => undoAnswer(config, { answerId: packet.answer_id, source: packet.source, sourceEventId: id }),
 });

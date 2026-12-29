@@ -1153,6 +1153,30 @@ exports[`似ているアイデアを束ねる受領記録 > idea-link 1`] = `
 "
 `;
 
+exports[`反映されたあとの答えの取り消しの受領記録 > answer-undo 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "answer-undo",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "answerId": "APR-<id1>",
+    "kind": "policy",
+    "deduped": false,
+    "candidates": [
+      {
+        "from": "CAN-<id1>",
+        "to": "CAN-<id2>"
+      }
+    ]
+  }
+}
+"
+`;
+
 exports[`整理のやり直しの受領記録 > organize-retry 1`] = `
 "{
   "schema_version": 1,

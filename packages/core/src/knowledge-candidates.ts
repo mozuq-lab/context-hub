@@ -25,12 +25,13 @@ export async function readKnowledgeDecision(vault:Vault,id:string):Promise<Knowl
 export function unavailableCandidate(id:string,path:string):ReviewCandidate{
  return{id,path,kind:'unknown',title:'候補の確認が必要です',claim:'',rationale:'',inputIds:[],candidateHash:'',status:'unavailable',warnings:['候補・承認記録の形式や同期状態を確認してください。'],reflected:false,retired:false,projectSuggestions:[],dependencies:{}};
 }
-export async function readKnowledgeCandidate(config:HubConfig,id:string):Promise<ReviewCandidate>{
+/** draftは、まだ書いていない候補の中身。書く前に、確認待ちとして選べるかを確かめるときに渡す（却下の取り消し）。 */
+export async function readKnowledgeCandidate(config:HubConfig,id:string,draft?:string):Promise<ReviewCandidate>{
  if(!/^CAN-[0-9A-HJKMNP-TV-Z]{26}$/.test(id))throw new Error('候補IDが不正です');
  const vault=new Vault(config),path=`90_system/candidates/${id}.md`,item=unavailableCandidate(id,path);
  const depend=async(p:string)=>{const raw=await reviewRead(vault,p);item.dependencies[p]=raw===undefined?null:hash(raw);return raw;};
  try{
-  const current=await depend(path),decisionPath=`90_system/approvals/APR-${id.slice(4)}.json`;
+  const current=draft??await depend(path),decisionPath=`90_system/approvals/APR-${id.slice(4)}.json`;
   await depend(decisionPath);const decision=await readKnowledgeDecision(vault,id);
   const raw=decision?.snapshot??current;if(raw===undefined)throw new Error('候補がありません');
   const parsed=parseMarkdown(raw),m=knowledgeCandidateSchema.parse(parsed.meta);

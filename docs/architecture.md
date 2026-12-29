@@ -86,6 +86,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/folds/               言い換えの似た行をAIが同じことと判定した記録（FLD-*.json）と、AIに見せた行の記録（checked.json）
 90_system/unfolds/             本人がまとめた行を分けた記録
 90_system/candidate-declines/  本人がAIの候補を「やらない」と断った・戻した記録（依頼ごとに1件）
+90_system/answer-undos/        本人が反映後の答えを取り消した記録（答えごとに1件。取り消しで書き足した記録の中身を含む）
 90_system/wait-replies.json 連絡待ちの「返事が来たかも」（派生。アプリが読む。抜き書きは伏せ字を通す）
 90_system/wait-reply-dismissals/ 本人が「違う」とした、連絡待ちの項目と根拠のメモの組
 90_system/answers/             記録に聞くの問いと答え（30日で片付ける）
