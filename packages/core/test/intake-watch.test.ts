@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { rm, unlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { workflowSetup, packet } from './workflow-fixtures.js';
@@ -8,7 +9,8 @@ import { ingest } from '../src/intake.js';
 import { IntakeWatcher, watchIntake, type IntakeWatchRun } from '../src/intake/watch.js';
 import { MockLlm } from '../src/llm.js';
 import { runCycle, cycleOutcome } from '../src/cycle.js';
-import { LockTimeoutError, Vault, lockPath } from '../src/storage.js';
+import { LockTimeoutError, Vault, hash, lockPath } from '../src/storage.js';
+import type { HubConfig } from '../src/types.js';
 
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
@@ -33,7 +35,7 @@ test('待っている間に取り消された（消された）依頼は受け�
   await watcher.tick(0);
   await unlink(join(config.vaultPath, gone.path));
   await vault.write(kept.path, (await vault.read(kept.path))!.replace('書き直す', '書き直した'));
-  await (await import('node:fs/promises')).utimes(join(config.vaultPath, kept.path), new Date(1), new Date(1));
+  await utimes(join(config.vaultPath, kept.path), new Date(1), new Date(1));
   await watcher.tick(10_000);
   expect(await watcher.tick(25_000)).toBeUndefined();
   expect(await watcher.tick(30_000)).toMatchObject({ accepted: 1 });
@@ -123,6 +125,59 @@ test('受付ロックの残骸で依頼を処理できないcycleは、黙って
   vi.restoreAllMocks(); expect((await ingest(config)).accepted).toBe(1);
 });
 
+const gate = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; };
+/** 添えたファイルが届いた状態にする（書いてすぐのファイルは、書いている途中として待つため、更新時刻を戻す）。 */
+async function arrive(config: HubConfig, requestId: string, data: Buffer) {
+  const file = join(config.vaultPath, 'Input/files', requestId);
+  await mkdir(join(config.vaultPath, 'Input/files'), { recursive: true }); await writeFile(file, data); await utimes(file, new Date(0), new Date(0));
+}
+/** 受付ロックを外から持っている間に2つの受付へ同じ依頼を読ませ、beforeを行ってから順に処理させる。 */
+async function overlapped(config: HubConfig, vault: Vault, before: () => Promise<void> = async () => {}) {
+  const requested = gate(), release = gate(), withLock = Vault.prototype.withLock; let waiting = 0;
+  const holder = vault.withLock(() => release.promise, 'intake');
+  vi.spyOn(Vault.prototype, 'withLock').mockImplementation(function (this: Vault, fn, scope) { if (scope === 'intake' && ++waiting === 2) requested.resolve(); return withLock.call(this, fn, scope) as never; });
+  const runs = [ingest(config), ingest(config)];
+  await requested.promise; await before(); release.resolve(); await holder;
+  return Promise.all(runs);
+}
+test('2つの受付が同じ添付付きの依頼を読んでも、理由付きの拒否を理由のない失敗に書き換えない', async () => {
+  const { config, vault } = await setup(), data = Buffer.from('届いた中身');
+  const sent = await packet(config, { reference: true, attachment: { name: 'a.pdf', bytes: data.length, sha256: hash('別の中身') } }, '添付');
+  await arrive(config, sent.requestId, data);
+  await overlapped(config, vault);
+  const [path] = await vault.files('90_system/intake-errors');
+  expect(JSON.parse((await vault.read(path!))!).reason).toEqual({ code: 'attachment-refused', cause: 'mismatch' });
+  expect(await vault.files('90_system/intake/pending')).toEqual([]);
+});
+test('受付ロックを待っている間に取り消された（消された）依頼は、読んだ写しで受け付けない', async () => {
+  const { config, vault } = await setup(), sent = await packet(config);
+  const runs = await overlapped(config, vault, () => unlink(join(config.vaultPath, sent.path)));
+  expect(runs.map(r => r.accepted)).toEqual([0, 0]); expect(await readInputs(config)).toHaveLength(0);
+  expect(await vault.files('90_system/intake')).toEqual([]);
+});
+test('Writerロックが空かない回は、件数の分だけ待たずに残りをまとめて保留にする', async () => {
+  const { config } = await setup(); for (let i = 0; i < 4; i++) await packet(config, {}, `待つ${i}`);
+  const withLock = Vault.prototype.withLock; let writer = 0;
+  vi.spyOn(Vault.prototype, 'withLock').mockImplementation(async function (this: Vault, fn, scope) { if (scope !== 'intake') { writer++; throw new LockTimeoutError('writer'); } return withLock.call(this, fn, scope) as never; });
+  expect(await ingest(config)).toMatchObject({ accepted: 0, deferred: 4 }); expect(writer).toBe(1);
+});
+
+test('添えたファイルが遅れて届いた依頼は、試し直しの間隔が延びていても、届いてから20秒で受け付ける', async () => {
+  const { config, watcher } = await setup(), data = Buffer.from('写真');
+  const sent = await packet(config, { reference: true, attachment: { name: '写真.jpg', bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') } }, '写真のメモ');
+  await watcher.tick(0);
+  for (const now of [20_000, 60_000, 140_000, 300_000]) expect(await watcher.tick(now)).toMatchObject({ accepted: 0, deferred: 1, home: 'unchanged' });
+  await arrive(config, sent.requestId, data);
+  expect(await watcher.tick(303_000)).toBeUndefined();
+  expect(await watcher.tick(323_000)).toMatchObject({ accepted: 1 });
+});
+
+test('受付ロックが空かない回は、理由を知らせる', async () => {
+  const { config, watcher } = await setup(); await packet(config); await watcher.tick(0);
+  vi.spyOn(Vault.prototype, 'withLock').mockRejectedValue(new LockTimeoutError('intake'));
+  expect(await watcher.tick(20_000)).toMatchObject({ accepted: 0, deferred: 1, problem: expect.stringContaining('受付') });
+});
+
 test('見張りは、設定を読めないなどの失敗では止まらず、同じ失敗は1回だけ知らせる', async () => {
   const { config } = await setup(); await packet(config);
   let broken = 3; const problems: string[] = [], runs: IntakeWatchRun[] = [], stop = new AbortController();
@@ -139,7 +194,8 @@ test('ctx ingest --watchは、届いた依頼を受け付けてSIGTERMで終わ�
   const line = await new Promise<string>(done => child.stdout.once('data', d => done(String(d))));
   expect(JSON.parse(line)).toMatchObject({ accepted: 1, home: 'written' }); expect(line).not.toContain('CLIの見張り');
   child.kill('SIGTERM'); expect(await exited).toBe(143);
-  for (const scope of ['writer', 'intake'] as const) expect(await vault.exists('HOME.md') && await (await import('node:fs/promises')).lstat(await lockPath(config, scope)).then(() => true, () => false)).toBe(false);
+  for (const scope of ['writer', 'intake'] as const) expect(await lstat(await lockPath(config, scope)).then(() => true, () => false)).toBe(false);
+  expect(await vault.exists('HOME.md')).toBe(true);
 }, 30_000);
 
 test.each([[['--settle', '5']], [['--watch', '--dry-run']], [['--watch', '--limit', '1']]])('組み合わせられないオプションを断る %j', async args => {

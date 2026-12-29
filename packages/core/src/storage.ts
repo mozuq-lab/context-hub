@@ -215,17 +215,19 @@ export class LockTimeoutError extends Error {
 }
 /** ロックを待つ時間。通常は10秒で諦め、裏で動く処理は、相手が動いている間だけ長く待てる。 */
 const LOCK_WAIT_MS = 10_000;
-const lockPatience = new AsyncLocalStorage<number>();
+const lockPatience = new AsyncLocalStorage<{ /** 通常の10秒を超えて待てる残りの時間（fnの中のすべてのロックの合計）。 */ extraMs: number }>();
 /** 裏で動く処理（cycle・受付の見張り）どうしが重なったときに待つ時間。 */
 export const BACKGROUND_LOCK_WAIT_MS = 60_000;
 /**
- * fnの中で取るロックを、持ち主の処理が動いている間はwaitMsまで待つ。持ち主がいない残骸には、通常の待ち時間を過ぎたら諦める
- * （残骸を待ち続けて定期処理の制限時間を使い切らないため）。
+ * fnの中で取るロックを、持ち主の処理が動いている間はwaitMsまで待つ。長く待つ分はfn全体で1つの持ち時間から使い、
+ * 使い切った後は通常の待ち時間に戻す。持ち主がいない残骸には、通常の待ち時間を過ぎたら諦める
+ * （どちらも、待ち続けて定期処理の制限時間を使い切らないため）。
  */
-export function waitingForLocks<T>(fn: () => Promise<T>, waitMs = BACKGROUND_LOCK_WAIT_MS): Promise<T> { return lockPatience.run(waitMs, fn); }
-/** ロックの持ち主が動いているか。ロックがもうないときも、取り直せるのでtrue。所有者の記録を読めないときはfalse。 */
+export function waitingForLocks<T>(fn: () => Promise<T>, waitMs = BACKGROUND_LOCK_WAIT_MS): Promise<T> { return lockPatience.run({ extraMs: Math.max(0, waitMs - LOCK_WAIT_MS) }, fn); }
+/** ロックの持ち主が動いているか。ロックがもうないときも、取り直せるのでtrue。所有者の記録を読めない・回収中（の残骸）のときはfalse。 */
 async function lockHolderAlive(lock: string): Promise<boolean> {
   try {
+    if (await directoryInfo(`${lock}.reap`)) return false;
     if (!await directoryInfo(lock)) return true;
     const { owner } = await readLockOwner(lock);
     try { process.kill(owner.pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
@@ -410,14 +412,15 @@ export class Vault {
     await mkdir(this.config.statePath, { recursive: true, mode: 0o700 });
     if ((await lstat(this.config.statePath)).isSymbolicLink()) throw new Error('状態ディレクトリのsymlinkは禁止です');
     outsideVault(root, await realpath(this.config.statePath));
-    const lock = await lockPath(this.config, scope), reaper = `${lock}.reap`, token = randomUUID(), started = performance.now(), patience = lockPatience.getStore() ?? LOCK_WAIT_MS;
-    let deadline = started + LOCK_WAIT_MS;
+    const lock = await lockPath(this.config, scope), reaper = `${lock}.reap`, token = randomUUID(), patience = lockPatience.getStore();
+    let deadline = performance.now() + LOCK_WAIT_MS;
     await ensureLockRoot();
     while (true) {
       if (performance.now() >= deadline) {
         // 所有者の記録を書く直前・消した直後に当たることがあるため、少し置いてもう一度だけ確かめる。
-        if (performance.now() >= started + patience || !(await lockHolderAlive(lock) || (await pause(100), await lockHolderAlive(lock)))) throw new LockTimeoutError(scope);
-        deadline = Math.min(performance.now() + 1000, started + patience);
+        if (!patience || patience.extraMs <= 0 || !(await lockHolderAlive(lock) || (await pause(100), await lockHolderAlive(lock)))) throw new LockTimeoutError(scope);
+        const step = Math.min(1000, patience.extraMs);
+        patience.extraMs -= step; deadline = performance.now() + step;
       }
       if (await directoryInfo(reaper)) { await pause(20); continue; }
       try {

@@ -137,16 +137,21 @@ export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<
  // 別の受付（見張りとcycle）が同じ依頼を同時に処理しないよう、処理の間は受付ロックを持つ。待っている間に受け付けられた依頼は、受領記録を見て飛ばす。
  const handle=async()=>{
  let attempts=0;
- for(const item of ordered){
+ for(const [index,item] of ordered.entries()){
   const {packet,raw,path}=item,id=packet.request_id,requestHash=hash(raw);
   let attempted=false;
   try{
    const claim=async()=>{
     const existing=await vault.read(ackPath(id));if(existing){const ack=intakeReceiptSchema.parse(JSON.parse(existing));if(ack.request_id!==id||ack.path!==path||ack.operation!==packet.operation||ack.request_hash!==requestHash)throw new Error('conflict');if(!options.dryRun)await vault.remove(pendingPath(id));return'done';}
+    // 受付ロックを待っている間に、別の受付が理由付きで断った依頼は、片付けた添付などを探して失敗にし直さない。
+    if(await refused(path,requestHash))return'done';
     const old=await vault.read(pendingPath(id));if(old){const{snapshot}=parseIntakePending(pendingPath(id),old,config.capture.maxInputChars);if(snapshot.request_hash!==requestHash)throw new Error('conflict');}
+    // 待っている間に端末が取り消した（ファイルを消した）依頼は、読んだ写しで受け付けない。
+    else if(!item.recovery&&!await vault.exists(path))return'gone';
     else if(!options.dryRun&&attempts<(options.limit??config.organize.maxItemsPerRun))await vault.create(pendingPath(id),JSON.stringify({schema_version:1,request_id:id,request_hash:requestHash,path,raw})+'\n');return'pending';
    };
    const claimed=await (options.dryRun?claim():vault.withLock(claim));
+   if(claimed==='gone')continue;
    if(claimed==='done'){outcome.deduped++;continue;}
    if(attempts>=(options.limit??config.organize.maxItemsPerRun)){outcome.deferred++;continue;}attempts++;attempted=true;outcome.requestIds.push(id);
    if(options.dryRun)continue;
@@ -162,7 +167,8 @@ export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<
    if(packet.operation==='capture'&&packet.attachment)await dropTransport(id);
   }catch(error){
    // Writerの混雑でロックを取れなかった回は、依頼の誤りではないため記録せず保留にする（停止回復記録があれば次回に続ける）。
-   if(error instanceof LockTimeoutError){outcome.deferred++;continue;}
+   // 残りも同じロックで止まるので、件数の分だけ待ち続けずに次の回へ回す。
+   if(error instanceof LockTimeoutError){outcome.deferred+=ordered.length-index;break;}
    const conflict=error instanceof Error&&(error.message==='conflict'||error.message==='event-conflict');
    const reason=refusalReason(error);
    await problem(path,requestHash,conflict?'conflict':'error',failureCode(error,conflict),attempted,reason);

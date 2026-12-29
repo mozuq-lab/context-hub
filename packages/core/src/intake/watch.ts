@@ -4,6 +4,7 @@ import { ingest, intakePaths } from '../intake.js';
 import { rebuildDashboard } from '../dashboard.js';
 import { userFacingError } from '../error-message.js';
 import type { HubConfig } from '../types.js';
+import { attachmentTransportPath } from '../attachments.js';
 import { ackPath } from './paths.js';
 
 /** 最後の依頼が届いてから受け付けるまでの待ち時間。アプリの「取り消す」（12秒）より長くする。 */
@@ -20,7 +21,7 @@ export interface IntakeWatchRun {
   /** HOMEを作り直したか。failedは後で試し直す。 */ home: 'written' | 'unchanged' | 'failed';
   /** 知らせる失敗（利用者向けの文）。 */ problem?: string;
 }
-interface Waiting { signature: string; /** 中身が最後に変わった（届いた）時刻。 */ changedAt: number; tries: number; retryAt: number }
+interface Waiting { /** 依頼と、添えたファイル（Input/files）の大きさと更新時刻。添えたファイルが遅れて届いたときも、届いたものとして待ち直す。 */ signature: string; /** 中身が最後に変わった（届いた）時刻。 */ changedAt: number; tries: number; retryAt: number }
 
 /**
  * 受付フォルダー（Input）の見張り。届いた依頼が落ち着いたら、受付とHOMEの作り直しだけを行う（モデルは呼ばない）。
@@ -52,7 +53,7 @@ export class IntakeWatcher {
     for (const path of present) {
       if (this.handled.has(path)) continue;
       let signature: string;
-      try { const info = await lstat(await vault.path(path)); signature = `${info.ino}:${info.size}:${info.mtimeMs}`; }
+      try { signature = await signatureOf(vault, path); if (requestId(path)) signature += ` ${await signatureOf(vault, attachmentTransportPath(requestId(path)!)).catch(() => 'none')}`; }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') { this.waiting.delete(path); continue; }
         // symlinkなど、受付が形式の誤りとして記録するもの。
@@ -73,6 +74,7 @@ export class IntakeWatcher {
         for (;;) {
           const result = await ingest(config, { paths: new Set(ready) });
           run.accepted += result.accepted; run.rejected += result.rejected; run.conflicts = result.conflicts.length; run.deferred = result.deferred;
+          if (result.blocked) problems.push(new LockTimeoutError('intake').message);
           if (!result.accepted || !result.deferred) break;
         }
       } catch (error) { problems.push(userFacingError(error)); }
@@ -96,9 +98,12 @@ export class IntakeWatcher {
   }
 }
 
+/** 受付ファイルの受付ID。名前の形が違えばundefined。 */
+const requestId = (path: string) => /^Input\/(REQ-[A-Za-z0-9]{32})\.md$/.exec(path)?.[1];
+async function signatureOf(vault: Vault, path: string): Promise<string> { const info = await lstat(await vault.path(path)); return `${info.ino}:${info.size}:${info.mtimeMs}`; }
 /** 受け付けたか、断った・失敗したと記録した依頼か（失敗の再試行はcycleが行う）。 */
 async function answered(vault: Vault, path: string): Promise<boolean> {
-  const id = /^Input\/(REQ-[A-Za-z0-9]{32})\.md$/.exec(path)?.[1];
+  const id = requestId(path);
   return (id !== undefined && await vault.exists(ackPath(id))) || vault.exists(`90_system/intake-errors/${hash(path)}.json`);
 }
 
@@ -113,7 +118,12 @@ export async function watchIntake(load: () => Promise<HubConfig>, options: Intak
   const watcher = new IntakeWatcher(load, options.settleMs ?? INTAKE_SETTLE_MS), pollMs = options.pollMs ?? INTAKE_POLL_MS;
   let last: string | undefined;
   while (!options.signal?.aborted) {
-    try { const run = await watcher.tick(performance.now()); if (run) options.onRun?.(run); last = undefined; }
+    try {
+      const run = await watcher.tick(performance.now());
+      // 同じ失敗が続くだけの回は、知らせを繰り返さない（常駐のログを埋めないため）。
+      if (run && (run.accepted || run.rejected || run.home === 'written' || run.problem === undefined || run.problem !== last)) options.onRun?.(run);
+      if (run) last = run.problem;
+    }
     catch (error) { const message = userFacingError(error); if (message !== last) options.onProblem?.(message); last = message; }
     await new Promise<void>(done => {
       const finish = () => { clearTimeout(timer); options.signal?.removeEventListener('abort', finish); done(); };

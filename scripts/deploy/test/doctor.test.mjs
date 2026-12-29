@@ -75,3 +75,10 @@ test.each([
 ])('doctorの不正な応答・終了状態を成功として扱わない（%j）',async result=>{
  const{c}=await setup();await expect(coreDoctor(project,c,{run:async()=>({...result,stderr:''})})).rejects.toThrow();
 });
+
+test('受付の見張りやcycleが動いている間の「実行中」は、終わるのを待って確かめ直す',async()=>{
+ const{c}=await setup();let calls=0,waits=0;const done={issues:[],inputs:0},active={issues:['受付実行中: /private/tmp/fake.lock'],inputs:0};
+ const run=async()=>{const d=++calls<3?active:done;return{code:d.issues.length?1:0,stdout:JSON.stringify(d),stderr:''};},pause=async()=>{waits++;};
+ expect((await coreDoctor(project,c,{run,pause})).issues).toEqual([]);expect([calls,waits]).toEqual([3,2]);
+ calls=-100;await expect(coreDoctor(project,c,{run,pause})).rejects.toThrow(/診断/);
+});

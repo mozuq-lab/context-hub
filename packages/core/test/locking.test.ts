@@ -152,6 +152,18 @@ describe('裏で動く処理どうしの待ち直し', () => {
     await expect(waitingForLocks(() => new Vault(config).withLock(async () => {}))).rejects.toThrow('Writer');
     expect(performance.now() - started).toBeLessThan(11_500);
   }, 20_000);
+
+  test('長く待つ時間は1回の実行の合計で、回収の残骸だけがあるときは長く待たない', async () => {
+    const { config } = await setup(); await ownerFixture(config, process.pid);
+    const vault = new Vault(config), waited: number[] = [];
+    const attempt = async () => { const started = performance.now(); await expect(vault.withLock(async () => {})).rejects.toThrow('Writer'); waited.push(performance.now() - started); };
+    await waitingForLocks(async () => { await attempt(); await attempt(); }, 13_000);
+    expect(waited[0]).toBeGreaterThan(12_500); expect(waited[1]).toBeLessThan(11_500);
+    const other = await setup(), reaper = `${await lockPath(other.config)}.reap`; await mkdir(reaper); lockArtifacts.push(reaper);
+    const started = performance.now();
+    await expect(waitingForLocks(() => new Vault(other.config).withLock(async () => {}))).rejects.toThrow('Writer');
+    expect(performance.now() - started).toBeLessThan(11_500);
+  }, 45_000);
 });
 
 test.each(['SIGTERM', 'SIGINT'] as const)('CLIが%sで終了するときは保持中のロックを解放し、後続のWriterが待たずに書ける', async signal => {
