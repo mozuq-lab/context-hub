@@ -67,6 +67,7 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "memo-split",
     "project-current",
     "candidate-decline",
+    "answer-undo",
     "research-cancel"
   ],
   "capture_fields": [
@@ -301,6 +302,16 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   },
   "candidate_declines": {
     "max": 100
+  },
+  "answer_undo": {
+    "kinds": [
+      "policy",
+      "project",
+      "hint",
+      "wait-reply",
+      "occurrence",
+      "decision-check"
+    ]
   },
   "memo_split": {
     "path": "90_system/memo-splits",

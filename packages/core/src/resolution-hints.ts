@@ -4,6 +4,7 @@ import { Vault } from './storage.js';
 import { readInputs } from './capture.js';
 import { assertNotMerged, projectIdSchema, readProjects } from './projects.js';
 import { itemKeySchema } from './item-resolutions.js';
+import { withoutUndone } from './answer-undos.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -21,7 +22,8 @@ export const hintDismissalSchema = z.object({
 export type HintDismissal = z.infer<typeof hintDismissalSchema>;
 const dismissalDir = '90_system/hint-dismissals';
 
-export async function readHintDismissals(vault: Vault): Promise<HintDismissal[]> {
+/** 見送りの記録。取り消した見送りは除く（rawなら除かない）。 */
+export async function readHintDismissals(vault: Vault, options: { raw?: boolean } = {}): Promise<HintDismissal[]> {
   const result: HintDismissal[] = [];
   for (const path of await vault.files(dismissalDir)) {
     if (!/^90_system\/hint-dismissals\/HDM-[0-9A-HJKMNP-TV-Z]{26}\.json$/.test(path)) continue;
@@ -30,7 +32,8 @@ export async function readHintDismissals(vault: Vault): Promise<HintDismissal[]>
     if (path !== `${dismissalDir}/${record.id}.json`) throw new Error(`見送りの記録とパスが一致しません: ${path}`);
     result.push(record);
   }
-  return result.sort((a, b) => a.id.localeCompare(b.id));
+  result.sort((a, b) => a.id.localeCompare(b.id));
+  return options.raw ? result : withoutUndone(vault, result);
 }
 export const dismissalKey = (projectId: string, itemKey: string, inputId: string) => `${projectId}\n${itemKey}\n${inputId}`;
 
@@ -50,7 +53,7 @@ export async function dismissResolutionHint(config: HubConfig, request: HintDism
   return vault.withLock(async () => {
     const projects = await readProjects(config);
     if (!projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');
-    const records = await readHintDismissals(vault);
+    const records = await readHintDismissals(vault, { raw: true });
     const rebuild = async () => { await rebuildNowLocked(vault, config, r.projectId, await readInputs(config), await readReceipts(config)); };
     const result = (id: string, deduped: boolean): HintDismissResult => ({ projectId: r.projectId, itemKey: r.itemKey, hintInputId: r.inputId, dismissalId: id, deduped });
     if (r.sourceEventId) {
@@ -64,7 +67,7 @@ export async function dismissResolutionHint(config: HubConfig, request: HintDism
     // 統合済みのプロジェクトの項目は統合先のNOWにある（キーも統合先のものになる）。
     assertNotMerged(projects, r.projectId);
     // 別の経路で既に見送っていれば、新しい記録は作らない。
-    const same = records.find(x => dismissalKey(x.project_id, x.item_key, x.input_id) === dismissalKey(r.projectId, r.itemKey, r.inputId));
+    const same = (await withoutUndone(vault, records)).find(x => dismissalKey(x.project_id, x.item_key, x.input_id) === dismissalKey(r.projectId, r.itemKey, r.inputId));
     if (same) { await rebuild(); return result(same.id, true); }
     // 依頼の後に項目が完了・解決された、メモが訂正された、などで候補が既に消えていても見送りは害がないため記録して受け付ける。
     // 記録が残れば、同じメモから同じ項目へ再び示すこともない。

@@ -8,6 +8,7 @@ import { itemEfforts, type ItemEffort } from '../item-efforts.js';
 import { itemDetail, itemSummary } from '../item-detail.js';
 import { setItemResolution, readNowItems, readItemResolutions, exclusionReasons, exclusionReasonLabels, itemKey, UNASSIGNED_SCOPE } from '../item-resolutions.js';
 import { dueFirmnessLabels, repeatLabel, repeatOfListed } from '../item-schedules.js';
+import { eventAfterUndos } from '../answer-undos.js';
 import { dismissResolutionHint } from '../resolution-hints.js';
 import { unfoldItem } from '../item-folds.js';
 import { CANDIDATE_DECLINES_MAX, allDeclined, declineCandidates, readCandidateDeclines } from '../candidate-declines.js';
@@ -241,7 +242,7 @@ function dismissHintCommand(item: Command, config: LoadConfig): void {
     .requiredOption('--confirm', '候補と引用を確認した本人による見送り')
     .action(async (id, key, inputId, _opts) => {
       const c = await config();
-      const result = await dismissResolutionHint(c, { projectId: id, itemKey: key, inputId, source: 'cli', sourceEventId: `cli:${key}:${inputId}:dismiss-hint` });
+      const result = await dismissResolutionHint(c, { projectId: id, itemKey: key, inputId, source: 'cli', sourceEventId: await eventAfterUndos(new Vault(c), 'hint', `cli:${key}:${inputId}:dismiss-hint`) });
       await rebuildDashboard(c);
       output(result);
     });

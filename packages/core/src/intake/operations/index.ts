@@ -5,7 +5,7 @@ import { knowledgeApprove, knowledgeReject, knowledgeRetire, policyKeep, project
 import { itemWaitReply, itemAgenda, itemBlocks, itemContexts, itemEffort, itemHintDismiss, itemMilestone, itemOccurrence, itemProgress, itemReferences, itemResolution, itemSchedule, itemSomeday, itemSteps, itemRoundKeep, itemWait, itemPromise, itemDelegation, itemOptions, itemUnfold, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, candidateDecline } from './items.js';
 import { goals, keywordHintDismiss, metricValue, projectArea, projectCreate, projectDefinition, projectMerge, projectConcerns, projectCurrent, projectMetrics, projectMilestones, projectStatus, projectUnmerge } from './projects.js';
 import { dayClose, ideaLink, insightReaction, periodNote, somedayReview, weeklyReview } from './reviews.js';
-import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition, research, researchCancel } from './others.js';
+import { ask, clientPreferences, conflictResolve, gitDraftDismiss, personDefinition, research, answerUndo, researchCancel } from './others.js';
 
 /**
  * 受付の登録表。受付が扱う依頼の種類は、ここに並べた定義だけ。
@@ -18,7 +18,7 @@ export const intakeOperations = [
   gitDraftDismiss, projectCreate, conflictResolve, ideaLink, projectMerge, projectUnmerge, insightReaction, ask, clientPreferences, policyKeep,
   personDefinition, organizeRetry, projectArea, itemSteps, referenceMark, itemBlocks, dayClose, itemProgress, itemAgenda,
   itemRoundKeep, itemReferences, projectMilestones, itemMilestone, recordRevisit, itemPromise, itemDelegation,
-  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, periodNote, memoSplit, projectCurrent, candidateDecline, researchCancel,
+  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, periodNote, memoSplit, projectCurrent, candidateDecline, answerUndo, researchCancel,
 ] as const;
 export type RegisteredIntakeOperation = (typeof intakeOperations)[number];
 export type IntakeOperationName = RegisteredIntakeOperation['operation'];

@@ -13,11 +13,27 @@ import { ingest, intakeOperationNames } from '../../src/intake.js';
 import { itemKey, readNowItems, UNASSIGNED_SCOPE } from '../../src/item-resolutions.js';
 import { MockLlm } from '../../src/llm.js';
 import { organize } from '../../src/organize.js';
+import { listProjectCandidates } from '../../src/project-proposals.js';
 import { addProject } from '../../src/projects.js';
+import { aiCandidate } from '../review-fixtures.js';
 import { hash, Vault } from '../../src/storage.js';
 
 /** 全種類の代表の依頼（intake-scenarios.ts）では通らない書き込みの道筋。 */
 const more: readonly IntakeScenario[] = [
+  { name: '手順のある定例の回と、プロジェクト案の却下を取り消す', run: async (accept, roots) => {
+    const { config, vault } = await workflowSetup(roots);
+    await addProject(config, { id: 'hub', title: '集約ツール' });
+    await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-01T00:00:00Z', receivedAt: '2026-10-01T00:00:00Z', text: '## 次の一手\n- [確認済み] 請求書を出す' });
+    await organize(config, new MockLlm());
+    const item_key = (await readNowItems(vault, 'hub'))!.items[0]!.key, target = { project_id: 'hub', item_key, confirmed: true };
+    await accept(config, { operation: 'item-schedule', ...target, due: '2026-11-30', review_after: null, repeat: { unit: 'month', every: 1 } });
+    await accept(config, { operation: 'item-steps', ...target, steps: { items: ['金額を確かめる', '送る'], done: 1 }, expected: null });
+    const round = await accept(config, { operation: 'item-occurrence', ...target, action: 'done', due: '2026-11-30' });
+    await accept(config, { operation: 'answer-undo', answer_id: round.occurrenceId, confirmed: true });
+    const proposed = await aiCandidate(roots, true), [candidate] = await listProjectCandidates(proposed.config);
+    const rejected = await accept(proposed.config, { operation: 'project-reject', candidate_id: candidate!.candidateId, candidate_hash: candidate!.candidateHash, confirmation_token: candidate!.confirmationToken, confirmed: true });
+    await accept(proposed.config, { operation: 'answer-undo', answer_id: rejected.decisionId, confirmed: true });
+  } },
   { name: 'プロジェクトとプロジェクト未定の候補をまとめて断り、戻す', run: async (accept, roots) => {
     const { config, vault } = await workflowSetup(roots);
     await addProject(config, { id: 'hub', title: '集約ツール' });
