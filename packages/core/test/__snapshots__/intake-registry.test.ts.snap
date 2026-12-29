@@ -311,6 +311,11 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "decision-check"
     ]
   },
+  "today_picks": {
+    "max": 3,
+    "carry_max": 6,
+    "text_max_chars": 40
+  },
   "memo_split": {
     "path": "90_system/memo-splits",
     "mixed_path": "90_system/mixed-memos.json",
