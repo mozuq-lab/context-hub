@@ -28,6 +28,8 @@ export function memoResearchMatch(text: string): { index: number; length: number
 
 /** UTF-16の長さで切る（絵文字などの途中では切らない）。 */
 function clipStart(text: string, start: number, limit: number): string {
+  // 始まりが絵文字などの途中（下位のサロゲート）なら、次の文字から始める。
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(text[start] ?? '') && /[\uD800-\uDBFF]/.test(text[start - 1] ?? '')) start++;
   let out = '';
   for (const ch of text.slice(start)) { if (out.length + ch.length > limit) break; out += ch; }
   return out;
@@ -39,7 +41,7 @@ function clipStart(text: string, start: number, limit: number): string {
 export function memoResearchQuestion(text: string, match: { index: number; length: number }): string {
   const whole = text.trim();
   if (whole.length <= RESEARCH_QUESTION_CHARS) return whole;
-  const paragraphs = [...text.matchAll(/(?:[^\n]|\n(?![ \t]*\n))+/g)];
+  const paragraphs = [...text.matchAll(/(?:[^\n]|\n(?![ \t\r]*\n))+/g)];
   const paragraph = paragraphs.find(p => p.index <= match.index && match.index < p.index + p[0].length);
   if (paragraph && paragraph[0].trim().length <= RESEARCH_QUESTION_CHARS) return paragraph[0].trim();
   const from = paragraph?.index ?? 0, to = paragraph ? paragraph.index + paragraph[0].length : text.length;

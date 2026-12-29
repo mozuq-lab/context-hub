@@ -29,6 +29,8 @@ const RULES = {
   'concern-text': '懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
   'goal-title': '目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
   'goal-phase': '目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）',
+  'memo-research-match': 'メモがAIに調べものを頼む言い方を含むか（memoResearchMatch）。最初の頼みの位置（UTF-16）と長さ。含まなければnull',
+  'memo-research-question': 'メモから作る依頼の文（memoResearchQuestion）。500文字までのメモはそのまま、長いメモは頼みを書いた段落か、頼みの前後の500文字',
   'today-in': '設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
   'not-doing-lines': 'project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く',
   'not-doing-normalize': '送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）',
@@ -172,6 +174,16 @@ export function buildRuleCases(core) {
     add('record-link-id', name, { text }, core.linkIdOf(text) ?? null);
   for (const [name, text] of [['paragraphs', '一つめの話\n続き\n\n二つめの話'], ['bullets', '予定\n- 見積もり\n  - 山田さん\n  続き\n- 写真\n\n雑談'], ['numbers', '1. 一\n2) 二\n３．全角の数字\n3．全角の点\n1.5倍'], ['dots', '・全角の点\r\n・もう1つ\r\n\r\n'], ['headings', '# 見出し\n本文\n## 次\n本文'], ['fence', '前\n```\n- 中\n\n中\n```\n後\n\n次'], ['indent', '  - 字下げ\n- 浅い\n\t- タブ'], ['wide-indent', '・親\n　・子\n・次'], ['minus', '-5度\n- 箇条'], ['emoji', '🎯目標\n\n👩‍👩‍👧の話 '], ['blank', ' \n　\n'], ['empty', '']])
     add('memo-blocks', name, { text }, core.memoBlocks(text));
+  const researchTexts = [['want', 'UPSの選び方を調べて欲しい'], ['hiragana', '電気代の比較をしらべてほしい'], ['please', 'ageとgpgの違いを調べてください'], ['leave', '明日までに調べておいて'], ['casual', 'NASの候補、調べといて'],
+    ['end', 'ウィジェットテストの書き方を調べて'], ['end-question', 'これ調べて？'], ['head', '調べて: 小さなUPSの選び方'], ['head-newline', '調べて\nUPSの選び方'], ['research', 'OpenClawの更新をリサーチしてほしい'], ['survey', '期限の調査をお願い'],
+    ['plan', 'UPSの選び方を調べる'], ['want-self', 'あとで調べたい'], ['tried', '調べてみたけれど分からない'], ['then', '調べてから決める'], ['connective', 'ネットで調べて、注文した'], ['reported', '田中さんに調べてほしいと言われた'],
+    ['reported-tte', '調べておいてって頼まれた'], ['reported-then-own', '調べてほしいと言われた件。UPSの選び方を調べて欲しい'], ['noun', '調べものが多い'], ['empty', ''], ['emoji', '🎯の意味を調べて欲しい']];
+  for (const [name, text] of researchTexts) add('memo-research-match', name, { text }, core.memoResearchMatch(text) ?? null);
+  for (const [name, text] of [['short', '  短いメモ。調べて欲しい  '], ['paragraph', `${'あ'.repeat(400)}\n\nUPSの選び方を調べて欲しい。\n\n${'い'.repeat(300)}`], ['long-paragraph', `${'う'.repeat(800)}UPSの選び方を調べて欲しい。${'え'.repeat(800)}`],
+    ['emoji-paragraph', `${'🎯'.repeat(300)}UPSを調べて欲しい`], ['emoji-odd', `${'🎯'.repeat(300)}UPSを調べて欲しいね`], ['crlf', `${'あ'.repeat(450)}\r\n\r\nUPSを調べて欲しい\r\n\r\n${'い'.repeat(100)}`]]) {
+    const match = core.memoResearchMatch(text);
+    add('memo-research-question', name, { text, match: match ?? null }, match ? core.memoResearchQuestion(text, match) : null);
+  }
   for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
     add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
   return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };
