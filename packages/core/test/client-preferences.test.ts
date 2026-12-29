@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'vitest';
 import { rm } from 'node:fs/promises';
 import { workflowSetup, packet } from './workflow-fixtures.js';
-import { ingest, readIntakeReceipts, intakeErrorSchema, intakeErrorMessage } from '../src/intake.js';
+import { ingest, intakeFeatures, readIntakeReceipts, intakeErrorSchema, intakeErrorMessage } from '../src/intake.js';
 import { hash } from '../src/storage.js';
-import { clientPreferencesPath, readClientPreferences, setClientPreferences, PREFERENCES_MAX_BYTES } from '../src/client-preferences.js';
+import { clientPreferencesPath, parsePreferencesPayload, readClientPreferences, setClientPreferences, PREFERENCES_MAX_BYTES } from '../src/client-preferences.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 
@@ -76,4 +76,32 @@ test('受付ファイルの本文の形と上限を確かめ、ひな形の秘�
   expect(error.reason?.code).toBe('preferences-secret');
   expect(intakeErrorMessage(error)).toContain('ほかの端末とそろえませんでした');
   expect((await readClientPreferences(vault))!.groups.templates).toBeUndefined();
+});
+
+test('「今日の3つ」をそろえ、2台で別々に選んだときは後から選んだ方の3つにする', async () => {
+  const { config, vault } = await workflowSetup(roots), key = (n: string) => n.repeat(64), pick = (n: string, extra = {}) => ({ project_id: 'hub', item_key: key(n), text: `項目${n}`, ...extra });
+  expect(intakeFeatures(config)).toMatchObject({ today_picks: { max: 3, carry_max: 6, text_max_chars: 40 } });
+  const send = async (device: string, at: string, value: unknown, more = {}) => { await packet(config, { operation: 'client-preferences', source: 'flutter', confirmed: true }, body(device, { today: { updated_at: at, value }, ...more })); return ingest(config); };
+  const stored = async () => (await readClientPreferences(vault))!.groups.today;
+  const mac = { date: '2026-11-21', picks: [pick('a'), pick('b', { due: '2026-11-21', carried: 2 }), { ...pick('c'), project_id: '_unassigned' }], carry: [pick('d', { carried: 1 })] };
+  expect(await send('mac', '2026-11-21T01:00:00Z', mac, { pins: pins(['hub'], '2026-11-21T01:00:00Z') })).toMatchObject({ accepted: 1 });
+  expect(await stored()).toMatchObject({ device: 'mac', value: mac });
+  const android = { date: '2026-11-21', picks: [pick('e')] };
+  await send('android', '2026-11-21T02:00:00Z', android);
+  expect(await stored()).toMatchObject({ device: 'android', value: android });
+  // 遅れて届いた前の選択では巻き戻さない。すべて外した選択も、後からの選択として残る。
+  await send('mac', '2026-11-21T01:30:00Z', { date: '2026-11-21', picks: [pick('f')] });
+  expect((await stored())!.value).toEqual(android);
+  await send('mac', '2026-11-21T03:00:00Z', { date: '2026-11-21', picks: [] });
+  expect((await stored())!.value).toEqual({ date: '2026-11-21', picks: [] });
+  expect((await readClientPreferences(vault))!.groups.pins?.value).toEqual({ ids: ['hub'] });
+});
+
+test('「今日の3つ」の件数・重なり・日付・本文の形を確かめる', () => {
+  const pick = (n: string, extra = {}) => ({ project_id: 'hub', item_key: n.repeat(64), text: '項目', ...extra }), value = (v: object) => body('mac', { today: { updated_at: '2026-11-21T01:00:00Z', value: { date: '2026-11-21', picks: [], ...v } } });
+  expect(() => parsePreferencesPayload(value({ picks: [pick('a'), pick('b'), pick('c')] }))).not.toThrow();
+  // 置き場が違えば別の項目。
+  expect(() => parsePreferencesPayload(value({ picks: [pick('a'), pick('a', { project_id: 'side' })] }))).not.toThrow();
+  for (const bad of [{ picks: ['a', 'b', 'c', 'd'].map(n => pick(n)) }, { picks: [pick('a')], carry: [pick('a')] }, { carry: ['0', '1', '2', '3', '4', '5', '6'].map(n => pick(n)) }, { date: '2026-02-30' }, { picks: [pick('a', { text: '1行目\n2行目' })] }, { picks: [pick('a', { text: 'あ'.repeat(41) })] }, { picks: [pick('a', { item_key: 'x' })] }, { picks: [pick('a', { note: 'x' })] }])
+    expect(() => parsePreferencesPayload(value(bad)), JSON.stringify(bad)).toThrow();
 });
