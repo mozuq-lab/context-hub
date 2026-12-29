@@ -7,7 +7,7 @@ import { readInputs } from './capture.js';
 import { readCorrectionChains } from './corrections.js';
 import { decisionCheckOutcomeLabels, decisionCheckPath, decisionCheckRecordSchema, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, effectiveSchedules, itemRecordScope, readItemOccurrences, readItemSchedules, repeatOf, sameRepeat, schedulePath, type ItemSchedule } from './item-schedules.js';
+import { effectiveItemRecords, effectiveSchedules, itemRecordScope, readItemOccurrences, readItemSchedules, repeatOf, scheduleCleared, schedulePath, type ItemOccurrence, type ItemRecordLike, type ItemSchedule } from './item-schedules.js';
 import { occurrenceEvent, readItemSteps, stepsCleared, stepsPath, type ItemStepsRecord } from './item-steps.js';
 import { readWaitReplyDismissals, rebuildWaitRepliesLocked } from './item-wait-replies.js';
 import { knowledgeCandidateSchema, readKnowledgeCandidate, readKnowledgeDecision } from './knowledge-candidates.js';
@@ -115,6 +115,8 @@ async function undoProjectReject({ config, vault, answerId }: PlanInput): Promis
   return { candidates, writes };
 }
 
+// 回か取り消しの記録だけが届いていて、日付の記録が未同期なら、断らずに再試行する。
+const UNSYNCED = '定例の日付の記録が見つかりません。同期後に受け付け直します';
 type Former = Parameters<typeof effectiveSchedules>[2][number];
 type ItemRecord = { id: string; project_id: string; source_event_id?: string | undefined };
 /** 記録と、行動にした・別の置き場へ移したときに写した記録（take-over:）。 */
@@ -129,52 +131,65 @@ function withCopies<T extends ItemRecord>(records: readonly T[], id: string): T[
 
 /**
  * 定例の今回の完了・見送り。期日を片付ける前に戻す。その後に日付が動いていれば、本人の新しい指定を保つために断る。
- * 後の回を取り消していれば、その回と取り消しで足した記録はないものとして、この回が進めた期日が今も効いているかを見る。
+ * この回が付けた記録（写しを含む）か、それをもとに片付けた後の回を取り消して戻した記録が、今も効いているときだけ取り消せる。
  */
 async function undoOccurrence({ config, vault, undos, answerId, source, created_at }: PlanInput): Promise<Plan> {
   const occurrences = (await readItemOccurrences(vault, { undone: true })).records, occurrence = occurrences.find(o => o.id === answerId);
   if (!occurrence) throw new AnswerUndoError('missing');
-  const undone = occurrences.filter(o => undos.has(o.id)), dropped = new Set([...undone.map(o => o.schedule_id), ...undone.map(o => occurrenceEvent(o.id))]);
-  const kept = <T extends ItemRecord>(records: T[]): T[] => records.filter(r => !dropped.has(r.id) && !dropped.has(r.source_event_id ?? '') && !undos.has(undoneBy(r) ?? ''));
-  const schedules = (await readItemSchedules(vault)).records, advanced = withCopies(schedules, occurrence.schedule_id), ids = new Set(advanced.map(s => s.id));
-  // 回の記録だけが届いていて、次の回の日付の記録が未同期なら、断らずに再試行する。
-  if (!advanced.length) throw new Error('次の回の日付の記録が見つかりません。同期後に受け付け直します');
-  // すぐ後の回を取り消して書いた記録も、この回が進めた期日を指す（2回片付けてから行動にした・移した項目には、この回の記録の写しがない）。
-  const next = undone.filter(o => o.id > occurrence.id && o.due === occurrence.next_due && o.project_id === occurrence.project_id && o.item_key === occurrence.item_key).map(o => undoEvent(o.id));
-  const returned = schedules.filter(s => next.includes(s.source_event_id ?? '')).flatMap(s => withCopies(schedules, s.id)), returnedIds = new Set(returned.map(s => s.id));
-  // 取り消した後の回より前に、本人が期日を変えずに繰り返し・重み・見直す日だけを変えていれば、取り消しで戻した記録にその値が残っている。この回が付けた値と違えば、本人の新しい指定として断る。
-  const unchanged = (r: ItemSchedule | undefined) => r !== undefined && returnedIds.has(r.id) && r.due === advanced[0]!.due && r.review_after === advanced[0]!.review_after && r.firmness === advanced[0]!.firmness && sameRepeat(repeatOf(r), repeatOf(advanced[0]!));
-  const resolutions = await readItemResolutions(vault), open: NowItem[] = [];
+  const undone = occurrences.filter(o => undos.has(o.id) && o.id > occurrence.id).sort((a, b) => a.id.localeCompare(b.id));
+  const schedules = (await readItemSchedules(vault)).records, steps = (await readItemSteps(vault)).records, resolutions = await readItemResolutions(vault), inputs = await readInputs(config);
+  const lists = new Map<string, NowItem[]>(), place = (r: { project_id: string; item_key: string }) => `${r.project_id} ${r.item_key}`;
+  const listOf = async (scope: string) => { if (!lists.has(scope)) lists.set(scope, (await readNowItems(vault, scope))?.items ?? []); return lists.get(scope)!; };
+  // 回を片付けたとき（idより前）に、その行に効いていた記録。行は回の記録から作るので、その後に移した・引き取った・キーが変わった項目でも引ける。
+  // ownは今までに分かった同じ項目の置き場とキーで、今の一覧からその行を除く（別の行の記録として外さないように。同じ文面のほかの項目の行は残す）。
+  const before = async <T extends ItemRecord & ItemRecordLike>(records: T[], cleared: (r: T) => boolean, o: ItemOccurrence, id: string, own: Set<string>): Promise<T | undefined> => {
+    const input = inputs.find(i => i.id === o.input_id), from = input && actionSource(input);
+    const row: Former = { key: o.item_key, section: o.section, text: o.text, input_id: o.input_id, resolution: null, ...(input?.kind === 'action' ? { action: from ? { from } : {} } : {}) };
+    const items = [...(await listOf(o.project_id)).filter(i => i.key !== o.item_key && !own.has(place({ project_id: o.project_id, item_key: i.key }))), row];
+    return effectiveItemRecords(records.filter(r => r.id < id), o.project_id, items, activeResolutions(resolutions, o.project_id), cleared).byKey.get(o.item_key);
+  };
+  // この回が付けた記録から、取り消した後の回が戻した記録まで。間に本人が付け直した記録があれば、そこで途切れる。
+  const chain = async <T extends ItemRecord & ItemRecordLike>(records: T[], cleared: (r: T) => boolean, first: string, written: (o: ItemOccurrence) => string | undefined, required = false): Promise<T[]> => {
+    const live = withCopies(records, first);
+    for (const o of undone) {
+      const id = written(o), base = id === undefined ? undefined : await before(records, cleared, o, id, new Set(live.map(place)));
+      if (!base || !live.some(r => r.id === base.id)) continue;
+      const restored = records.filter(r => r.source_event_id === undoEvent(o.id));
+      if (required && !restored.length) throw new Error(UNSYNCED);
+      for (const r of restored) live.push(...withCopies(records, r.id));
+    }
+    return live;
+  };
+  const live = await chain(schedules, scheduleCleared, occurrence.schedule_id, o => o.schedule_id, true), ids = new Set(live.map(s => s.id));
+  if (!live.length) throw new Error(UNSYNCED);
   let found: { scope: string; list: NowItem[]; resolved: ReturnType<typeof activeResolutions>; item: NowItem } | undefined;
-  for (const scope of new Set([occurrence.project_id, ...[...advanced, ...returned].map(s => s.project_id)])) {
-    const list = (await readNowItems(vault, scope))?.items ?? [], resolved = activeResolutions(resolutions, scope), { byKey } = effectiveSchedules(kept(schedules), scope, list, resolved), now = effectiveSchedules(schedules, scope, list, resolved).byKey;
-    const alive = list.filter(i => !i.resolution && !resolved.has(i.key)), item = alive.find(i => ids.has(byKey.get(i.key)?.id ?? '') || unchanged(now.get(i.key)));
-    open.push(...alive);
+  for (const scope of new Set([occurrence.project_id, ...live.map(s => s.project_id)])) {
+    const list = await listOf(scope), resolved = activeResolutions(resolutions, scope), { byKey } = effectiveSchedules(schedules, scope, list, resolved);
+    const alive = list.filter(i => !i.resolution && !resolved.has(i.key)), item = alive.find(i => ids.has(byKey.get(i.key)?.id ?? ''));
     if (item) { found = { scope, list, resolved, item }; break; }
   }
   if (!found) {
-    const same = (i: NowItem) => i.key === occurrence.item_key || (i.section === occurrence.section && (i.text === occurrence.text || (i.action !== undefined && i.input_id === occurrence.input_id)));
-    throw new AnswerUndoError(open.some(same) ? 'changed' : 'closed');
+    // 断る理由。本人の変更の後に別の置き場へ移した項目も、写した記録をたどって、まだ一覧にあれば「変わった」とする。
+    const places = new Set([place(occurrence), ...live.map(place)]), same = (i: NowItem) => i.section === occurrence.section && (i.text === occurrence.text || (i.action !== undefined && i.input_id === occurrence.input_id));
+    for (const s of schedules) if (places.has(place(s))) for (const copy of withCopies(schedules, s.id)) places.add(place(copy));
+    let open = false;
+    for (const scope of new Set([...places].map(p => p.slice(0, p.indexOf(' '))))) {
+      const resolved = activeResolutions(resolutions, scope);
+      open ||= (await listOf(scope)).some(i => !i.resolution && !resolved.has(i.key) && (places.has(place({ project_id: scope, item_key: i.key })) || (scope === occurrence.project_id && same(i))));
+    }
+    throw new AnswerUndoError(open ? 'changed' : 'closed');
   }
-  const { scope, list, resolved, item } = found;
+  const { scope, list, resolved, item } = found, own = new Set([...live.map(place), place({ project_id: scope, item_key: item.key })]);
   const base = { project_id: scope, item_key: item.key, section: item.section, text: item.text, input_id: item.input_id }, event = { source, source_event_id: undoEvent(answerId), created_at };
-  // 片付ける前の記録は、元の置き場の一覧で引く。別の置き場へ移した行動は、移す前の行を一覧に足して引く（同じ文面のほかの項目の記録を拾わないように）。
-  const origin = { scope: occurrence.project_id, items: list as Former[], resolved, key: item.key };
-  if (scope !== occurrence.project_id) {
-    const from = item.action?.from ?? { input_id: occurrence.input_id, text: occurrence.text, key: occurrence.item_key }, input = (await readInputs(config)).find(i => i.id === from.input_id), source = input && actionSource(input);
-    origin.key = from.key ?? occurrence.item_key;
-    origin.resolved = activeResolutions(resolutions, occurrence.project_id);
-    origin.items = [...((await readNowItems(vault, occurrence.project_id))?.items ?? []).filter(i => i.key !== origin.key), { key: origin.key, section: occurrence.section, text: from.text, input_id: from.input_id, resolution: null, ...(input?.kind === 'action' ? { action: source ? { from: source } : {} } : {}) }];
-  }
-  const before = effectiveSchedules(schedules.filter(s => s.id < occurrence.schedule_id), origin.scope, origin.items, origin.resolved).byKey.get(origin.key), same = before?.due === occurrence.due ? before : undefined;
+  const former = await before(schedules, scheduleCleared, occurrence, occurrence.schedule_id, own), same = former?.due === occurrence.due ? former : undefined;
   const repeat = (same && repeatOf(same)) ?? occurrence.repeat, firmness = same ? same.firmness : occurrence.firmness;
   const schedule: ItemSchedule = { schema_version: 1, id: `SCH-${ulid()}`, ...base, due: occurrence.due, review_after: same?.review_after ?? null, repeat, ...(firmness ? { firmness } : {}), ...event };
   const writes = [{ path: schedulePath(schedule.id), content: json(schedule) }];
   // 回を片付けたときに手順を最初に戻していて、その後に手を付けていなければ、終えていた手順まで戻す。
-  const steps = (await readItemSteps(vault)).records, reset = steps.find(s => s.source_event_id === occurrenceEvent(answerId));
-  const current = reset && effectiveItemRecords(kept(steps), scope, list, resolved, stepsCleared).byKey.get(item.key);
-  if (reset && current && withCopies(steps, reset.id).some(s => s.id === current.id)) {
-    const done = effectiveItemRecords(steps.filter(s => s.id < reset.id), origin.scope, origin.items, origin.resolved, stepsCleared).byKey.get(origin.key);
+  const resetOf = (o: { id: string }) => steps.find(s => s.source_event_id === occurrenceEvent(o.id)), reset = resetOf(occurrence);
+  const current = reset && effectiveItemRecords(steps, scope, list, resolved, stepsCleared).byKey.get(item.key);
+  if (reset && current && (await chain(steps, stepsCleared, reset.id, o => resetOf(o)?.id)).some(s => s.id === current.id)) {
+    const done = await before(steps, stepsCleared, occurrence, reset.id, own);
     if (done?.steps && JSON.stringify(done.steps.items) === JSON.stringify(reset.steps?.items)) { const record: ItemStepsRecord = { schema_version: 1, id: `STP-${ulid()}`, ...base, steps: done.steps, ...event }; writes.push({ path: stepsPath(record.id), content: json(record) }); }
   }
   return { project_id: scope, item_key: item.key, writes };

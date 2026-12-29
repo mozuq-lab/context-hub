@@ -18,7 +18,7 @@ import { intakeFeatures } from '../src/intake.js';
 import { answerDecisionCheck, decisionCheckViews, readDecisionChecks } from '../src/item-decision-checks.js';
 import { itemDetail } from '../src/item-detail.js';
 import { UNASSIGNED_SCOPE, readItemResolutions, readNowItems, setItemResolution } from '../src/item-resolutions.js';
-import { addDays, completeOccurrence, readItemOccurrences, setItemSchedule, todayIn } from '../src/item-schedules.js';
+import { addDays, completeOccurrence, readItemOccurrences, readItemSchedules, setItemSchedule, todayIn } from '../src/item-schedules.js';
 import { setItemSteps } from '../src/item-steps.js';
 import { computeWaitReplies, dismissWaitReply } from '../src/item-wait-replies.js';
 import { setItemWait } from '../src/item-waits.js';
@@ -445,4 +445,118 @@ test('次の回の日付の記録が未同期なら、断らずに待つ', async
   await expect(undoAnswer(config, { answerId: done.occurrenceId, ...NONE })).rejects.not.toHaveProperty('reason');
   await rename(`${path}.later`, path);
   expect(await undoAnswer(config, { answerId: done.occurrenceId, ...NONE })).toMatchObject({ due });
+
+  // 後の回を取り消した記録だけが届いているときも待つ。
+  const a = await finish(config, 'hub', key, due), b = await finish(config, 'hub', key, a.nextDue);
+  await undoAnswer(config, { answerId: b.occurrenceId, ...NONE });
+  const undo = (await readItemSchedules(vault)).records.at(-1)!, file = join(config.vaultPath, `90_system/item-schedules/${undo.id}.json`);
+  await rename(file, `${file}.later`);
+  await expect(undoAnswer(config, { answerId: a.occurrenceId, ...NONE })).rejects.not.toHaveProperty('reason');
+  await rename(`${file}.later`, file);
+  expect(await undoAnswer(config, { answerId: a.occurrenceId, ...NONE })).toMatchObject({ due });
+});
+
+/** 期日・見直す日・手順の付いた毎日の行動と、置き場を移しながら片付ける・取り消す操作。 */
+async function watering() {
+  const { config, vault } = await hub(), due = todayIn(config.timezone);
+  for (const id of ['p2', 'p3']) await addProject(config, { id, title: id });
+  await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '花に水をやる' });
+  await rebuildDashboard(config);
+  let scope: string = UNASSIGNED_SCOPE;
+  const row = async () => (await readNowItems(vault, scope))!.items.find(i => i.text === '花に水をやる')!;
+  const shown = async () => { const { schedule, steps } = await row(); return { due: schedule!.due, review: schedule!.review_after, done: steps!.done }; };
+  const set = async (at: string, review: string | null, done?: number) => {
+    const { key } = await row();
+    await setItemSchedule(config, { projectId: scope, itemKey: key, due: at, reviewAfter: review, repeat: { unit: 'day', every: 1 }, source: 'cli' });
+    if (done !== undefined) await setItemSteps(config, { projectId: scope, itemKey: key, steps: { items: ['ベランダ', '玄関', '庭'], done }, source: 'cli' });
+    await pause();
+  };
+  const done = async () => { const { key, schedule } = await row(); return finish(config, scope, key, schedule!.due!); };
+  const undo = async (round: { occurrenceId: string }) => { const r = await undoAnswer(config, { answerId: round.occurrenceId, ...NONE }); await pause(); return r; };
+  const move = async (to: string) => { await moveAction(config, { from: scope, itemKey: (await row()).key, to, source: 'cli', occurredAt: new Date().toISOString() }); scope = to; await pause(); };
+  return { config, due, shown, set, done, undo, move };
+}
+
+test.each([[['hub', UNASSIGNED_SCOPE]], [['hub', 'p2', 'p3']]])('何度か移した行動（%s）でも、見直す日と手順を戻す', async places => {
+  const { due, shown, set, done, undo, move } = await watering();
+  await set(due, addDays(due, -1), 2);
+  const first = await done();
+  for (const to of places) await move(to);
+  await undo(first);
+  expect(await shown()).toEqual({ due, review: addDays(due, -1), done: 2 });
+});
+
+test('間に変えた見直す日と手順は、移して戻した後の取り消しでも残し、その前の回は断る', async () => {
+  const { due, shown, set, done, undo, move } = await watering(), next = addDays(due, 1);
+  await set(due, null, 1);
+  const first = await done();
+  await set(next, due, 2);
+  const second = await done();
+  await move('hub'); await move(UNASSIGNED_SCOPE);
+  await undo(second);
+  expect(await shown()).toEqual({ due: next, review: due, done: 2 });
+  await expect(undo(first)).rejects.toMatchObject(refused('changed'));
+  expect(await shown()).toEqual({ due: next, review: due, done: 2 });
+});
+
+test.each(['取り消してから移す', '移してから取り消す'])('移した行動で回をやり直しても、1回目まで戻せる（%s）', async order => {
+  const { due, shown, set, done, undo, move } = await watering();
+  await set(due, addDays(due, -1), 2);
+  const first = await done(), second = await done();
+  if (order.startsWith('取り消して')) { await undo(second); await move('hub'); } else { await move('hub'); await undo(second); }
+  await undo(await done());
+  await undo(first);
+  expect(await shown()).toEqual({ due, review: addDays(due, -1), done: 2 });
+});
+
+/** 「請求書を出す」のAIの行を、置き場toの行動として引き取る。 */
+async function takeOver(config: HubConfig, vault: Vault, to: string) {
+  const row = (await readNowItems(vault, 'hub'))!.items.find(i => i.text === '請求書を出す')!;
+  await pause();
+  await capture(config, { source: 'cli', kind: 'action', project: to, occurredAt: new Date().toISOString(), text: row.text, meta: { action_from_input: row.input_id, action_from_text: row.text, action_from_key: row.key } });
+  await rebuildDashboard(config); await pause();
+}
+const resend = async (config: HubConfig) => {
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '## 次の一手\n- [確認済み] 請求書を出す' });
+  await organize(config, new MockLlm()); await pause();
+};
+
+test.each([true, false])('キーが変わった行を「やることに確定」した後も、間の変更（%s）を残して新しい回から戻す', async changed => {
+  const { config, vault, key, item } = await hub(), due = todayIn(config.timezone), next = addDays(due, 1);
+  await daily(config, 'hub', key, due);
+  const first = await finish(config, 'hub', key, due);
+  if (changed) await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: next, reviewAfter: due, source: 'cli' });
+  await setItemSteps(config, { projectId: 'hub', itemKey: key, steps: { items: ['金額', '宛先', '送る'], done: 2 }, source: 'cli' });
+  await resend(config);
+  const second = await finish(config, 'hub', (await item('請求書を出す')).key, next);
+  await takeOver(config, vault, 'hub');
+  await undoAnswer(config, { answerId: second.occurrenceId, ...NONE }); await pause();
+  expect(await item('請求書を出す')).toMatchObject({ schedule: { due: next, review_after: changed ? due : null }, steps: { done: 2 } });
+  const last = undoAnswer(config, { answerId: first.occurrenceId, ...NONE });
+  if (changed) await expect(last).rejects.toMatchObject(refused('changed'));
+  else expect(await last).toMatchObject({ due });
+  expect(await item('請求書を出す')).toMatchObject({ schedule: { due: changed ? next : due }, steps: { done: 2 } });
+});
+
+test('別のプロジェクトへ引き取った後に同じ文面の行が出直しても、引き取った行動の期日を戻す', async () => {
+  const { config, vault, key, item } = await hub(), due = todayIn(config.timezone);
+  await addProject(config, { id: 'main', title: '本業' });
+  await daily(config, 'hub', key, due);
+  const first = await finish(config, 'hub', key, due), second = await finish(config, 'hub', key, first.nextDue);
+  await takeOver(config, vault, 'main');
+  await resend(config);
+  for (const [round, at] of [[second, first.nextDue], [first, due]] as const) {
+    expect(await undoAnswer(config, { answerId: round.occurrenceId, ...NONE })).toMatchObject({ projectId: 'main', due: at }); await pause();
+    expect((await readNowItems(vault, 'main'))!.items.find(i => i.text === '請求書を出す')!.schedule!.due).toBe(at);
+    expect((await item('請求書を出す')).schedule ?? null).toBeNull();
+  }
+});
+
+test('毎月末の定例は、丸めた回を挟んでも日の指定ごと戻る', async () => {
+  const { config, item, key } = await hub(), repeat = { unit: 'month', every: 1 } as const;
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2027-01-31', reviewAfter: null, repeat, source: 'cli' });
+  const start = (await item('請求書を出す')).schedule!, rounds = [];
+  for (const due of ['2027-01-31', '2027-02-28', '2027-03-31']) rounds.push(await finish(config, 'hub', key, due));
+  for (const round of rounds.reverse()) { await undoAnswer(config, { answerId: round.occurrenceId, ...NONE }); await pause(); }
+  expect((await item('請求書を出す')).schedule).toEqual({ ...start, id: expect.any(String) });
 });
