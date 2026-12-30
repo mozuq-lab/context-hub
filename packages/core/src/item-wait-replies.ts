@@ -104,10 +104,11 @@ export function buildWaitReplies(config: HubConfig, sources: WaitReplySources, n
     const personal = (key: string) => who.terms.some(t => t.includes(key) || key.includes(t));
     const words = [...keywordTerms(item.text).keys()].filter(k => !personal(k)).map(keywordTermKey);
     if (!words.length) continue;
-    // 頼んだ日より後に書いたもの。頼んだ日に印を付けたときは、印を付けた時刻より後のものだけ（印を付ける前のメモを返事と読まない）。
-    // 頼んだ日をさかのぼって付けた印は、頼んだ日の翌日からを日付だけで数える（印を付け直しても基準を動かさない）。
+    // 頼んだ日の翌日からは、日付だけで数える（印を付け直しても基準を動かさない）。
+    // 頼んだ日に付けた印なら、その日のメモも、印を付けた時刻より後のものは数える（印を付ける前のメモを返事と読まない）。
+    // 区切りを早い時刻に変えた後だけは、明け方に付けた印の直前のメモも出ることがある（前の日の分を明け方に付け直した印と見分けられず、返事を見落とさない方を選ぶ）。
     const markedAt = markedThatDay(item.waiting.id, item.waiting.since, config);
-    const found = memos.find(m => m.id !== item.input_id && (markedAt === undefined ? m.on > item.waiting.since : m.at > markedAt)
+    const found = memos.find(m => m.id !== item.input_id && (m.on > item.waiting.since || (markedAt !== undefined && m.at > markedAt))
       && !dismissed.has(`${scope}\n${item.key}\n${m.id}`) && findMention(m.text, who.terms) !== undefined && findMention(m.text, words) !== undefined);
     if (!found) continue;
     const excerpt = Array.from(mentionExcerpt(found.text, findMention(found.text, who.terms)!)).slice(0, WAIT_REPLY_EXCERPT_CHARS).join('');

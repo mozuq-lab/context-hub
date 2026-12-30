@@ -185,3 +185,12 @@ test('0時すぎに付けた連絡待ちは、頼んだ日を暦の日付で書�
     expect(await found()).toEqual(['田中さんから見積もり（同じ夜）']);
   }
 });
+
+test('頼んだ日をさかのぼる連絡待ちを明け方に付け直しても、区切りの後に書いた返事の候補は消えない', async () => {
+  const at = (value: string) => new Date(`${value}:00+09:00`), { config, vault, estimate } = await fixture();
+  const item = (await readNowItems(vault, 'hub'))!.items.find(i => i.key === estimate)!;
+  const found = async (markedAt: string) => buildWaitReplies(config, { waiting: [{ scope: 'hub', item: { ...item, waiting: { id: `WAIT-${ulid(at(markedAt).getTime())}`, who: '田中さん', since: '2026-11-11' } } }], effective: await readEffectiveInputs(config), people: [], dismissals: [] }, clock).replies.map(r => r.excerpt);
+  await memo(config, '田中さんから見積もり（明け方）', at('2026-11-12T04:10').toISOString());
+  // 午前4時の区切りなら、4時すぎは頼んだ日の翌日。付け直した時刻が何時でも、翌日に書いたメモとして出す。
+  for (const markedAt of ['2026-11-11T12:00', '2026-11-12T04:30', '2026-11-12T05:59', '2026-11-12T06:00', '2026-11-12T12:00']) expect(await found(markedAt), markedAt).toEqual(['田中さんから見積もり（明け方）']);
+});
