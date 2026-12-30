@@ -33,6 +33,7 @@ import type { EffectiveInput } from '../effective-inputs.js';
 import type { Vault } from '../storage.js';
 import type { HubConfig, Project } from '../types.js';
 import { clip,plain } from './shared.js';
+import { localDate } from '../day-rule.js';
 
 /** HOMEの「失敗と競合」に載せる、受付の失敗・生成物の競合・記録の不正。errorsへ順に足し、資料の記録（資料棚に使う）を返す。 */
 export async function recordProblems(config:HubConfig,vault:Vault,errors:string[],{clock,acks,modifiedKnowledge,projects,draftRecords,nextProblems,insightsLines,schedules,people}:{clock:Date;acks:Awaited<ReturnType<typeof readIntakeReceipts>>;modifiedKnowledge:string[];projects:Project[];draftRecords:Awaited<ReturnType<typeof readGitDraftRecords>>;nextProblems:string[];insightsLines:string[];schedules:Awaited<ReturnType<typeof readItemSchedules>>;people:Awaited<ReturnType<typeof inspectPeople>>}){
@@ -94,7 +95,7 @@ export async function policyReviewSection(config:HubConfig,vault:Vault,errors:st
   for(const path of problems)errors.push(`- [方針の見直しの記録が不正です](${path})`);
   if(due.length){
    const kindLabel={decision:'方針',preference:'好み'} as const,titleOf=(id:string)=>plain(projects.find(p=>p.id===id)?.title??id);
-   const rows=due.slice(0,POLICY_REVIEW_ROWS).map(i=>`- [${clip(i.claim,80)}](${i.path}) — ${kindLabel[i.kind]} / ${i.projectId===null?'共通':titleOf(i.projectId)} / 採用 ${dateLabel(i.approvedAt,config.timezone).slice(0,10)}${i.confirmedAt?`・前回確かめた日 ${dateLabel(i.confirmedAt,config.timezone).slice(0,10)}`:''}（${i.days}日前）${i.newInputs?` / その後このプロジェクトを指定したメモ・作業要約 ${i.newInputs}件`:''} / ${i.knowledgeId} / hash ${i.hash}`);
+   const rows=due.slice(0,POLICY_REVIEW_ROWS).map(i=>`- [${clip(i.claim,80)}](${i.path}) — ${kindLabel[i.kind]} / ${i.projectId===null?'共通':titleOf(i.projectId)} / 採用 ${localDate(i.approvedAt, config)}${i.confirmedAt?`・前回確かめた日 ${localDate(i.confirmedAt, config)}`:''}（${i.days}日前）${i.newInputs?` / その後このプロジェクトを指定したメモ・作業要約 ${i.newInputs}件`:''} / ${i.knowledgeId} / hash ${i.hash}`);
    section=`\n\n## 見直す方針（${due.length}件）\n採用してから（または前回「まだ有効」と確かめてから）${policyReviewDays(config)}日を過ぎた方針です。AIへ渡し続けてよいかを確かめてください。日数が過ぎても方針は止めません。\n${rows.join('\n')}${due.length>POLICY_REVIEW_ROWS?`\n- ほか${due.length-POLICY_REVIEW_ROWS}件（\`ctx policy review\`で確認できます）`:''}\n\n続けるならアプリの採用履歴の「まだ有効」か\`ctx policy keep <ID> --hash <hash> --confirm\`、止めるなら適用停止、書き直すなら置き換える候補を\`ctx propose --supersedes <ID>\`で作ってください。`;
   }
  }catch{errors.push('- 方針の見直しの状態を読めません（`ctx policy review`で確認してください）');}

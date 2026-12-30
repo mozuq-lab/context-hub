@@ -136,5 +136,5 @@ test('すべての段が出るVaultで、週次レビューの一覧とふりか
   expect(list.projects.some(p => p.milestone) && list.projects.some(p => p.metrics) && list.projects.some(p => p.stale)).toBe(true);
 
   await expect(normalize((await vault.read(weeklyReviewPath))!)).toMatchFileSnapshot('__snapshots__/weekly-review-golden.json');
-  await expect(normalize(weeklyReviewDigestLines(list, clock, config.timezone).join('\n'))).toMatchFileSnapshot('__snapshots__/weekly-review-golden.digest.md');
+  await expect(normalize(weeklyReviewDigestLines(list, clock, config).join('\n'))).toMatchFileSnapshot('__snapshots__/weekly-review-golden.digest.md');
 }, 60_000);

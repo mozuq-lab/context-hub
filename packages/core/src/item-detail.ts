@@ -176,7 +176,7 @@ export async function itemDetail(config: HubConfig, projectId: string, key: stri
     const found = locatePrerequisite(a, prerequisites.lists, prerequisites.targets);
     return { project_id: found.scope, key: found.key, text: found.item ? `${found.item.label}${found.item.text}` : a.text, state: prerequisiteState(a, prerequisites.lists, prerequisites.resolutions, prerequisites.targets) };
   });
-  const past_checks: ItemDetail['past_checks'] = item.options && !item.resolution ? decisionCheckViews(decisionChecks as unknown as DecisionCheckRecord[], resolutions as unknown as ItemResolution[], decisions, config.timezone).answered
+  const past_checks: ItemDetail['past_checks'] = item.options && !item.resolution ? decisionCheckViews(decisionChecks as unknown as DecisionCheckRecord[], resolutions as unknown as ItemResolution[], decisions, config).answered
     .filter(v => v.projectId === projectId && v.answeredOn).sort((a, b) => b.answeredOn!.localeCompare(a.answeredOn!) || b.id.localeCompare(a.id)).slice(0, DECISION_CHECK_RECENT)
     .map(v => ({ resolution_id: v.resolution, decided: decidedText(personal ? v : { text: v.text }), outcome: v.outcome as 'good' | 'bad', note: personal ? v.note ?? null : null, resolved_on: v.resolvedOn, answered_on: v.answeredOn! })) : [];
   return { project_id: projectId, item, origin, prerequisites: prerequisiteItems, dependents, references, notes, history, past_checks, problems };

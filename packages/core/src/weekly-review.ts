@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { UNASSIGNED_SCOPE, activeResolutions, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
-import { addDays, effectiveSchedules, readItemSchedules, repeatOfListed, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, effectiveSchedules, readItemSchedules, repeatOfListed, scheduleDateSchema } from './item-schedules.js';
 import { waitingDays } from './item-waits.js';
 import { SOMEDAY_REVIEW_DAYS } from './someday.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
@@ -30,6 +30,7 @@ import { undecidedDigest, undecidedStage } from './weekly-review/undecided.js';
 import { goalsDigest, goalsStage } from './weekly-review/goals.js';
 import { concernsDigest, concernsStage } from './weekly-review/concerns.js';
 import { decisionChecksDigest, decisionChecksStage } from './weekly-review/decision-checks.js';
+import { type DayRule, todayIn } from './day-rule.js';
 export { lastWeeklyReview, readWeeklyReviews, weeklyReviewIdSchema, weeklyReviewRecordSchema, type WeeklyReviewRecord } from './weekly-review/records.js';
 export { WEEKLY_NEXT_STALE_DAYS, WEEKLY_OPEN_STALE_DAYS } from './weekly-review/lingering.js';
 export { WEEKLY_AREA_QUIET_DAYS } from './weekly-review/areas.js';
@@ -86,7 +87,7 @@ function itemViews(scope: string, items: NowItem[], scheduleOf: (i: NowItem) => 
  * 壊れた項目一覧・記録は飛ばす（HOMEとdoctorで示す）。
  */
 export async function buildWeeklyReview(config: HubConfig, vault: Vault, now = new Date(), inputs: WeeklyReviewInputs = {}): Promise<WeeklyReviewList> {
-  const today = todayIn(config.timezone, now), projects = inputs.projects ?? await readProjects(config), merged = mergeTargets(projects);
+  const today = todayIn(config, now), projects = inputs.projects ?? await readProjects(config), merged = mergeTargets(projects);
   // 壊れた記録があっても一覧は作る（その段だけ数えない）。記録の不正はHOMEとdoctorで示す。見直しの記録の後に必ず書き直すため、ここで止めない。
   const safe = async <T>(read: () => Promise<T>, fallback: T): Promise<T> => { try { return await read(); } catch { return fallback; } };
   const effective = inputs.effective ?? await safe(() => readEffectiveInputs(config), []);
@@ -167,8 +168,8 @@ const digestOrder: ((list: WeeklyReviewList, d: DigestContext) => string[])[] = 
 ];
 
 /** ふりかえり（REVIEW.md）の「週次レビューの点検」の行。点検の順に、件数と確かめる行を並べる。 */
-export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, timezone: string): string[] {
-  const today = todayIn(timezone, now), days = daysSinceWeeklyReview(list, today);
+export function weeklyReviewDigestLines(list: WeeklyReviewList, now: Date, rule: DayRule): string[] {
+  const today = todayIn(rule, now), days = daysSinceWeeklyReview(list, today);
   const d: DigestContext = { now, today, titles: new Map(list.projects.map(p => [p.project_id, p.title])) };
   return ['## 週次レビューの点検',
     `${days === null ? '週次レビューの記録はまだありません' : `最後に見直した日: ${list.last_review!.on}（${days === 0 ? '今日' : `${days}日前`}）`}。上から順に確かめ、その場で判断してください。終えたら、アプリの「ふりかえり」の週次レビューで「見直した」と報告するか、\`ctx weekly-review done --confirm\`を使ってください。一覧はモデルを使わずに作っています。`, '',
@@ -186,7 +187,7 @@ const requestSchema = z.object({ on: scheduleDateSchema, source: z.string().min(
  */
 export async function setWeeklyReview(config: HubConfig, request: WeeklyReviewRequest): Promise<WeeklyReviewResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.on > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('見直した日に先の日付は付けられません');
+  if (r.on > addDays(todayIn(config, r.now), 1)) throw new Error('見直した日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { records } = await readWeeklyReviews(vault);
     const previous = r.sourceEventId ? records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId) : undefined;

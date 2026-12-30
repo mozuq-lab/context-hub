@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
-import { effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import { waitingDays } from './item-waits.js';
 import { DECISION_REASON_CHARS, ITEM_OPTIONS_MAX, OPTION_LABEL_CHARS, decidedTextSchema, decisionReasonSchema, oneLine } from './item-decided-fields.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 export { DECIDED_CHARS, DECISION_REASON_CHARS, ITEM_OPTIONS_MAX, OPTION_LABEL_CHARS, decidedSchema, decidedTextSchema, decisionReasonSchema } from './item-decided-fields.js';
 
@@ -184,7 +185,7 @@ export async function setItemOptions(config: HubConfig, request: ItemOptionsRequ
     const target = r.options === null && current && current.item_key !== r.itemKey ? { key: current.item_key, section: current.section, text: current.text, input_id: current.input_id } : item;
     const record: ItemOptionsRecord = {
       schema_version: 1, id: `OPT-${ulid()}`, project_id: r.projectId, item_key: target.key, section: target.section as ItemSection, text: target.text, input_id: target.input_id,
-      options: r.options ? { since: current?.options?.since ?? todayIn(config.timezone, r.now), list: r.options.map(listed) } : null,
+      options: r.options ? { since: current?.options?.since ?? todayIn(config, r.now), list: r.options.map(listed) } : null,
       source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
     };
     if (!await vault.create(optionsPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('選択肢の記録が競合しました');

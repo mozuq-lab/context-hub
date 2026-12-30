@@ -63,7 +63,7 @@ test('目標を置くと、HOMEに残りの日数と結んだプロジェクト�
 
   const goals = latestGoals((await readGoals(vault)).records)!.goals, projects = await readProjects(config);
   const activity = new Map([['hub', '2026-12-15T00:00:00Z'], ['tool', '2026-11-20T00:00:00Z']]);
-  const summaries = goalSummaries(goals, projects, activity, clock, config.timezone);
+  const summaries = goalSummaries(goals, projects, activity, clock, config);
   expect(summaries.map(s => [s.phase, s.active, s.moved, s.quiet])).toEqual([['active', 2, 1, false], ['ended', 1, 0, false], ['active', 1, 0, true]]);
   expect(goalSummaryLabel(summaries[0]!)).toBe('残り41日・結んだ2プロジェクトのうち14日で動いたのは1つ');
   expect(goalSummaryLabel(summaries[1]!)).toBe('期間が終わりました（2026-12-10）・結んだプロジェクトは14日動いていない');
@@ -81,7 +81,7 @@ test('目標を置くと、HOMEに残りの日数と結んだプロジェクト�
 
   const list = await buildWeeklyReview(config, vault, clock);
   expect(list.goals?.map(g => [g.title, g.ended, g.quiet])).toEqual([['体力をつける', true, false], ['説明を整える', false, true]]);
-  expect(weeklyReviewDigestLines(list, clock, config.timezone).join('\n')).toContain('見直す目標（2件。');
+  expect(weeklyReviewDigestLines(list, clock, config).join('\n')).toContain('見直す目標（2件。');
 
   // 持ち越す（期間を延ばす）・達成で閉じる。閉じた目標は並びから外れ、経緯に残る。
   const [beta, body, docs] = goals as [Goal, Goal, Goal];
@@ -158,7 +158,7 @@ test('統合先が休止していても、結んだままの目標は書き直�
 test('置いたばかりの目標は動いていないと数えず、結んだプロジェクトがすべて完了した目標は週次レビューに出す', async () => {
   const { config, vault } = await fixture();
   const clock = new Date('2026-12-17T03:00:00Z'), projects = await readProjects(config);
-  const fresh = goalSummaries([goal({ project_ids: ['docs'], since: '2026-12-10' }), goal({ project_ids: ['docs'] })], projects, new Map(), clock, config.timezone);
+  const fresh = goalSummaries([goal({ project_ids: ['docs'], since: '2026-12-10' }), goal({ project_ids: ['docs'] })], projects, new Map(), clock, config);
   expect(fresh.map(s => [s.moved, s.quiet])).toEqual([[0, false], [0, true]]);
   await setProjectStatus(config, { projectId: 'docs', status: 'done', expectedHash: hash(await definition(vault, 'docs')), source: 'cli' });
   await setGoals(config, { base: null, decidedAt: '2026-12-16T01:00:00Z', source: 'cli', goals: [{ title: '説明書を仕上げる', start: '2026-12-01', end: '2027-01-31', projectIds: ['hub'] }] });
@@ -167,5 +167,5 @@ test('置いたばかりの目標は動いていないと数えず、結んだ�
   await vault.write(`90_system/goals/${first.id}.json`, JSON.stringify({ ...first, goals: [{ ...g, project_ids: ['docs'] }] }, null, 2) + '\n');
   const list = await buildWeeklyReview(config, vault, clock);
   expect(list.goals?.map(r => [r.title, r.all_done, r.ended, r.quiet])).toEqual([['説明書を仕上げる', true, false, false]]);
-  expect(weeklyReviewDigestLines(list, clock, config.timezone).join('\n')).toContain('説明書を仕上げる（残り45日・結んだプロジェクトはすべて完了）');
+  expect(weeklyReviewDigestLines(list, clock, config).join('\n')).toContain('説明書を仕上げる（残り45日・結んだプロジェクトはすべて完了）');
 });

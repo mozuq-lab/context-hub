@@ -394,7 +394,7 @@ describe('プロジェクト未定の行動の期日と手間の目安', () => {
 
   test('本人が追加した行動に期日・見直す日・手間の目安を付けると、項目一覧に載り、期日が近いものはプロジェクトの項目と一緒にHOMEの期日の欄へ出る', async () => {
     const { config, vault } = await setup();
-    const today = todayIn(config.timezone);
+    const today = todayIn(config);
     await addProject(config, { id: 'hub', title: '集約ツール' });
     const soon = await action(config, '歯医者を予約する'), later = await action(config, '本を返す'), resting = await action(config, '棚を片付ける'), plain = await action(config, '牛乳を買う');
     const work = await capture(config, { source: 'cli', kind: 'work-summary', project: 'hub', tool: 'codex', occurredAt: '2026-11-01T00:00:00Z', text: '## 次の一手\n- [確認済み] 説明を書く' });
@@ -432,7 +432,7 @@ describe('プロジェクト未定の行動の期日と手間の目安', () => {
 
   test('進行中のプロジェクトがなくても、期日が近い行動はHOMEの期日の欄に出る', async () => {
     const { config, vault } = await setup();
-    const today = todayIn(config.timezone), own = await action(config, '書類を出す');
+    const today = todayIn(config), own = await action(config, '書類を出す');
     await setItemSchedule(config, { projectId: UNASSIGNED_SCOPE, itemKey: own.key, due: today, reviewAfter: null, source: 'cli' });
     await rebuildDashboard(config);
     const text = await home(vault);

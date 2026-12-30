@@ -3,9 +3,10 @@ import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { effectiveDelegations, readItemDelegations } from './item-delegations.js';
 import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { assertRecordTarget, effectiveItemRecords, itemRecordScope, todayIn } from './item-schedules.js';
+import { assertRecordTarget, effectiveItemRecords, itemRecordScope } from './item-schedules.js';
 import { itemQuestionSchema, parseQuestionAnswer, questionBySchema, questionChoicesSchema, questionIdSchema, questionTextSchema, type ItemQuestion, type NowItemQuestion, type QuestionState } from './item-question-fields.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * 「AIに任せる」の印を付けた項目に、任されたAIが残す質問と、本人の答え（90_system/item-questions/QST-*.json）。
@@ -143,7 +144,7 @@ export async function askItemQuestion(config: HubConfig, request: AskQuestionReq
       throw refuse('open');
     }
     const id = `QST-${ulid()}`;
-    await write(vault, r, item, id, { ask_id: id, state: 'open', text: r.question, ...(r.choices ? { choices: r.choices } : {}), ...(r.by !== undefined ? { by: r.by } : {}), asked_on: todayIn(config.timezone, r.now) });
+    await write(vault, r, item, id, { ask_id: id, state: 'open', text: r.question, ...(r.choices ? { choices: r.choices } : {}), ...(r.by !== undefined ? { by: r.by } : {}), asked_on: todayIn(config, r.now) });
     await scope.rebuild();
     return done(id, false);
   });
@@ -177,7 +178,7 @@ export async function answerItemQuestion(config: HubConfig, request: AnswerQuest
     if (answer === null && q.state === 'answered') throw refuse('answered');
     await write(vault, r, item, `QST-${ulid()}`, {
       ask_id: q.ask_id, state, text: q.text, ...(q.choices ? { choices: q.choices } : {}), ...(q.by !== undefined ? { by: q.by } : {}), asked_on: q.asked_on,
-      ...(answer !== null ? { answer } : {}), answered_on: todayIn(config.timezone, r.now),
+      ...(answer !== null ? { answer } : {}), answered_on: todayIn(config, r.now),
     });
     await scope.rebuild();
     return done(false);

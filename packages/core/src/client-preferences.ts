@@ -4,15 +4,16 @@ import { CONTEXT_VOCABULARY_MAX, contextTagSchema } from './item-contexts.js';
 import { areaVocabularySchema } from './areas.js';
 import { itemScopeSchema } from './item-resolutions.js';
 import { scheduleDateSchema } from './item-schedules.js';
+import { applyDayStart, dayStartValue } from './day-start.js';
 import { findSecrets, secretSettings, summarizeFindings } from './secrets.js';
 import { Vault } from './storage.js';
 import type { HubConfig } from './types.js';
 
 /**
- * アプリの好み（ピン留めと並び順・メモのひな形・文脈かごの上限・場所・道具の札の語彙・プロジェクトの領域の語彙）と「今日の3つ」を、端末間でそろえるための共有の記録。
+ * アプリの好み（ピン留めと並び順・メモのひな形・文脈かごの上限・場所・道具の札の語彙・プロジェクトの領域の語彙）と「今日の3つ」・1日の区切りを、端末間でそろえるための共有の記録。
  * - アプリは変更を受付ファイルで送り、本体がまとまり（グループ）ごとに新しい方を残して1つのファイルへ書く。
  * - ほかの端末は読込のときにこのファイルを読み、自分のものより新しいまとまりを取り込む。
- * - 本体は好みの中身を使わない（HOMEやNOWには出さない。領域の語彙だけは、HOMEと週次レビューで領域を並べる順に使う）。既読・ウインドウの位置・通知の許可・APIキーのような端末ごとの状態は扱わない。
+ * - 本体は好みの中身を使わない（HOMEやNOWには出さない。領域の語彙は、HOMEと週次レビューで領域を並べる順に使う。1日の区切りは、本体もその時刻で日付を決める（day-start.ts））。既読・ウインドウの位置・通知の許可・APIキーのような端末ごとの状態は扱わない。
  * - 遅れて届いた古い依頼で巻き戻さない。端末の時計が進みすぎていても、受け付けた時刻より新しい日時は記録しない。
  */
 export const clientPreferencesPath = '90_system/client-preferences.json';
@@ -21,7 +22,7 @@ export const PREFERENCE_TEMPLATES_MAX = 12;
 export const PREFERENCE_TEMPLATE_NAME_CHARS = 40;
 export const PREFERENCE_TEMPLATE_BODY_CHARS = 1000;
 export const preferenceBasketLimits = [6000, 12000, 30000] as const;
-export const preferenceGroups = ['pins', 'templates', 'basket', 'contexts', 'areas', 'today'] as const;
+export const preferenceGroups = ['pins', 'templates', 'basket', 'contexts', 'areas', 'today', 'day'] as const;
 /** 「今日の3つ」で選べる件数と、前の日からの持ち越しの確認に残す件数。 */
 export const TODAY_PICKS_MAX = 3;
 export const TODAY_CARRY_MAX = TODAY_PICKS_MAX * 2;
@@ -45,7 +46,7 @@ const basketValue = z.object({ max_chars: z.union(preferenceBasketLimits.map(n =
 const contextsValue = z.object({ items: z.array(contextTagSchema).max(CONTEXT_VOCABULARY_MAX).refine(items => new Set(items).size === items.length, '同じ札を重ねて指定できません') }).strict();
 // プロジェクトの領域の語彙（アプリで領域を選ぶときの一覧、並びは本人が決めた順。HOMEと週次レビューの領域の並びにも使う）。本体は領域の記録をこの語彙で縛らない。
 const areasValue = z.object({ items: areaVocabularySchema }).strict();
-// 「今日の3つ」。dateは選んだ日（設定のタイムゾーンの暦日）、picksは選んだ項目、carryは前の日に選んで片付かず、続けるかをまだ決めていない項目。
+// 「今日の3つ」。dateは選んだ日（1日の区切りで決まる日付）、picksは選んだ項目、carryは前の日に選んで片付かず、続けるかをまだ決めていない項目。
 // まとまり全体を1つの選択として扱う（2台で別々に選んだら、後から選んだ端末の3つになる。1件ずつは混ぜない）。
 // 項目は置き場と項目キーで指す。本体は項目があるかを確かめない（選んだ後に片付いた項目も、選んだものとして残す）。
 const todayPick = z.object({
@@ -54,19 +55,19 @@ const todayPick = z.object({
 }).strict();
 const todayValue = z.object({ date: scheduleDateSchema, picks: z.array(todayPick).max(TODAY_PICKS_MAX), carry: z.array(todayPick).max(TODAY_CARRY_MAX).optional() }).strict()
   .refine(v => { const all = [...v.picks, ...(v.carry ?? [])]; return new Set(all.map(p => `${p.project_id}\n${p.item_key}`)).size === all.length; }, '同じ項目を重ねて指定できません');
-const valueSchemas = { pins: pinsValue, templates: templatesValue, basket: basketValue, contexts: contextsValue, areas: areasValue, today: todayValue } as const;
+const valueSchemas = { pins: pinsValue, templates: templatesValue, basket: basketValue, contexts: contextsValue, areas: areasValue, today: todayValue, day: dayStartValue } as const;
 const entry = <T extends z.ZodTypeAny>(value: T) => z.object({ updated_at: instant, value }).strict();
 /** 受付ファイルの本文。送るのは変えたまとまりだけでよい。 */
 export const preferencesPayloadSchema = z.object({
   schema_version: z.literal(1), device: deviceSchema,
-  groups: z.object({ pins: entry(pinsValue).optional(), templates: entry(templatesValue).optional(), basket: entry(basketValue).optional(), contexts: entry(contextsValue).optional(), areas: entry(areasValue).optional(), today: entry(todayValue).optional() }).strict()
+  groups: z.object({ pins: entry(pinsValue).optional(), templates: entry(templatesValue).optional(), basket: entry(basketValue).optional(), contexts: entry(contextsValue).optional(), areas: entry(areasValue).optional(), today: entry(todayValue).optional(), day: entry(dayStartValue).optional() }).strict()
     .refine(g => Object.keys(g).length > 0, 'そろえる好みを1つ以上指定してください'),
 }).strict();
 export type PreferencesPayload = z.infer<typeof preferencesPayloadSchema>;
 const storedEntry = <T extends z.ZodTypeAny>(value: T) => z.object({ updated_at: instant, device: deviceSchema, request_id: z.string().min(1).max(200), value }).strict();
 export const clientPreferencesSchema = z.object({
   schema_version: z.literal(1),
-  groups: z.object({ pins: storedEntry(pinsValue).optional(), templates: storedEntry(templatesValue).optional(), basket: storedEntry(basketValue).optional(), contexts: storedEntry(contextsValue).optional(), areas: storedEntry(areasValue).optional(), today: storedEntry(todayValue).optional() }).strict(),
+  groups: z.object({ pins: storedEntry(pinsValue).optional(), templates: storedEntry(templatesValue).optional(), basket: storedEntry(basketValue).optional(), contexts: storedEntry(contextsValue).optional(), areas: storedEntry(areasValue).optional(), today: storedEntry(todayValue).optional(), day: storedEntry(dayStartValue).optional() }).strict(),
 }).strict();
 export type ClientPreferences = z.infer<typeof clientPreferencesSchema>;
 
@@ -126,6 +127,8 @@ export async function setClientPreferences(config: HubConfig, request: Preferenc
       applied.push(group);
     }
     if (applied.length) await vault.write(clientPreferencesPath, JSON.stringify(clientPreferencesSchema.parse(next), null, 2) + '\n');
+    // 1日の区切りを変えたら、この後の処理（同じ回の依頼・HOMEの作り直し）から新しい区切りで数える。
+    if (applied.includes('day')) await applyDayStart(config);
     return { applied, deduped: false };
   });
 }

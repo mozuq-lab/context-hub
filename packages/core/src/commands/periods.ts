@@ -1,9 +1,9 @@
 import type { RegisterCommand } from '../cli-shared.js';
 import { cliEventId, output } from '../cli-shared.js';
 import { rebuildDashboard } from '../dashboard.js';
-import { todayIn } from '../item-schedules.js';
 import { PERIOD_NOTE_CHARS, PERIOD_NOTE_LINES, periodText, periodView, readPeriodNotes, setPeriodNote } from '../period-review.js';
 import { hash, Vault } from '../storage.js';
+import { todayIn } from '../day-rule.js';
 
 /** period: 月と年のふりかえりと、本人のひとこと。 */
 export const registerPeriod: RegisterCommand = (program, config) => {
@@ -11,7 +11,7 @@ export const registerPeriod: RegisterCommand = (program, config) => {
   period.command('show [period]', { isDefault: true }).description('月（YYYY-MM）か年（YYYY）のふりかえりを表示する（省くと今月。記録は書かない）。片付けた項目は、取りかかり中が長かったものと決めた理由のあるものだけを並べ、残りは件数で示す')
     .option('--all', '片付けた項目を全部並べる').option('--json', 'JSONで出す')
     .action(async (value: string | undefined, opts: { all?: boolean; json?: boolean }) => {
-      const c = await config(), view = await periodView(c, value ?? todayIn(c.timezone).slice(0, 7));
+      const c = await config(), view = await periodView(c, value ?? todayIn(c).slice(0, 7));
       output(opts.json ? view : periodText(view, { personal: true, all: opts.all === true }));
     });
   period.command('note <period>').description(`月か年のひとこと（${PERIOD_NOTE_LINES}行・${PERIOD_NOTE_CHARS}文字以内）を残す。次の月・年を開くと先頭に出る。書き直すと置き換わる。整理用のモデルへは渡さない`)

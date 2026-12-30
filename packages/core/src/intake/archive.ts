@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { Vault, hash, LockTimeoutError } from '../storage.js';
 import { decodeIntake } from '../intake-format.js';
-import { todayIn } from '../item-schedules.js';
 import { attachmentTransportPath } from '../attachments.js';
 import type { HubConfig } from '../types.js';
 import { digest, requestIdSchema } from './fields.js';
@@ -9,6 +8,7 @@ import { intakeReceiptSchema, type IntakeReceipt } from './receipts.js';
 import { intakeErrorSchema, isIntakeRefusal } from './refusals.js';
 import { ackPath, pendingPath, intakePaths } from './paths.js';
 import { INTAKE_ARCHIVE_MIN_DAYS, INTAKE_ARCHIVE_DEFAULT_DAYS } from './archive-days.js';
+import { todayIn } from '../day-rule.js';
 
 /**
  * 受け付けた古い依頼のまとめ。依頼のファイル（Input/REQ-*.md）と受領記録（90_system/intake/REQ-*.json）は1回の操作ごとに増え、
@@ -112,7 +112,7 @@ export async function archiveIntake(config: HubConfig, options: IntakeArchiveOpt
     if (hash(raw) !== receipt.request_hash) return undefined;
     return { schema_version: 1, request_id: id, path, request_hash: receipt.request_hash, archived_at: now.toISOString(), raw, receipt };
   };
-  const monthOf = (line: IntakeArchiveLine) => todayIn(config.timezone, new Date(line.receipt.received_at)).slice(0, 7);
+  const monthOf = (line: IntakeArchiveLine) => todayIn(config, new Date(line.receipt.received_at)).slice(0, 7);
 
   const index = await readIntakeArchive(vault), known = index.entries, candidates: IntakeArchiveLine[] = [], leftovers: string[] = [];
   for (const path of await intakePaths(vault)) {

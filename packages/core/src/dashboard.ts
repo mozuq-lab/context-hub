@@ -8,7 +8,10 @@ import { rebuildItemFlowLocked } from './item-flow.js';
 import { Vault,parseMarkdown } from './storage.js';
 import { buildReviewIndex,writeReviewIndexLocked } from './candidate-review.js';
 import { readEffectiveInputs } from './effective-inputs.js';
-import { readReceipts,generatedMarkdown,writeGeneratedLocked } from './views.js';
+import { readReceipts,generatedMarkdown,rebuildNowLocked,writeGeneratedLocked } from './views.js';
+import { readInputs } from './capture.js';
+import { applyDayStart } from './day-start.js';
+import { lastDayStart } from './intake/features.js';
 import { readIntakeReceipts,writeIntakeFeaturesLocked } from './intake.js';
 import { unassignedReferenceSection } from './references.js';
 import { effectiveReferenceMarks } from './reference-marks.js';
@@ -49,7 +52,15 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
  const clock=options.now??new Date();
  // アプリが「選んで深掘り」で同じ追加規則を当てられるよう、設定の伏せ字の規則を同期するファイルへ書く（内容が変わったときだけ）。
  await writePrivacyPatternsLocked(config,vault);
- // 端末が、この本体の受け付ける依頼と欄を知るための一覧（内容が変わったときだけ書く）。
+ // 1日の区切りが前にHOMEを作ったときから変わったら（区切りに対応する前の版からの更新も）、NOWと項目一覧に書いた日付を新しい区切りで数え直す。
+ // 長い処理の間に別の受付が区切りを変えていることがあるため、ここで読み直す。
+ await applyDayStart(config);
+ const dayStart=await lastDayStart(vault);
+ if(dayStart!==undefined&&dayStart!==config.dayStartHour&&!(await inspectProjects(config)).issues.length){
+  const inputs=await readInputs(config),receipts=await readReceipts(config);
+  for(const p of await readProjects(config))if(!p.merged_into&&await vault.read(`10_projects/${p.id}/NOW.md`)!==undefined)await rebuildNowLocked(vault,config,p.id,inputs,receipts);
+ }
+ // 端末が、この本体の受け付ける依頼と欄を知るための一覧（内容が変わったときだけ書く）。区切りの変わり目を見るため、NOWを作り直した後に書く。
  await writeIntakeFeaturesLocked(config,vault);
  {
   // 不正なプロジェクト定義があると一覧・方針・候補を組み立てられない。どのファイルのどの項目かをHOMEに示して止める。

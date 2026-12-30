@@ -284,7 +284,7 @@ async function withMarks(config: HubConfig, now: Date) {
     text: '## 次の一手\n- [確認済み] 受付の検証を書く\n- [確認済み] 受付の文書を書く\n- [確認済み] 版を上げる' });
   await runCycle(config, new MockLlm(), { limit: 1 });
   const vault = new Vault(config), items = (await readNowItems(vault, 'context-hub'))!.items, key = (text: string) => items.find(i => i.text === text)!.key;
-  const today = todayIn(config.timezone, now);
+  const today = todayIn(config, now);
   await setItemSchedule(config, { projectId: 'context-hub', itemKey: key('受付の検証を書く'), due: today, reviewAfter: null, source: 'cli' });
   await setItemSteps(config, { projectId: 'context-hub', itemKey: key('受付の検証を書く'), steps: { items: ['例を集める', '検証を書く'], done: 1 }, source: 'cli' });
   await setItemProgress(config, { projectId: 'context-hub', itemKey: key('受付の文書を書く'), progress: { since: today, note: '見出しまで書いた' }, source: 'cli', now });
@@ -407,7 +407,7 @@ test('日付から振り返るはCLIのday showと同じ内容を返し、明日
 }, 30_000);
 
 test('今日の見通し・項目の詳細・日付から振り返るは、切る前の本文で秘密を伏せ、JSONを壊さない', async () => {
-  const { config } = await setup(); const now = new Date(), today = todayIn(config.timezone, now);
+  const { config } = await setup(); const now = new Date(), today = todayIn(config, now);
   const apiKey = 'sk-ant-api03-' + 'AbCdEf0123456789'.repeat(3), password = 'hunter2 abc', pem = '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC';
   // 120文字で切られる境目にAPIキーがかかる行動と、引用符付きの代入・終わりのない秘密鍵を含むメモ。
   await capture(config, { source: 'cli', sourceEventId: 'act', kind: 'action', occurredAt: now.toISOString(), text: `${'あ'.repeat(100)} ${apiKey}` });
@@ -564,7 +564,7 @@ test('作業要約に取り組んだ項目を添えると、確かめた項目�
   expect((await ingest(config)).accepted).toBe(1);
   await runCycle(config, new MockLlm(), { limit: 5 });
   const after = (await readNowItems(new Vault(config), 'context-hub'))!.items;
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   expect(after.find(i => i.key === next.key)!.worked).toMatchObject({ on: today, state: 'progressed', tool: 'claude-code' });
   expect(after.find(i => i.key === open.key)!.hints?.map(h => h.quote)).toContain('端末の版はAndroid 15で確かめた');
   expect(after.find(i => i.key === next.key)!.hints).toBeUndefined();

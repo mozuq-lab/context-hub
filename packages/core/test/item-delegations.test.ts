@@ -69,7 +69,7 @@ test('AIに任せると項目一覧・HOME・一覧に出て、NOWには印と�
   await expect(setItemDelegation(config, { projectId: 'hub', itemKey: research.key, delegation: { since: '2026-11-01', to: 'codex', note: '主要3社の価格と機能を表にする' }, source: 'cli' })).rejects.toThrow('同じ「AIに任せる」');
   await expect(setItemDelegation(config, { projectId: 'hub', itemKey: research.key, delegation: { since: '2026-11-01', note: '改行\nあり' }, source: 'cli' })).rejects.toThrow();
   await expect(setItemDelegation(config, { projectId: 'hub', itemKey: research.key, delegation: { since: '2026-11-01', note: 'あ'.repeat(201) }, source: 'cli' })).rejects.toThrow();
-  await expect(setItemDelegation(config, { projectId: 'hub', itemKey: research.key, delegation: { since: addDays(todayIn(config.timezone), 3) }, source: 'cli' })).rejects.toThrow('先の日付');
+  await expect(setItemDelegation(config, { projectId: 'hub', itemKey: research.key, delegation: { since: addDays(todayIn(config), 3) }, source: 'cli' })).rejects.toThrow('先の日付');
   await setItemDelegation(config, { projectId: 'hub', itemKey: research.key, delegation: null, source: 'cli' });
   await setItemDelegation(config, { projectId: 'hub', itemKey: draft.key, delegation: null, source: 'cli' });
   await expect(setItemDelegation(config, { projectId: 'hub', itemKey: draft.key, delegation: null, source: 'cli' })).rejects.toThrow('任せていません');
@@ -95,7 +95,7 @@ test('作業したAIが作業要約で名指しすると最後に動いた日が
   const list = await buildWeeklyReview(config, vault, new Date('2026-11-20T00:00:00Z'));
   expect(list.delegated_stale?.map(x => x.item_key)).toEqual([draft.key]);
   expect(list.delegated_stale_days).toBe(14);
-  expect(weeklyReviewDigestLines(list, new Date('2026-11-20T00:00:00Z'), config.timezone).join('\n')).toContain('動きのないAIに任せた項目（14日以上動きなし 1件。自分でやる・任せ直す・外す）');
+  expect(weeklyReviewDigestLines(list, new Date('2026-11-20T00:00:00Z'), config).join('\n')).toContain('動きのないAIに任せた項目（14日以上動きなし 1件。自分でやる・任せ直す・外す）');
   await rebuildDashboard(config, { now: new Date('2026-11-20T00:00:00Z') });
   expect((await vault.read('HOME.md'))!).toContain('（相手: codex・2026-11-01から・最後に動いた日 2026-11-10）');
 });

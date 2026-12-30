@@ -26,7 +26,7 @@ async function fixture() {
   const { config, vault } = await workflowSetup(roots);
   await addProject(config, { id: 'hub', title: '集約ツール' });
   await addProject(config, { id: 'book', title: '読書会' });
-  const today = todayIn(config.timezone), month = today.slice(0, 7), at = new Date().toISOString();
+  const today = todayIn(config), month = today.slice(0, 7), at = new Date().toISOString();
   await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: at, receivedAt: at, text: '## 現在地\n- [確認済み] 動いた\n## 次の一手\n- [確認済み] 説明を書く\n- [確認済み] 画面を直す\n- [確認済み] 読み違い\n## 未解決\n- 配布方法が決まっていない' });
   await organize(config, new MockLlm());
   const key = async (text: string) => (await readNowItems(vault, 'hub'))!.items.find(i => i.text === text)!.key;

@@ -68,7 +68,7 @@ test('頼まれたことを付けると項目一覧・HOME・人の画面に出�
   await expect(setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: { since: '2026-11-01', person: 'suzuki' }, source: 'cli' })).rejects.toMatchObject({ reason: { code: 'person-missing' } });
   await expect(setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: { since: '2026-11-01', person: 'tanaka', who: '田中' } as never, source: 'cli' })).rejects.toThrow();
   await expect(setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: { since: '2026-11-01' } as never, source: 'cli' })).rejects.toThrow();
-  await expect(setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: { since: addDays(todayIn(config.timezone), 3), person: 'tanaka' }, source: 'cli' })).rejects.toThrow('先の日付');
+  await expect(setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: { since: addDays(todayIn(config), 3), person: 'tanaka' }, source: 'cli' })).rejects.toThrow('先の日付');
   await setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: null, source: 'cli' });
   await setItemPromise(config, { projectId: 'hub', itemKey: review.key, promise: null, source: 'cli' });
   await expect(setItemPromise(config, { projectId: 'hub', itemKey: send.key, promise: null, source: 'cli' })).rejects.toThrow('ではありません');
@@ -115,7 +115,7 @@ test('連絡待ちと同時に付けられ、HOMEでは「頼まれたこと」�
   const list = await buildWeeklyReview(config, vault, new Date('2026-11-20T00:00:00Z'));
   expect(list.promise_undated).toMatchObject([{ scope: 'hub', item_key: send.key, since: '2026-11-01', person: 'tanaka' }]);
   expect(list.promise_undated_days).toBe(14);
-  const lines = weeklyReviewDigestLines(list, new Date('2026-11-20T00:00:00Z'), config.timezone).join('\n');
+  const lines = weeklyReviewDigestLines(list, new Date('2026-11-20T00:00:00Z'), config).join('\n');
   expect(lines).toContain('期日のない頼まれたこと（頼まれて14日以上 1件。期日を付ける・断ったとして外す・そのまま）');
   expect(lines).not.toContain('tanaka');
   // 期日を付けると出ない。

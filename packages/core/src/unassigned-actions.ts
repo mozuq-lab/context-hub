@@ -27,6 +27,7 @@ import { declinedAgain, declinedEntries, declinedRow, listedDeclines, noDeclines
 import { convertedAliases, readMemoSplitState, type MemoSplitState } from './memo-splits.js';
 import { readInputs } from './capture.js';
 import type { HubConfig, Input } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * プロジェクト未定の次の一手（90_system/unassigned-actions.json）。
@@ -142,7 +143,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   const questions = effectiveQuestions(records.questions ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const somedays = effectiveSomedays(records.somedays ?? [], UNASSIGNED_SCOPE, ownItems, closed);
   const steps = effectiveSteps(records.steps ?? [], UNASSIGNED_SCOPE, ownItems, closed);
-  const progress = effectiveProgress(records.progress ?? [], UNASSIGNED_SCOPE, ownItems, closed, config.timezone);
+  const progress = effectiveProgress(records.progress ?? [], UNASSIGNED_SCOPE, ownItems, closed, config);
   for (const item of ownOpen) {
     const s = scheduled.get(item.key), e = efforts.get(item.key), w = waits.get(item.key), d = somedays.get(item.key);
     if (s) item.schedule = { id: s.id, due: s.due, review_after: s.review_after, ...listedRepeat(s.repeat), ...(s.firmness ? { firmness: s.firmness } : {}) };
@@ -166,7 +167,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
     const g = progress.get(item.key);
     if (g) item.progress = g;
   }
-  attachRounds(UNASSIGNED_SCOPE, ownOpen, records.occurrences ?? [], records.roundKeeps ?? [], config.timezone, convertedKeys);
+  attachRounds(UNASSIGNED_SCOPE, ownOpen, records.occurrences ?? [], records.roundKeeps ?? [], config, convertedKeys);
   for (const unit of units) {
     const { chain, receipt } = unit, result = receipt?.result;
     if (!receipt || !result || unit.pendingCorrection || associatedProjects(chain.root, receipt, config).length) continue;
@@ -196,7 +197,7 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   }
   found.sort((a, b) => Date.parse(b.memo.occurred_at) - Date.parse(a.memo.occurred_at) || b.memo.input_id.localeCompare(a.memo.input_id));
   // 本人が項目について書いたメモ。行動だけでなく、AIが挙げた行にも付く（片付けた行にも残す）。
-  const listed = [...ownItems, ...found.flatMap(f => f.rows)], notes = effectiveNotes(records.notes ?? [], UNASSIGNED_SCOPE, listed, closed, records.noteInputs ?? units.map(u => u.chain.root), config.timezone);
+  const listed = [...ownItems, ...found.flatMap(f => f.rows)], notes = effectiveNotes(records.notes ?? [], UNASSIGNED_SCOPE, listed, closed, records.noteInputs ?? units.map(u => u.chain.root), config);
   for (const item of listed) { const n = notes.get(item.key); if (n) item.notes = n; }
   // ほぼ同じ行（同じ文面・AIが同じことと判定した行）を代表の行へまとめ、一覧から外す（item-folds.ts）。本人の行動と、項目についてのメモのある行はまとめない。
   const scopeFolds = foldRecordsFor(records.folds ?? noFoldRecords, UNASSIGNED_SCOPE);
@@ -329,7 +330,7 @@ export function unassignedActionsSection(config: HubConfig, built: { actions: Un
     ...(somedays ? [`- 「いつかやる」へ移した行動${somedays}件は、「いつかやる」の欄で示します`] : []),
   ];
   const rows = actions.memos.slice(0, UNASSIGNED_HOME_MEMOS).flatMap(m => [
-    `- ${dateLabel(m.occurred_at, config.timezone).slice(0, 10)} ${m.own_words ? '' : 'AI要約: '}${clip(m.text)} — [${m.input_id}](${destination(m.path)})${m.task ? ' / タスク候補' : ''}`,
+    `- ${localDate(m.occurred_at, config)} ${m.own_words ? '' : 'AI要約: '}${clip(m.text)} — [${m.input_id}](${destination(m.path)})${m.task ? ' / タスク候補' : ''}`,
     ...m.suggestions.slice(0, UNASSIGNED_SUGGESTIONS_PER_MEMO).map(s => `  - AI提案: ${clip(s)}`),
     ...(m.suggestions.length > UNASSIGNED_SUGGESTIONS_PER_MEMO ? [`  - ほかAI提案${m.suggestions.length - UNASSIGNED_SUGGESTIONS_PER_MEMO}件（アプリの「次の一手」で確認）`] : []),
   ]);

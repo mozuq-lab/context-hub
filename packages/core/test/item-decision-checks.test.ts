@@ -27,7 +27,7 @@ async function fixture() {
   await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-30T00:00:00Z', receivedAt: '2026-10-30T00:00:00Z', text: summary });
   await organize(config, new MockLlm());
   const items = (await readNowItems(vault, 'hub'))!.items, find = (text: string) => items.find(i => i.text === text)!;
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   return { config, vault, today, open: find('配布方法が決まっていない'), other: find('名前が決まっていない'), third: find('料金が決まっていない'), next: find('説明を書く') };
 }
 
@@ -70,7 +70,7 @@ test('選択肢から決めて答え合わせの日を付けると、その日�
   expect(home).toContain(`「直接渡す」にした（${today}・3か月前）どうだった？ / ${done.resolutionId}`);
   const list = await buildWeeklyReview(config, vault, on);
   expect(list.decision_checks).toEqual([{ scope: 'hub', item_key: open.key, resolution_id: done.resolutionId, text: '配布方法が決まっていない', chosen: '直接渡す', resolved_on: today, check_on: checkOn, postponed: false }]);
-  expect(weeklyReviewDigestLines(list, on, config.timezone).join('\n')).toContain('答え合わせ（解決にしたときに付けた答え合わせの日が来た決めごと 1件');
+  expect(weeklyReviewDigestLines(list, on, config).join('\n')).toContain('答え合わせ（解決にしたときに付けた答え合わせの日が来た決めごと 1件');
 
   // 答える（ひとことはNOWに載せず、経緯と詳細に残す）。
   const answered = await answerDecisionCheck(config, { projectId: 'hub', itemKey: open.key, resolutionId: done.resolutionId, outcome: 'good', note: '審査待ちがなく早く試せた', source: 'cli', sourceEventId: 'a1' });
@@ -165,7 +165,7 @@ test('HOME・経緯・週次レビューの行は記号を1回だけ無効にし
   const home = (await vault.read('HOME.md'))!;
   expect(home).toContain('「a\\[b\\](c) d」にした');
   expect(home).not.toContain('\\\\');
-  const review = weeklyReviewDigestLines(await buildWeeklyReview(config, vault, on), on, config.timezone).join('\n');
+  const review = weeklyReviewDigestLines(await buildWeeklyReview(config, vault, on), on, config).join('\n');
   expect(review).toContain('「a\\[b\\](c) d」にした');
   await expect(answerDecisionCheck(config, { projectId: 'hub', itemKey: other.key, resolutionId: done.resolutionId, outcome: 'good', source: 'cli' })).rejects.toThrow();
   await answerDecisionCheck(config, { projectId: 'hub', itemKey: open.key, resolutionId: done.resolutionId, outcome: 'good', note: '早かった', source: 'cli', now: on });

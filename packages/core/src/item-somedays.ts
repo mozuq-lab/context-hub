@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目を、本人が「いつかやる」へ移した記録（GTDの「いつかやる／多分やる」）。
@@ -124,7 +125,7 @@ const sameSomeday = (a: ItemSomeday | null, b: ItemSomeday | null) => a === null
  * 記録を先に作り、NOWの再生成前に停止した場合は同じ受付IDの再送で再生成だけを行う。
  */
 export async function setItemSomeday(config: HubConfig, request: ItemSomedayRequest): Promise<ItemSomedayResult> {
-  const r = requestSchema.parse(request), vault = new Vault(config), limit = addDays(todayIn(config.timezone, r.now), 1);
+  const r = requestSchema.parse(request), vault = new Vault(config), limit = addDays(todayIn(config, r.now), 1);
   if (r.someday && (r.someday.since > limit || (r.someday.reviewed ?? r.someday.since) > limit)) throw new Error('「いつかやる」の日付に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);

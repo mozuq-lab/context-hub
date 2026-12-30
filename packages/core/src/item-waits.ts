@@ -2,9 +2,10 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目に本人が付けた「連絡待ち」の印（人に頼んだこと・返事を待っていること）。
@@ -89,7 +90,7 @@ const sameWaiting = (a: ItemWaiting | null, b: ItemWaiting | null) => a === null
  */
 export async function setItemWait(config: HubConfig, request: ItemWaitRequest): Promise<ItemWaitResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.waiting && r.waiting.since > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('頼んだ日に先の日付は付けられません');
+  if (r.waiting && r.waiting.since > addDays(todayIn(config, r.now), 1)) throw new Error('頼んだ日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);
     if (r.sourceEventId) {

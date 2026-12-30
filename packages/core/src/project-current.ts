@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { Vault } from './storage.js';
 import { ProjectChangeError, assertNotMerged, mergedSources, projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { nowText } from './markdown-text.js';
-import { localDate } from './happened.js';
 import type { HubConfig, Project } from './types.js';
+import { type DayRule, localDate } from './day-rule.js';
 
 /**
  * 本人が自分の言葉で書いた「現在地」（1〜3行）。作業要約を待たずに、NOWの現在地へ日付付きで載せる。
@@ -73,8 +73,8 @@ export function projectCurrentStale(writtenOn: string, today: string, recordsSin
 /** NOWの現在地に載せる行の区分。AIが読み取った行と見分けられるようにする。 */
 export const projectCurrentLabel = (writtenOn: string): string => `本人が書いた（${writtenOn}）: `;
 /** NOWの現在地に載せる行。 */
-export function projectCurrentRows(record: ProjectCurrentRecord, timezone: string): string[] {
-  const label = projectCurrentLabel(localDate(record.written_at, timezone));
+export function projectCurrentRows(record: ProjectCurrentRecord, rule: DayRule): string[] {
+  const label = projectCurrentLabel(localDate(record.written_at, rule));
   return record.lines.map(l => `- ${label}${nowText(l)}`);
 }
 
@@ -111,7 +111,7 @@ export async function setProjectCurrent(config: HubConfig, request: ProjectCurre
     }
     // 統合済みのプロジェクトは統合先として読むため、現在地も統合先で書く。
     assertNotMerged(projects, r.projectId);
-    const last = lastRecord(records, projects, r.projectId), current = last?.lines.length ? last : undefined, on = (iso: string) => localDate(iso, config.timezone);
+    const last = lastRecord(records, projects, r.projectId), current = last?.lines.length ? last : undefined, on = (iso: string) => localDate(iso, config);
     const same = last !== undefined && isDeepStrictEqual(last.lines, lines) && (!lines.length || on(last.written_at) === on(writtenAt));
     if (same && r.sourceEventId) return result(last, true);
     if (same || (!lines.length && !current)) throw new ProjectChangeError('unchanged', lines.length ? '現在地は、同じ日に書いたものと同じです' : 'このプロジェクトに、下げる現在地はありません');

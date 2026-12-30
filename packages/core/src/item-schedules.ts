@@ -6,6 +6,7 @@ import { isActionInput } from './action-inputs.js';
 import { assertNotMerged, readProjects } from './projects.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, itemTargetMessage, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目に本人が付けた期日と「次に見直す日」。原文・整理結果・解決報告は変えない。
@@ -229,10 +230,7 @@ export function lastItemRecord<T extends ItemRecordLike>(records: T[], projectId
   return records.filter(x => x.project_id === projectId && x.item_key === itemKey).at(-1) ?? effectiveItemRecords(records, projectId, items, resolvedKeys, () => false).byKey.get(itemKey);
 }
 
-/** 設定のタイムゾーンでの今日（YYYY-MM-DD）。 */
-export function todayIn(timezone: string, now: Date = new Date()): string {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-}
+export { todayIn } from './day-rule.js';
 export function addDays(date: string, days: number): string {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y!, m! - 1, d!) + days * DAY).toISOString().slice(0, 10);
@@ -497,7 +495,7 @@ export function occurrenceMessage(reason: OccurrenceReason): string {
   return `この回は既に片付いているか、期日が変わっていました${reason.due ? `（今の期日は ${reason.due}）` : ''}。再読込して確認してください。`;
 }
 
-export interface OccurrenceRequest { projectId: string; itemKey: string; action: OccurrenceAction; /** 本人が確認した回の期日。今の期日と違えば受け付けない。 */ due: string; source: string; sourceEventId?: string; /** 今日（検証用）。 */ now?: Date }
+export interface OccurrenceRequest { projectId: string; itemKey: string; action: OccurrenceAction; /** 本人が確認した回の期日。今の期日と違えば受け付けない。 */ due: string; source: string; sourceEventId?: string; /** 本人が片付けた時刻。次の回は、この時刻の日より後の最初の回にする（省略時は今）。 */ now?: Date }
 export interface OccurrenceResult { projectId: string; itemKey: string; action: OccurrenceAction; occurrenceId: string; nextDue: string; deduped: boolean }
 const occurrenceRequestSchema = z.object({
   projectId: itemScopeSchema, itemKey: digest, action: occurrenceActionSchema, due: scheduleDateSchema,
@@ -545,7 +543,7 @@ export async function completeOccurrence(config: HubConfig, request: OccurrenceR
     const repeat = current ? repeatOf(current) : null;
     if (!current || !repeat || current.due === null) throw new OccurrenceError({ code: 'not-repeating' }, 'この項目には繰り返しが付いていません');
     if (current.due !== r.due) throw new OccurrenceError({ code: 'occurrence-changed', due: current.due }, `確認した回の期日（${r.due}）が今の期日（${current.due}）と違います`);
-    const nextDue = nextOccurrenceDue(current.due, repeat, todayIn(config.timezone, r.now));
+    const nextDue = nextOccurrenceDue(current.due, repeat, todayIn(config, r.now));
     // 期日は2099年までしか記録できない。読めない記録を残さないよう、先に断る。
     if (!scheduleDateSchema.safeParse(nextDue).success) throw new OccurrenceError({ code: 'occurrence-out-of-range' }, '次の回の期日が記録できる範囲（2099年まで）を超えます');
     const occurrence: ItemOccurrence = {

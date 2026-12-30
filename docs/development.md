@@ -65,7 +65,7 @@ checkはビルドと型検査、testのpretestもビルドを行います。テ�
 
 - 時計は、Nodeの起動時に読む`scripts/clock/shift.mjs`が`Date`の「今」だけをずらします。環境変数で渡すので、テストが起動するCLIにも伝わります。ファイルの更新時刻は本物の時計のままです。製品のコードには手を入れません。
 - 時計だけを進めると必ず食い違うテスト（ファイルの更新時刻と今の時刻を比べるものなど）は、`scripts/clock/excluded.mjs`に理由を添えて外します。日付の決め打ちで落ちるテストは、外さずに直してください。
-- テストで「今日」が要るときは、`packages/core/src/item-schedules.ts`の`todayIn(config.timezone)`と`addDays`で作ります。`new Date().toISOString().slice(0, 10)`はUTCの日付なので、日本時間の0〜9時に1日ずれます。`packages/core/test/clock.test.ts`が、1行で書いたこの形を見つけて失敗します（いったん変数に入れた形は見つけられません）。
+- テストで「今日」が要るときは、`packages/core/src/day-rule.ts`の`todayIn(config)`と`packages/core/src/item-schedules.ts`の`addDays`で作ります（[1日の区切り](operations.md#1日の区切り)の時刻に変わります）。`new Date().toISOString().slice(0, 10)`はUTCの日付なので、日本時間の朝に1日ずれます。`packages/core/test/clock.test.ts`が、1行で書いたこの形を見つけて失敗します（いったん変数に入れた形は見つけられません）。
 
 ## 本体とアプリで同じ規則の突き合わせ
 

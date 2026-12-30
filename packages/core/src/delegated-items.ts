@@ -1,13 +1,13 @@
 import { delegationActivity, delegationMoved, delegationStale } from './item-delegations.js';
 import { questionSummary, type QuestionSummary } from './item-questions.js';
 import { readNowItems, UNASSIGNED_SCOPE, type NowItem } from './item-resolutions.js';
-import { todayIn } from './item-schedules.js';
 import { stepsLabel } from './item-steps.js';
 import { lifecycleOf } from './project-status.js';
 import { mergeTargets, readProjects, resolveProject } from './projects.js';
 import { Vault } from './storage.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /** AIに任された1件。last_movedは任せた日、作業したAIが作業要約で最後に名指しした日、質問した日・本人が答えた日のうち最も新しい日。questionは最後の質問と本人の答え。 */
 export interface DelegatedItem {
@@ -30,7 +30,7 @@ const fold = (value: string) => value.normalize('NFKC').replace(/[\s_-]+/g, '').
  * 「いつかやる」へ移した項目は今は取り組まないので載せない。読めない項目一覧の置き場はunreadに返す（読み取りだけで書かない）。
  */
 export async function listDelegated(config: HubConfig, options: { projectId?: string; to?: string; now?: Date } = {}): Promise<DelegatedList> {
-  const vault = new Vault(config), today = todayIn(config.timezone, options.now), projects = await readProjects(config), merged = mergeTargets(projects);
+  const vault = new Vault(config), today = todayIn(config, options.now), projects = await readProjects(config), merged = mergeTargets(projects);
   const scopes = [
     ...projects.filter(p => !merged.has(p.id) && lifecycleOf(p) !== 'done').map(p => ({ id: p.id, title: p.title })),
     { id: UNASSIGNED_SCOPE, title: UNASSIGNED_TITLE },

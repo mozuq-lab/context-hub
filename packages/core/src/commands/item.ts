@@ -15,11 +15,11 @@ import { CANDIDATE_DECLINES_MAX, allDeclined, declineCandidates, readCandidateDe
 import { Vault, hash } from '../storage.js';
 import { DECIDED_CHARS, DECISION_REASON_CHARS, decisionsByResolution, readItemOptions } from '../item-options.js';
 import { DECISION_CHECK_MAX_DAYS, DECISION_CHECK_NOTE_CHARS, answerDecisionCheck, decisionCheckViews, readDecisionChecks, type DecisionCheckOutcome } from '../item-decision-checks.js';
-import { todayIn } from '../item-schedules.js';
 import { readDueLoad } from '../today.js';
 import { DUE_LOAD_DAYS_MAX } from '../item-load.js';
 import { dateOrMonthsArg, output, positive, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
 import { parseRepeat, registerItemMarkCommands } from './item-marks.js';
+import { todayIn } from '../day-rule.js';
 
 /** item: NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、未解決へ戻す。印（期日・手間の目安など）はitem-marks.ts。 */
 export const registerItem: RegisterCommand = (program, config) => {
@@ -92,7 +92,7 @@ function resolveCommands(item: Command, config: LoadConfig): void {
         if (opts.choose !== undefined && opts.decided !== undefined) throw new Error('--chooseと--decidedは、どちらか1つを指定してください');
         if (opts.reason !== undefined && opts.choose === undefined && opts.decided === undefined) throw new Error('--reasonは、--chooseか--decidedと一緒に指定してください');
         const c = await config(), vault = new Vault(c);
-        const checkOn = opts.checkOn === undefined ? undefined : checkOnArg(opts.checkOn, todayIn(c.timezone));
+        const checkOn = opts.checkOn === undefined ? undefined : checkOnArg(opts.checkOn, todayIn(c));
         // 直前の記録を含めて受付IDにする。直前がCLIの同じ操作なら同じ受付IDで再送し、記録後の停止から回復する。
         // 決めたことを添えるときは、内容の短いハッシュも受付IDに入れる（決めた記録を書いた後の停止から、同じ内容の再送で回復する）。
         const reason = opts.reason !== undefined ? { reason: opts.reason } : {};
@@ -257,8 +257,8 @@ function decisionCheckCommands(item: Command, config: LoadConfig): void {
     .option('--answered', '答えた答え合わせを出す')
     .action(async (opts: { answered?: boolean }) => {
       const c = await config(), vault = new Vault(c);
-      const resolutions = await readItemResolutions(vault), views = decisionCheckViews((await readDecisionChecks(vault)).records, resolutions, decisionsByResolution((await readItemOptions(vault)).records, resolutions), c.timezone);
-      const today = todayIn(c.timezone);
+      const resolutions = await readItemResolutions(vault), views = decisionCheckViews((await readDecisionChecks(vault)).records, resolutions, decisionsByResolution((await readItemOptions(vault)).records, resolutions), c);
+      const today = todayIn(c);
       output((opts.answered ? views.answered : views.pending).map(v => ({ ...v, due: v.outcome === 'good' || v.outcome === 'bad' ? false : v.checkOn <= today })));
     });
   check.command('answer <resolution>').description('答え合わせに答える（解決の記録ID RES-…）。「まずかった」で元の問いを未解決に戻すときは item reopen を続けて使う')
@@ -273,7 +273,7 @@ function decisionCheckCommands(item: Command, config: LoadConfig): void {
       const c = await config(), vault = new Vault(c);
       const current = (await readDecisionChecks(vault)).records.filter(r => r.resolution === resolution).at(-1);
       if (!current) throw new Error('この解決の記録には答え合わせの日が付いていません（`ctx item decision-check list`で確かめてください）');
-      const checkOn = opts.unsure !== undefined ? checkOnArg(opts.unsure, todayIn(c.timezone)) : undefined;
+      const checkOn = opts.unsure !== undefined ? checkOnArg(opts.unsure, todayIn(c)) : undefined;
       const params = hash(JSON.stringify({ outcome, note: opts.note ?? null, checkOn: checkOn ?? null })).slice(0, 16);
       // 書いた後・HOMEを作り直す前に止まったコマンドを同じ指定でやり直したときは、先に書いた答えの受付IDを使う（二重に記録しない）。
       const event = current.source === 'cli' && current.source_event_id?.endsWith(`:${params}`) ? current.source_event_id : `cli:decision-check:${current.id}:${params}`;

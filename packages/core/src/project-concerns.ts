@@ -3,9 +3,9 @@ import { ulid } from 'ulid';
 import { isDeepStrictEqual } from 'node:util';
 import { Vault } from './storage.js';
 import { ProjectChangeError, assertNotMerged, projectIdSchema, readProjects } from './projects.js';
-import { localDate } from './happened.js';
 import { scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * プロジェクトの懸念（まだ起きていないが、起きたら困ること）。本人がプロジェクトに5件まで置き、決めた日に見直す。
@@ -122,7 +122,7 @@ const textKey = (text: string) => text.normalize('NFKC').trim().toLowerCase();
 export async function setProjectConcerns(config: HubConfig, request: ProjectConcernsRequest): Promise<ProjectConcernsResult> {
   const r = requestSchema.parse(request), vault = new Vault(config), closes = r.closed ?? [];
   // 端末の時計が進んでいても、先の日付を置いた日・見直した日にしない。
-  const on = localDate(new Date(Math.min(Date.parse(r.decidedAt), Date.now())), config.timezone);
+  const on = localDate(new Date(Math.min(Date.parse(r.decidedAt), Date.now())), config);
   return vault.withLock(async () => {
     const projects = await readProjects(config);
     if (!projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');

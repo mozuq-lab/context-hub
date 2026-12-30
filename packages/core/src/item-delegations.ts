@@ -2,11 +2,12 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import { waitingDays } from './item-waits.js';
 import type { NowItemQuestion } from './item-question-fields.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目に本人が付けた「AIに任せる」の印（調査・下書き・コード修正など、AIエージェントに頼める作業）。
@@ -103,7 +104,7 @@ const sameDelegation = (a: ItemDelegation | null, b: ItemDelegation | null) => a
  */
 export async function setItemDelegation(config: HubConfig, request: ItemDelegationRequest): Promise<ItemDelegationResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.delegation && r.delegation.since > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('任せた日に先の日付は付けられません');
+  if (r.delegation && r.delegation.since > addDays(todayIn(config, r.now), 1)) throw new Error('任せた日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);
     if (r.sourceEventId) {

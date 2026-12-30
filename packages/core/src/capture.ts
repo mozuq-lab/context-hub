@@ -12,6 +12,7 @@ import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js
 import { workedItemsProblem, workedItemsSchema } from './worked-items.js';
 import { aboutItemProblem, aboutItemSchema } from './about-item.js';
 import { splitFromSchema } from './split-from.js';
+import { calendarDate } from './day-rule.js';
 export const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 const timestamp = z.string().refine(s => /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(s) && Number.isFinite(Date.parse(s)), 'タイムゾーン付き日時が必要です');
 export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdSchema, kind: z.enum(['memo', 'work-summary', 'action', 'correction']), corrects_input_id: inputIdSchema.optional(),
@@ -183,7 +184,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     const problem = aboutItemProblem({ kind: request.kind ?? 'memo', about: request.aboutItem, continues: request.continues });
     if (problem) throw new Error(problem);
   }
-  const happenedOn = effectiveHappenedOn(request.happenedOn, request.occurredAt, config.timezone);
+  const happenedOn = effectiveHappenedOn(request.happenedOn, request.occurredAt, config);
   const meta = inputSchema.omit({ text: true, path: true }).parse({ schema_version: 1, id: `IN-${ulid()}`,
     source: request.source, source_event_id: request.sourceEventId ?? ulid(), occurred_at: happenedOn !== undefined ? localNoon(happenedOn, config.timezone) : request.occurredAt,
     received_at: request.receivedAt ?? new Date().toISOString(), kind: request.kind ?? 'memo', project: request.project,
@@ -217,7 +218,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     // 出来事の日付は、記録した日より後と、上限より古いものを理由付きで拒否する。記録した日と同じなら指定がないのと同じに扱う。
     // 再送の判定の後で確かめ、保存済みの原文の再送を、後から変えた設定で拒否しない。
     if (request.happenedOn !== undefined) {
-      const maxDays = config.capture.maxBackdateDays ?? DEFAULT_MAX_BACKDATE_DAYS, cause = happenedOnProblem(request.happenedOn, request.occurredAt, config.timezone, maxDays);
+      const maxDays = config.capture.maxBackdateDays ?? DEFAULT_MAX_BACKDATE_DAYS, cause = happenedOnProblem(request.happenedOn, request.occurredAt, config, maxDays);
       if (cause) throw new HappenedOnError({ code: 'happened-on-invalid', cause, max_days: maxDays });
     }
     // 続きは前のメモ（訂正を指していれば、その元の入力）につなぐ。前のメモが見つからない・行動のときは、つながない普通のメモとして保存する（本文を失わない）。
@@ -238,7 +239,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
       const { resolveAboutItemLocked } = await import('./item-notes.js'), about = await resolveAboutItemLocked(vault, await readProjects(config), project, request.aboutItem, () => readInputs(config));
       if (about) meta.about_item = about;
     }
-    const date = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(meta.occurred_at));
+    const date = calendarDate(meta.occurred_at, config.timezone);
     const path = `00_inbox/${date}_${meta.id}.md`;
     if (request.attachment !== undefined) meta.attachment = await copyAttachmentLocked(config, vault, request.attachment, meta.source, meta.source_event_id, date.slice(0, 7));
     if (!await vault.create(path, markdown(meta, request.text))) throw new Error('入力IDが競合しました。再送してください');

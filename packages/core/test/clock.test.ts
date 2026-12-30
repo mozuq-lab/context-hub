@@ -127,7 +127,7 @@ const ownToday = [
 const findOwnToday = (text: string) => text.split('\n').flatMap((line, i) => !line.includes(skipMark) && ownToday.some(p => p.test(line)) ? [i + 1] : []);
 test('テストの「今日」は、設定のタイムゾーンで数えるtodayInで作る', () => {
   expect(findOwnToday(['const a = new Date().toISOString().slice(0, 10);', "const b = new Date().toISOString().split('T')[0];", "new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date())", // clock-check: skip
-    'const c = todayIn(config.timezone);', 'const d = new Date().toISOString();'].join('\n'))).toEqual([1, 2, 3]);
+    'const c = todayIn(config);', 'const d = new Date().toISOString();'].join('\n'))).toEqual([1, 2, 3]);
   const found = testFiles().flatMap(file => findOwnToday(source(file)).map(line => `${file}:${line}`));
-  expect(found, `「今日」は item-schedules.ts の todayIn(config.timezone) と addDays で作ってください（意図した書き方の行は、行末に ${skipMark}）`).toEqual([]);
+  expect(found, `「今日」は item-schedules.ts の todayIn(config) と addDays で作ってください（意図した書き方の行は、行末に ${skipMark}）`).toEqual([]);
 });

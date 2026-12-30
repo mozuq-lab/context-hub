@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
-import { addDays, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, scheduleDateSchema } from './item-schedules.js';
 import { listText, normalizeShortNote } from './markdown-text.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * 1日の締め。本人がその日を締めた記録と、翌日の自分へ残す「明日へのひとこと」（任意・1〜3行）。
@@ -127,7 +128,7 @@ export async function setDayClose(config: HubConfig, request: DayCloseRequest): 
     }
     // 締める日の範囲は、同じ依頼の再送かを確かめた後に確かめる（受け付けた後に日をまたいで再送しても、同じ依頼として扱う）。
     if (r.action === 'close') {
-      const today = todayIn(config.timezone, r.now);
+      const today = todayIn(config, r.now);
       if (r.on > addDays(today, 1) || r.on < addDays(today, -DAY_CLOSE_BACK_DAYS)) throw new DayCloseError({ code: 'day-close-refused', cause: 'out-of-range' });
     }
     if (r.action === 'dismiss') {
