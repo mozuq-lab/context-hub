@@ -17,7 +17,7 @@ import { answerPending,type AnswerPendingResult } from './ask.js';
 import { researchPending,researchSettings,type ResearchPendingResult } from './research.js';
 import type { ResearchAgent } from './research-agent.js';
 import { userFacingError } from './error-message.js';
-import { Vault,waitingForLocks } from './storage.js';
+import { BACKGROUND_LOCK_WAIT_MS,Vault,waitingForLocks } from './storage.js';
 import type { HubConfig,LlmClient } from './types.js';
 export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 似た行の判定（言い換えのまとめ）。モデルを呼んだときだけ入る。 */ dedupe?:DedupeOutcome|{error:string}; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 調べてまとめるの調べ待ちを調べた結果。設定で有効にし、調べ待ちがあったときだけ入る。 */ research?:ResearchPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; /** メモに書いた #タグ の一覧。書き直した・消したときだけ入る。 */ tags?:TagsWrite|{error:string}; /** 受け付けた古い依頼のまとめ。設定で有効にし、まとめたか止めたときだけ入る。 */ archive?:IntakeArchiveResult|{skipped:string}|{error:string}; dryRun:boolean }
 export interface CycleExtras {
@@ -49,9 +49,14 @@ export function cycleOutcome(result:CycleResult):{empty:boolean;failed:boolean}{
  const dedupeFailed=result.dedupe!==undefined&&('error' in result.dedupe||result.dedupe.status==='failed');
  return{empty,failed:!!result.intake.rejected||!!result.intake.blocked||!!result.organize.failed||synthesisFailed||derivedFailed||dedupeFailed};
 }
-/** 受付の見張り（ingest --watch）などのWriterと重なったときは、相手が動いている間、待ち直す。 */
+/**
+ * 受付の見張り（ingest --watch）などのWriterと重なったときは、相手が動いている間、待ち直す。
+ * 見張りが問いに答えている間は整理用ロックが空かないので、1件の答えに掛かりうる時間（ask.timeoutSec）だけ長く待つ。
+ * 整理用ロックを取る処理ごとに持ち時間を分ける（cycleがロックを放した間に見張りが次の問いに答え始めても、後の処理が時間切れにならないように）。
+ */
+const patient=<T>(config:HubConfig,fn:()=>Promise<T>)=>waitingForLocks(fn,BACKGROUND_LOCK_WAIT_MS+(config.ask.enabled?config.ask.timeoutSec*1000:0));
 export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions={},extras:CycleExtras={}):Promise<CycleResult>{
- return waitingForLocks(()=>cycle(config,llm,options,extras));
+ return patient(config,()=>cycle(config,llm,options,extras));
 }
 async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extras:CycleExtras):Promise<CycleResult>{
  const intake=await ingest(config,{dryRun:options.dryRun});
@@ -75,10 +80,10 @@ async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extr
  try{await applyFoldsOnce(config,extras.now);const done=await runItemDedupe(config,llm,extras.now?{now:extras.now}:{});if(done.ran)dedupe=done;}catch(error){dedupe={error:userFacingError(error)};}
  // 設定で有効にしたときだけ、間隔ごとに週次の統合を実行する。同じcycleのふりかえりとHOMEに出せるよう、整理の後・生成の前に行う。失敗してもcycleは止めない。
  let synthesis:CycleResult['synthesis'];
- if(config.synthesis.enabled)try{synthesis=await runSynthesis(config,extras.synthesisLlm??llm,{...(extras.now?{now:extras.now}:{}),retryFailed:options.retryFailed===true});}catch(error){synthesis={error:userFacingError(error)};}
- // アプリから届いた問い（記録に聞く）に答える。整理の後に行い、今回整理したメモも根拠にする。失敗してもcycleは止めない。
+ if(config.synthesis.enabled)try{synthesis=await patient(config,()=>runSynthesis(config,extras.synthesisLlm??llm,{...(extras.now?{now:extras.now}:{}),retryFailed:options.retryFailed===true}));}catch(error){synthesis={error:userFacingError(error)};}
+ // アプリから届いた問い（記録に聞く）に答える。整理の後に行い、今回整理したメモも根拠にする。根拠に加わりうるメモの受付や整理がまだなら、次のcycleまで待つことがある。失敗してもcycleは止めない。
  let ask:CycleResult['ask'];
- if(config.ask.enabled)try{const answered=await answerPending(config,extras.askLlm??llm,extras.now?{now:extras.now}:{});if(answered.answered||answered.failed||answered.waiting||answered.removed)ask=answered;}catch(error){ask={error:userFacingError(error)};}
+ if(config.ask.enabled)try{const answered=await patient(config,()=>answerPending(config,extras.askLlm??llm,extras.now?{now:extras.now}:{}));if(answered.answered||answered.failed||answered.waiting||answered.removed)ask=answered;}catch(error){ask={error:userFacingError(error)};}
  // 設定で有効にしたときだけ、コミット履歴から下書きを作ってHOMEに載せる。失敗してもcycleは止めない。
  let git:CollectOutcome|undefined;
  if(config.git.enabled)try{git=await collectGitDrafts(config);}catch(error){git={created:[],skipped:[],errors:[{projectId:'*',repo:'*',error:error instanceof Error?error.message:String(error)}]};}
@@ -99,7 +104,7 @@ async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extr
  const dashboard=await rebuildDashboard(config);
  // アプリから届いた調べてまとめるの依頼を調べる。設定で有効にしたときだけ。1件で数分かかるので、HOMEなどを作り終えてから行う。失敗してもcycleは止めない。
  let research:CycleResult['research'];
- if(researchSettings(config).enabled&&extras.researchAgent)try{const done=await researchPending(config,extras.researchAgent,extras.askLlm??llm,extras.now?{now:extras.now}:{});if(done.done||done.failed||done.waiting||done.removed)research=done;}catch(error){research={error:userFacingError(error)};}
+ if(researchSettings(config).enabled&&extras.researchAgent)try{const agent=extras.researchAgent,done=await patient(config,()=>researchPending(config,agent,extras.askLlm??llm,extras.now?{now:extras.now}:{}));if(done.done||done.failed||done.waiting||done.removed)research=done;}catch(error){research={error:userFacingError(error)};}
  return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(tags?{tags}:{}),...(archive?{archive}:{}),...(dedupe?{dedupe}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),...(research?{research}:{}),dryRun:false};
 }
 

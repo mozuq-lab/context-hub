@@ -1,13 +1,18 @@
 import { z } from 'zod';
-import { ulid } from 'ulid';
+import { decodeTime, ulid } from 'ulid';
+import { lstat } from 'node:fs/promises';
+import { associationEligible } from './associations.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError } from './infer.js';
+import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError, isInferUnavailable } from './infer.js';
 import { logOperation } from './logger.js';
+import { ackPath, intakePaths } from './intake/paths.js';
+import { prepareRereadLocked, readExclusionOverlays, type ExclusionOverlays } from './item-rereads.js';
+import { pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
 import { projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
-import { LockTimeoutError, Vault } from './storage.js';
-import { associatedProjects } from './views.js';
-import type { HubConfig, LlmClient } from './types.js';
+import { hash, LockTimeoutError, parseMarkdown, Vault } from './storage.js';
+import { associatedProjects, readReceipts } from './views.js';
+import type { HubConfig, LlmClient, Project } from './types.js';
 
 /**
  * 記録に聞く。本人の問いに、Vaultの記録（メモ・作業要約。訂正があれば最新の訂正）だけを根拠に答える。
@@ -15,7 +20,7 @@ import type { HubConfig, LlmClient } from './types.js';
  * - モデルには、答えの文ごとに根拠の記録とその引用を付けさせる。引用が渡した記録にそのまま含まれない文、
  *   渡していない記録を指す文はコードが落とす。残った文がなければ答えを出さず、根拠の候補だけを返す。
  * - 答えはAI生成・未検証。メモにはしない（本人が残すと決めたときだけ、アプリがメモとして送る）。
- * - アプリからの問いは受付で「答え待ち」として記録し、cycleで答える（受付ではモデルを呼ばない）。
+ * - アプリからの問いは受付で「答え待ち」として記録し、cycleか、受付の見張り（ingest --watch --answer）が受付の後に答える（受付そのものではモデルを呼ばない）。
  */
 export const ASK_QUESTION_CHARS = 500;
 /** 1件の記録から渡す本文の上限。長い作業要約は問いに近い部分を中心に切り出す。 */
@@ -204,6 +209,7 @@ const errorKindOf = (error: unknown): AskErrorKind => error instanceof InvalidAs
 
 export interface AskAnswer {
   status: Exclude<AskStatus, 'pending'>; sentences: AskRecord['sentences']; candidates: AskRecord['candidates']; dropped: number; model: string | null; error: AskErrorKind | null;
+  /** モデルを呼べる状態になかった（コマンドを起動できない・OpenClawのGatewayが止まっているなど）。 */ unavailable?: true;
 }
 /**
  * 問いに答える（記録は書かない）。根拠の候補がなければモデルを呼ばない。形式が崩れた応答は1回だけ作り直させる。
@@ -246,7 +252,7 @@ export async function answerQuestion(config: HubConfig, llm: LlmClient, question
       } finally { if (timer) clearTimeout(timer); }
     }
   } catch (failure) {
-    return { status: 'failed', sentences: [], candidates, dropped: 0, model, error: errorKindOf(failure) };
+    return { status: 'failed', sentences: [], candidates, dropped: 0, model, error: errorKindOf(failure), ...(isInferUnavailable(failure) ? { unavailable: true as const } : {}) };
   }
 }
 
@@ -316,14 +322,98 @@ export async function requestAnswer(config: HubConfig, request: AskRequest): Pro
   });
 }
 
-export interface AnswerPendingResult { answered: number; failed: number; waiting: number; limited: boolean; removed: number }
 /**
- * 答え待ちの問いに答える（cycleから使う）。古い問いから、1回にmaxPerCycle件まで。
+ * cycleが、問いを受け付けてから記録の受付や整理を待つ時間の上限。整理待ちが多いときも、いつまでも待たせない。
+ * 待たなくても根拠があるとき（ASK_WAIT_MS）より、待たないと「近い記録がない」になるとき（ASK_WAIT_EMPTY_MS）を長くする。
+ */
+export const ASK_WAIT_MS = 3 * 3_600_000, ASK_WAIT_EMPTY_MS = DAY;
+type AskPool = Omit<AskSource, 'ref'>;
+interface WaitingRecord { unit: EffectiveInput; source: AskPool; /** 帰属の見直しを待っているか。要るときに確かめて覚える。 */ again?: Promise<boolean> }
+interface OrganizeMarks { organized: Set<string>; /** まだ整理していない記録を、次の整理が対象にするか。 */ awaiting: (id: string) => boolean; overlays: ExclusionOverlays | undefined }
+/**
+ * 答える前に、受付か整理を待つ記録があるかを確かめる。1回のanswerPendingで1つ作り、Vaultの記録は使うときに1度だけ読む。
+ * - 受付を待つメモと訂正（添えたファイルの到着待ちなど）は、受け付けるまで根拠にできない。
+ * - プロジェクトを選んでいないメモの帰属は整理（とプロジェクトの定義が変わった後の再関連付け・読み直し）で決まる。その前に
+ *   プロジェクトを選んだ問いへ答えると、いま書いたばかりのメモを渡さずに「近い記録がない」と閉じてしまう。
+ * 待つのは、そのプロジェクトの記録だったとしたら根拠に選ばれる記録があるときだけにする（言い回しが重なるだけの記録では待たない）。
+ * 読み取りに失敗したまま、やり直しを頼まれていない記録も待たない（次の整理では読み直さないため）。
+ */
+class AskWait {
+  private requests?: Promise<AskPool[]>;
+  private records?: Promise<WaitingRecord[]>;
+  private marks?: Promise<OrganizeMarks>;
+  constructor(private readonly config: HubConfig, private readonly vault: Vault, private readonly projects: Project[] | undefined, private readonly now: number) {}
+
+  /** 受け付けてから待ってよい時間（ミリ秒）。待つ記録がなければ0。 */
+  async limit(question: string, asked: string | null): Promise<number> {
+    // 受付を待つ依頼を先に読む（読む間に受け付けられたメモは、後で読む記録の側に出る）。
+    const waiting = await (this.requests ??= this.unaccepted()), records = await (this.records ??= this.read());
+    const project = asked === null || !this.projects ? undefined : resolveProject(this.projects, asked), max = this.config.ask.maxSources;
+    const ready = records.map(r => r.source).filter(s => project === undefined || s.projects.includes(project)), empty = !selectAskSources(question, ready, { limit: max }).length;
+    const late = [...waiting];
+    if (project !== undefined) for (const record of records) {
+      if (record.source.projects.includes(project) || !selectAskSources(question, [record.source], { limit: 1 }).length) continue;
+      // 帰属の見直しは、定義を変えるたびに多くの記録が対象になるので、ほかに根拠がないときだけ待つ。
+      const marks = await (this.marks ??= this.readMarks()), organized = marks.organized.has(record.unit.chain.latest.id);
+      if (organized ? empty && await (record.again ??= this.reviewed(record.unit, marks.overlays)) : marks.awaiting(record.unit.chain.latest.id)) late.push(record.source);
+    }
+    if (!late.length) return 0;
+    const ids = new Set(late.map(s => s.inputId));
+    if (!selectAskSources(question, [...ready, ...late], { limit: max }).some(s => ids.has(s.inputId))) return 0;
+    return empty ? ASK_WAIT_EMPTY_MS : ASK_WAIT_MS;
+  }
+  private async read(): Promise<WaitingRecord[]> {
+    const units = await readEffectiveInputs(this.config);
+    return units.flatMap(unit => askSourcesFrom([unit], this.config).map(source => ({ unit, source })));
+  }
+  /** 受付フォルダーにあり、まだ受け付けても断ってもいないメモと訂正。形式の誤った依頼は受付が示すので数えない。届いてから長く受け付けられない依頼（添えたファイルが届かないなど）も待たない。 */
+  private async unaccepted(): Promise<AskPool[]> {
+    const found: AskPool[] = [];
+    for (const path of await intakePaths(this.vault)) {
+      const id = /^Input\/(REQ-[A-Za-z0-9]{32})\.md$/.exec(path)?.[1];
+      if (!id || await this.vault.exists(ackPath(id)) || await this.vault.exists(`90_system/intake-errors/${hash(path)}.json`)) continue;
+      try {
+        if (this.now - (await lstat(await this.vault.path(path))).ctimeMs >= ASK_WAIT_MS) continue;
+        const bytes = await this.vault.readBytes(path, this.config.capture.maxInputChars * 4 + 8192); if (!bytes) continue;
+        const { meta, text } = parseMarkdown(bytes.toString('utf8'));
+        if ((meta.operation === 'capture' && meta.kind !== 'action') || meta.operation === 'correct') found.push({ inputId: id, rootId: id, kind: 'memo', occurredAt: String(meta.occurred_at), projects: [], text });
+      } catch { /* 数えない。 */ }
+    }
+    return found;
+  }
+  /** 整理済みの記録の帰属を、次の整理が見直すか（再関連付けか読み直し）。 */
+  private async reviewed(unit: EffectiveInput, overlays: ExclusionOverlays | undefined): Promise<boolean> {
+    return await associationEligible(this.config, this.vault, unit, this.projects!)
+      || (overlays !== undefined && overlays.exclusions.length > 0 && await prepareRereadLocked(this.config, unit, this.projects!, overlays) !== undefined);
+  }
+  /** 整理が対象にする条件（organize.ts。--retry-failedを除く）と同じ。 */
+  private async readMarks(): Promise<OrganizeMarks> {
+    const receipts = await readReceipts(this.config), byId = new Map(receipts.map(r => [r.input_id, r]));
+    const journals = new Set((await this.vault.files('90_system/receipts/pending')).map(path => path.slice(path.lastIndexOf('/') + 1, -'.json'.length)));
+    let retries = new Set<string>(), overlays: ExclusionOverlays | undefined;
+    try { retries = pendingOrganizeRetries((await readOrganizeRetries(this.vault)).records, byId); } catch { /* 整理と同じく、頼まれていないものとして続ける。 */ }
+    try { overlays = await readExclusionOverlays(this.vault); } catch { /* 壊れた記録はdoctorが示す。読み直しは待たない。 */ }
+    return { organized: new Set(receipts.filter(r => r.status === 'organized').map(r => r.input_id)), awaiting: id => !byId.has(id) || journals.has(id) || retries.has(id), overlays };
+  }
+}
+
+export interface AnswerPendingResult { answered: number; failed: number; waiting: number; limited: boolean; removed: number; /** モデルを呼べる状態になく、答え待ちのまま残した（onceのときだけ）。 */ unavailable?: true }
+export interface AnswerPendingOptions {
+  now?: Date;
+  /**
+   * 受付の見張りの答え方。まだ試していない問いを1件だけ試す（整理用ロックを1件ごとに放し、cycleを長く待たせない）。
+   * モデルを呼べる状態にないとき（見張りの環境の問題や、Gatewayの再起動中など）は、失敗として閉じずに答え待ちのまま残し、cycleに任せる。
+   * 根拠に加わりうる記録が受付か整理を待っているときも、試さずに残す（試した回数にも数えない）。cycleは、受け付けてから決まった時間（ASK_WAIT_MS）まで同じように待つ。
+   */
+  once?: boolean;
+}
+/**
+ * 答え待ちの問いに答える（cycleと受付の見張りから使う）。古い問いから、1回にmaxPerCycle件まで。
  * 直近24時間に試した回数がdailyLimitに達していれば、答え待ちのまま次の機会に回す。
  * 試す前に回数を記録し、途中で止められても呼び出しを重ねない（ASK_MAX_ATTEMPTS回で失敗として閉じる）。
  * モデルを待つ間はWriterロックを持たず、整理と同じロックで1つずつ実行する。
  */
-export async function answerPending(config: HubConfig, llm: LlmClient, options: { now?: Date } = {}): Promise<AnswerPendingResult> {
+export async function answerPending(config: HubConfig, llm: LlmClient, options: AnswerPendingOptions = {}): Promise<AnswerPendingResult> {
   const vault = new Vault(config), result: AnswerPendingResult = { answered: 0, failed: 0, waiting: 0, limited: false, removed: 0 };
   // 無効にする前に受け付けた問いは答え待ちのまま残し、有効に戻すと答える（アプリは無効の間そのことを示す）。
   if (!config.ask.enabled) return result;
@@ -339,27 +429,35 @@ export async function answerPending(config: HubConfig, llm: LlmClient, options: 
     // 古い答えを片付ける。答え待ちは残す。
     const cutoff = now().getTime() - ASK_RETENTION_DAYS * DAY;
     for (const r of records) if (r.status !== 'pending' && Date.parse(r.answered_at ?? r.asked_at) < cutoff) { await vault.withLock(() => vault.remove(askPath(r.id))); result.removed++; }
-    const pending = records.filter(r => r.status === 'pending');
+    const pending = records.filter(r => r.status === 'pending' && (!options.once || r.attempts === 0));
     const recent = records.filter(r => r.last_attempt_at && now().getTime() - Date.parse(r.last_attempt_at) < DAY).reduce((n, r) => n + Math.max(1, r.attempts), 0);
     let budget = Math.max(0, config.ask.dailyLimit - recent), taken = 0;
     // プロジェクトを選んだ問いがあるときだけ定義を読む。定義を読めない回は確かめず、プロジェクトなしの問いには答える。
-    let projectIds: Set<string> | undefined;
-    if (pending.some(r => r.project !== null)) try { projectIds = new Set((await readProjects(config)).map(p => p.id)); } catch { projectIds = undefined; }
+    let projects: Project[] | undefined, wait: AskWait | undefined;
+    if (pending.some(r => r.project !== null)) try { projects = await readProjects(config); } catch { projects = undefined; }
     for (const record of pending) {
       // 受け付けた後に選んだプロジェクトがなくなった問いは、モデルを呼ばずに閉じる。
-      if (record.project !== null && projectIds && !projectIds.has(record.project)) {
+      if (record.project !== null && projects && !projects.some(p => p.id === record.project)) {
         await write({ ...record, status: 'failed', answered_at: now().toISOString(), error: 'project-missing' }); result.failed++; continue;
       }
       if (record.attempts >= ASK_MAX_ATTEMPTS) {
         await write({ ...record, status: 'failed', answered_at: now().toISOString(), error: 'interrupted' }); result.failed++; continue;
       }
-      if (taken >= config.ask.maxPerCycle || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
+      if (result.unavailable || taken >= (options.once ? 1 : config.ask.maxPerCycle) || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
+      // 確かめられないとき（読めない記録があるなど）も待つ。cycleは、待つ時間の上限を過ぎたら答える。
+      const waited = now().getTime() - decodeTime(record.id.slice('ASK-'.length));
+      if (options.once || waited < ASK_WAIT_EMPTY_MS) {
+        const limit = await (wait ??= new AskWait(config, vault, projects, now().getTime())).limit(record.question, record.project).catch(() => ASK_WAIT_MS);
+        if (options.once ? limit > 0 : waited < limit) { result.waiting++; continue; }
+      }
       taken++; budget--;
       const started = Date.now(), opened: AskRecord = { ...record, attempts: record.attempts + 1, last_attempt_at: now().toISOString(), error: 'interrupted' };
       await write(opened);
       let answer: AskAnswer;
       try { answer = await answerQuestion(config, llm, record.question, record.project ? { project: record.project } : {}); }
       catch (failure) { answer = { status: 'failed', sentences: [], candidates: [], dropped: 0, model: null, error: failure instanceof AskError && failure.reason.code === 'ask-project-missing' ? 'project-missing' : 'llm-error' }; }
+      // 試した回数には数えたまま残す（作り直しの途中で止まったときなど、モデルを呼んでいることがあるため）。
+      if (answer.unavailable && options.once) { result.waiting++; result.unavailable = true; continue; }
       const closed = askRecordSchema.safeParse({ ...opened, status: answer.status, answered_at: now().toISOString(), sentences: answer.sentences, candidates: answer.candidates, dropped: Math.min(100, answer.dropped), model: answer.model, error: answer.error });
       await write(closed.success ? closed.data : { ...opened, status: 'failed', answered_at: now().toISOString(), error: 'invalid-output' });
       if (answer.status === 'failed') result.failed++; else result.answered++;
