@@ -67,7 +67,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "memo-split",
     "project-current",
     "candidate-decline",
-    "answer-undo"
+    "answer-undo",
+    "research-cancel"
   ],
   "capture_fields": [
     "happened_on",
@@ -76,7 +77,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "reference_title",
     "attachment",
     "worked_items",
-    "about_item"
+    "about_item",
+    "research"
   ],
   "worked_items": {
     "max": 5,
@@ -371,7 +373,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "tools": [
       "web_search",
       "web_fetch"
-    ]
+    ],
+    "from_memos": false
   }
 }"
 `;

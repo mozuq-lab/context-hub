@@ -4,7 +4,7 @@ import { projectIdSchema } from '../../projects.js';
 import { dismissGitDraft } from '../../git-drafts.js';
 import { conflictResolutionIdSchema, resolvableTargetSchema, resolveConflict } from '../../conflicts.js';
 import { ASK_QUESTION_CHARS, askIdSchema, requestAnswer } from '../../ask.js';
-import { RESEARCH_QUESTION_CHARS, requestResearch, researchIdSchema } from '../../research.js';
+import { cancelResearch, RESEARCH_QUESTION_CHARS, requestResearch, researchIdSchema } from '../../research.js';
 import { parsePreferencesPayload, preferenceGroups, setClientPreferences } from '../../client-preferences.js';
 import { PERSON_ALIASES_MAX, PERSON_NAME_CHARS, personActions, personChangeIdSchema, personIdSchema, setPerson } from '../../people.js';
 import { answerIdSchema, answerUndoKinds, restoredCandidateSchema } from '../../answer-undos.js';
@@ -72,4 +72,12 @@ export const answerUndo = defineOperation({
   request: z.object({ ...requestBase, operation: z.literal('answer-undo'), answer_id: answerIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ answerId: answerIdSchema, kind: z.enum(answerUndoKinds), deduped: z.boolean(), projectId: itemScopeSchema.optional(), itemKey: digest.optional(), due: scheduleDateSchema.optional(), candidates: z.array(restoredCandidateSchema).optional() }).strict(),
   run: ({ config, id, packet }) => undoAnswer(config, { answerId: packet.answer_id, source: packet.source, sourceEventId: id }),
+});
+
+// 調べてまとめるの調べ待ちの依頼を取り消す（メモから頼んだつもりのない依頼を止める）。調べ始めた・調べ終えた依頼は理由付きで断る。
+export const researchCancel = defineOperation({
+  operation: 'research-cancel',
+  request: z.object({ ...requestBase, operation: z.literal('research-cancel'), research_id: researchIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ researchId: researchIdSchema, cancelled: z.literal(true), deduped: z.boolean() }).strict(),
+  run: ({ config, packet }) => cancelResearch(config, { researchId: packet.research_id }),
 });

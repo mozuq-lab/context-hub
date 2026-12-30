@@ -93,6 +93,11 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     await accept(config, { operation: 'client-preferences', confirmed: true }, JSON.stringify({ schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T01:00:00Z', value: { ids: ['hub'] } } } }));
     await accept(config, { operation: 'ask', project: 'hub' }, '配布方法はどうなった？');
     await accept(config, { operation: 'research', project: 'hub', records: false }, '配布方法の選択肢を調べて');
+    {
+      const { requestResearch } = await import('../src/research.js');
+      const asked = await requestResearch(config, { question: '梱包材の選び方', source: 'cli' });
+      await accept(config, { operation: 'research-cancel', research_id: asked.researchId, confirmed: true });
+    }
     await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
     await accept(config, { operation: 'day-close', action: 'close', on: today(config), confirmed: true }, '請求書を出す');
     await accept(config, { operation: 'period-note', period: today(config).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');

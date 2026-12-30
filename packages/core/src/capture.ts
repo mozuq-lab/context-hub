@@ -251,9 +251,16 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
  * 原文を保存し、一緒に行う反映（資料の記録、行動のNOW・プロジェクト未定の一覧への反映と、元の行の記録の引き継ぎ）まで行う。
  * Writerロックを持つ呼び出し元から使う（capture、プロジェクトの作成に添えた最初の次の一手）。
  */
+/** メモから頼んだ依頼の頼んだ時刻。書いた時刻と本体が受け取った時刻の遅い方。再送で回復するときは今の時刻も比べる（記録した直後に待ちが終わらないように）。 */
+function memoResearchAskedAt(occurredAt: string, saved: CaptureResult): string {
+  const times = [occurredAt, saved.receivedAt, ...(saved.deduped ? [new Date().toISOString()] : [])];
+  return times.reduce((latest, time) => Date.parse(time) > Date.parse(latest) ? time : latest);
+}
 export async function captureAndReflectLocked(config: HubConfig, vault: Vault, request: CaptureRequest): Promise<CaptureResult> {
   // 本人が追加した行動を指す行動（別の置き場へ移す依頼）は、元の行動を確かめてから保存する。
   const movedKey = request.kind === 'action' ? await (await import('./take-over-records.js')).movedActionSourceLocked(config, vault, request) : undefined;
+  if (request.research !== undefined && (request.kind ?? 'memo') !== 'memo') throw new Error('調べものを頼めるのはメモだけです');
+  if (request.research === true && request.reference === true) throw new Error('資料として保存するメモは、調べものの依頼にできません');
   const saved = await captureLocked(config, vault, request);
   // 資料として保存したメモは、資料の記録を一緒に書く（資料棚はcycleが作り直す）。再送では同じ受付IDの記録があれば書かない。
   if (request.reference === true) {
@@ -301,8 +308,25 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
       await rebuildUnassignedLocked(config, vault);
     }
   }
+  // 最初に「調べて:」などの印を付けたメモ（または本人が調べると選んだメモ）は、調べてまとめるの依頼にもする。調べるのはcycle。
+  // 依頼の受付IDはメモの入力IDなので、再送では同じ依頼を返す。頼んだ時刻は、書いた時刻と本体が受け取った時刻の遅い方にする
+  // （同期が遅れて届いたメモでも、取り消す間の15分を受け取ってから数える。再送で回復するときは、依頼を記録した今から数える）。再送で新しく依頼にするのは、保存の直後に止まった場合の回復（受け取ってから1時間以内）だけにする
+  // （無効の間やこの機能の前に保存したメモを、後の再送で調べない）。依頼を記録できなくても、メモの保存は失敗にしない。
+  if ((request.kind ?? 'memo') === 'memo' && request.research !== false && (!saved.deduped || Date.now() - Date.parse(saved.receivedAt) < MEMO_RESEARCH_RECOVERY_MS)) {
+    const { memoResearchRequest, requestMemoResearchLocked } = await import('./research-memo.js');
+    if (memoResearchRequest(config, { text: request.text, ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(request.tool !== undefined ? { tool: request.tool } : {}), ...(request.meta ? { meta: request.meta } : {}), source: request.source }) !== undefined) {
+      try {
+        const memo = parseInput(saved.path, (await vault.read(saved.path))!);
+        if (memo.kind === 'memo' && memo.id === saved.inputId) await requestMemoResearchLocked(config, vault, { inputId: memo.id, text: memo.text, ...(memo.project !== undefined ? { project: memo.project } : {}), occurredAt: memoResearchAskedAt(request.occurredAt, saved), ...(request.research !== undefined ? { research: request.research } : {}), ...(request.reference !== undefined ? { reference: request.reference } : {}), ...(memo.tool !== undefined ? { tool: memo.tool } : {}), ...(memo.meta ? { meta: memo.meta } : {}), source: memo.source });
+      } catch (error) {
+        process.stderr.write(`警告: メモは保存しましたが、調べものの依頼を記録できませんでした（${error instanceof Error ? error.message : String(error)}）。\n`);
+      }
+    }
+  }
   return saved;
 }
+/** 再送で、メモからの調べものの依頼を新しく記録してよい時間（保存の直後に止まった場合の回復）。 */
+const MEMO_RESEARCH_RECOVERY_MS = 60 * 60 * 1000;
 export async function capture(config: HubConfig, request: CaptureRequest): Promise<CaptureResult> {
   const vault = new Vault(config);
   const started = Date.now();

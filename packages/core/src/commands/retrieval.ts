@@ -5,7 +5,7 @@ import { readProjects, resolveProject } from '../projects.js';
 import { find, findKinds, recent, pending, resume, context, bundle, bundleMaxIds, type FindKind } from '../retrieve.js';
 import { buildTagIndex, tagIndexText } from '../tags.js';
 import { askClient, output, positive, researchAgent, type RegisterCommand } from '../cli-shared.js';
-import { formatResearch, researchQuestion, researchRecords, researchSettings } from '../research.js';
+import { cancelResearch, formatResearch, researchQuestion, researchRecords, researchSettings } from '../research.js';
 
 /** find: 原文・アイデア・知識・NOWを検索する。 */
 export const registerFind: RegisterCommand = (program, config) => {
@@ -102,6 +102,12 @@ export const registerResearch: RegisterCommand = (program, config) => {
       output(opts.json ? { question, ...result } : formatResearch(question, result));
       if (result.status === 'failed') process.exitCode = 1;
     });
+};
+
+/** research-cancel: 調べ待ちの依頼（アプリ・メモから頼んだもの）を取り消す。 */
+export const registerResearchCancel: RegisterCommand = (program, config) => {
+  program.command('research-cancel <research-id>').description('調べ待ちの調べものの依頼（アプリや「調べて:」と書いたメモから頼んだもの）を取り消す。調べ始めた・調べ終えた依頼は取り消せない')
+    .action(async (researchId: string) => output(await cancelResearch(await config(), { researchId })));
 };
 
 /** recent: 最近受け付けた入力の一覧。 */

@@ -45,8 +45,9 @@ export interface HubConfig {
    * 既定では無効。toolsは許す道具（web_search・web_fetch・browser。既定は前の2つ）で、それ以外の道具は禁じる。エージェントには本人の記録を渡さず、
    * 調べた後に道具を持たないモデル（記録に聞くと同じ呼び出し）で、依頼に近い記録を最大maxRecords件、伏せ字にして突き合わせる。
    * アプリからの依頼はcycleで1回にmaxPerCycle件まで調べ、直近24時間の呼び出しがdailyLimitに達したら次の日まで待たせる。modelとthinkingは省略時OpenClawの設定に従う。
+   * fromMemos（省略時は有効）は、最初に「調べて:」などの印を付けたメモも依頼にするか（research-memo.ts）。
    */
-  research?: { enabled: boolean; tools: ('web_search' | 'web_fetch' | 'browser')[]; maxRecords: number; timeoutSec: number; maxPerCycle: number; dailyLimit: number; model?: string; thinking?: ThinkingLevel };
+  research?: { enabled: boolean; tools: ('web_search' | 'web_fetch' | 'browser')[]; maxRecords: number; timeoutSec: number; maxPerCycle: number; dailyLimit: number; model?: string; thinking?: ThinkingLevel; fromMemos?: boolean };
   /**
    * 本人が付けた期日（と、選んだときは次に見直す日）を、カレンダーに読み込めるファイル（90_system/calendar/contexthub.ics）へ書き出す。既定では無効。
    * titlesがprojectなら、件名と説明に項目の本文を入れず、プロジェクト名と「次の一手」「未解決」だけにする。
@@ -93,6 +94,11 @@ export interface CaptureRequest {
    * メモにだけ付けられる。項目が見当たらないときは、結び付けのないふつうのメモとして保存する（本文を失わない）。
    */
   aboutItem?: string;
+  /**
+   * メモを調べものの依頼にもするか（research-memo.ts）。trueは印がなくても依頼にし、falseは依頼にしない。省くとメモの最初の印（「調べて:」など）で見分ける。
+   * 本体で調べてまとめるが無効なら、どれでもメモを保存するだけ。
+   */
+  research?: boolean;
 }
 export interface CaptureResult { inputId: string; deduped: boolean; path: string; receivedAt: string }
 export interface Input {
