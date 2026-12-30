@@ -7,9 +7,9 @@ import { mergedSources, projectIdSchema, readProjects } from './projects.js';
 import { lifecycleOf } from './project-status.js';
 import { PROJECT_CURRENT_LINE_CHARS, PROJECT_CURRENT_LINES, projectCurrentLineSchema, readProjectCurrents, type ProjectCurrentRecord } from './project-current.js';
 import { completeRedacted, redactPrompt, redactText, secretSettings } from './secrets.js';
-import { Vault } from './storage.js';
+import { hash, Vault } from './storage.js';
 import { userFacingError } from './error-message.js';
-import { currentDraftSettings } from './current-draft-settings.js';
+import { currentDraftSettings, type CurrentDraftSettings } from './current-draft-settings.js';
 import type { HubConfig, LlmClient, Project } from './types.js';
 export { DEFAULT_CURRENT_DRAFT, currentDraftSettings, type CurrentDraftSettings } from './current-draft-settings.js';
 
@@ -19,7 +19,7 @@ export { DEFAULT_CURRENT_DRAFT, currentDraftSettings, type CurrentDraftSettings 
  * - モデルを呼ぶのは、設定の日数（既定7日）に1回まで。1回の呼び出しで、メモが増えたプロジェクトをまとめて渡す。渡すものがなければ呼ばない。
  *   呼ぶ前に時刻を記録し、失敗した回・途中で止められた回も1回と数える（呼び出しを重ねない）。
  * - 渡すのは、本人が最後に現在地を書いた・下げた後と、最後の作業要約の後に書かれたメモだけ。本人が書いた現在地は渡さない。
- * - 本人が現在地を書く・下げる、または作業要約が届くと、それより前の下書きは出さない。もとのメモが訂正された・プロジェクトから外れた行も出さない。
+ * - 本人が現在地を書いた・下げた後と、読んだメモより新しい作業要約があるときは、下書きを出さない。もとのメモが訂正された・プロジェクトから外れた行も出さない。
  */
 export const currentDraftsPath = '90_system/current-drafts.json';
 /** 1回に渡すプロジェクトの数と、1つのプロジェクトで渡すメモの数・文字数の上限。これより少ないメモしかないプロジェクトは、まとめるまでもないので渡さない。 */
@@ -34,6 +34,8 @@ const PROMPT_BUDGET_BYTES = 60 * 1024, DAY = 86_400_000;
 const at = z.string().datetime({ offset: true }), inputId = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 const draftSchema = z.object({
   project_id: projectIdSchema, /** メモを読んだ時刻（モデルを呼ぶ前）。 */ created_at: at,
+  /** 読んだメモのうち最も新しいものの日時。これより新しい作業要約があれば、下書きは古い。 */ until: at,
+  /** 読んだメモ（訂正の最新まで）から決まるハッシュ。メモが増えた・減った・訂正されたかを、次の回に確かめる。 */ basis: z.string().regex(/^[a-f0-9]{64}$/),
   /** モデルが書いた行と根拠のメモ。書けることがなければ空。latest_idは、読んだときの訂正の最新（後から訂正が届いたかを確かめる）。 */
   lines: z.array(z.object({ text: projectCurrentLineSchema, sources: z.array(z.object({ input_id: inputId, latest_id: inputId }).strict()).min(1).max(CURRENT_DRAFT_SOURCES) }).strict()).max(PROJECT_CURRENT_LINES),
 }).strict();
@@ -54,6 +56,14 @@ export async function readCurrentDrafts(vault: Vault): Promise<{ state?: Current
 }
 const writeState = (vault: Vault, state: CurrentDraftState) => vault.write(currentDraftsPath, JSON.stringify(state, null, 2) + '\n');
 /** 次にモデルを呼べる時刻。 */
+/** 間隔が空いたか。時計が進んでいたときの記録（先の日時）では待たない。 */
+const due = (state: CurrentDraftState | undefined, intervalDays: number, now: Date) => !state || nextCurrentDraftAt(state, intervalDays).getTime() <= now.getTime() || Date.parse(state.attempt.at) > now.getTime() + DAY;
+/** HOMEに示す、作れなかった回の日時と次に試す日時。途中で止められた回は、呼び出しが終わっているはずの時間を過ぎてから示す。次に試せる日を過ぎたら（渡すメモがなく試していないとき）示さない。 */
+export function failedCurrentDraft(state: CurrentDraftState | undefined, settings: CurrentDraftSettings, now = new Date()): { at: string; nextAt: string } | undefined {
+  if (!state || !settings.enabled || state.attempt.status === 'done' || due(state, settings.intervalDays, now)) return undefined;
+  if (state.attempt.status === 'running' && now.getTime() - Date.parse(state.attempt.at) < settings.timeoutSec * 1000 + 5 * 60_000) return undefined;
+  return { at: state.attempt.at, nextAt: nextCurrentDraftAt(state, settings.intervalDays).toISOString() };
+}
 export const nextCurrentDraftAt = (state: CurrentDraftState, intervalDays: number): Date => new Date(Date.parse(state.attempt.at) + intervalDays * DAY);
 
 /** 本人が現在地を最後に書いた・下げた日時（統合元の記録も読む）。 */
@@ -64,12 +74,12 @@ function lastWrittenAt(currents: readonly ProjectCurrentRecord[], projects: Proj
 export interface ShownCurrentDraft { created_at: string; lines: { text: string; input_ids: string[] }[] }
 /**
  * いま出す下書き。mineは、そのプロジェクトのものとして読んでいるメモと作業要約。
- * 本人が書いた・下げた現在地か作業要約のほうが新しければ出さず、もとのメモが訂正された・外れた行を除く。
+ * 本人が下書きの後に現在地を書いた・下げたときと、読んだメモより新しい作業要約があるときは出さず、もとのメモが訂正された・外れた行を除く。
  */
 export function shownCurrentDraft(state: CurrentDraftState | undefined, projects: Project[], currents: readonly ProjectCurrentRecord[], projectId: string, mine: readonly EffectiveInput[]): ShownCurrentDraft | undefined {
   const draft = state?.drafts.find(d => d.project_id === projectId);
   if (!draft || lastWrittenAt(currents, projects, projectId) >= Date.parse(draft.created_at)) return undefined;
-  if (mine.some(u => u.chain.root.kind === 'work-summary' && Date.parse(u.chain.root.received_at) > Date.parse(draft.created_at))) return undefined;
+  if (mine.some(u => u.chain.root.kind === 'work-summary' && Date.parse(u.chain.root.occurred_at) >= Date.parse(draft.until))) return undefined;
   const latest = new Map(mine.map(u => [u.chain.root.id, u.chain.latest.id]));
   const lines = draft.lines.filter(l => l.sources.every(s => latest.get(s.input_id) === s.latest_id)).map(l => ({ text: l.text, input_ids: l.sources.map(s => s.input_id) }));
   return lines.length ? { created_at: draft.created_at, lines } : undefined;
@@ -80,28 +90,32 @@ export function currentDraftSection(draft: ShownCurrentDraft | undefined, timezo
 }
 
 interface DraftMemo { inputId: string; latestId: string; date: string; text: string }
-export interface DraftTarget { project: Project; memos: DraftMemo[] }
-/** 渡すプロジェクトとメモを選ぶ。前の下書きの後にメモが増えたプロジェクトだけを、まだ下書きのないもの・下書きの古いものから。 */
+export interface DraftTarget { project: Project; memos: DraftMemo[]; until: string; basis: string }
+/** 渡すプロジェクトとメモを選ぶ。前の下書きで読んだメモから変わった（増えた・訂正された・統合や当て先の変更で入れ替わった）プロジェクトだけを、まだ下書きのないもの・下書きの古いものから。 */
 export async function selectDraftTargets(config: HubConfig, units: readonly EffectiveInput[], projects: Project[], currents: readonly ProjectCurrentRecord[], state: CurrentDraftState | undefined): Promise<DraftTarget[]> {
   const { associatedProjects } = await import('./views.js'), settings = secretSettings(config);
   const hide = (text: string) => settings.enabled ? redactText(text, settings).text : text;
-  const found: (DraftTarget & { last: number; newest: number })[] = [];
+  const found: (DraftTarget & { last: number })[] = [];
   for (const project of projects) {
     if (project.merged_into !== undefined || lifecycleOf(project) !== 'active') continue;
+    // 整理を待つ作業要約があれば、その現在地が載るまで待つ。
+    if (units.some(u => u.chain.root.kind === 'work-summary' && u.chain.root.project === project.id && !u.receipt?.result)) continue;
     const mine = units.filter(u => u.receipt?.result && associatedProjects(u.chain.root, u.receipt, config).includes(project.id));
     const summary = Math.max(Number.NEGATIVE_INFINITY, ...mine.filter(u => u.chain.root.kind === 'work-summary').map(u => Date.parse(u.chain.root.occurred_at)));
     const after = Math.max(summary, lastWrittenAt(currents, projects, project.id)), previous = state?.drafts.find(d => d.project_id === project.id), last = previous ? Date.parse(previous.created_at) : Number.NEGATIVE_INFINITY;
     // 資料として保存したメモ・AIが書いたメモ・訂正の整理を待つメモは、本人の進み具合の根拠にしない。
     const memos = mine.filter(u => u.chain.root.kind === 'memo' && !u.chain.root.tool && !u.pendingCorrection && u.receipt!.result!.category !== 'reference' && Date.parse(u.chain.root.occurred_at) > after);
-    if (memos.length < CURRENT_DRAFT_MIN_MEMOS || !memos.some(u => Date.parse(u.chain.latest.received_at) > last || Date.parse(u.receipt!.organized_at) > last)) continue;
+    if (memos.length < CURRENT_DRAFT_MIN_MEMOS) continue;
     const chosen = [...memos].sort((a, b) => Date.parse(a.chain.root.occurred_at) - Date.parse(b.chain.root.occurred_at) || a.chain.root.id.localeCompare(b.chain.root.id)).slice(-CURRENT_DRAFT_MEMOS);
-    found.push({ project, last, newest: Date.parse(chosen.at(-1)!.chain.root.occurred_at), memos: chosen.map(({ chain, receipt }) => {
+    const basis = hash(chosen.map(u => `${u.chain.root.id}:${u.chain.latest.id}`).join('\n'));
+    if (previous?.basis === basis) continue;
+    found.push({ project, last, basis, until: chosen.at(-1)!.chain.root.occurred_at, memos: chosen.map(({ chain, receipt }) => {
       // 訂正のあるメモと長いメモは、整理の要約で渡す。伏せ字は、切り詰める前に掛ける。
       const original = hide(chain.root.text.trim()), text = chain.revisions.length || [...original].length > CURRENT_DRAFT_MEMO_CHARS ? hide(receipt!.result!.summary) : original;
       return { inputId: chain.root.id, latestId: chain.latest.id, date: localDate(chain.root.occurred_at, config.timezone), text: [...text].slice(0, CURRENT_DRAFT_MEMO_CHARS).join('') };
     }) });
   }
-  return found.sort((a, b) => (a.last === b.last ? 0 : a.last - b.last) || b.newest - a.newest || a.project.id.localeCompare(b.project.id)).slice(0, CURRENT_DRAFT_PROJECTS).map(({ project, memos }) => ({ project, memos }));
+  return found.sort((a, b) => (a.last === b.last ? 0 : a.last - b.last) || Date.parse(b.until) - Date.parse(a.until) || a.project.id.localeCompare(b.project.id)).slice(0, CURRENT_DRAFT_PROJECTS).map(({ last: _last, ...target }) => target);
 }
 
 export function buildCurrentDraftPrompt(targets: readonly DraftTarget[], today: string): string {
@@ -118,21 +132,32 @@ export function buildCurrentDraftPrompt(targets: readonly DraftTarget[], today: 
 const memoRef = (targets: readonly DraftTarget[], project: number, memo: number) => `m${targets.slice(0, project).reduce((n, t) => n + t.memos.length, 0) + memo + 1}`;
 
 const outputSchema = z.object({ projects: z.array(z.object({ ref: z.string(), lines: z.array(z.object({ text: z.string(), refs: z.array(z.string()) }).passthrough()) }).passthrough()) }).passthrough();
-const digits = (text: string) => text.normalize('NFKC').match(/\d+/g) ?? [];
-/** モデルの応答を確かめ、渡したすべてのプロジェクトの下書きを返す。長すぎる行・根拠のない行・別のプロジェクトのメモを指した行・根拠のメモにない数字を書いた行は落とす。 */
+const digits = (text: string) => (text.normalize('NFKC').match(/\d+/g) ?? []).map(Number);
+/** 根拠のメモにない数字（算用数字）を書いていないか。日付の形で書いた数字だけは、メモの日付と今日の日付にあってもよい。 */
+function numbersKnown(text: string, memos: readonly DraftMemo[], today: string): boolean {
+  const known = new Set(memos.flatMap(m => digits(m.text))), dates = new Set([today, ...memos.map(m => m.date)].flatMap(digits));
+  const rest = text.normalize('NFKC').replace(/(?:\d{4}年)?\d{1,2}月\d{1,2}日|\d{4}[-/]\d{1,2}[-/]\d{1,2}|(?<![\d/])\d{1,2}\/\d{1,2}(?![\d/])/g, d => digits(d).every(n => dates.has(n)) ? '' : d);
+  return digits(rest).every(n => known.has(n));
+}
+/**
+ * モデルの応答を確かめ、下書きを返す。長すぎる行・根拠のない行・別のプロジェクトのメモを指した行・根拠のメモにない数字を書いた行は落とす。
+ * モデルが「書けることがない」（空の配列）と答えたプロジェクトは空の下書きにし、答えのないプロジェクトと、書いた行をすべて落としたプロジェクトは返さない（前の下書きを残し、次の回にもう一度渡す）。
+ */
 export function currentDraftsFrom(raw: string, targets: readonly DraftTarget[], createdAt: string, today: string, hide: (text: string) => string = t => t): CurrentDraft[] {
   let parsed: z.infer<typeof outputSchema>;
   try { parsed = outputSchema.parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))); } catch { throw new Error('現在地の下書きの形式が不正です'); }
-  return targets.map((target, i) => {
+  return targets.flatMap((target, i) => {
     const memos = new Map(target.memos.map((m, j) => [memoRef(targets, i, j), m])), lines: CurrentDraft['lines'] = [];
-    for (const line of parsed.projects.find(p => p.ref === `p${i + 1}`)?.lines ?? []) {
+    const answer = parsed.projects.find(p => p.ref === `p${i + 1}`);
+    if (!answer) return [];
+    for (const line of answer.lines) {
       const text = projectCurrentLineSchema.safeParse(hide(line.text.normalize('NFC').trim().replace(/\s+/g, ' ').replace(/^(?:[-*+]\s+|・\s*)+/, ''))), refs = [...new Set(line.refs)];
       if (lines.length >= PROJECT_CURRENT_LINES || !text.success || !refs.length || refs.length > CURRENT_DRAFT_SOURCES || refs.some(r => !memos.has(r)) || lines.some(l => l.text === text.data)) continue;
-      const sources = refs.map(r => memos.get(r)!), known = new Set(digits([today, ...sources.flatMap(m => [m.date, m.text])].join(' ')).flatMap(d => [d, String(Number(d))]));
-      if (digits(text.data).some(d => !known.has(String(Number(d))))) continue;
+      const sources = refs.map(r => memos.get(r)!);
+      if (!numbersKnown(text.data, sources, today)) continue;
       lines.push({ text: text.data, sources: sources.map(m => ({ input_id: m.inputId, latest_id: m.latestId })) });
     }
-    return { project_id: target.project.id, created_at: createdAt, lines };
+    return answer.lines.length && !lines.length ? [] : [{ project_id: target.project.id, created_at: createdAt, until: target.until, basis: target.basis, lines }];
   });
 }
 
@@ -142,9 +167,15 @@ export async function runCurrentDrafts(config: HubConfig, llm: LlmClient, option
   const settings = currentDraftSettings(config), none: CurrentDraftOutcome = { ran: false, projects: 0, drafted: 0 }, now = options.now ?? new Date(), vault = new Vault(config);
   const before = (await readCurrentDrafts(vault)).state;
   if (before?.rebuild?.length) await finishRebuild(config, vault);
-  if (!settings.enabled) return none;
-  const due = (state: CurrentDraftState | undefined) => !state || nextCurrentDraftAt(state, settings.intervalDays).getTime() <= now.getTime();
-  if (!due(before)) return none;
+  if (!settings.enabled) {
+    // 無効にしたら、更新されない下書きを残さない。
+    if (before?.drafts.length) {
+      await vault.withLock(async () => { const latest = (await readCurrentDrafts(vault)).state; if (latest) await writeState(vault, { ...latest, drafts: [], rebuild: [...new Set(latest.drafts.map(d => d.project_id))] }); });
+      await finishRebuild(config, vault);
+    }
+    return none;
+  }
+  if (!due(before, settings.intervalDays, now)) return none;
   const { readEffectiveInputs } = await import('./effective-inputs.js');
   const projects = await readProjects(config), currents = (await readProjectCurrents(vault)).records;
   let targets = await selectDraftTargets(config, await readEffectiveInputs(config), projects, currents, before);
@@ -155,7 +186,7 @@ export async function runCurrentDrafts(config: HubConfig, llm: LlmClient, option
   // 呼ぶ前に、この回を使ったことを記録する。途中で止められても、次のcycleで呼び出しを重ねない。
   const claimed = await vault.withLock(async () => {
     const latest = (await readCurrentDrafts(vault)).state;
-    if (!due(latest)) return false;
+    if (!due(latest, settings.intervalDays, now)) return false;
     await writeState(vault, { schema_version: 1, drafts: [], ...latest, attempt: { at: now.toISOString(), status: 'running' } });
     return true;
   });
@@ -170,6 +201,8 @@ export async function runCurrentDrafts(config: HubConfig, llm: LlmClient, option
   try {
     const completion = await completeRedacted(config, llm, buildCurrentDraftPrompt(targets, today), { timeoutSec: settings.timeoutSec, maxOutputChars: config.organize.llm.maxOutputChars, model: config.organize.llm.model });
     const drafts = currentDraftsFrom(completion.text, targets, now.toISOString(), today, text => secrets.enabled ? redactText(text, secrets).text : text);
+    // どのプロジェクトも使える答えがなければ、失敗とする。
+    if (!drafts.length) throw new Error('現在地の下書きに、使える行がありません');
     await settle('done', drafts);
     return { ran: true, status: 'done', projects: targets.length, drafted: drafts.filter(d => d.lines.length).length };
   } catch (error) {

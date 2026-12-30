@@ -12,7 +12,7 @@ import { readWeeklyReviews } from '../weekly-review.js';
 import { readItemFolds,readItemUnfolds } from '../item-folds.js';
 import { readAnswerUndos } from '../answer-undos.js';
 import { readCandidateDeclines } from '../candidate-declines.js';
-import { currentDraftSettings,nextCurrentDraftAt,readCurrentDrafts } from '../current-drafts.js';
+import { currentDraftSettings,failedCurrentDraft,readCurrentDrafts } from '../current-drafts.js';
 import { readDedupeChecked } from '../item-dedupe.js';
 import { readItemRoundKeeps } from '../item-rounds.js';
 import { readItemOccurrences,type readItemSchedules } from '../item-schedules.js';
@@ -76,8 +76,8 @@ export async function recordProblems(config:HubConfig,vault:Vault,errors:string[
  for(const path of (await readAnswerUndos(vault).catch(()=>({problems:['90_system/answer-undos']}))).problems)errors.push(`- [答えを取り消した記録が不正です](${path}) — この記録は無いものとしているので、取り消した見送りや定例の回が元の答えのまま数えられることがあります`);
  const dedupe=await readDedupeChecked(vault);
  if(dedupe?.failures)errors.push(`- 似た行の判定（AI）が${dedupe.failures}回続けて失敗しています — ${dedupe.retry_after?dateLabel(dedupe.retry_after,config.timezone)+'以降に':'次のcycleで'}もう一度試します。同じ文面のまとめは続けています`);
- const currentDrafts=(await readCurrentDrafts(vault)).state,draftSettings=currentDraftSettings(config);
- if(draftSettings.enabled&&currentDrafts&&currentDrafts.attempt.status!=='done')errors.push(`- 現在地の下書き（AI）を作れませんでした（${dateLabel(currentDrafts.attempt.at,config.timezone)}） — ${dateLabel(nextCurrentDraftAt(currentDrafts,draftSettings.intervalDays).toISOString(),config.timezone)}以降にもう一度試します。前の下書きと、本人が書いた現在地はそのままです`);
+ const failedDraft=failedCurrentDraft((await readCurrentDrafts(vault)).state,currentDraftSettings(config));
+ if(failedDraft)errors.push(`- 現在地の下書き（AI）を作れませんでした（${dateLabel(failedDraft.at,config.timezone)}） — ${dateLabel(failedDraft.nextAt,config.timezone)}以降にもう一度試します。前の下書きと、本人が書いた現在地はそのままです`);
  // 資料を加える・外す記録の不正。不正な記録は無いものとして資料棚を作る。
  const referenceMarks=await readReferenceMarks(vault);
  for(const path of referenceMarks.problems)errors.push(`- [資料の記録が不正です](${path}) — この記録は無いものとして資料棚を作っています`);

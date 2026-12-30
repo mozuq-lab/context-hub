@@ -16,7 +16,8 @@ import { readNowItems } from '../src/item-resolutions.js';
 import { intakeFeatures } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { setProjectCurrent } from '../src/project-current.js';
-import { currentDraftsFrom, currentDraftsPath, readCurrentDrafts, runCurrentDrafts, type DraftTarget } from '../src/current-drafts.js';
+import { mergeProjects } from '../src/project-merges.js';
+import { currentDraftsFrom, currentDraftsPath, failedCurrentDraft, readCurrentDrafts, runCurrentDrafts, type DraftTarget } from '../src/current-drafts.js';
 import type { LlmClient } from '../src/types.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -110,8 +111,37 @@ test('作業要約が届くと、それより前の下書きは出さない。�
   expect(await draft('hub')).toBeDefined(); expect(await draft('side')).toBeDefined();
   await correctInput(config, cited, { text: '手順は3割まで', occurredAt: new Date().toISOString(), source: 'cli' }); await read();
   expect(await draft('hub')).toBeUndefined();
-  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'side', occurredAt: new Date().toISOString(), text: '## 現在地\n- [確認済み] 読み終えた' }); await read();
-  expect(await draft('side')).toBeUndefined();
+  // 読んだメモより古い作業要約が遅れて届いても残し、新しい作業要約なら隠す。
+  const summary = (days: number) => capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'side', occurredAt: at(days).toISOString(), text: '## 現在地\n- [確認済み] 読み終えた' });
+  await summary(-30); await read(); expect(await draft('side')).toBeDefined();
+  await summary(-0.8); await read(); expect(await draft('side')).toBeUndefined();
+  // 整理を待つ作業要約があるプロジェクトは、下書きを作らない。
+  await memo('次の本を探す', 'side', -0.1); await memo('次の本を決めた', 'side', -0.1); await read(); await summary(-0.05);
+  expect(await runCurrentDrafts(config, llm, { now: at(8) })).toMatchObject({ projects: 1 });
+  expect(llm.prompts.at(-1)).not.toContain('次の本');
+});
+
+test('統合すると、統合元のメモも入れて作り直す。使える答えがなければ前の下書きを残す', async () => {
+  const { config, vault, memo, read, draft } = await fixture(), llm = new Recorder();
+  await memo('手順を書き始めた'); await memo('手順は半分まで'); await memo('本を読み始めた', 'side', -0.9); await memo('本を半分読んだ', 'side', -0.9); await read();
+  await runCurrentDrafts(config, llm, { now: at(0) });
+  const catalog = await readProjectCatalog(vault), hashOf = (id: string) => catalog.find(p => p.id === id)!.hash;
+  await mergeProjects(config, { fromId: 'side', intoId: 'hub', fromHash: hashOf('side'), intoHash: hashOf('hub'), source: 'cli' });
+  const before = await draft();
+  expect(before!.lines[0]!.text).toContain('手順は半分まで');
+  expect(await runCurrentDrafts(config, new Recorder(() => '{"projects":[]}'), { now: at(8) })).toMatchObject({ status: 'failed' });
+  expect(await draft()).toEqual(before);
+  expect(await runCurrentDrafts(config, llm, { now: at(16) })).toMatchObject({ status: 'done', projects: 1 });
+  expect(llm.prompts.at(-1)).toContain('本を半分読んだ');
+});
+
+test('秘密情報らしい文字列は、プロンプトにも記録にも残さない。2つの回が重なっても1回しか呼ばない', async () => {
+  const { config, vault, memo, read } = await fixture(), secret = `ghp_${'a1B2'.repeat(9)}`, llm = new Recorder();
+  await memo('手順を書き始めた'); await memo(`鍵は ${secret} に替えた`, 'hub', -0.5); await read();
+  const runs = await Promise.all([runCurrentDrafts(config, llm, { now: at(0) }), runCurrentDrafts(config, llm, { now: at(0) })]);
+  expect(runs.filter(r => r.ran)).toHaveLength(1); expect(llm.prompts).toHaveLength(1);
+  expect(llm.prompts[0]).not.toContain(secret); expect(llm.prompts[0]).toContain('伏せ字');
+  expect(await vault.read(currentDraftsPath)).not.toContain(secret);
 });
 
 test('失敗した回も1回と数え、前の下書きを残す。cycleは止めず、失敗として示す', async () => {
@@ -126,6 +156,12 @@ test('失敗した回も1回と数え、前の下書きを残す。cycleは止�
   expect(JSON.parse((await vault.read('90_system/run-status.json'))!).cycle.failures).toContainEqual({ part: 'current-draft' });
   expect((await runCycle(config, broken)).currentDraft).toBeUndefined();
   expect(broken.prompts).toHaveLength(1);
+  // 実行中の回と、次に試せる日を過ぎた失敗は、作れなかったと示さない。
+  const settings = { enabled: true, intervalDays: 7, timeoutSec: 90 }, attempt = (status: 'running' | 'failed') => ({ schema_version: 1 as const, attempt: { at: at(0).toISOString(), status }, drafts: [] });
+  expect(failedCurrentDraft(attempt('running'), settings, at(0.001))).toBeUndefined();
+  expect(failedCurrentDraft(attempt('running'), settings, at(0.1))).toBeDefined();
+  expect(failedCurrentDraft(attempt('failed'), settings, at(6))).toEqual({ at: at(0).toISOString(), nextAt: at(7).toISOString() });
+  expect(failedCurrentDraft(attempt('failed'), settings, at(7))).toBeUndefined();
 });
 
 test('休止中のプロジェクト・資料のメモ・AIが書いたメモは渡さず、無効にすれば呼ばない', async () => {
@@ -149,17 +185,21 @@ test('NOWを作り直す前に止まっても、次の回に載せる。読め�
   const list = JSON.parse((await vault.read('90_system/now-items/hub.json'))!); delete list.current_draft; await vault.write('90_system/now-items/hub.json', JSON.stringify(list));
   expect(await runCurrentDrafts(config, llm, { now: at(1) })).toMatchObject({ ran: false });
   expect(await draft()).toEqual(shown); expect((await readCurrentDrafts(vault)).state).toEqual(state);
+  await runCurrentDrafts({ ...config, currentDraft: { enabled: false, intervalDays: 7, timeoutSec: 90 } }, llm, { now: at(1) });
+  expect(await draft()).toBeUndefined(); expect((await readCurrentDrafts(vault)).state).toMatchObject({ drafts: [], attempt: state.attempt });
   await vault.write(currentDraftsPath, '{');
   expect((await doctor(config)).issues.join()).toContain(currentDraftsPath);
   expect(await runCurrentDrafts(config, llm, { now: at(1) })).toMatchObject({ ran: true });
 });
 
 test('根拠のない行・別のプロジェクトのメモを指した行・根拠にない数字・長すぎる行を捨てる', () => {
-  const memo = (n: number, text: string) => ({ inputId: `IN-${'0'.repeat(25)}${n}`, latestId: `IN-${'0'.repeat(25)}${n}`, date: '2026-12-20', text });
-  const target = (id: string, memos: ReturnType<typeof memo>[]) => ({ project: { id, title: id }, memos }) as unknown as DraftTarget;
+  const memo = (n: number, text: string) => ({ inputId: `IN-${'0'.repeat(25)}${n}`, latestId: `IN-${'0'.repeat(25)}${n}`, date: '2026-12-20', text }), rest = { until: '2026-12-20T00:00:00Z', basis: '0'.repeat(64) };
+  const target = (id: string, memos: ReturnType<typeof memo>[]) => ({ project: { id, title: id }, memos, ...rest }) as unknown as DraftTarget;
   const targets = [target('hub', [memo(1, '3章まで書いた')]), target('side', [memo(2, '5冊選んだ')])];
-  const lines = [{ text: '- ３章まで書けている', refs: ['m1'] }, { text: '根拠なし', refs: [] }, { text: '5冊選んだ', refs: ['m2'] }, { text: '4章まで書けている', refs: ['m1'] }, { text: 'あ'.repeat(101), refs: ['m1'] }, { text: '12月20日に書いた', refs: ['m1'] }];
-  const drafts = currentDraftsFrom(JSON.stringify({ projects: [{ ref: 'p1', lines }] }), targets, '2026-12-30T00:00:00Z', '2026-12-30');
+  const lines = [{ text: '- ３章まで書けている', refs: ['m1'] }, { text: '根拠なし', refs: [] }, { text: '5冊選んだ', refs: ['m2'] }, { text: '4章まで書けている', refs: ['m1'] }, { text: 'あ'.repeat(101), refs: ['m1'] }, { text: '12月20日に書いた', refs: ['m1'] }, { text: '残り12章', refs: ['m1'] }];
+  const drafts = currentDraftsFrom(JSON.stringify({ projects: [{ ref: 'p1', lines }, { ref: 'p2', lines: [] }] }), targets, '2026-12-30T00:00:00Z', '2026-12-30');
   expect(drafts.map(d => [d.project_id, d.lines.map(l => l.text)])).toEqual([['hub', ['３章まで書けている', '12月20日に書いた']], ['side', []]]);
+  // 答えのないプロジェクトと、書いた行をすべて捨てたプロジェクトは、前の下書きを残すために返さない。
+  expect(currentDraftsFrom(JSON.stringify({ projects: [{ ref: 'p1', lines: [{ text: '4章まで', refs: ['m1'] }] }] }), targets, '2026-12-30T00:00:00Z', '2026-12-30')).toEqual([]);
   expect(() => currentDraftsFrom('{}', targets, '2026-12-30T00:00:00Z', '2026-12-30')).toThrow('形式が不正');
 });
