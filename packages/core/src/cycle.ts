@@ -81,7 +81,7 @@ async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extr
  // 設定で有効にしたときだけ、間隔ごとに週次の統合を実行する。同じcycleのふりかえりとHOMEに出せるよう、整理の後・生成の前に行う。失敗してもcycleは止めない。
  let synthesis:CycleResult['synthesis'];
  if(config.synthesis.enabled)try{synthesis=await patient(config,()=>runSynthesis(config,extras.synthesisLlm??llm,{...(extras.now?{now:extras.now}:{}),retryFailed:options.retryFailed===true}));}catch(error){synthesis={error:userFacingError(error)};}
- // アプリから届いた問い（記録に聞く）に答える。整理の後に行い、今回整理したメモも根拠にする。失敗してもcycleは止めない。
+ // アプリから届いた問い（記録に聞く）に答える。整理の後に行い、今回整理したメモも根拠にする。根拠に加わりうるメモの受付や整理がまだなら、次のcycleまで待つことがある。失敗してもcycleは止めない。
  let ask:CycleResult['ask'];
  if(config.ask.enabled)try{const answered=await patient(config,()=>answerPending(config,extras.askLlm??llm,extras.now?{now:extras.now}:{}));if(answered.answered||answered.failed||answered.waiting||answered.removed)ask=answered;}catch(error){ask={error:userFacingError(error)};}
  // 設定で有効にしたときだけ、コミット履歴から下書きを作ってHOMEに載せる。失敗してもcycleは止めない。
