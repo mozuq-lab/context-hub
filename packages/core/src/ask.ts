@@ -7,7 +7,8 @@ import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError, isInferUnavailable } from '.
 import { logOperation } from './logger.js';
 import { ackPath, intakePaths } from './intake/paths.js';
 import { prepareRereadLocked, readExclusionOverlays, type ExclusionOverlays } from './item-rereads.js';
-import { pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
+import { autoRetryPlanned, pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
+import { readOrganizeSkipState } from './organize-skips.js';
 import { projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
 import { hash, LockTimeoutError, parseMarkdown, Vault } from './storage.js';
@@ -336,7 +337,7 @@ interface OrganizeMarks { organized: Set<string>; /** まだ整理していな�
  * - プロジェクトを選んでいないメモの帰属は整理（とプロジェクトの定義が変わった後の再関連付け・読み直し）で決まる。その前に
  *   プロジェクトを選んだ問いへ答えると、いま書いたばかりのメモを渡さずに「近い記録がない」と閉じてしまう。
  * 待つのは、そのプロジェクトの記録だったとしたら根拠に選ばれる記録があるときだけにする（言い回しが重なるだけの記録では待たない）。
- * 読み取りに失敗したまま、やり直しを頼まれていない記録も待たない（次の整理では読み直さないため）。
+ * 読み取りに失敗して、もうやり直さない記録と、「読まなくてよい」とした記録も待たない。
  */
 class AskWait {
   private requests?: Promise<AskPool[]>;
@@ -393,7 +394,13 @@ class AskWait {
     let retries = new Set<string>(), overlays: ExclusionOverlays | undefined;
     try { retries = pendingOrganizeRetries((await readOrganizeRetries(this.vault)).records, byId); } catch { /* 整理と同じく、頼まれていないものとして続ける。 */ }
     try { overlays = await readExclusionOverlays(this.vault); } catch { /* 壊れた記録はdoctorが示す。読み直しは待たない。 */ }
-    return { organized: new Set(receipts.filter(r => r.status === 'organized').map(r => r.input_id)), awaiting: id => !byId.has(id) || journals.has(id) || retries.has(id), overlays };
+    const skips = await readOrganizeSkipState(this.vault, byId);
+    // 自動のやり直しは、まだ時間が来ていなくても待つ（それまでに答えると、「近い記録がない」と閉じてしまうため）。
+    const awaiting = (id: string) => {
+      const receipt = byId.get(id);
+      return journals.has(id) || (!skips.skipped.has(id) && (!receipt || retries.has(id) || skips.reopened.has(id) || (receipt.status === 'failed' && autoRetryPlanned(receipt, this.config.organize.maxAttempts))));
+    };
+    return { organized: new Set(receipts.filter(r => r.status === 'organized').map(r => r.input_id)), awaiting, overlays };
   }
 }
 

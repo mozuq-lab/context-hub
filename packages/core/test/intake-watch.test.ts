@@ -7,6 +7,7 @@ import { workflowSetup, packet } from './workflow-fixtures.js';
 import { capture, readInputs } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
 import { organize } from '../src/organize.js';
+import { setOrganizeSkip } from '../src/organize-skips.js';
 import { requestOrganizeRetry } from '../src/organize-retries.js';
 import * as effectiveInputs from '../src/effective-inputs.js';
 import { addProject } from '../src/projects.js';
@@ -269,7 +270,7 @@ test.each([
   expect(await records()).toMatchObject([{ status, attempts: 1 }]);
 });
 
-test('読み取りに失敗したメモは待たず、訂正と、プロジェクトの定義が変わった後の再関連付けは待つ', async () => {
+test('もうやり直さない失敗のメモは待たず、訂正と、プロジェクトの定義が変わった後の再関連付けは待つ', async () => {
   const { config, vault } = await setup(), question = { question: '物置の屋根は何で張り替える？', project: 'shed', source: 'flutter' };
   await addProject(config, { id: 'home', title: '家のこと' });
   const memo = await capture(config, { source: 'cli', text: '物置の屋根は波板で張り替える。', occurredAt: '2026-10-03T00:00:00Z' });
@@ -283,6 +284,7 @@ test('読み取りに失敗したメモは待たず、訂正と、プロジェ�
   await organize(config, new MockLlm()); await correctInput(config, other.inputId, { text: '物置の屋根は波板で張り替えると決めた。', source: 'cli', occurredAt: '2026-10-05T00:00:00Z' });
   await requestAnswer(config, { ...question, sourceEventId: '2' });
   expect(await once()).toMatchObject({ answered: 0, waiting: 1 });
+  config.organize.maxAttempts = 1;
   await organize(config, { complete: async () => { throw new Error('infer:exit'); } }); expect(await once()).toMatchObject({ answered: 1, waiting: 0 });
   expect((await readAskRecords(vault)).records.map(r => r.candidates[0]?.root_id)).toEqual([memo.inputId, memo.inputId]);
 });
@@ -330,15 +332,19 @@ test('待つ問いがいくつあっても、記録を読むのは1回で、後�
   expect(read.mock.calls.length).toBeLessThanOrEqual(2); expect((await readAskRecords(vault)).records.filter(r => r.status === 'pending')).toHaveLength(5);
 });
 
-test('失敗したメモでも、やり直しを頼んだときと、結果の保存の途中で止まったときは待つ', async () => {
+test('失敗したメモでも、自動のやり直しがまだのとき・やり直しを頼んだとき・結果の保存の途中で止まったときは待ち、「読まなくてよい」としたときは待たない', async () => {
   const { config, vault } = await setup(); await addProject(config, { id: 'shed', title: '物置' });
   const { inputId } = await capture(config, { source: 'cli', text: '物置の屋根は波板で張り替える。', occurredAt: '2026-10-03T00:00:00Z' });
   await organize(config, { complete: async () => { throw new Error('infer:exit'); } });
   const once = async (id: string) => { await requestAnswer(config, { question: '物置の屋根は何で張り替える？', project: 'shed', source: 'flutter', sourceEventId: id }); return answerPending(config, new Answerer(), { once: true }); };
+  const answer = () => answerPending(config, new Answerer(), { once: true });
+  expect(await once('0')).toMatchObject({ answered: 0, waiting: 1 });
+  await setOrganizeSkip(config, { inputId, action: 'skip', source: 'flutter', sourceEventId: 'skip' }); expect(await answer()).toMatchObject({ answered: 1 }); await setOrganizeSkip(config, { inputId, action: 'unskip', source: 'flutter', sourceEventId: 'unskip' });
+  for (let i = 0; i < 2; i++) await organize(config, { complete: async () => { throw new Error('infer:exit'); } }, { retryFailed: true });
   expect(await once('1')).toMatchObject({ answered: 1 });
   const journal = `90_system/receipts/pending/${inputId}.json`; await vault.write(journal, '{}'); expect(await once('2')).toMatchObject({ answered: 0, waiting: 1 });
   await vault.remove(journal); expect(await answerPending(config, new Answerer(), { once: true })).toMatchObject({ answered: 1 });
-  await requestOrganizeRetry(config, { inputId, attempts: 1, source: 'flutter', sourceEventId: 'retry' }); expect(await once('3')).toMatchObject({ answered: 0, waiting: 1 });
+  await requestOrganizeRetry(config, { inputId, attempts: 3, source: 'flutter', sourceEventId: 'retry' }); expect(await once('3')).toMatchObject({ answered: 0, waiting: 1 });
 });
 
 test('cycleが整理している間に、見張りがメモと問いを受け付けたときは、次のcycleで答える', async () => {
