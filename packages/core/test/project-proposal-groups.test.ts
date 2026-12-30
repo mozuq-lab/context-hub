@@ -516,7 +516,8 @@ describe('整理のときに確認待ちのプロジェクト案を見せる', (
     const prompts: string[] = [];
     const llm = { complete: async (prompt: string, opts: Parameters<MockLlm['complete']>[1]) => { prompts.push(prompt); if (prompt.includes('"pending_project_proposals"')) throw new PromptTooLargeError(); return new MockLlm([plain]).complete(prompt, opts); } };
     expect(await organize(config, llm)).toMatchObject({ processed: 1, failed: 0 });
-    expect(prompts.map(p => p.includes('"pending_project_proposals"'))).toEqual([true, false]);
+    // 一覧用の見出しの指示を最初に外し、それでも超えるときに案を外す。
+    expect(prompts.map(p => p.includes('"pending_project_proposals"'))).toEqual([true, true, false]);
   });
 
   test('依頼の組み立ては、確認待ちの案を渡したときだけ欄と説明を足す', () => {

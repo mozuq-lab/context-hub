@@ -250,7 +250,8 @@ test('望む結果を足して整理のプロンプトが上限を超えると�
   const prompts: string[] = [], mock = new MockLlm();
   const llm = { complete: async (prompt: string, options: never) => { prompts.push(prompt); if (prompt.includes('"outcome"')) throw new PromptTooLargeError(); return mock.complete(prompt, options); } };
   await organize(config, llm as never);
-  expect(prompts).toHaveLength(2);
-  expect(prompts[1]).not.toContain('夏に収穫する');
+  // 一覧用の見出しの指示を最初に外し、それでも超えるときに望む結果を外す。
+  expect(prompts).toHaveLength(3);
+  expect(prompts[2]).not.toContain('夏に収穫する');
   expect((await readReceipts(config)).map(r => r.status)).toEqual(['organized']);
 });
