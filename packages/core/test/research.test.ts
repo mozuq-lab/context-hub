@@ -12,7 +12,7 @@ import { hash } from '../src/storage.js';
 import { runCycle, cycleOutcome } from '../src/cycle.js';
 import { loadConfig } from '../src/config.js';
 import {
-  clipReport, readResearchRecords, requestResearch, researchPending, researchQuestion, researchUrl, sanitizeResearchMarkdown, validateResearchOutput, validateResearchRecordsOutput, formatResearch,
+  buildResearchPrompt, clipReport, readResearchRecords, requestResearch, researchPending, researchQuestion, researchUrl, sanitizeResearchMarkdown, validateResearchOutput, validateResearchRecordsOutput, formatResearch,
   RESEARCH_DATA_MARKER, RESEARCH_MAX_ATTEMPTS, RESEARCH_RECORDS_HEADING, RESEARCH_WEB_REPORT_CHARS,
 } from '../src/research.js';
 import { agentExecArgs, MockResearchAgent, OpenClawResearchAgent, parseAgentEnvelope, ResearchAgentError, researchToolPolicy, type ResearchAgent, type ResearchRun, type ResearchRunOptions } from '../src/research-agent.js';
@@ -153,6 +153,9 @@ describe('OpenClawのagent exec', () => {
     expect(browser.tools.alsoAllow).toEqual(['web_search', 'browser']);
     expect(browser.tools.deny).toContain('web_fetch');
     expect(browser.tools.deny).not.toContain('browser');
+    // ブラウザはプラグインの道具なので、プラグインのまとまりを禁じると使えなくなる。
+    expect(browser.tools.deny).not.toContain('group:plugins');
+    expect(browser.tools.deny).toEqual(expect.arrayContaining(['group:runtime', 'group:fs', 'group:messaging', 'group:automation', 'gateway']));
     const args = agentExecArgs('/tmp/x', { timeoutSec: 600, tools: ['web_search'], model: 'anthropic/claude-opus-5-5', thinking: 'low' });
     expect(args.slice(0, 11)).toEqual(['agent', 'exec', '--message-file', '-', '--json', '--cwd', '/tmp/x', '--timeout', '600', '--code-mode', 'direct']);
     expect(args.slice(11)).toEqual(['--config-override', JSON.stringify(researchToolPolicy(['web_search'])), '--model', 'anthropic/claude-opus-5-5', '--thinking', 'low']);
@@ -198,6 +201,30 @@ process.stdout.write(JSON.stringify({ ok: true, status: 'ok', final: JSON.string
     expect(seen.cwd.startsWith(join(tmpdir(), 'context-hub-research-')) || seen.cwd.includes('context-hub-research-')).toBe(true);
     await expect(readdir(seen.cwd)).rejects.toThrow();
     expect(run).toMatchObject({ tools: [], toolCalls: 0 });
+  });
+  test.skipIf(process.platform === 'win32')('封筒を出し終えて居座るエージェントは、結果を受け取って止める。ブラウザを許した回は、残したブラウザも止める', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);
+    const lingering = join(root, 'lingering'), pidFile = join(root, 'browser.pid');
+    // 孫プロセス（ブラウザの代わり。終了の合図を無視する）を残し、封筒を2回に分けて出してから終わらない。
+    await writeFile(lingering, `#!${process.execPath}
+const { spawn } = require('node:child_process');
+const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", ${JSON.stringify(pidFile)}], { stdio: 'ignore' });
+const envelope = JSON.stringify({ ok: true, status: 'ok', final: '本文', toolSummary: { calls: 1, tools: ['browser'] } });
+const wait = setInterval(() => {
+  if (!require('node:fs').existsSync(${JSON.stringify(pidFile)})) return;
+  clearInterval(wait);
+  process.stdout.write(envelope.slice(0, 20));
+  setTimeout(() => process.stdout.write(envelope.slice(20) + '\\n'), 50);
+}, 20);
+setInterval(() => {}, 1000);
+`, { mode: 0o700 });
+    const run = await new OpenClawResearchAgent(lingering, { lingerMs: 100, killGraceMs: 2_000 }).run('x', { timeoutSec: 20, tools: ['web_fetch', 'browser'] });
+    expect(run).toEqual({ final: '本文', tools: ['browser'], toolCalls: 1 });
+    const { readFile } = await import('node:fs/promises');
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 100 && alive(); i++) await new Promise(done => setTimeout(done, 20));
+    expect(alive()).toBe(false);
   });
   test('起動できない・異常終了・時間切れを分類する', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);
@@ -253,6 +280,10 @@ test('エージェントには依頼だけを渡し、記録は道具を持た�
   expect(unused.calls).toHaveLength(0);
   expect(none.calls[0]!.options).toEqual({ timeoutSec: 600, tools: ['web_search', 'browser'], model: 'anthropic/claude-sonnet-5-5', thinking: 'low' });
   expect(none.calls[0]!.prompt).toContain('browser:');
+  // 検索の道具がないときだけ、ブラウザで検索サイトの結果を開くよう頼む。
+  expect(none.calls[0]!.prompt).not.toContain('検索サイトの結果のページ');
+  expect(buildResearchPrompt('依頼', ['web_fetch', 'browser'])).toContain('検索サイトの結果のページ');
+  expect(buildResearchPrompt('依頼', ['web_fetch'])).not.toContain('検索サイトの結果のページ');
 
   // 突き合わせに失敗しても、Webの下書きは残す。
   const mergeFailed = await researchQuestion(config, new Recorder(), new LlmRecorder(['JSONではない']), 'バックアップの方式を調べて');

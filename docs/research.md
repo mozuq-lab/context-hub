@@ -46,7 +46,11 @@ node packages/core/dist/cli.js --config "<設定ファイル>" research "配布�
 "research": { "enabled": true, "tools": ["web_search", "web_fetch"], "maxRecords": 10, "timeoutSec": 600, "maxPerCycle": 1, "dailyLimit": 10 }
 ```
 
-- `tools`: 許す道具。`web_search`・`web_fetch`・`browser`から選びます。`browser`を足すと、エージェントがOpenClawの管理するブラウザでページを開いて読めます（検索結果の取得が難しいページに使えます）。ブラウザはクリックや入力もできる道具なので、入力・ログイン・送信・購入をしないよう頼んでいますが、それを強制はできません。CAPTCHAで止まることもあります。
+- `tools`: 許す道具。`web_search`・`web_fetch`・`browser`から選びます。`browser`を足すと、エージェントがOpenClawの管理するブラウザでページを開いて読めます（検索結果の取得が難しいページに使えます）。ブラウザはクリックや入力もできる道具なので、入力・ログイン・送信・購入をしないよう頼んでいますが、それを強制はできません。CAPTCHAで止まることもあります。ほかに、次の点に気をつけてください。
+  - Web検索の提供元がないときは、`"tools": ["web_fetch", "browser"]`にします。`web_search`を外すと、検索サイトの結果のページをブラウザで開いて探すよう頼みます。
+  - 使うのはOpenClawが管理するブラウザの既定のプロファイル（`openclaw`）で、ふだんのChromeとは別です。普段のChromeにつなぐプロファイル（`user`・`chrome`）は使わないよう頼んでいますが、設定では禁じていません。OpenClawの管理するブラウザで何かのサイトにログインしていれば、エージェントもその状態でページを開きます。調べものに使うなら、そのブラウザではログインしないでください。
+  - ブラウザはOpenClawのプラグインの道具なので、許すときは`group:plugins`を禁じません。ほかのプラグインの道具は`minimal`のプロファイルで外れ、`agents.entries.<id>.tools`で足していて使われたときは、使った道具の記録で見つけて結果を使いません（`tool-policy`）。
+  - 最後にブラウザを止めるよう頼みます。止めずに終わらないときは、結果の出力から10秒待って受け取り、残ったブラウザごと終了します（Windowsではブラウザが残ることがあります）。
 - `model`・`thinking`: 省略するとOpenClawの設定に従います（例: `"model": "anthropic/claude-sonnet-5-5"`）。
 - `timeoutSec`: エージェント1回の上限（既定600秒、60〜3600秒）。こちらは、終わらなければ終了を頼み、15秒待って強制終了します。`cycle`はHOMEなどを作り終えた後に調べ、その間は整理用のロックを持ちます。
 - `cycle`を定期実行するジョブの制限時間は、整理などに掛かる時間に、`(timeoutSec + 75秒 + ask.timeoutSec) × maxPerCycle`を足した長さより長くします（既定の設定なら約12分を足す）。制限時間で止められると、調べている依頼は途中で止められたものとして扱われ（2回目で失敗として閉じます）、その回の費用も掛かります。`ctx`が終了の合図（SIGTERMなど）で止められたときは、エージェントにも終了を頼みます。強制終了（SIGKILL）で止められると整理用のロックが残ることがあり、その場合は`doctor`の案内に従って外します。
@@ -56,7 +60,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" research "配布�
 ## OpenClaw側の準備
 
 - OpenClaw 2026.11.5以降（`agent exec`の`--config-override`と`--code-mode`が必要）。
-- Web検索の提供元を設定します（`tools.web.search.provider`。Brave・Tavily・Exaなどは鍵が必要、DuckDuckGo・SearXNGは鍵なしで使えます。提供元によってはプラグインの追加が必要です）。詳しくはOpenClawの`docs/tools/web.md`を見てください。
+- Web検索の提供元を設定します（`tools.web.search.provider`。Brave・Tavily・Exaなどは鍵が必要、DuckDuckGo・SearXNGは鍵なしで使えます。Codexの検索（`codex`）は、OpenClaw 2026.12.13の`agent exec`の中では認証エラー（HTTP 401）になりました。提供元によってはプラグインの追加が必要です）。詳しくはOpenClawの`docs/tools/web.md`を見てください。
 - `agent exec`はGatewayを使わず、本体を動かすユーザーのOpenClawの設定と認証情報で動きます。道具の禁止（`deny`）はどの層の許可よりも強いので、エージェントごとの道具の設定（`agents.entries.<id>.tools`）で道具を足していても、禁じた道具は使えません。それでも使った道具の記録で許していない道具を見つけたら、結果は使いません。
 - 上書きは設定の`tools`に重ねます。OpenClawの設定で`tools.allow`を書いていると、上書きの`tools.alsoAllow`と同じ場所に並んで設定が不正になり、毎回`agent-error`で失敗します。その場合は`tools.allow`を`tools.profile`と`tools.alsoAllow`に書き換えてください。また、上書きの`tools.deny`は、設定の`tools.deny`を置き換えます（調べてまとめるで使う道具は`research.tools`で決めます）。
 

@@ -26,11 +26,13 @@ export const defaultResearch = (): NonNullable<HubConfig['research']> => ({ enab
  * 許した道具以外を止める設定の上書き（`--config-override`）。プロファイルをminimalにして許した道具だけを足し、
  * それ以外の道具のまとまりを禁じる。禁止は許可より強いので、許した道具を含むまとまり（group:web・group:ui・group:openclaw）は
  * まとまりでは禁じず、含まれる他の道具を名前で禁じる。
+ * ブラウザはOpenClawに同梱のプラグインの道具なので、許すときはgroup:pluginsも禁じない（禁じるとブラウザごと消える）。ほかのプラグインの道具は、
+ * minimalのプロファイルと、使った道具の記録の確かめ（parseAgentEnvelope）で止める。
  */
 export function researchToolPolicy(allowed: readonly ResearchTool[]): Record<string, unknown> {
   const allow = researchTools.filter(t => allowed.includes(t));
   const deny = [
-    'group:runtime', 'group:fs', 'group:sessions', 'group:github', 'group:memory', 'group:automation', 'group:messaging', 'group:nodes', 'group:agents', 'group:media', 'group:plugins',
+    'group:runtime', 'group:fs', 'group:sessions', 'group:github', 'group:memory', 'group:automation', 'group:messaging', 'group:nodes', 'group:agents', 'group:media', ...(allow.includes('browser') ? [] : ['group:plugins']),
     'x_search', 'session_status', 'gateway', 'secrets', 'transcripts', 'github_read', 'cron', 'tts', 'pdf',
     'screen', 'theme', 'dashboard', 'terminal', 'portal', 'canvas', 'show_widget',
     ...researchTools.filter(t => !allow.includes(t)),
@@ -105,6 +107,25 @@ export function agentExecArgs(cwd: string, options: ResearchRunOptions): string[
   return args;
 }
 
+/** 封筒を出し終えたのに終わらないとき、結果を受け取って終了を頼むまで待つ時間。OpenClawはブラウザを開いたままだと終わらないことがある。 */
+const LINGER_MS = 10_000;
+/** 自分のプロセスグループで動かした子プロセス。OpenClawが起動したChromeも同じグループに入るので、まとめて止められる。 */
+const grouped = new WeakSet<ChildProcess>();
+/** 子プロセス（グループで動かしたときはグループ全体）へ合図を送る。既に終わっていれば何もしない。 */
+function signalAgent(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (grouped.has(child) && child.pid !== undefined) { try { process.kill(-child.pid, signal); return; } catch { /* グループがもうない */ } }
+  try { child.kill(signal); } catch { /* 既に終わっている */ }
+}
+/** 出力が封筒として読み終わる形になっていれば、OpenClawの終了コードに当たる値を返す（まだ途中ならundefined）。 */
+function completedExitCode(raw: string): number | undefined {
+  if (!raw.trimEnd().endsWith('}')) return undefined;
+  try {
+    const value = JSON.parse(raw) as { ok?: unknown; status?: unknown };
+    if (typeof value.status !== 'string') return undefined;
+    return value.status === 'timeout' ? 2 : value.ok === true && value.status === 'ok' ? 0 : 1;
+  } catch { return undefined; }
+}
+
 /** 動いているエージェントの子プロセスと作業フォルダ。CLIが合図（SIGTERMなど）で終わるとき、止めて消す。 */
 const running = new Map<ChildProcess, string>();
 let hooked = false;
@@ -113,7 +134,7 @@ function track(child: ChildProcess, cwd: string): () => void {
     hooked = true;
     onExitSignal(() => {
       for (const [proc, dir] of running) {
-        try { proc.kill('SIGTERM'); } catch { /* 既に終わっている */ }
+        signalAgent(proc, 'SIGTERM');
         try { rmSync(dir, { recursive: true, force: true }); } catch { /* 片付けられない一時フォルダは残る */ }
       }
       running.clear();
@@ -126,13 +147,16 @@ function track(child: ChildProcess, cwd: string): () => void {
 export interface OpenClawResearchAgentOptions {
   /** 終了を頼んでから強制終了するまで待つ時間（ミリ秒）。 */ killGraceMs?: number;
   /** OpenClaw自身の時間切れの後、封筒の出力を待つ時間（ミリ秒）。 */ exitMarginMs?: number;
+  /** 封筒を出し終えてから、終わるのを待つ時間（ミリ秒）。 */ lingerMs?: number;
 }
 export class OpenClawResearchAgent implements ResearchAgent {
   private readonly killGraceMs: number;
   private readonly exitMarginMs: number;
+  private readonly lingerMs: number;
   constructor(private readonly executable: string, options: OpenClawResearchAgentOptions = {}) {
     this.killGraceMs = options.killGraceMs ?? KILL_GRACE_MS;
     this.exitMarginMs = options.exitMarginMs ?? EXIT_MARGIN_MS;
+    this.lingerMs = options.lingerMs ?? LINGER_MS;
   }
   async run(prompt: string, options: ResearchRunOptions): Promise<ResearchRun> {
     if (!Number.isFinite(options.timeoutSec) || options.timeoutSec < 1 || options.timeoutSec > 3600 || !options.tools.length) throw new ResearchAgentError('options');
@@ -145,30 +169,48 @@ export class OpenClawResearchAgent implements ResearchAgent {
     return new Promise<ResearchRun>((resolve, reject) => {
       let child: ChildProcess;
       // 本文をシェルへ渡さず、stdout/stderrの生データを例外やログへ出さない。
-      try { child = spawn(this.executable, agentExecArgs(cwd, options), { shell: false, cwd, stdio: ['pipe', 'pipe', 'pipe'] }); }
+      // ブラウザを許すときは自分のプロセスグループで動かし、OpenClawが残したChromeも最後に止められるようにする（Windowsにはグループがない）。
+      const group = options.tools.includes('browser') && process.platform !== 'win32';
+      try { child = spawn(this.executable, agentExecArgs(cwd, options), { shell: false, cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: group }); }
       catch { reject(new ResearchAgentError('spawn')); return; }
+      if (group) grouped.add(child);
       const untrack = track(child, cwd);
       const chunks: Buffer[] = [];
-      let bytes = 0, failure: ResearchAgentError | undefined, killTimer: ReturnType<typeof setTimeout> | undefined, settled = false;
-      const settle = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); if (killTimer) clearTimeout(killTimer); untrack(); fn(); };
+      let bytes = 0, failure: ResearchAgentError | undefined, killTimer: ReturnType<typeof setTimeout> | undefined, lingerTimer: ReturnType<typeof setTimeout> | undefined, completed: number | undefined, settled = false;
+      const settle = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); if (killTimer) clearTimeout(killTimer); if (lingerTimer) clearTimeout(lingerTimer); if (group) signalAgent(child, 'SIGKILL'); untrack(); fn(); };
+      const parse = (code: number | null) => {
+        try { const run = parseAgentEnvelope(Buffer.concat(chunks).toString('utf8'), code, options.tools); return () => resolve(run); }
+        catch (error) { return () => reject(error); }
+      };
       // 止めると決めたら、終了を頼み、猶予の後に強制終了する。結果は子プロセスが終わってから返す（終わらなければ猶予の後に返す）。
-      const abort = (kind: ResearchAgentFailure) => {
-        if (failure || settled) return;
-        failure = new ResearchAgentError(kind);
+      const stop = (finish: () => void) => {
         clearTimeout(timer);
-        try { child.kill('SIGTERM'); } catch { /* 既に終わっている */ }
+        signalAgent(child, 'SIGTERM');
         killTimer = setTimeout(() => {
-          try { child.kill('SIGKILL'); } catch { /* 既に終わっている */ }
-          killTimer = setTimeout(() => settle(() => reject(failure)), 1_000);
+          signalAgent(child, 'SIGKILL');
+          killTimer = setTimeout(() => settle(finish), 1_000);
         }, this.killGraceMs);
+      };
+      const abort = (kind: ResearchAgentFailure) => {
+        if (failure || completed !== undefined || settled) return;
+        failure = new ResearchAgentError(kind);
+        stop(() => reject(failure));
       };
       // OpenClaw自身の時間切れ（--timeout）の後に片付けと封筒の出力を待つ分だけ、こちらの期限を延ばす。
       const timer = setTimeout(() => abort('timeout'), options.timeoutSec * 1000 + this.exitMarginMs);
       child.stdout!.on('data', (chunk: Buffer) => {
-        if (failure) return;
+        if (failure || completed !== undefined) return;
         bytes += chunk.length;
         if (bytes > MAX_STDOUT_BYTES) return abort('output-limit');
         chunks.push(chunk);
+        if (lingerTimer) clearTimeout(lingerTimer);
+        // 封筒を出し終えたのに終わらなければ、払った結果を時間切れで捨てずに受け取り、終了を頼む。
+        const code = completedExitCode(Buffer.concat(chunks).toString('utf8'));
+        lingerTimer = code === undefined ? undefined : setTimeout(() => {
+          if (failure || settled) return;
+          completed = code;
+          stop(() => parse(code)());
+        }, this.lingerMs);
       });
       // 診断の出力は読み捨てる（止めると子プロセスが書き込みで詰まる）。
       child.stderr!.on('data', () => undefined);
@@ -176,10 +218,7 @@ export class OpenClawResearchAgent implements ResearchAgent {
       child.once('error', () => { if (!failure) failure = new ResearchAgentError('spawn'); settle(() => reject(failure)); });
       child.once('close', (code) => {
         if (failure) return settle(() => reject(failure));
-        settle(() => {
-          try { resolve(parseAgentEnvelope(Buffer.concat(chunks).toString('utf8'), code, options.tools)); }
-          catch (error) { reject(error); }
-        });
+        settle(parse(completed ?? code));
       });
       child.stdin!.end(prompt, 'utf8');
     });
