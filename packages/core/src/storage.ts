@@ -171,7 +171,8 @@ export function releaseHeldLocksSync(): void {
  * 書き込みは一時ファイルからの置き換えで、途中で止まった操作は記録から回復する設計のため、解放してから終了しても整合性は保たれる。
  */
 export function releaseLocksOnSignal(): void {
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => {
+  // onceにすると、片付けを待つ間（onExitSignal。同期で待つ）に同じ合図をもう一度受けたとき、処理が外れていて既定の動きで即座に終わり、ロックが残る。
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => {
     for (const hook of exitHooks) { try { hook(); } catch { /* 片付けの失敗で終了を止めない */ } }
     releaseHeldLocksSync();
     process.exit(128 + osConstants.signals[signal]);
@@ -285,8 +286,13 @@ export class Vault {
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.size > maxBytes) throw new Error('受付ファイルの容量または種類が不正です');
-      const buffer = Buffer.alloc(maxBytes + 1); let size = 0;
-      while (size < buffer.length) {
+      // 小さなファイルのたびに上限の大きさを確保しない。読む間に大きくなったら、上限を超えたと分かるところまで広げる。
+      let buffer = Buffer.alloc(info.size + 1), size = 0;
+      for (;;) {
+        if (size === buffer.length) {
+          if (size > maxBytes) break;
+          buffer = Buffer.concat([buffer], Math.min(maxBytes + 1, buffer.length * 2));
+        }
         const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null);
         if (!bytesRead) break;
         size += bytesRead;

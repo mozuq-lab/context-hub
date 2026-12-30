@@ -11,8 +11,10 @@ test('原文・記録が変わる・なくなると失敗し、生成物の書�
   expect(compareUpgrade(before, vault([], { '90_system/item-waits/WAIT-1.json': '2' }))).toEqual(['原文か記録が書き換わりました: 90_system/item-waits/WAIT-1.json']);
   expect(compareUpgrade(before, vault([]))).toEqual(['ファイルがなくなりました: 90_system/item-waits/WAIT-1.json']);
   expect(isGenerated('10_projects/hub/project.md')).toBe(false);
-  // 人の画面は、1日の区切りなどで表示が変わる生成物。本人が登録した定義は変えない。
-  expect(['40_people/PEOPLE.md', '40_people/person-1/SUMMARY.md', '40_people/person-1/person.md'].map(isGenerated)).toEqual([true, true, false]);
+  // 人ごとのまとめは日付の数え方で変わる生成物、定義（person.md）は本人の記録。
+  expect(isGenerated('40_people/PEOPLE.md')).toBe(true);
+  expect(isGenerated('40_people/person-1/SUMMARY.md')).toBe(true);
+  expect(isGenerated('40_people/person-1/person.md')).toBe(false);
 });
 
 test('項目がなくなる・片付いたことになる・片付けた項目が戻ると失敗し、キーが変わっただけの項目とまとめた行は残ったものとして扱う', () => {

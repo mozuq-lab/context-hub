@@ -180,6 +180,19 @@ test.each(['SIGTERM', 'SIGINT'] as const)('CLIが%sで終了するときは保�
   await new Vault(config).withLock(async () => {});
   expect(performance.now() - started).toBeLessThan(2000);
 }, 20_000);
+test.skipIf(process.platform === 'win32').each(['SIGINT', 'SIGTERM'] as const)('終了の片付けを待つ間に%sをもう一度受けても、ロックを解放してから終了する', async signal => {
+  const { config } = await setup();
+  const dist = new URL('../dist/storage.js', import.meta.url).href;
+  // 片付け（子プロセスの終了を待つなど）で同期に待つ間に、同じ合図をもう一度送る。
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `import {writeSync} from 'node:fs';import {Vault,onExitSignal,releaseLocksOnSignal} from ${JSON.stringify(dist)};releaseLocksOnSignal();onExitSignal(()=>{writeSync(1,'stopping');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000);});await new Vault(${JSON.stringify(config)}).withLock(()=>new Promise(r=>{writeSync(1,'locked');setTimeout(r,60000);}),'organize');`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const exited = once(child, 'exit') as Promise<[number | null, string | null]>;
+  expect(String((await once(child.stdout!, 'data'))[0])).toBe('locked');
+  child.kill(signal);
+  expect(String((await once(child.stdout!, 'data'))[0])).toBe('stopping');
+  child.kill(signal);
+  expect(await exited).toEqual([128 + (signal === 'SIGTERM' ? 15 : 2), null]);
+  await expect(readFile(join(await lockPath(config, 'organize'), 'owner.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+}, 20_000);
 test('ロック区間内で使い回した読み取りは、書き込み・削除の後に捨てて読み直す（処理中に読んだ値も残さない）',async()=>{
  const{mkdtemp}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
  const{defaultConfig}=await import('../src/config.js'),{Vault,readOncePerLock}=await import('../src/storage.js');
