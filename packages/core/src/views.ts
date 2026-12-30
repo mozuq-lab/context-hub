@@ -13,7 +13,7 @@ import { correctionNotice, effectiveFromInputs, groundedResult } from './effecti
 import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
-import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, readItemResolutions, readNowItems, type ItemSection, type NowItem, type ItemResolution } from './item-resolutions.js';
+import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, projectShowsInput, readItemResolutions, readNowItems, type ItemSection, type NowItem, type ItemResolution } from './item-resolutions.js';
 import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, type ItemOccurrence } from './item-schedules.js';
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
@@ -147,11 +147,8 @@ async function effectiveUnits(config: HubConfig, inputs: Input[], receipts: Rece
  * 効いたり外れたりして、操作したプロジェクト以外のNOWも変わるため。今その入力を載せているNOWと、今の帰属先を対象にする。
  */
 export async function rebuildNowsForInputLocked(vault: Vault, config: HubConfig, projectIds: string[], inputId: string | readonly string[], alsoProject: string | readonly string[] | undefined, inputs: Input[], receipts: Receipt[]): Promise<void> {
-  const targets = new Set(alsoProject === undefined ? [] : typeof alsoProject === 'string' ? [alsoProject] : alsoProject), ids = new Set<unknown>(typeof inputId === 'string' ? [inputId] : inputId);
-  for (const id of projectIds) {
-    const raw = await vault.read(`10_projects/${id}/NOW.md`);
-    if (raw) try { const { meta } = parseMarkdown(raw); if (Array.isArray(meta.input_ids) && meta.input_ids.some(i => ids.has(i))) targets.add(id); } catch { /* 手で壊したNOWは、作り直しのときに競合として退避する。 */ }
-  }
+  const targets = new Set(alsoProject === undefined ? [] : typeof alsoProject === 'string' ? [alsoProject] : alsoProject), ids = new Set<string>(typeof inputId === 'string' ? [inputId] : inputId);
+  for (const id of projectIds) if (await projectShowsInput(vault, id, ids)) targets.add(id);
   for (const unit of await effectiveUnits(config, inputs, receipts)) if (ids.has(unit.chain.root.id) && unit.receipt) for (const id of associatedProjects(unit.chain.root, unit.receipt, config)) targets.add(id);
   const generatedAt = new Date().toISOString();
   for (const id of projectIds) if (targets.has(id)) await rebuildNowLocked(vault, config, id, inputs, receipts, generatedAt);

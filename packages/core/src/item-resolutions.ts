@@ -6,7 +6,7 @@ import { projectCurrentIdSchema, projectCurrentLineSchema, projectCurrentLinesSc
 import { decidedSchema } from './item-decided-fields.js';
 import { nowItemQuestionSchema } from './item-question-fields.js';
 import { ulid } from 'ulid';
-import { Vault, hash, readOncePerLock } from './storage.js';
+import { Vault, hash, parseMarkdown, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
 import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { PROJECT_NOT_DOING_CHARS, notDoingLines } from './project-not-doing.js';
@@ -284,6 +284,25 @@ export async function readNowItems(vault: Vault, projectId: string): Promise<Now
   const parsed = nowItemsSchema.parse(JSON.parse(raw));
   if (parsed.project !== projectId) throw new Error('NOW項目の記録とプロジェクトが一致しません');
   return parsed;
+}
+
+/**
+ * プロジェクトのNOWか項目一覧に、今その入力（のどれか）が載っているか。作り直すNOWを選ぶのに使う。
+ * 手で直したNOW.mdは書き直さない（新しい版は競合として退避する）ので、その後に足した入力は、いつも書き直す項目一覧で見つける。
+ */
+export async function projectShowsInput(vault: Vault, projectId: string, ids: ReadonlySet<string>): Promise<boolean> {
+  const has = (list: unknown, id: (entry: any) => unknown) => Array.isArray(list) && list.some(e => ids.has(id(e) as string));
+  const now = await vault.read(`10_projects/${projectId}/NOW.md`);
+  // 手で壊したNOWは、作り直しのときに競合として退避する。読めない一覧も、作り直しのときに書き直す。
+  if (now !== undefined) try { if (has(parseMarkdown(now).meta.input_ids, i => i)) return true; } catch { /* 上のとおり。 */ }
+  const raw = await vault.read(nowItemsPath(projectId));
+  if (raw !== undefined) try {
+    const list = JSON.parse(raw), rows = [list.items, list.folds, list.proposals, list.declined];
+    // 行の根拠のほか、行に触れているメモと、現在地の下書きのもとになったメモも見る。
+    if (rows.some(l => has(l, e => e?.input_id)) || (list.items ?? []).some((i: any) => has(i?.related, r => r?.input_id))) return true;
+    return (list.current_draft?.lines ?? []).some((l: any) => has(l?.input_ids, i => i));
+  } catch { /* 上のとおり。 */ }
+  return false;
 }
 
 export interface ItemResolutionRequest {

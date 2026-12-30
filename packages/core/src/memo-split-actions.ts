@@ -11,7 +11,7 @@ import { memoBlocks } from './memo-blocks.js';
 import { MEMO_SPLIT_PARTS_MAX, memoSplitIdSchema, memoSplitPath, memoSplitState, readMemoSplitState, readMemoSplits, type MemoSplit, type MemoSplitRecord, type MemoSplitState } from './memo-splits.js';
 import { projectsWaitingOn } from './memo-split-carry.js';
 import { splitFromSchema } from './split-from.js';
-import { UNASSIGNED_SCOPE, readNowItems, type NowItem } from './item-resolutions.js';
+import { UNASSIGNED_SCOPE, projectShowsInput, readNowItems, type NowItem } from './item-resolutions.js';
 import { assertNotMerged, projectIdSchema, readProjects } from './projects.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks, type ReferenceMark } from './reference-marks.js';
 import { findSecrets, redactText, secretSettings } from './secrets.js';
@@ -154,8 +154,7 @@ async function reflectLocked(config: HubConfig, vault: Vault, record: MemoSplitR
   const original = chains.find(c => c.root.id === record.input_id)!.root, targets = new Set([original.project, ...(split?.parts.map(p => p.project_id) ?? [])]);
   for (const unit of await readEffectiveInputs(config)) if (ids.has(unit.chain.root.id) && unit.receipt) for (const id of associatedProjects(unit.chain.root, unit.receipt, config)) targets.add(id);
   for (const p of projects) {
-    const raw = await vault.read(`10_projects/${p.id}/NOW.md`);
-    if (raw) try { const { meta } = parseMarkdown(raw); if (Array.isArray(meta.input_ids) && meta.input_ids.some(i => ids.has(String(i)))) targets.add(p.id); } catch { /* 手で壊したNOWは、作り直しのときに競合として退避する。 */ }
+    if (await projectShowsInput(vault, p.id, ids)) targets.add(p.id);
     if (p.merged_into !== undefined && targets.has(p.id)) targets.add(p.merged_into);
   }
   for (const id of await projectsWaitingOn(vault, projects.map(p => p.id), ids)) targets.add(id);

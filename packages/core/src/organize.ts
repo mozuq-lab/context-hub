@@ -11,7 +11,7 @@ import { effectiveFromChains,readEffectiveInputs } from './effective-inputs.js';
 import { pendingProposalRefs,saveProjectCandidateLocked,recoverProjectApprovalsLocked } from './project-proposals.js';
 import { applyAssociations,associationEligible,associationViewsComplete,markAssociationViewsCompleteLocked,readAssociation,projectRegistryHash,prepareAssociationLocked,runAssociation,commitAssociationLocked,type AssociationPlan } from './associations.js';
 import { ABOUT_ITEM_CHARS, buildOrganizePrompt, groundExtractedHistory, groundResolutionHints, InvalidOrganizeOutput, PREVIOUS_MEMO_CHARS, validateOrganizeResult, type AboutItemRef, type ExcludedItemRef, type OpenItemRef, type PendingProposalRef, type PreviousMemoRef } from './llm.js';
-import { readNowItems } from './item-resolutions.js';
+import { projectShowsInput, readNowItems } from './item-resolutions.js';
 import { projectsWaitingOn } from './memo-split-carry.js';
 import { commitRereadLocked, excludedRefsFor, markRereadViewsCompleteLocked, prepareRereadLocked, readExclusionOverlays, type ExclusionOverlays, type Reread, type RereadPlan } from './item-rereads.js';
 import { hash,parseMarkdown,Vault } from './storage.js';
@@ -253,7 +253,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
     const { chains, receipts, inputs, projects } = state, projectIds = new Set<string>();
     for(const records of [receipts,current])for(const unit of await applyAssociations(config,effectiveFromChains(chains,records),projects))if(unit.chain.root.id===chain.root.id){if(unit.chain.root.project)projectIds.add(unit.chain.root.project);if(unit.receipt)for(const id of associatedProjects(unit.chain.root,unit.receipt,config))projectIds.add(id);}
     // 定義一覧の変更で旧関連付けが無効になっても、旧表示を取り消す。
-    for(const project of projects){const raw=await vault.read(`10_projects/${project.id}/NOW.md`);if(raw)try{const{meta}=parseMarkdown(raw);if(Array.isArray(meta.input_ids)&&meta.input_ids.includes(chain.root.id))projectIds.add(project.id);}catch{ /* 自動領域の手動変更はWriterが競合へ退避する。 */ }}
+    for(const project of projects)if(await projectShowsInput(vault,project.id,new Set([chain.root.id])))projectIds.add(project.id);
     if(chain.root.split_from)for(const id of await projectsWaitingOn(vault,projects.map(p=>p.id),new Set([chain.root.id,chain.root.split_from.input_id])))projectIds.add(id);
     for(const id of projectIds)if(projects.some(p=>p.id===id)){const write=await rebuildNowLocked(vault,config,id,inputs,current,generatedAt);if(write.conflict)outcome.conflicts.push(write.conflict);}
   };

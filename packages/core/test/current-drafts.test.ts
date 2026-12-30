@@ -3,6 +3,8 @@ import { rm } from 'node:fs/promises';
 import { workflowSetup } from './workflow-fixtures.js';
 import { addProject } from '../src/projects.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
+import { setMemoSplit } from '../src/memo-split-actions.js';
+import { hash } from '../src/storage.js';
 import { setProjectStatus } from '../src/project-status.js';
 import { capture } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
@@ -217,4 +219,18 @@ test('根拠のない行・別のプロジェクトのメモを指した行・�
   // 答えのないプロジェクトと、書いた行をすべて捨てたプロジェクトは、前の下書きを残すために返さない。
   expect(currentDraftsFrom(JSON.stringify({ projects: [{ ref: 'p1', lines: [{ text: '4章まで', refs: ['m1'] }] }] }), targets, '2026-12-30T00:00:00Z', '2026-12-30')).toEqual([]);
   expect(() => currentDraftsFrom('{}', targets, '2026-12-30T00:00:00Z', '2026-12-30')).toThrow('形式が不正');
+});
+
+test('NOW.mdを手で直したプロジェクトでも、もとのメモを話ごとに分けると、そのメモの下書きの行をすぐに下げる', async () => {
+  const { config, vault, memo, read, draft, now: text } = await fixture(), path = '10_projects/hub/NOW.md';
+  await memo('手順を書き始めた', 'hub', -3); await read();
+  await vault.write(path, (await text()).replace('# 現在地', '# 現在地（手で直した）'));
+  // プロジェクトを指定せず、AIが関連付けたメモ。項目は読み取られず、下書きのもとにだけなる。
+  const body = '集約ツールは半分まで書けた\n\n棚が届いた';
+  const { inputId } = await capture(config, { source: 'file', kind: 'memo', text: body, occurredAt: at(-1).toISOString() });
+  await read(); await runCurrentDrafts(config, new Recorder(), { now: at(0) });
+  expect((await draft())!.lines.flatMap(l => l.input_ids)).toContain(inputId);
+  expect((await readNowItems(vault, 'hub'))!.items.map(i => i.input_id)).not.toContain(inputId);
+  await setMemoSplit(config, { action: 'split', inputId, textInputId: inputId, textHash: hash(body), parts: [{ start: 0, end: 13 }, { start: 15, end: body.length }], source: 'cli', sourceEventId: 's' });
+  expect(await draft()).toBeUndefined();
 });
