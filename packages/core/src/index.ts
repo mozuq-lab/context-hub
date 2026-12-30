@@ -20,6 +20,7 @@ export * from './associations.js';
 export * from './intake.js';
 export * from './dashboard.js';
 export * from './cycle.js';
+export * from './run-status.js';
 export * from './project-status.js';
 export * from './project-resumes.js';
 export * from './areas.js';
