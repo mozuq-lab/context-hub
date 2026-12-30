@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemMergeTargets, itemScopeSchema, itemSections, readItemResolutions, readNowItems, retargetItemRecord, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
-import { isActionInput, learnActionInputs } from './action-inputs.js';
+import { actionSources, isActionInput, learnActionInputs, learnActionSources } from './action-inputs.js';
 import { effectiveItemRecords, itemRecordScope, lastItemRecord } from './item-schedules.js';
 import { inspectProjects, projectIdSchema } from './projects.js';
 import { splitRetargeter } from './memo-split-carry.js';
@@ -85,31 +85,28 @@ export const blockedLabel = (after: Pick<NowItemAfter, 'items'>): string => `先
 /**
  * 先の項目の今の状態。open: まだ残っている（待つ） / done: 完了・解決した / dropped: 誤りとして外した /
  * missing: 一覧に見当たらない（本文が変わった・NOWから外れたなど。待たずに、付け直しを促す）。
- * 統合したプロジェクトの項目は、統合先の項目として探す（targets。統合元→統合先）。項目はキー、行動に引き取った元の行のキー（ほかの置き場へ移した・
- * 引き取った行動も探す）、同じ欄・同じ本文（本人の行動は同じ入力）の順に探す（当てはまる項目が2件以上あれば決めない）。
+ * 統合したプロジェクトの項目は、統合先の項目として探す（targets。統合元→統合先）。項目はキー、同じ行動（行動に引き取った・移した元の行を
+ * さかのぼって比べる。ほかの置き場も探す）、同じ欄・同じ本文（先の項目が本人の行動なら使わない）の順に探す（同じ本文の項目が2件以上あれば決めない）。
  * 見当たらないときは、本人の完了・外す記録（resolutions。省略可）から決める。
  */
 export type PrerequisiteState = 'open' | 'done' | 'dropped' | 'missing';
 type PrerequisiteRef = Pick<BlockRef, 'project_id' | 'item_key' | 'section' | 'text' | 'input_id'>;
-export function findPrerequisite(ref: Pick<BlockRef, 'item_key' | 'section' | 'text'>, items: readonly NowItem[] | undefined): NowItem | undefined {
-  if (!items) return undefined;
-  const direct = items.find(i => i.key === ref.item_key) ?? items.find(i => i.action?.from?.key === ref.item_key);
-  if (direct) return direct;
-  const same = items.filter(i => i.section === ref.section && i.text === ref.text);
-  return same.length === 1 ? same[0] : undefined;
-}
 /** 先の項目を、いまの置き場の一覧から探す。見つかれば置き場と項目、見つからなければ探した置き場とキー（統合先へ読み替えたもの）を返す。 */
 export function locatePrerequisite(ref: PrerequisiteRef, lists: ReadonlyMap<string, readonly NowItem[]>, targets?: ReadonlyMap<string, string>): { scope: string; key: string; item?: NowItem } {
   const r = targets?.size ? retargetItemRecord(ref, targets as Map<string, string>) : ref, own = lists.get(r.project_id);
   const direct = own?.find(i => i.key === r.item_key);
   if (direct) return { scope: r.project_id, key: direct.key, item: direct };
-  // 行動に引き取った元の行のキー。引き取った行動はほかの置き場にあることがある（プロジェクト未定の行動をプロジェクトへ移したなど）。
+  // 同じ行動を、すべての置き場から探す。文面を直してもキーだけが変わり、移すたびに入力も変わるので、行動に引き取った・移した元の行をさかのぼって比べる
+  // （何度移しても、元の置き場へ戻しても、統合や統合の取り消しで置き場が変わってもたどれる）。
+  const ofAction = isActionInput(r.input_id);
+  const sameAction = (i: NowItem) => i.action !== undefined && ((ofAction && i.input_id === r.input_id)
+    || actionSources(i.action.from).some(f => f.key === ref.item_key || f.key === r.item_key || (f.input_id === r.input_id && (ofAction || f.text === r.text))));
   for (const scope of [r.project_id, ...[...lists.keys()].filter(s => s !== r.project_id)]) {
-    const moved = lists.get(scope)?.find(i => i.action?.from?.key === ref.item_key || i.action?.from?.key === r.item_key);
+    const moved = lists.get(scope)?.find(sameAction);
     if (moved) return { scope, key: moved.key, item: moved };
   }
-  // 先の項目が本人の行動なら、文面を直しても同じ入力の行動をたどる。同じ文面のAIの行は別の項目なので選ばない。
-  const same = own?.filter(i => i.section === r.section && (isActionInput(r.input_id) ? i.action !== undefined && i.input_id === r.input_id : i.text === r.text)) ?? [];
+  // AIの行は、根拠が変わっても同じ文面の行をたどる。先の項目が本人の行動なら、同じ文面でもAIの行は別の項目なので選ばない。
+  const same = ofAction ? [] : own?.filter(i => i.section === r.section && i.text === r.text) ?? [];
   return same.length === 1 ? { scope: r.project_id, key: same[0]!.key, item: same[0]! } : { scope: r.project_id, key: r.item_key };
 }
 export function prerequisiteState(ref: PrerequisiteRef, lists: ReadonlyMap<string, readonly NowItem[]>, resolutions?: ReadonlyMap<string, ReadonlyMap<string, ItemResolution>>, targets?: ReadonlyMap<string, string>): PrerequisiteState {
@@ -134,8 +131,10 @@ export async function prerequisiteLists(vault: Vault, scopes: Iterable<string>):
     try { const list = await readNowItems(vault, scope); if (list) lists.set(scope, list.items); } catch { /* 不正な一覧はHOMEで示す。 */ }
     resolutions.set(scope, activeResolutions(records, scope));
   }
-  // 先の項目が本人の行動かを、locatePrerequisiteで見分けられるようにする。
-  await learnActionInputs(vault, [...lists.values()].flat().flatMap(i => i.after?.items ?? []));
+  // 先の項目が本人の行動かと、行動の元の行を、locatePrerequisiteでたどれるようにする。
+  const items = [...lists.values()].flat(), refs = items.flatMap(i => i.after?.items ?? []);
+  await learnActionInputs(vault, refs);
+  if (refs.length) await learnActionSources(vault, items.flatMap(i => i.action?.from ?? []));
   return { lists, resolutions, targets: await itemMergeTargets(vault) };
 }
 
