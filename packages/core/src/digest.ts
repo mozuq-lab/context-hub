@@ -2,6 +2,7 @@ import { clipText, listText } from './markdown-text.js';
 import { z } from 'zod';
 import { Vault } from './storage.js';
 import { readProjects, mergeTargets, outcomeOneLine } from './projects.js';
+import { readOrganizeSkipState } from './organize-skips.js';
 import { readReceipts, associatedProjects, dateLabel, generatedMarkdown, writeGeneratedLocked } from './views.js';
 import { groundedResult, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { buildReviewIndex } from './candidate-review.js';
@@ -49,7 +50,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   const days = options.days ?? config.retrieve.digestDays, now = options.now ?? new Date(), start = new Date(now.getTime() - days * DAY);
   const inWindow = (iso: string) => { const t = Date.parse(iso); return t > start.getTime() && t <= now.getTime(); };
   const before = (iso: string) => Date.parse(iso) <= start.getTime();
-  const vault = new Vault(config), projects = await readProjects(config), effective = await readEffectiveInputs(config), receipts = await readReceipts(config);
+  const vault = new Vault(config), projects = await readProjects(config), effective = await readEffectiveInputs(config), receipts = await readReceipts(config), { skipped } = await readOrganizeSkipState(vault, new Map(receipts.map(r => [r.input_id, r])));
   const review = await buildReviewIndex(config), resolutions = await readItemResolutions(vault);
   // 定例の回を完了した記録（統合元の回は統合先のものとして数える）。読めない記録はHOMEとdoctorが示すので、ここでは読み飛ばす。
   const occurrences = (await readItemOccurrences(vault)).records.filter(o => o.action === 'done' && Date.parse(o.created_at) <= now.getTime());
@@ -73,7 +74,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   // NOW・経緯と同じく、原文の印と照合した結果を使う（古い・手で変えた処理記録のモデルの申告をそのまま信じない）。
   const resultThen = (u: Unit) => evidenceOf(u).filter(i => before(i.received_at)).flatMap(i => { const r = organizedById.get(i.id)?.result; return r ? [groundedResult(u.unit.chain, i.id, r)] : []; }).at(-1);
   // 本人が直接追加した行動はモデルで整理しないため、整理済み・整理待ちとは分けて数える。
-  const state = (u: Unit) => { if (u.input.kind === 'action') return actionSection(u.input) === 'open' ? 'question' : 'action'; const latest = receipts.find(r => r.input_id === u.unit.chain.latest.id); return latest?.status === 'organized' ? 'organized' : latest?.status === 'failed' ? 'failed' : 'waiting'; };
+  const state = (u: Unit) => { if (u.input.kind === 'action') return actionSection(u.input) === 'open' ? 'question' : 'action'; const latest = receipts.find(r => r.input_id === u.unit.chain.latest.id); return latest?.status === 'organized' ? 'organized' : skipped.has(u.unit.chain.latest.id) ? 'skipped' : latest?.status === 'failed' ? 'failed' : 'waiting'; };
   const count = (status: string) => recent.filter(u => state(u) === status).length;
   const ref = (input: Input) => `[${input.id}](${input.path})`;
   const label = (iso: string) => `${dateLabel(iso, config.timezone)}`;
@@ -102,7 +103,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     ...(feedback ? [feedback, ''] : []),
     ...weekly,
     '## 概要',
-    `- この期間に届いた入力: ${recent.length}件（整理済み ${count('organized')} / 整理待ち ${count('waiting')} / 整理失敗 ${count('failed')}${count('action') ? ` / 本人が追加した行動 ${count('action')}` : ''}${count('question') ? ` / 本人が追加した問い ${count('question')}` : ''}）`,
+    `- この期間に届いた入力: ${recent.length}件（整理済み ${count('organized')} / 整理待ち ${count('waiting')} / 整理失敗 ${count('failed')}${count('skipped') ? ` / 読まないメモ ${count('skipped')}` : ''}${count('action') ? ` / 本人が追加した行動 ${count('action')}` : ''}${count('question') ? ` / 本人が追加した問い ${count('question')}` : ''}）`,
     `- プロジェクト未帰属（整理済みのうち）: ${unassigned}件`,
     `- 確認待ちの候補: ${pending.length}件（うち期間より前から残っているもの ${lingering.length}件）`,
     ...(noOutcome ? [`- 望む結果が未記入の進行中のプロジェクト: ${noOutcome}件（アプリのプロジェクトの画面か\`ctx project edit <ID> --outcome <文> --hash <hash> --confirm\`で書けます）`] : []),
@@ -168,7 +169,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     const lastReceived = (u: Unit) => Math.max(...evidenceOf(u).filter(i => inWindow(i.received_at)).map(i => Date.parse(i.received_at)));
     for (const u of [...fresh].sort((a, b) => lastReceived(b) - lastReceived(a)).slice(0, 5)) {
       const summary = u.input.kind === 'action' ? `${actionName(u.input)}: ${u.unit.chain.latest.text}` : u.unit.receipt?.result?.summary;
-      out.push(`  - ${ref(u.input)} ${inputWhen(u.input, label)} ${summary ? clip(summary) : `（${state(u) === 'failed' ? '整理失敗' : '整理待ち'}）`}${corrected(u) ? ' / 期間内に訂正' : ''}${u.unit.pendingCorrection ? ' / 訂正未反映' : ''}${u.input.project !== project.id ? ' / 関連候補（AI推定）' : ''}`);
+      out.push(`  - ${ref(u.input)} ${inputWhen(u.input, label)} ${summary ? clip(summary) : `（${state(u) === 'skipped' ? '読まないメモ' : state(u) === 'failed' ? '整理失敗' : '整理待ち'}）`}${corrected(u) ? ' / 期間内に訂正' : ''}${u.unit.pendingCorrection ? ' / 訂正未反映' : ''}${u.input.project !== project.id ? ' / 関連候補（AI推定）' : ''}`);
     }
     // 本人が足した問い（整理しない）も、作業要約・メモの未解決と一緒に数える。
     const askedBefore = units.filter(u => u.projects.includes(project.id) && u.input.kind === 'action' && actionSection(u.input) === 'open' && before(u.input.received_at) && !movedAt.has(u.input.id)).map(u => ({ text: u.unit.chain.latest.text, input: u.input }));

@@ -23,6 +23,7 @@ import { readAnswerUndos } from './answer-undos.js';
 import { readCandidateDeclines } from './candidate-declines.js';
 import { readWaitReplyDismissals } from './item-wait-replies.js';
 import { readItemRoundKeeps } from './item-rounds.js';
+import { readOrganizeSkips } from './organize-skips.js';
 import { readOrganizeRetries } from './organize-retries.js';
 import { AREA_CHARS, invalidArea } from './areas.js';
 import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX, invalidNotDoing, notDoingLimitMessage } from './project-not-doing.js';
@@ -99,6 +100,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   // 項目の印の記録（種類は item-mark-kinds.ts の表の順）。
   for (const kind of itemMarkKinds) { try { for (const path of await itemMarkProblems(kind, vault)) issues.push(`${kind.label}の記録が不正です: ${path}`); } catch { issues.push(`${kind.label}の記録を走査できません`); } }
   try { for (const path of (await readOrganizeRetries(vault)).problems) issues.push(`整理のやり直しの依頼の記録が不正です: ${path}`); } catch { issues.push('整理のやり直しの依頼の記録を走査できません'); }
+  try { for (const path of (await readOrganizeSkips(vault)).problems) issues.push(`「読まなくてよい」の記録が不正です: ${path}`); } catch { issues.push('「読まなくてよい」の記録を走査できません'); }
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
   try { for (const path of (await readDecisionChecks(vault, { raw: true })).problems) issues.push(`答え合わせの記録が不正です: ${path}`); } catch { issues.push('答え合わせの記録を走査できません'); }

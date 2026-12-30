@@ -3,6 +3,8 @@ import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { inputIdSchema } from './capture.js';
 import { readCorrectionChains } from './corrections.js';
+import { decidedAtSchema, recordedDecision } from './decided-at.js';
+import { readOrganizeSkipState } from './organize-skips.js';
 import { readReceipts } from './views.js';
 import type { HubConfig, Receipt } from './types.js';
 
@@ -18,7 +20,9 @@ export const organizeRetryRecordSchema = z.object({
   schema_version: z.literal(1), id: organizeRetryIdSchema, input_id: inputIdSchema,
   // 依頼した時点の、失敗したreceiptの試行回数。
   attempts: z.number().int().min(1),
-  source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
+  source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(),
+  // 本人が頼んだ日時（「読まなくてよい」の印との前後を比べる）。前の版の記録にはない。
+  decided_at: z.string().datetime({ offset: true }).optional(), created_at: z.string().datetime({ offset: true }),
 }).strict();
 export type OrganizeRetryRecord = z.infer<typeof organizeRetryRecordSchema>;
 const retryDir = '90_system/organize-retries';
@@ -45,6 +49,23 @@ export function pendingOrganizeRetries(records: readonly OrganizeRetryRecord[], 
   return pending;
 }
 
+/** 整理に1回失敗したメモを、本人が頼まなくても自動で1回だけやり直すまでの時間。直後は、同じ原因（混雑・Gatewayの停止）が続いていることが多い。 */
+export const ORGANIZE_AUTO_RETRY_HOURS = 3;
+type FailedReceipt = Pick<Receipt, 'status' | 'attempts' | 'organized_at' | 'error'>;
+/**
+ * これから自動でやり直すメモか。まだ1回しか試していない失敗だけ（自動・本人の依頼・--retry-failedのどれかで2回目を試したら、もう自動では試さない）。
+ * プロンプトの大きさの上限を超えたメモは、やり直しても同じ結果になるので試さない。`organize.maxAttempts`が1なら、自動のやり直しもしない。
+ */
+export function autoRetryPlanned(receipt: FailedReceipt, maxAttempts: number): boolean {
+  return receipt.status === 'failed' && receipt.attempts === 1 && maxAttempts > 1 && receipt.error !== 'prompt-too-large';
+}
+/** 自動でやり直す時刻（最初の失敗からORGANIZE_AUTO_RETRY_HOURS時間。ミリ秒）。この後の最初の整理で試す。 */
+export const autoRetryAt = (receipt: Pick<Receipt, 'organized_at'>): number => Date.parse(receipt.organized_at) + ORGANIZE_AUTO_RETRY_HOURS * 3_600_000;
+/** 自動でやり直す時刻になったか。 */
+export function autoRetryDue(receipt: FailedReceipt, maxAttempts: number, now: Date): boolean {
+  return autoRetryPlanned(receipt, maxAttempts) && now.getTime() >= autoRetryAt(receipt);
+}
+
 /**
  * 受け付けられない理由。同じ内容の依頼は何度送っても同じ結果になるため、受付は再試行しない。
  * missing: メモが見つからない / action: 本人が追加した行動（整理しない） / superseded: 訂正が届いていて、このメモの整理は使われない /
@@ -65,13 +86,14 @@ export function organizeRetryMessage(reason: OrganizeRetryReason): string {
   }
 }
 
-export interface OrganizeRetryRequest { inputId: string; attempts: number; source: string; sourceEventId?: string }
+export interface OrganizeRetryRequest { inputId: string; attempts: number; source: string; sourceEventId?: string; /** 本人が頼んだ日時。省けば今。 */ decidedAt?: string }
 export interface OrganizeRetryResult { inputId: string; retryId: string; deduped: boolean }
-const requestSchema = z.object({ inputId: inputIdSchema, attempts: z.number().int().min(1), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional() }).strict();
+const requestSchema = z.object({ inputId: inputIdSchema, attempts: z.number().int().min(1), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), decidedAt: decidedAtSchema.optional() }).strict();
 
 /**
  * 整理に失敗したメモ1件のやり直しを頼む。attemptsは本人が確かめた時点の試行回数で、今のreceiptと違えば受け付けない。
- * 同じ失敗に使っていない依頼が既にあれば（別の端末や二度押し）、記録を増やさずに受け付ける。
+ * 同じ失敗への依頼が既にあり、それより前か同じ日時の依頼なら（受付の再送など）、記録を増やさずに受け付ける。
+ * 後の日時の依頼は、間に付けた「読まなくてよい」の印が後から届いても外れるように記録する（試すのは、同じ失敗に1回だけのまま）。
  */
 export async function requestOrganizeRetry(config: HubConfig, request: OrganizeRetryRequest): Promise<OrganizeRetryResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
@@ -85,17 +107,20 @@ export async function requestOrganizeRetry(config: HubConfig, request: OrganizeR
       }
     }
     // 同じ失敗（試行回数）へのやり直しが既に記録されていれば、使い終えていても受け付ける（受付の再送が、やり直した後に届いた場合）。
-    const same = records.find(x => x.input_id === r.inputId && x.attempts === r.attempts);
-    if (same) return { inputId: r.inputId, retryId: same.id, deduped: true };
+    // 「読まなくてよい」の印を後から付けていれば、その印を外すために新しい依頼として記録する（organize-skips.ts）。
+    const now = new Date(), decided = recordedDecision(r.decidedAt, now), decidedOf = (x: OrganizeRetryRecord) => Date.parse(x.decided_at ?? x.created_at);
+    const same = records.filter(x => x.input_id === r.inputId && x.attempts === r.attempts).sort((a, b) => decidedOf(a) - decidedOf(b)).at(-1), receipt = (await readReceipts(config)).find(x => x.input_id === r.inputId);
+    const repeated = same !== undefined && !(receipt && (await readOrganizeSkipState(vault, new Map([[r.inputId, receipt]]))).skipped.has(r.inputId)) ? { inputId: r.inputId, retryId: same.id, deduped: true } : undefined;
+    if (repeated && !(receipt?.status === 'failed' && Date.parse(decided) > decidedOf(same!))) return repeated;
     const chains = await readCorrectionChains(config), refuse = (cause: OrganizeRetryReason['cause']) => new OrganizeRetryError({ code: 'organize-retry-refused', cause });
     const chain = chains.find(c => c.root.id === r.inputId || c.revisions.some(i => i.id === r.inputId));
+    if (repeated && chain?.latest.id !== r.inputId) return repeated;
     if (!chain) throw refuse('missing');
     if (chain.root.kind === 'action') throw refuse('action');
     if (chain.latest.id !== r.inputId) throw refuse('superseded');
-    const receipt = (await readReceipts(config)).find(x => x.input_id === r.inputId);
     if (receipt?.status !== 'failed') throw refuse('not-failed');
-    if (receipt.attempts !== r.attempts) throw refuse('changed');
-    const record: OrganizeRetryRecord = { schema_version: 1, id: `ORT-${ulid()}`, input_id: r.inputId, attempts: r.attempts, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
+    if (receipt.attempts !== r.attempts && !repeated) throw refuse('changed');
+    const record: OrganizeRetryRecord = { schema_version: 1, id: `ORT-${ulid()}`, input_id: r.inputId, attempts: r.attempts, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), decided_at: decided, created_at: now.toISOString() };
     if (!await vault.create(retryPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('やり直しの記録が競合しました');
     return { inputId: r.inputId, retryId: record.id, deduped: false };
   });

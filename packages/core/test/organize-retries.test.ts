@@ -7,6 +7,7 @@ import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { ingest, intakeErrorSchema, intakeErrorMessage, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
 import { hash } from '../src/storage.js';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { doctor } from '../src/doctor.js';
 import { readOrganizeRetries, requestOrganizeRetry } from '../src/organize-retries.js';
@@ -36,9 +37,10 @@ test('頼んだ1件だけを次の整理で1回試し、上限の回数を使い
   const result = await requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 1, source: 'cli' });
   expect(result).toMatchObject({ inputId: saved.inputId, deduped: false });
   expect(result.retryId).toMatch(/^ORT-/);
-  // もう一度頼んでも、使っていない依頼があれば記録を増やさない。
-  expect((await requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 1, source: 'cli' })).deduped).toBe(true);
+  // 前の日時の依頼が後から届いても、記録を増やさない。後の日時の依頼は記録するが、試すのは1回だけ。
+  expect((await requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 1, source: 'cli', decidedAt: '2026-11-22T00:00:00Z' })).deduped).toBe(true);
   expect((await readOrganizeRetries(vault)).records).toHaveLength(1);
+  await sleep(5); expect((await requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 1, source: 'cli' })).deduped).toBe(false);
   await rebuildDashboard(config);
   expect(await vault.read('HOME.md')).toContain(`[${saved.inputId}](${saved.path}): 整理失敗（やり直しを頼まれています。次の整理で試します）`);
   // 頼んだ1件だけを試す（ほかの失敗は試さない）。失敗すれば依頼は使い終わり、続けては試さない。

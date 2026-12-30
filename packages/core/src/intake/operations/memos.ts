@@ -11,6 +11,7 @@ import { dueFirmnessSchema, repeatRuleSchema, scheduleDateSchema } from '../../i
 import { contextTagsSchema } from '../../item-contexts.js';
 import { referenceMarkActions, referenceMarkActionSchema, referenceMarkIdSchema, referenceTitleSchema, setReferenceMark } from '../../reference-marks.js';
 import { attachmentRequestSchema, attachmentTransportPath } from '../../attachments.js';
+import { organizeSkipActions, organizeSkipIdSchema, setOrganizeSkip } from '../../organize-skips.js';
 import { organizeRetryIdSchema, requestOrganizeRetry } from '../../organize-retries.js';
 import { revisitClearReasonSchema, revisitIdSchema, revisitNoteSchema, setRecordRevisit } from '../../record-revisits.js';
 import { excerptIdSchema, excerptNoteSchema, excerptQuoteSchema, setRecordExcerpt } from '../../record-excerpts.js';
@@ -99,7 +100,15 @@ export const organizeRetry = defineOperation({
   operation: 'organize-retry',
   request: z.object({ ...requestBase, operation: z.literal('organize-retry'), input_id: inputIdSchema, attempts: z.number().int().min(1).max(1000), confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ inputId: inputIdSchema, retryId: organizeRetryIdSchema, deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => requestOrganizeRetry(config, { inputId: packet.input_id, attempts: packet.attempts, source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => requestOrganizeRetry(config, { inputId: packet.input_id, attempts: packet.attempts, source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at }),
+});
+
+// 整理（AIの読み取り）に失敗したか、まだ整理していないメモに「読まなくてよい」の印を付ける（skip）か、外す（unskip。次の整理で読み取る）。
+export const organizeSkip = defineOperation({
+  operation: 'organize-skip',
+  request: z.object({ ...requestBase, operation: z.literal('organize-skip'), action: z.enum(organizeSkipActions), input_id: inputIdSchema, confirmed: z.literal(true), text: z.string() }).strict(),
+  result: z.object({ action: z.enum(organizeSkipActions), inputId: inputIdSchema, skipId: organizeSkipIdSchema, deduped: z.boolean() }).strict(),
+  run: ({ config, id, packet }) => setOrganizeSkip(config, { inputId: packet.input_id, action: packet.action, source: packet.source, sourceEventId: id, decidedAt: packet.occurred_at }),
 });
 
 // 保存済みのメモ・作業要約に「また読む日」を付ける（日・ひとことを変えるのも同じ）か、予約を外す（onをnullにして、reasonに読んだ・取りやめたを書く）。

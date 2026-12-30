@@ -68,7 +68,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "project-current",
     "candidate-decline",
     "answer-undo",
-    "research-cancel"
+    "research-cancel",
+    "organize-skip"
   ],
   "capture_fields": [
     "happened_on",
@@ -204,6 +205,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "attachments": {
     "max_bytes": 26214400,
     "name_max_bytes": 200
+  },
+  "organize_auto_retry": {
+    "enabled": true,
+    "after_hours": 3
   },
   "ask": {
     "enabled": true,

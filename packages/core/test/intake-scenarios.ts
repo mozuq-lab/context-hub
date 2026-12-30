@@ -140,6 +140,11 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     expect((await organize(config, { complete: async () => ({ text: '{不正JSON' }) } as unknown as LlmClient)).failed).toBe(1);
     await accept(config, { operation: 'organize-retry', input_id: saved.inputId, attempts: 1, confirmed: true });
   } },
+  { name: '「読まなくてよい」の印の受領記録', run: async (accept, roots) => {
+    const { config } = await workflowSetup(roots);
+    const saved = await capture(config, { source: 'cli', text: '買い物の控え', occurredAt: '2026-11-20T00:00:00Z', receivedAt: '2026-11-20T00:00:00Z' });
+    await accept(config, { operation: 'organize-skip', action: 'skip', input_id: saved.inputId, confirmed: true });
+  } },
   { name: 'gitの下書きの見送りの受領記録', run: async (accept, roots) => {
     const { config: base } = await workflowSetup(roots);
     const dir = await mkdtemp(join(tmpdir(), 'ctx-git-')); roots.push(dir);

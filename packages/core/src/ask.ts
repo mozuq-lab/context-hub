@@ -7,7 +7,8 @@ import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError, isInferUnavailable } from '.
 import { logOperation } from './logger.js';
 import { ackPath, intakePaths } from './intake/paths.js';
 import { prepareRereadLocked, readExclusionOverlays, type ExclusionOverlays } from './item-rereads.js';
-import { pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
+import { autoRetryAt, autoRetryPlanned, pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
+import { readOrganizeSkipState } from './organize-skips.js';
 import { projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
 import { hash, LockTimeoutError, parseMarkdown, Vault } from './storage.js';
@@ -324,19 +325,19 @@ export async function requestAnswer(config: HubConfig, request: AskRequest): Pro
 
 /**
  * cycleが、問いを受け付けてから記録の受付や整理を待つ時間の上限。整理待ちが多いときも、いつまでも待たせない。
- * 待たなくても根拠があるとき（ASK_WAIT_MS）より、待たないと「近い記録がない」になるとき（ASK_WAIT_EMPTY_MS）を長くする。
+ * 待たなくても根拠があるとき（ASK_WAIT_MS。自動のやり直しを待つ記録は、やり直す時刻から数える）より、待たないと「近い記録がない」になるとき（ASK_WAIT_EMPTY_MS）を長くする。
  */
 export const ASK_WAIT_MS = 3 * 3_600_000, ASK_WAIT_EMPTY_MS = DAY;
 type AskPool = Omit<AskSource, 'ref'>;
 interface WaitingRecord { unit: EffectiveInput; source: AskPool; /** 帰属の見直しを待っているか。要るときに確かめて覚える。 */ again?: Promise<boolean> }
-interface OrganizeMarks { organized: Set<string>; /** まだ整理していない記録を、次の整理が対象にするか。 */ awaiting: (id: string) => boolean; overlays: ExclusionOverlays | undefined }
+interface OrganizeMarks { organized: Set<string>; /** まだ整理していない記録を、次からの整理が対象にするか。 */ awaiting: (id: string) => boolean; /** 自動のやり直しだけを待つ記録の、やり直す時刻（ミリ秒）。 */ retryAt: (id: string) => number | undefined; overlays: ExclusionOverlays | undefined }
 /**
  * 答える前に、受付か整理を待つ記録があるかを確かめる。1回のanswerPendingで1つ作り、Vaultの記録は使うときに1度だけ読む。
  * - 受付を待つメモと訂正（添えたファイルの到着待ちなど）は、受け付けるまで根拠にできない。
  * - プロジェクトを選んでいないメモの帰属は整理（とプロジェクトの定義が変わった後の再関連付け・読み直し）で決まる。その前に
  *   プロジェクトを選んだ問いへ答えると、いま書いたばかりのメモを渡さずに「近い記録がない」と閉じてしまう。
  * 待つのは、そのプロジェクトの記録だったとしたら根拠に選ばれる記録があるときだけにする（言い回しが重なるだけの記録では待たない）。
- * 読み取りに失敗したまま、やり直しを頼まれていない記録も待たない（次の整理では読み直さないため）。
+ * 読み取りに失敗して、もうやり直さない記録と、「読まなくてよい」とした記録も待たない。
  */
 class AskWait {
   private requests?: Promise<AskPool[]>;
@@ -344,8 +345,8 @@ class AskWait {
   private marks?: Promise<OrganizeMarks>;
   constructor(private readonly config: HubConfig, private readonly vault: Vault, private readonly projects: Project[] | undefined, private readonly now: number) {}
 
-  /** 受け付けてから待ってよい時間（ミリ秒）。待つ記録がなければ0。 */
-  async limit(question: string, asked: string | null): Promise<number> {
+  /** 問いを受け付けた時刻（accepted）から待ってよい時間（ミリ秒）。待つ記録がなければ0。 */
+  async limit(question: string, asked: string | null, accepted: number): Promise<number> {
     // 受付を待つ依頼を先に読む（読む間に受け付けられたメモは、後で読む記録の側に出る）。
     const waiting = await (this.requests ??= this.unaccepted()), records = await (this.records ??= this.read());
     const project = asked === null || !this.projects ? undefined : resolveProject(this.projects, asked), max = this.config.ask.maxSources;
@@ -359,8 +360,12 @@ class AskWait {
     }
     if (!late.length) return 0;
     const ids = new Set(late.map(s => s.inputId));
-    if (!selectAskSources(question, [...ready, ...late], { limit: max }).some(s => ids.has(s.inputId))) return 0;
-    return empty ? ASK_WAIT_EMPTY_MS : ASK_WAIT_MS;
+    const awaited = selectAskSources(question, [...ready, ...late], { limit: max }).filter(s => ids.has(s.inputId));
+    if (!awaited.length) return 0;
+    if (empty) return ASK_WAIT_EMPTY_MS;
+    // 自動のやり直しは、その時刻の後の最初の整理で行う。直前に答えてしまわないよう、やり直す時刻から数えて待つ（それでも1日まで）。
+    const marks = this.marks && await this.marks, retries = awaited.flatMap(s => marks?.retryAt(s.inputId) ?? []);
+    return Math.min(ASK_WAIT_EMPTY_MS, Math.max(accepted, ...retries) - accepted + ASK_WAIT_MS);
   }
   private async read(): Promise<WaitingRecord[]> {
     const units = await readEffectiveInputs(this.config);
@@ -393,7 +398,17 @@ class AskWait {
     let retries = new Set<string>(), overlays: ExclusionOverlays | undefined;
     try { retries = pendingOrganizeRetries((await readOrganizeRetries(this.vault)).records, byId); } catch { /* 整理と同じく、頼まれていないものとして続ける。 */ }
     try { overlays = await readExclusionOverlays(this.vault); } catch { /* 壊れた記録はdoctorが示す。読み直しは待たない。 */ }
-    return { organized: new Set(receipts.filter(r => r.status === 'organized').map(r => r.input_id)), awaiting: id => !byId.has(id) || journals.has(id) || retries.has(id), overlays };
+    const skips = await readOrganizeSkipState(this.vault, byId);
+    // 自動のやり直しは、まだ時間が来ていなくても待つ（それまでに答えると、「近い記録がない」と閉じてしまうため）。
+    const awaiting = (id: string) => {
+      const receipt = byId.get(id);
+      return journals.has(id) || (!skips.skipped.has(id) && (!receipt || retries.has(id) || skips.reopened.has(id) || (receipt.status === 'failed' && autoRetryPlanned(receipt, this.config.organize.maxAttempts))));
+    };
+    const retryAt = (id: string) => {
+      const receipt = byId.get(id);
+      return receipt && !journals.has(id) && !retries.has(id) && !skips.reopened.has(id) && autoRetryPlanned(receipt, this.config.organize.maxAttempts) ? autoRetryAt(receipt) : undefined;
+    };
+    return { organized: new Set(receipts.filter(r => r.status === 'organized').map(r => r.input_id)), awaiting, retryAt, overlays };
   }
 }
 
@@ -445,9 +460,9 @@ export async function answerPending(config: HubConfig, llm: LlmClient, options: 
       }
       if (result.unavailable || taken >= (options.once ? 1 : config.ask.maxPerCycle) || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
       // 確かめられないとき（読めない記録があるなど）も待つ。cycleは、待つ時間の上限を過ぎたら答える。
-      const waited = now().getTime() - decodeTime(record.id.slice('ASK-'.length));
+      const accepted = decodeTime(record.id.slice('ASK-'.length)), waited = now().getTime() - accepted;
       if (options.once || waited < ASK_WAIT_EMPTY_MS) {
-        const limit = await (wait ??= new AskWait(config, vault, projects, now().getTime())).limit(record.question, record.project).catch(() => ASK_WAIT_MS);
+        const limit = await (wait ??= new AskWait(config, vault, projects, now().getTime())).limit(record.question, record.project, accepted).catch(() => ASK_WAIT_MS);
         if (options.once ? limit > 0 : waited < limit) { result.waiting++; continue; }
       }
       taken++; budget--;

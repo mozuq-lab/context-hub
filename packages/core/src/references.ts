@@ -1,4 +1,5 @@
 import { clipText, listText } from './markdown-text.js';
+import { readOrganizeSkipState } from './organize-skips.js';
 import { z } from 'zod';
 import { Vault, hash, parseMarkdown } from './storage.js';
 import { mergeTargets, readProjects } from './projects.js';
@@ -99,12 +100,15 @@ function firstLine(text: string): string {
   return line.length > 200 ? `${line.slice(0, 199)}…` : line;
 }
 
+/** まだ読み取れていない入力のうち、失敗したものと、本人が読ませないとしたもの。 */
+export interface UnreadInputs { failed: ReadonlySet<string>; skipped: ReadonlySet<string> }
+const noUnread: UnreadInputs = { failed: new Set(), skipped: new Set() };
 /**
  * 資料棚に載る入力を、発生日時の新しい順に返す。訂正がある入力は、最後に整理できた訂正の本文と分類を使う。
  * marksは本人の記録（メモごとに最後の判断）。本人が加えたメモは、AIがまだ読み取っていなくても載せる（本文は最新の訂正）。
- * failedは整理に失敗した入力のID。読み取り待ちと失敗を分けて示す。
+ * unreadは整理に失敗した入力と、本人が「読まなくてよい」とした入力のID。読み取り待ちと失敗を分けて示し、読まないものはどちらにもしない。
  */
-export function referenceEntries(config: HubConfig, units: EffectiveInput[], marks: ReadonlyMap<string, ReferenceMark> = new Map(), failedIds: ReadonlySet<string> = new Set()): ReferenceEntry[] {
+export function referenceEntries(config: HubConfig, units: EffectiveInput[], marks: ReadonlyMap<string, ReferenceMark> = new Map(), unread: UnreadInputs = noUnread): ReferenceEntry[] {
   const settings = secretSettings(config), entries: ReferenceEntry[] = [];
   for (const unit of units) {
     const { chain, receipt } = unit, mark = marks.get(chain.root.id), result = receipt?.result ?? undefined;
@@ -114,9 +118,9 @@ export function referenceEntries(config: HubConfig, units: EffectiveInput[], mar
     const text = redactText(source.text, settings).text, { urls, skipped } = extractUrls(text);
     // AIの要約は、要約より後に足した秘密情報の検出でも伏せ字にして示す。
     const title = mark?.action === 'add' ? mark.title : null, aiSummary = result ? redactText(result.summary, settings).text : null;
-    const failed = !result && failedIds.has(chain.latest.id);
+    const noRead = unread.skipped.has(chain.latest.id), failed = !result && !noRead && unread.failed.has(chain.latest.id);
     entries.push({
-      input: chain.root, summary: title ?? aiSummary ?? firstLine(text), title, aiSummary, addedByPerson: mark?.action === 'add', unorganized: !result && !failed, failed,
+      input: chain.root, summary: title ?? aiSummary ?? firstLine(text), title, aiSummary, addedByPerson: mark?.action === 'add', unorganized: !result && !failed && !noRead, failed,
       urls, skippedUrls: skipped, file: fileOf(chain.root), owned: false, corrected: chain.revisions.length > 0, pendingCorrection: unit.pendingCorrection,
       // AIがまだ読み取っていない資料は、本人が指定したプロジェクトにだけ載せる。
       projects: receipt && result ? associatedProjects(chain.root, receipt, config) : chain.root.project ? [chain.root.project] : [],
@@ -181,8 +185,8 @@ export function buildReferencesText(config: HubConfig, project: Project, all: Re
 }
 
 /** HOMEに載せる、どのプロジェクトにも結び付いていない資料。なければ空文字。 */
-export function unassignedReferenceSection(config: HubConfig, units: EffectiveInput[], marks: ReadonlyMap<string, ReferenceMark> = new Map(), failedIds: ReadonlySet<string> = new Set()): string {
-  const loose = referenceEntries(config, units, marks, failedIds).filter(e => !e.projects.length);
+export function unassignedReferenceSection(config: HubConfig, units: EffectiveInput[], marks: ReadonlyMap<string, ReferenceMark> = new Map(), unread: UnreadInputs = noUnread): string {
+  const loose = referenceEntries(config, units, marks, unread).filter(e => !e.projects.length);
   if (!loose.length) return '';
   const seen = new Set<string>(), rows = loose.slice(0, UNASSIGNED_ROWS).flatMap(e => entryLines({ ...e, owned: true }, localDate(e.input.occurred_at, config), '', seen));
   return `\n\n## プロジェクト未定の資料（${loose.length}件）\n本人が資料にしたメモと、AIが「参考資料」に分類したメモのうち、どのプロジェクトにも結び付いていないものです。プロジェクトに結び付いた資料は、各プロジェクトのREFERENCES.md（資料）に載ります。${loose.length > UNASSIGNED_ROWS ? `新しい${UNASSIGNED_ROWS}件を載せます。` : ''}\n${rows.join('\n')}`;
@@ -201,7 +205,7 @@ export async function rebuildReferencesLocked(config: HubConfig, vault: Vault, o
   const projects = await readProjects(config), targets = options.projectId ? projects.filter(p => p.id === options.projectId) : projects;
   if (options.projectId && !targets.length) throw new Error('プロジェクトが見つかりません');
   const units = await readEffectiveInputs(config), records = (await readReferenceMarks(vault)).records, marks = effectiveReferenceMarks(records);
-  const entries = referenceEntries(config, units, marks, await failedInputIds(config)), result: ReferencesWrite[] = [], merged = mergeTargets(projects);
+  const entries = referenceEntries(config, units, marks, await unreadInputs(config)), result: ReferencesWrite[] = [], merged = mergeTargets(projects);
   const excerpts = await projectExcerpts(config, vault, projects, units);
   await writeReferenceIndexLocked(vault, buildReferenceIndex(config, units, entries, records, marks));
   for (const project of targets) {
@@ -227,9 +231,10 @@ export async function projectExcerpts(config: HubConfig, vault: Vault, projects:
   }
   return excerptEntries((await readRecordExcerpts(vault)).records, await readInputs(config), projects, { associated, settings: secretSettings(config) }).entries;
 }
-/** 整理に失敗した入力のID（処理記録の状態がfailed）。 */
-export async function failedInputIds(config: HubConfig): Promise<Set<string>> {
-  return new Set((await readReceipts(config)).filter(r => r.status === 'failed').map(r => r.input_id));
+/** 整理に失敗した入力（処理記録の状態がfailed）と、本人が「読まなくてよい」とした入力のID。 */
+export async function unreadInputs(config: HubConfig): Promise<UnreadInputs> {
+  const receipts = await readReceipts(config);
+  return { failed: new Set(receipts.filter(r => r.status === 'failed').map(r => r.input_id)), skipped: (await readOrganizeSkipState(new Vault(config), new Map(receipts.map(r => [r.input_id, r])))).skipped };
 }
 /** REFERENCES.mdが手で書き換えられ、更新を止めているか。HOMEとdoctorの表示に使う。 */
 export async function referencesStopped(vault: Vault, projectId: string): Promise<boolean> {
@@ -246,7 +251,7 @@ export async function buildReferences(config: HubConfig, projectId: string): Pro
   if (!project) throw new Error('プロジェクトが見つかりません');
   const vault = new Vault(config), marks = effectiveReferenceMarks((await readReferenceMarks(vault)).records);
   const units = await readEffectiveInputs(config), excerpts = await projectExcerpts(config, vault, projects, units);
-  return buildReferencesText(config, project, referenceEntries(config, units, marks, await failedInputIds(config)), projects.find(p => p.id === mergeTargets(projects).get(projectId)), excerpts);
+  return buildReferencesText(config, project, referenceEntries(config, units, marks, await unreadInputs(config)), projects.find(p => p.id === mergeTargets(projects).get(projectId)), excerpts);
 }
 
 const indexFileSchema = z.object({ path: z.string(), name: z.string(), bytes: z.number().int().min(0) }).strict();

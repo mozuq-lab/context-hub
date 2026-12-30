@@ -25,12 +25,13 @@ import { shortMemoText } from './short-memo.js';
 import { evidenceText, writeIdeaLocked } from './idea-files.js';
 import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import { evidenceBound } from './happened.js';
-import { pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
+import { readOrganizeSkipState } from './organize-skips.js';
+import { autoRetryDue, pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
 import { effectiveReferenceMarks, readReferenceMarks } from './reference-marks.js';
 
-export interface OrganizeOptions { limit?: number; dryRun?: boolean; retryFailed?: boolean; id?: string }
+export interface OrganizeOptions { limit?: number; dryRun?: boolean; retryFailed?: boolean; id?: string; /** 現在時刻（検証用）。 */ now?: Date }
 export interface OrganizeRunResult { processed: number; failed: number; skipped: number; conflicts: string[]; dryRun: boolean; inputIds: string[]; recovered?:number; reassociated?:number; /** 本人が誤りとして外した項目の入力を読み直した件数。 */ reread?:number }
-const optionsSchema = z.object({ limit: z.number().int().min(1).optional(), dryRun: z.boolean().optional(), retryFailed: z.boolean().optional(), id: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/).optional() }).strict();
+const optionsSchema = z.object({ limit: z.number().int().min(1).optional(), dryRun: z.boolean().optional(), retryFailed: z.boolean().optional(), id: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/).optional(), now: z.date().optional() }).strict();
 class LlmTimeout extends Error {}
 async function complete(config: HubConfig, llm: LlmClient, prompt: string): Promise<LlmCompletion> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -263,15 +264,22 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
       // 本人がやり直しを頼んだ失敗（依頼1件につき1回。organize.maxAttemptsには縛られない）。記録を読めないときは頼まれていないものとして続ける（doctorで示す）。
       let retries = new Set<string>();
       try { retries = pendingOrganizeRetries((await readOrganizeRetries(vault)).records, byId); } catch { /* 上のとおり。 */ }
+      // 1回失敗したメモは、時間をおいて自動で1回だけやり直す（autoRetryDue）。
+      // 本人が「読まなくてよい」とした、まだ整理していない・失敗したメモは整理しない。印を外した失敗は、次の1回だけ試す。
+      const skips = await readOrganizeSkipState(vault, byId), now = options.now ?? new Date();
       const splits = await readMemoSplitState(vault);
+      // 溜まった失敗の自動のやり直しが、新しいメモの整理を後回しにしないよう、自動のやり直しだけの対象は後ろに並べる。
+      const last = (chain: CorrectionChain) => { const receipt = byId.get(chain.latest.id); return Number(!!receipt && options.retryFailed !== true && !journals.has(chain.latest.id) && !retries.has(chain.latest.id) && !skips.reopened.has(chain.latest.id)); };
       const selected = chains.filter((chain) => {
         // 本人が直接追加した行動はモデルで整理しない（NOWへは保存時に載せる）。
         if (!matchesId(chain) || chain.root.kind === 'action') return false;
         // 話ごとに分けている元のメモと、分けるのをやめたメモは整理しない（分けたメモ・元のメモの方を整理する）。
         if (hiddenBySplit(splits, chain.root)) return false;
         const receipt = byId.get(chain.latest.id);
-        return journals.has(chain.latest.id) || !receipt || (receipt.status === 'failed' && ((options.retryFailed === true && receipt.attempts < config.organize.maxAttempts) || retries.has(chain.latest.id)));
-      }).sort((left, right) => Date.parse(left.root.occurred_at) - Date.parse(right.root.occurred_at) || left.latest.id.localeCompare(right.latest.id)).slice(0, budget - recovered);
+        if (journals.has(chain.latest.id)) return true;
+        if (skips.skipped.has(chain.latest.id)) return false;
+        return !receipt || (receipt.status === 'failed' && ((options.retryFailed === true && receipt.attempts < config.organize.maxAttempts) || retries.has(chain.latest.id) || skips.reopened.has(chain.latest.id) || autoRetryDue(receipt, config.organize.maxAttempts, now)));
+      }).sort((left, right) => last(left) - last(right) || Date.parse(left.root.occurred_at) - Date.parse(right.root.occurred_at) || left.latest.id.localeCompare(right.latest.id)).slice(0, budget - recovered);
       const outcome: OrganizeRunResult = { processed: 0, failed: 0, skipped: inputs.length - selected.length, conflicts: [], dryRun: options.dryRun === true, inputIds: selected.map((chain) => chain.latest.id) };
       if(recovered){outcome.recovered=recovered;if(!options.dryRun)outcome.processed=recovered;}
       return { outcome, selected: selected.map(chain => chain.root.id), budget, recovered };
@@ -282,6 +290,8 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         const chain = chains.find(c => c.root.id === rootId), input = chain?.latest;
         // 選択後に訂正が届いた、または完了済みになった対象は次回の実行に任せる。
         if (!chain || !input || !outcome.inputIds.includes(input.id) || byId.get(input.id)?.status === 'organized') return undefined;
+        // 選んだ後に「読まなくてよい」とされたメモも整理しない（読み取りを確定する途中のものは続ける）。
+        if ((await readOrganizeSkipState(vault, byId)).skipped.has(input.id) && !await readJournal(vault, input.id)) return undefined;
         const inputHash = await inputSnapshotHash(vault, input);
         await assertEvidence(vault,chain);
         const journal = await readJournal(vault, input.id);
