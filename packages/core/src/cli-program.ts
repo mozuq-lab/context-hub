@@ -20,6 +20,7 @@ import { registerPeriod } from './commands/periods.js';
 import { registerLinks } from './commands/links.js';
 import { registerUndo } from './commands/undo.js';
 import { registerFind, registerTags, registerAsk, registerResearch, registerResearchCancel, registerRecent, registerPending, registerResume, registerContext, registerBundle } from './commands/retrieval.js';
+import { registerAppServer } from './commands/app-server.js';
 import { registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose } from './commands/knowledge.js';
 
 /**
@@ -30,7 +31,7 @@ const commands: RegisterCommand[] = [
   registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerMemo, registerItem, registerDecisions,
   registerHistory, registerReferences, registerReference, registerRevisit, registerExcerpt, registerGit, registerPerson, registerIdea,
   registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerPeriod, registerConflict,
-  registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerResearchCancel, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
+  registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerResearchCancel, registerRetryOrganize, registerIngest, registerAppServer, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
   registerRecent, registerPending, registerResume, registerContext, registerBundle,
   registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose, registerUndo,
   registerBackup, registerDoctor,
