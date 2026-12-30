@@ -18,8 +18,9 @@
     "goal-title": "目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
     "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
     "memo-research-match": "メモがAIに調べものを頼む言い方を含むか（memoResearchMatch）。最初の頼みの位置（UTF-16）と長さ。含まなければnull",
+    "memo-research-points-only": "頼みの段落が、ほかの段落を指すだけの頼みか（memoResearchPointsOnly）。trueなら言い方で見分けたメモは依頼にしない",
     "memo-research-subject": "依頼の文に、頼みの言い方・指示語・つなぎの語を除いて調べる中身が残るか（memoResearchHasSubject）",
-    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みまでの500文字（頼みの後は60文字まで）、段落に中身がない・URLのない1行の段落の先頭でほかの段落を指すときは、すぐ前（以下・下記・下のなら後）の段落を足して500文字まで（指す向きに段落がなければ足さない）。段落が見つからなければメモ全体（500文字まで。長ければ頼みまでの500文字）",
+    "memo-research-question": "メモから作る依頼の文（memoResearchQuestion）。頼みを書いた段落（500文字まで）。段落が長ければ頼みまでの500文字（頼みの後は60文字まで）。ほかの段落は足さない",
     "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
     "not-doing-lines": "project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く",
     "not-doing-normalize": "送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）",
@@ -10373,6 +10374,85 @@
     },
     {
       "rule": "memo-research-match",
+      "name": "to-other-adjective",
+      "input": {
+        "text": "妻に安いUPSを調べてほしい"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "modifier-yasui",
+      "input": {
+        "text": "母に使いやすいスマホを調べて欲しい"
+      },
+      "expected": {
+        "index": 11,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "modifier-yasashii",
+      "input": {
+        "text": "子供に優しい家電を調べて欲しい"
+      },
+      "expected": {
+        "index": 9,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "to-other-madeni",
+      "input": {
+        "text": "田中さんに来週までにUPSを調べてほしい"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "speaker-previous-line",
+      "input": {
+        "text": "田中さん: こんにちは\nUPSの選び方を調べてください"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "speaker-blank-line",
+      "input": {
+        "text": "田中さん: こんにちは\n \nUPSの選び方を調べてください"
+      },
+      "expected": {
+        "index": 22,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "speaker-ai-previous",
+      "input": {
+        "text": "Claude: こんにちは\nUPSの選び方を調べてください"
+      },
+      "expected": {
+        "index": 22,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "speaker-self-line",
+      "input": {
+        "text": "田中さん: UPSどう？\n自分: UPSの選び方を調べてください"
+      },
+      "expected": {
+        "index": 25,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
       "name": "reported-then-own",
       "input": {
         "text": "調べてほしいと言われた件。UPSの選び方を調べて欲しい"
@@ -10873,7 +10953,7 @@
           "length": 6
         }
       },
-      "expected": "https://example.com/a\n記事を読んだ。\n\nこれについてUPSの観点で調べてほしい"
+      "expected": "これについてUPSの観点で調べてほしい"
     },
     {
       "rule": "memo-research-question",
@@ -10909,7 +10989,7 @@
           "length": 6
         }
       },
-      "expected": "記事 https://example.com/a\n\nこの記事について調べて欲しい"
+      "expected": "この記事について調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -10921,7 +11001,7 @@
           "length": 6
         }
       },
-      "expected": "記事 https://example.com/a\n\nこの記事の主張を調べて欲しい"
+      "expected": "この記事の主張を調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -10933,7 +11013,7 @@
           "length": 6
         }
       },
-      "expected": "以下の記事の主張を調べて欲しい\n\n記事 https://example.com/a"
+      "expected": "以下の記事の主張を調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -10945,7 +11025,7 @@
           "length": 6
         }
       },
-      "expected": "記事 https://example.com/a\n\nこのurlの主張を調べて欲しい"
+      "expected": "このurlの主張を調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -10957,7 +11037,7 @@
           "length": 6
         }
       },
-      "expected": "記事 https://example.com/a\n\n上記が本当か調べて欲しい"
+      "expected": "上記が本当か調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -10969,7 +11049,7 @@
           "length": 6
         }
       },
-      "expected": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ\n\nこの記事の主張を調べて欲しい"
+      "expected": "この記事の主張を調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -11125,7 +11205,7 @@
           "length": 6
         }
       },
-      "expected": "記事 https://example.com/a\n\nこの件はもう少し詳しく調べて欲しい"
+      "expected": "この件はもう少し詳しく調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -11149,7 +11229,7 @@
           "length": 6
         }
       },
-      "expected": "記事 https://example.com/a\n\nこの記事の主張を調べて欲しい"
+      "expected": "この記事の主張を調べて欲しい"
     },
     {
       "rule": "memo-research-question",
@@ -11161,7 +11241,19 @@
           "length": 6
         }
       },
-      "expected": "UPSの選び方\n\nこれ調べて欲しい"
+      "expected": "これ調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "head-blank-line",
+      "input": {
+        "text": "調べて:\n\nUPSの選び方\n\n通院した。",
+        "match": {
+          "index": 0,
+          "length": 3
+        }
+      },
+      "expected": "調べて:\n\nUPSの選び方"
     },
     {
       "rule": "memo-research-question",
@@ -11234,6 +11326,150 @@
         }
       },
       "expected": "UPSを調べて欲しい"
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "this-about",
+      "input": {
+        "text": "これについて調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "kono-kiji",
+      "input": {
+        "text": "この記事の主張を調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "joki-honto",
+      "input": {
+        "text": "上記が本当か調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "ika-kiji",
+      "input": {
+        "text": "以下の記事の主張を調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "this-tte",
+      "input": {
+        "text": "これって本当か調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "mou-sukoshi",
+      "input": {
+        "text": "この件はもう少し詳しく調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "shikyu",
+      "input": {
+        "text": "これについて至急調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "shinrai",
+      "input": {
+        "text": "この記事、信頼できるか調べて欲しい"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "kana-only",
+      "input": {
+        "text": "この件、どうするのがいいか調べて"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "with-subject-kono-ken",
+      "input": {
+        "text": "この件、UPSの寿命を調べて"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "with-subject",
+      "input": {
+        "text": "これについてUPSの観点で調べて欲しい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "ika-jouken",
+      "input": {
+        "text": "以下の条件でUPSを調べて欲しい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "with-url",
+      "input": {
+        "text": "この記事の主張を調べて欲しい https://example.com/a"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "next-line",
+      "input": {
+        "text": "この記事の主張を調べて欲しい\nhttps://example.com/a"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "dismiss",
+      "input": {
+        "text": "その件とは別に、UPSの寿命を調べて欲しい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "word-head",
+      "input": {
+        "text": "この本棚の耐震性を調べて欲しい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "inside",
+      "input": {
+        "text": "APC製のUPSを買いたい。その製品の寿命を調べて欲しい"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-points-only",
+      "name": "plain",
+      "input": {
+        "text": "UPSの選び方を調べて欲しい"
+      },
+      "expected": false
     },
     {
       "rule": "today-in",

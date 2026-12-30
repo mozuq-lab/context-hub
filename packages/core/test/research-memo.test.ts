@@ -93,6 +93,17 @@ describe('頼む言い方の見分け', () => {
     'UPSの選び方をClaudeさんに調べてほしい',
     '@claude UPSの選び方を調べてください',
     '田中さんの件、UPSの選び方を調べて欲しい',
+    '子供に優しい家電を調べて欲しい',
+    '母に使いやすいスマホを調べて欲しい',
+    '家族に嬉しい家電を調べて欲しい',
+    '妻に選んだUPSを調べてほしい',
+    '子供に必要な予防接種を調べて欲しい',
+    '田中さん: こんにちは\n \nUPSの選び方を調べてください',
+    '田中さん: 了解\nClaudeさん: UPSの選び方を調べてください',
+    '田中さん: UPSどう？\n自分: UPSの選び方を調べてください',
+    '田中さん: こんにちは\n\nUPSの選び方を調べてください',
+    'Claude: こんにちは\nUPSの選び方を調べてください',
+    'メモ: 買い物\nUPSの選び方を調べてください',
   ])('頼みとみなす: %s', text => { expect(memoResearchMatch(text)).toBeDefined(); });
 
   test.each([
@@ -154,7 +165,26 @@ describe('頼む言い方の見分け', () => {
     '@tanaka UPSの選び方を調べてください',
     '田中さんへ\nUPSの選び方を調べてください',
     '妻にはUPSを調べてほしい',
+    '妻に安いUPSを調べてほしい',
+    '田中さんに来週までにUPSを調べてほしい',
+    '妻に念のためUPSを調べてほしい',
+    '田中さん:\nUPSの選び方を調べてください',
+    '田中さん: こんにちは\nUPSの選び方を調べてください',
   ])('頼みとみなさない: %s', text => { expect(memoResearchMatch(text)).toBeUndefined(); });
+
+  test('長いメモ（かぎ括弧の頼みの繰り返し・人の宛先の繰り返し・空白の連続・長い発言の写し）でも、見分けるのに時間がかからない', () => {
+    const started = performance.now();
+    for (const text of ['「調べてほしい」'.repeat(12_500), `${'田中さんに'.repeat(20_000)}合う保険を調べてほしい`, `UPS${' '.repeat(50_000)}x`, `${'x\n'.repeat(50_000)}田中さん:\n${'UPSを調べてほしい\n'.repeat(5_000)}`])
+      memoResearchMatch(text);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  test('句点のない長い行でも、見分けるのに時間がかからない', () => {
+    const text = `${'あ'.repeat(100_000)}妻にUPSを調べてほしい`, started = performance.now();
+    expect(memoResearchMatch(text)).toBeUndefined();
+    expect(memoResearchMatch(`${'い'.repeat(100_000)}UPSの選び方を調べてほしい`)).toBeDefined();
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 
   test('調べる中身のない頼みは依頼にしない', async () => {
     const { vault, memo } = await fixture();
@@ -168,9 +198,9 @@ describe('頼む言い方の見分け', () => {
     expect(memoResearchMatch(text)?.index).toBe(text.indexOf('調べて欲しい'));
   });
 
-  test('短いメモでも、頼みを書いた段落だけを依頼にする。段落に中身がなければメモ全体にする。切り出しで絵文字を割らない', () => {
+  test('短いメモでも、頼みを書いた段落だけを依頼の文にする（段落に中身がなくても、ほかの段落は足さない）。切り出しで絵文字を割らない', () => {
     expect(memoResearchQuestion('通院の記録。\n\nUPSの選び方を調べて欲しい', memoResearchMatch('通院の記録。\n\nUPSの選び方を調べて欲しい')!)).toBe('UPSの選び方を調べて欲しい');
-    expect(memoResearchQuestion('UPSの選び方\n\nこれ調べて欲しい', memoResearchMatch('UPSの選び方\n\nこれ調べて欲しい')!)).toBe('UPSの選び方\n\nこれ調べて欲しい');
+    expect(memoResearchQuestion('UPSの選び方\n\nこれ調べて欲しい', memoResearchMatch('UPSの選び方\n\nこれ調べて欲しい')!)).toBe('これ調べて欲しい');
     const text = 'あ'.repeat(800) + 'UPSを調べて欲しいね' + '🎯'.repeat(100), question = memoResearchQuestion(text, memoResearchMatch(text)!);
     expect(/[\uD800-\uDBFF]$/.test(question) || /^[\uDC00-\uDFFF]/.test(question)).toBe(false);
     expect(question.length).toBeLessThanOrEqual(RESEARCH_QUESTION_CHARS);
@@ -356,20 +386,33 @@ describe('調べる前の待ちと確かめ直し', () => {
     expect((await readResearchRecords(vault)).records.find(r => r.id === ids[1])).toMatchObject({ status: 'failed', error: 'cancelled' });
   });
 
-  test('本人が調べると選んだメモは、頼みの言い方がなければメモ全体（500文字まで）を渡す。AIの既定の出典のメモは言い方では見分けない。ほかの段落を指す頼みは、すぐ前（「以下の」なら後）の段落を足す', () => {
+  test('本人が調べると選んだメモは、頼みの言い方がなければメモ全体（500文字まで）を渡す。AIの既定の出典のメモは言い方では見分けない。ほかの段落を指すだけの頼みは依頼にしない（ほかの段落は渡さない）', () => {
     const config = { research: { enabled: true, tools: ['web_search'] as ('web_search')[], maxRecords: 10, timeoutSec: 600, maxPerCycle: 1, dailyLimit: 10 } };
     expect(memoResearchRequest(config, { text: '一行目\n\n二行目の話', research: true })).toBe('一行目\n\n二行目の話');
     expect(memoResearchRequest(config, { text: 'あ'.repeat(700), research: true })).toBe('あ'.repeat(500));
     expect(memoResearchRequest(config, { text: 'UPSの選び方を調べて欲しい', source: 'mac-agent' })).toBeUndefined();
-    expect(memoResearchRequest(config, { text: 'https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい' })).toBe('https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい');
+    expect(memoResearchRequest(config, { text: 'https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい' })).toBeUndefined();
+    // 本人が調べると選んだメモで、頼みの段落がほかの段落を指すだけなら、メモ全体（500文字まで）を渡す。
+    expect(memoResearchRequest(config, { text: 'https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい', research: true })).toBe('https://example.com/a\n記事を読んだ。\n\nこれについて詳しく調べてほしい');
+    expect(memoResearchRequest(config, { text: '通院した。\n\nUPSの選び方を調べてほしい', research: true })).toBe('UPSの選び方を調べてほしい');
     expect(memoResearchRequest(config, { text: 'Claudeさん、これ調べてほしい' })).toBeUndefined();
     // 「あれば」「それぞれ」「そのまま」のような語の中の「あれ・それ・その」は、ほかの段落を指す語ではない。
     expect(memoResearchRequest(config, { text: '今日は通院した。薬が変わった。\n\n電気代の比較で安いものがあれば調べて欲しい' })).toBe('電気代の比較で安いものがあれば調べて欲しい');
     expect(memoResearchRequest(config, { text: '家族の予定。\n\n保険の種類をそれぞれ調べて欲しい' })).toBe('保険の種類をそれぞれ調べて欲しい');
     expect(memoResearchRequest(config, { text: '家族の予定。\n\n今の契約をそのまま続けるべきか調べて欲しい' })).toBe('今の契約をそのまま続けるべきか調べて欲しい');
-    expect(memoResearchRequest(config, { text: '記事のURL https://example.com/a\n\nこの記事について調べて欲しい' })).toBe('記事のURL https://example.com/a\n\nこの記事について調べて欲しい');
-    expect(memoResearchRequest(config, { text: '記事のURL https://example.com/a\n\n上の記事の主張を調べて欲しい' })).toBe('記事のURL https://example.com/a\n\n上の記事の主張を調べて欲しい');
-    expect(memoResearchRequest(config, { text: '記事のURL https://example.com/a\n\n前の記事の主張を調べて欲しい' })).toBe('記事のURL https://example.com/a\n\n前の記事の主張を調べて欲しい');
+    // ほかの段落を指すだけの頼み（指す語を除くと調べる中身が残らないもの）は、依頼にしない。指す語の後に中身が残る頼みは、その段落だけを渡す。
+    for (const ask of ['これについて至急調べて欲しい', '上記について、急ぎで調べて欲しい', 'これについて、できれば今週中に調べて欲しい', '上記は忘れずに調べて欲しい', 'この記事、信頼できるか調べて欲しい', 'この記事の主張の裏付けを調べて欲しい', 'これについて調べてほしい。よろしく', 'この件、どうするのがいいか調べて', 'この内容で問題ないか調べて', 'この記事は別に急がないけど、主張を調べて欲しい', 'この記事について調べて欲しい', '上の記事の主張を調べて欲しい', '前の記事の主張を調べて欲しい', 'これって本当か調べて欲しい', 'このURLの主張を調べて欲しい', '上記が本当か調べて欲しい', '先ほどの記事の主張を調べて欲しい', 'この件はもう少し詳しく調べて欲しい', '以下の記事の主張を調べて欲しい'])
+      expect(memoResearchRequest(config, { text: `通院した。\n\n記事 https://example.com/a\n\n${ask}` })).toBeUndefined();
+    expect(memoResearchRequest(config, { text: '記事 https://example.com/a\n\nこれについてUPSの観点で調べて欲しい' })).toBe('これについてUPSの観点で調べて欲しい');
+    expect(memoResearchRequest(config, { text: '記事 https://example.com/a\n\nこの件、UPSの寿命を調べて' })).toBe('この件、UPSの寿命を調べて');
+    // 見出しの「調べて:」だけの段落なら、見出しの後の最初の段落までを頼みとする。
+    expect(memoResearchRequest(config, { text: '調べて:\n\nUPSの選び方\n\n通院した。' })).toBe('調べて:\n\nUPSの選び方');
+    expect(memoResearchRequest(config, { text: '#調べて\n\n電気代の比較' })).toBe('#調べて\n\n電気代の比較');
+    expect(memoResearchRequest(config, { text: '調べて\n\nUPSの選び方' })).toBe('調べて\n\nUPSの選び方');
+    // 本人が調べると選んだメモで、頼みの段落に調べる中身がなければ、メモ全体を渡す。
+    expect(memoResearchRequest(config, { text: 'UPSの選び方\n\nこれ調べて欲しい', research: true })).toBe('UPSの選び方\n\nこれ調べて欲しい');
+    expect(memoResearchRequest(config, { text: '通院した。\n\n以下の条件でUPSを調べて欲しい\n\n- 1万円以下\n- 静音' })).toBe('以下の条件でUPSを調べて欲しい');
+    expect(memoResearchRequest(config, { text: '通院した。\n\nUPSの選び方\n\nこれ調べて欲しい' })).toBeUndefined();
     // つなぎの言葉や語の中の文字は、ほかの段落を指す語ではない。
     expect(memoResearchRequest(config, { text: '家族の予定。\n\nそれで、安い保険を調べて欲しい' })).toBe('それで、安い保険を調べて欲しい');
     expect(memoResearchRequest(config, { text: '家族の予定。\n\nそれから、電気代の比較を調べて欲しい' })).toBe('それから、電気代の比較を調べて欲しい');
@@ -378,26 +421,15 @@ describe('調べる前の待ちと確かめ直し', () => {
     // 段落の先頭にない指す語は、同じ段落の中を指す。「その後の」「上の子の」のように後に文書や話を表す語が続かないものは、指す語ではない。
     for (const ask of ['APC製のUPSを買いたい。その製品の寿命を調べて欲しい', 'APC製とオムロン製、この2つの違いを調べて欲しい', 'その後の電気代の推移を調べて欲しい', '上の子の塾の費用を調べて欲しい', '前の職場の退職金の扱いを調べて欲しい', 'この春の電気代の値上げを調べて欲しい', 'これは急ぎではないが、UPSの寿命を調べて欲しい', 'それはそうと、UPSの寿命を調べて欲しい', 'その上で、UPSの寿命を調べて欲しい', '以下の条件でUPSを調べて欲しい\n- 1万円以下\n- 静音'])
       expect(memoResearchRequest(config, { text: `通院した。薬が変わった。\n\n${ask}` })).toBe(ask);
-    // ほかの段落を指して頼んだときも、渡すのはすぐ前の段落（「以下の」なら、すぐ後の段落）までで、メモのほかの段落は渡さない。
-    expect(memoResearchRequest(config, { text: '通院した。薬が変わった。\n\n記事 https://example.com/a\n\nこの記事の主張を調べて欲しい' })).toBe('記事 https://example.com/a\n\nこの記事の主張を調べて欲しい');
-    expect(memoResearchRequest(config, { text: '通院した。\n\n以下の記事の主張を調べて欲しい\n\n記事 https://example.com/a\n\n薬が変わった。' })).toBe('以下の記事の主張を調べて欲しい\n\n記事 https://example.com/a');
-    expect(memoResearchRequest(config, { text: '通院した。\n\nUPSの選び方\n\nこれ調べて欲しい' })).toBe('UPSの選び方\n\nこれ調べて欲しい');
-    expect(memoResearchRequest(config, { text: `${'あ'.repeat(600)}\n\nこの記事の主張を調べて欲しい` })).toBe(`${'あ'.repeat(500 - 2 - 'この記事の主張を調べて欲しい'.length)}\n\nこの記事の主張を調べて欲しい`);
     // 頼みの段落にURLや続きの行があれば、指した先は段落の中にある。語の頭だけ同じ語（「この本棚」「この話題の」）や、つなぎの言い方は指す語ではない。
     for (const ask of ['この記事の主張を調べて欲しい\nhttps://example.com/a', 'この記事 https://example.com/a の主張を調べて欲しい', 'これについて調べて欲しい https://example.com/a', 'この本棚の耐震性を調べて欲しい', 'この話題のUPSを調べて欲しい', 'これは個人的な興味だけど、UPSの寿命を調べて欲しい', 'それはさておき、UPSの寿命を調べて欲しい', 'これを機に、UPSの寿命を調べて欲しい'])
       expect(memoResearchRequest(config, { text: `通院した。薬が変わった。\n\n${ask}` })).toBe(ask);
     // 指した先を外す言い方（「その件とは別に」「以上は愚痴です」）は、ほかの段落を指していない。
     for (const ask of ['その件とは別に、UPSの寿命を調べて欲しい', '以上は愚痴です。UPSの寿命を調べて欲しい', 'あの話はもういいので、UPSの寿命を調べて欲しい', '以上、愚痴でした。UPSの寿命を調べて欲しい', 'その件は解決したので、UPSの寿命を調べて欲しい', '上記は無視して、UPSの寿命を調べて欲しい'])
       expect(memoResearchRequest(config, { text: `通院した。薬が変わった。\n\n${ask}` })).toBe(ask);
-    // 「はもう少し」「は別に急がない」「は忘れずに」は、指した先を外す言い方ではない。
-    for (const ask of ['この件はもう少し詳しく調べて欲しい', '上記はもう試したので、ほかの方法を調べて欲しい', 'この記事は別に急がないけど、主張を調べて欲しい', '上記は忘れずに調べて欲しい'])
-      expect(memoResearchRequest(config, { text: `記事 https://example.com/a\n\n${ask}` })).toBe(`記事 https://example.com/a\n\n${ask}`);
-    // 指す向きに段落がなければ、逆の向きの段落は足さない。空白だけのまとまりは段落に数えない。
-    expect(memoResearchRequest(config, { text: 'この記事の主張を調べて欲しい\n\n通院した。' })).toBe('この記事の主張を調べて欲しい');
-    expect(memoResearchRequest(config, { text: 'UPSの選び方\n\n通院した。\n\n以下の記事の主張を調べて欲しい' })).toBe('以下の記事の主張を調べて欲しい');
-    expect(memoResearchRequest(config, { text: '記事 https://example.com/a\r\n\r\n\r\nこの記事の主張を調べて欲しい' })).toBe('記事 https://example.com/a\n\nこの記事の主張を調べて欲しい');
-    expect(memoResearchRequest(config, { text: '記事 https://example.com/a\n\n \n\nこの記事の主張を調べて欲しい' })).toBe('記事 https://example.com/a\n\nこの記事の主張を調べて欲しい');
-    expect(memoResearchRequest(config, { text: '通院した。\n\n以下の条件でUPSを調べて欲しい\n\n- 1万円以下\n- 静音' })).toBe('以下の条件でUPSを調べて欲しい\n\n- 1万円以下\n- 静音');
+    // 空白だけのまとまりは段落に数えない。
+    expect(memoResearchRequest(config, { text: '通院した。\r\n\r\n\r\nUPSの選び方を調べて欲しい' })).toBe('UPSの選び方を調べて欲しい');
+    expect(memoResearchRequest(config, { text: '通院した。\n\n \n\nUPSの選び方を調べて欲しい' })).toBe('UPSの選び方を調べて欲しい');
     // 秘密情報らしい文字列は、500文字に切る前にメモ全体で伏せる（切れ目が値の途中に当たっても、残りを平文で渡さない）。
     const key = `sk-ant-${'a'.repeat(40)}`, cut = memoResearchRequest(config, { text: `${key}${'う'.repeat(470)}UPSの選び方を調べて欲しい。` })!;
     expect(cut).not.toContain('aaaa');
@@ -405,7 +437,5 @@ describe('調べる前の待ちと確かめ直し', () => {
     // 伏せ字だけで調べる中身がない頼みは、依頼にしない。
     expect(memoResearchRequest(config, { text: `調べて: ${key}` })).toBeUndefined();
     expect(memoResearchRequest(config, { text: `${key}\n\nこれについて調べて欲しい` })).toBeUndefined();
-    for (const ask of ['これって本当か調べて欲しい', 'このURLの主張を調べて欲しい', '上記が本当か調べて欲しい', '先ほどの記事の主張を調べて欲しい'])
-      expect(memoResearchRequest(config, { text: `通院した。\n\n記事 https://example.com/a\n\n${ask}` })).toBe(`記事 https://example.com/a\n\n${ask}`);
   });
 });

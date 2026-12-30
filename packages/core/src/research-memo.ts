@@ -45,11 +45,20 @@ const REQUEST_SOURCE = String.raw`${VERB}(?:${ENDING})|${AFTER}|${TOITE}|${NOUN}
  * 頼み方の話（「と書けば」「のような」）、頼まない・迷っている・済んだ話（「わけではない」「なら」「かどうか」「と思っていた」）。
  */
 const NOT_REQUEST = /^[ぁ-ん]{0,5}?[\s」』"'”’、,]*(?:(?:と|って|とか|旨を?|むねを?|との)[\s、]*[^。．.!！?？\n]{0,8}?(?:言われ|いわれ|頼まれ|たのまれ|言って|いって|頼ん|たのん|頼ま|頼む|たのむ|言う|いう|言った|いった|お願いされ|お願いし|聞かれ|きかれ|メール|連絡|伝え|書[くけいいたっ]|かい|依頼|指示|相談|話|こと|(?:思|おも)って(?:い)?た)|のよう|みたい|わけ|なら|かどうか|か不安|か心配)/;
-/** かぎ括弧・引用符の中か（人の言葉や、頼み方そのものを書いたもの）。 */
-function quoted(text: string, index: number): boolean {
-  const before = text.slice(0, index);
-  const open = (o: string, c: string) => before.split(o).length - before.split(c).length > 0;
-  return open('「', '」') || open('『', '』') || open('“', '”') || ((before.match(/"/g)?.length ?? 0) % 2 === 1);
+/** かぎ括弧・引用符の中か（人の言葉や、頼み方そのものを書いたもの）。前から順に聞く位置を、一度なめるだけで答える（長いメモでも遅くならない）。 */
+function quotedFrom(text: string): (index: number) => boolean {
+  const opens: Record<string, number> = { '「': 0, '『': 1, '“': 2 }, closes: Record<string, number> = { '」': 0, '』': 1, '”': 2 };
+  const depth = [0, 0, 0];
+  let at = 0, doubleQuotes = 0;
+  return (index: number) => {
+    for (; at < index; at++) {
+      const ch = text[at]!;
+      if (ch === '"') doubleQuotes++;
+      else if (opens[ch] !== undefined) depth[opens[ch]!]!++;
+      else if (closes[ch] !== undefined) depth[closes[ch]!]!--;
+    }
+    return depth.some(d => d > 0) || doubleQuotes % 2 === 1;
+  };
 }
 /** 人を表す語（家族・仕事の相手・「〜さん」など）。AIの名前（「Claudeさん」）は後で外す。 */
 const PERSON = String.raw`(?:妻|夫|嫁|旦那|母|父|親|息子|娘|子供|子ども|兄|弟|姉|妹|家族|上司|部下|同僚|先輩|後輩|友達|友人|彼氏|彼女|担当者?|業者|[^\s:：、。,「」]{0,12}?(?:さん|くん|君|ちゃん|様|さま|氏|先生|部長|課長|社長|係長|主任))`;
@@ -58,24 +67,45 @@ const AI_NAME = /(?:Claude|クロード|AI|ＡＩ|ChatGPT|Codex|Gemini|Copilot|O
 /** 行の頭の「田中さん: 」（人の発言を写したもの）と、呼びかけ「田中さん、」「部長、」「@tanaka 」。 */
 const SPEAKER = new RegExp(String.raw`^\s*(${PERSON})\s*[:：、,]`, 'u');
 const MENTION = /^\s*[@＠]([\w.-]+)/u;
+/** 行の頭の名前のラベル（「田中さん: 」「Claude: 」「自分: 」）。 */
+const LABEL = /^\s*[^\s:：、。,「」]{1,12}\s*[:：]/u;
 /** メモの最初の行が宛名だけ（「田中さんへ」「田中様」）か。 */
 const SALUTATION = new RegExp(String.raw`^\s*(${PERSON})\s*(?:へ)?\s*$`, 'u');
 /** 頼みの前の「妻に」「田中さんへ」（人に頼むこと）。「妻に勧められた」「上司に聞いた」のように人から受けたことを書いたものは外す。 */
 const ADDRESSEE = new RegExp(String.raw`(${PERSON})(?:に|へ)(?![つ関の])(?!(?:勧|薦|すすめ|聞|きい|訊|言われ|いわれ|教わ|おそわ|もらっ|貰っ|頼まれ|たのまれ))`, 'gu');
-/** 「人に」の後に述語が続き、人を修飾しているだけのもの（「家族に合う保険」「母に贈る花」「業者に頼む前に」「上司に報告するため」）。 */
-const MODIFIER = /[るうくすつぬむぶぐたいだ](?=[\p{Script=Han}\p{Script=Katakana}A-Za-z0-9Ａ-Ｚａ-ｚ０-９])|(?:ので|ため|前に|まえに|ように|までに|から)/u;
+/**
+ * 「人に」のすぐ後に動詞や「〜やすい」などが続き、人を修飾しているだけのもの（「家族に合う保険」「母に贈る花」「業者に頼む前に」「上司に報告するため」
+ * 「子供に優しい家電」「母に使いやすいスマホ」）。ふつうの形容詞（「妻に安いUPSを」）は人を修飾する形ではないので数えない（人に頼む文のまま）。
+ * 「までに」「ため」は動詞の後に続くときだけ（「田中さんに来週までに」「妻に念のため」は人に頼む文）。
+ */
+const MODIFIER = /^(?:[^、,。を\s]{0,6}?(?:[るうくすつぬむぶぐた]|んだ)(?=[\p{Script=Han}\p{Script=Katakana}A-Za-z0-9Ａ-Ｚａ-ｚ０-９]|ので|ため|前に|まえに|ように|までに|から)|[^、,。を\s]{0,4}?(?:やすい|にくい|づらい)|優し|やさし|良い|よい|いい|向き|向け|人気|おすすめ|オススメ|似合|嬉し|うれし|楽し|必要|安全|最適|ぴったり)/u;
 const isAi = (name: string) => AI_NAME.test(name.trim());
 /** 頼みが本人からAIへの頼みでないか。引用の行（「> 」）、人の発言を写した行・人への呼びかけ（「田中さん: 」「部長、」「@tanaka」）、宛名で始まるメモ、人に頼む文（「妻に〜調べてほしい」）。 */
 function addressedToOthers(text: string, index: number): boolean {
   const lineStart = text.lastIndexOf('\n', index - 1) + 1, line = text.slice(lineStart, index);
   if (/^\s*[>＞]/.test(line)) return true;
   const speaker = SPEAKER.exec(line) ?? MENTION.exec(line);
-  if (speaker && !isAi(speaker[1]!)) return true;
+  if (speaker) { if (!isAi(speaker[1]!)) return true; }
+  else if (!LABEL.test(line)) {
+    // 同じ段落の前の行に「田中さん: 」と書いた発言の写しの中の頼み（「田中さん:\nUPSを調べてください」）。いちばん近い名前の行だけで決め、
+    // AIや自分の名前の行（「Claude: 」「自分: 」）ならそこで止める。空白だけの行で段落が切れたら、その先は見ない（20行まで）。
+    let end = lineStart - 1;
+    for (let n = 0; n < 20 && end > 0; n++) {
+      const start = text.lastIndexOf('\n', end - 1) + 1, before = text.slice(start, end);
+      if (before.trim() === '') break;
+      if (LABEL.test(before)) { const label = SPEAKER.exec(before); if (label && /[:：]$/.test(label[0]) && !isAi(label[1]!)) return true; break; }
+      end = start - 1;
+    }
+  }
   const firstLine = SALUTATION.exec(text.slice(0, Math.max(text.indexOf('\n'), 0)));
   if (firstLine && !isAi(firstLine[1]!)) return true;
   // 頼みと同じ文の、同じまとまり（「〜ので、」「〜けど、」の後）だけを見る（「田中さんに返事するので、UPSを調べて」は本人の頼み）。
-  const sentence = line.slice(Math.max(line.search(/[^。．.!！?？]*$/), 0)).replace(/^.*(?:ので|から|ため|けど|けれど|が|前に|ように)[、,]/u, '');
-  return [...sentence.matchAll(ADDRESSEE)].some(m => !isAi(m[1]!) && !MODIFIER.test(sentence.slice(m.index + m[0].length)));
+  // 文の頭は、最後の句点の後（長い行でも1回なめるだけで探す）。
+  let sentenceStart = 0;
+  for (let i = line.length - 1; i >= 0; i--) if ('。．.!！?？'.includes(line[i]!)) { sentenceStart = i + 1; break; }
+  const cut = [...line.slice(sentenceStart).matchAll(/(?:ので|から|ため|けど|けれど|が|前に|ように)[、,]/gu)].at(-1);
+  const sentence = line.slice(sentenceStart + (cut ? cut.index + cut[0].length : 0));
+  return [...sentence.matchAll(ADDRESSEE)].some(m => !isAi(m[1]!) && !MODIFIER.test(sentence.slice(m.index + m[0].length, m.index + m[0].length + 16)));
 }
 /** メモの最初に書いた「調べて:」「調べて」＋改行・「【調べて】」「#調べて」。 */
 const HEAD = /^\s*(?:(?:調べて|しらべて)[ \t]*(?:[:：]|\r?\n)|【(?:調べて|しらべて)】|[#＃](?:調べて|しらべて)(?=[\s:：]))/;
@@ -88,23 +118,26 @@ const SELF_NOTE = /あとで|後で|明日|あした|明後日|週末|今度|来
 export function memoResearchMatch(text: string): { index: number; length: number } | undefined {
   const head = HEAD.exec(text);
   if (head) return { index: head[0].search(/調べて|しらべて/), length: 3 };
-  const pattern = new RegExp(REQUEST_SOURCE, 'g');
+  const pattern = new RegExp(REQUEST_SOURCE, 'g'), quoted = quotedFrom(text);
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const after = match.index + match[0].length;
-    if (!quoted(text, match.index) && !addressedToOthers(text, match.index) && !NOT_REQUEST.test(text.slice(after, after + 32))) return { index: match.index, length: match[0].length };
+    if (!quoted(match.index) && !addressedToOthers(text, match.index) && !NOT_REQUEST.test(text.slice(after, after + 32))) return { index: match.index, length: match[0].length };
   }
-  const trimmed = text.replace(/\s+$/, ''), lastStart = trimmed.lastIndexOf('\n') + 1, last = trimmed.slice(lastStart);
+  const trimmed = text.trimEnd(), lastStart = trimmed.lastIndexOf('\n') + 1, last = trimmed.slice(lastStart);
   if (BULLET.test(last) || SELF_NOTE.test(last)) return undefined;
   const tail = TAIL.exec(last);
-  return tail && !quoted(text, lastStart + tail.index) && !addressedToOthers(text, lastStart + tail.index) ? { index: lastStart + tail.index, length: tail[0].trimEnd().length } : undefined;
+  return tail && !quotedFrom(text)(lastStart + tail.index) && !addressedToOthers(text, lastStart + tail.index) ? { index: lastStart + tail.index, length: tail[0].trimEnd().length } : undefined;
 }
 
 /** 頼みの言い方・指示語・つなぎの語を除いて、調べる中身が残るか（「これ調べて」だけのメモは依頼にしない）。 */
 export function memoResearchHasSubject(question: string): boolean {
-  const rest = question.replace(new RegExp(REQUEST_SOURCE, 'g'), '').replace(/調べといて|調べて|しらべて|調べ|リサーチ|調査/g, '')
+  return subjectRest(question).length > 0;
+}
+/** 頼みの言い方・指示語・つなぎの語・記号を除いた残り。 */
+function subjectRest(question: string): string {
+  return question.replace(new RegExp(REQUEST_SOURCE, 'g'), '').replace(/調べといて|調べて|しらべて|調べ|リサーチ|調査/g, '')
     .replace(/この件|その件|あの件|これら|それら|これ|それ|あれ|ここ|そこ|あそこ|この|その|あの|上の|下記|以下|件|ちょっと|ちょい|ぜひ|是非|あとで|後で|詳しく|くわしく|ざっと|簡単に|かんたんに|さん|くん|ちゃん|AI|ＡＩ|Claude|ChatGPT|Codex|Gemini|について|のこと|ことを|こと|お願い|します|ください|下さい|ほしい|欲しい|です|ます|[をはがもにでとねよかのへ]/gi, '')
     .replace(/[\s\p{P}\p{S}]/gu, '');
-  return rest.length > 0;
 }
 
 /** ほかの段落を指すときに「この・その・上の」などの後に続く、文書や話を表す語（語の頭だけで当たらないよう、後に助詞などが続くものだけ）。 */
@@ -118,8 +151,6 @@ const POINTED = '(?:記事|ページ|リンク|URL|ＵＲＬ|サイト|動画|�
 const POINTER = new RegExp(`^[\\s　]*(?:(?:これ|それ|あれ)ら?(?:について|に関して|に関する|に書いて|って|本当|ホント|の(?!よう)|を(?!機に)|$)|(?:この|その|あの|こちらの|そちらの|上の|下の|前の|先の|先ほどの|先程の|さっきの|直前の|前述の|上述の|上記の?|下記の?|以下の|以上の)\\s*${POINTED}|(?:上記|下記|以下|以上)(?:を|が|は|について|、|\\s|$))`, 'iu');
 /** 指す語の後の、指した先を外す言い方（「その件とは別に」「以上は愚痴です」「あの話はもういいので」「それはさておき」）。 */
 const DISMISS = /^[\s　]*\S{1,10}?(?:(?:とは|は)別(?:件|として|に[、,])|(?:は|、|,)\s*(?:愚痴|余談|独り言|ひとりごと|冗談)|とは関係な|とは無関係|は関係な|はもう(?:いい|大丈夫|解決|済)|は(?:解決|済ん|無視|終わり|おしまい)|はさておき|はともかく|は置いと|はおいと|は置いておいて|はいいので|はいいから|は気にしな|は忘れて(?!な))/u;
-/** 指す語が後の段落を指すか（「以下の」「下記の」「下の」）。 */
-const POINTS_BELOW = /^[\s　]*(?:以下|下記|下の)/u;
 const highSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff, lowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 /** [start, end)を切り出す。両端が絵文字などの途中（サロゲートの組の間）にあれば、その文字を含めない。 */
 function sliceWhole(text: string, start: number, end: number): string {
@@ -127,10 +158,22 @@ function sliceWhole(text: string, start: number, end: number): string {
   if (end > 0 && end < text.length && lowSurrogate(text.charCodeAt(end)) && highSurrogate(text.charCodeAt(end - 1))) end--;
   return text.slice(start, Math.max(start, end));
 }
+/** ほかの段落を指した後に残っても、調べる中身にならない語（「この記事の主張を」「上記が本当か」）。 */
+const ASPECT = /至急|急ぎ|急いで|急が|今週中|今日中|今月中|早めに|早く|忘れずに|よろしく|お願い|信頼|信用|裏付け|裏づけ|妥当|確認|検証|問題|できれば|出来れば|なるべく|別に|一応|念のため|主張|内容|真偽|本当|ほんと|ホント|詳細|続き|中身|情報|話|件|こと|もの|事実|正し[いさ]|信憑性|信ぴょう性|根拠|出典|元ネタ|意味|背景|ポイント|要点|観点|詳しく|くわしく|もう少し|もっと|どう|なに|何|か/gu;
+/**
+ * 頼みの段落が、ほかの段落を指すだけの頼みか（「この記事の主張を調べて欲しい」「上記が本当か調べて」「これについて調べて」）。
+ * 指す語として数えるのは、URLを含まない1行だけの段落の先頭にあるものだけ（段落の途中の「その製品」や続きの行は、同じ段落の中を指す）。
+ * 指した先を外す言い方（「その件とは別に」）は指していない。指す語を除いても調べる中身が残るもの（「これについてUPSの観点で」）は、指すだけの頼みではない。
+ */
+export function memoResearchPointsOnly(paragraph: string): boolean {
+  const body = paragraph.trim(), pointer = POINTER.exec(body);
+  if (!pointer || DISMISS.test(body) || body.includes('\n') || /https?:\/\//i.test(body)) return false;
+  // 残りがかなだけ（「どうするのがいいか」「よろしく」）なら、調べる中身はない。
+  return !/[\p{Script=Han}\p{Script=Katakana}A-Za-z0-9Ａ-Ｚａ-ｚ０-９]/u.test(subjectRest(body.slice(pointer[0].length).replace(ASPECT, '')));
+}
 /**
  * メモから、エージェントへ渡す依頼の文を作る。頼みを書いた段落（空行で区切る）が500文字までならその段落、長ければ頼みの前を多めに含めて500文字にする。
- * 段落に調べる中身がないとき（「これ調べて欲しい」だけの段落）と、ほかの段落を指して頼んだときは、すぐ前の段落（「以下の」なら、すぐ後の段落）を足す。
- * 頼みの段落が見つからないときだけ、500文字までのメモは全体を、長いメモは頼みの前の500文字を使う。
+ * メモのほかの段落は、指して頼んだときも渡さない（ほかの段落を指すだけの頼みは、memoResearchRequestで依頼にしない）。
  */
 export function memoResearchQuestion(text: string, match: { index: number; length: number }): string {
   const window = (from: number, to: number) => {
@@ -143,25 +186,15 @@ export function memoResearchQuestion(text: string, match: { index: number; lengt
   if (paragraph) {
     const body = paragraph[0].trim();
     if (body.length > RESEARCH_QUESTION_CHARS) return window(paragraph.index, paragraph.index + paragraph[0].length);
-    // 頼みの段落にURLがあるときと、頼みの後に同じ段落の行が続くとき（「この記事を調べて」の次の行にURL、「以下の条件で」の次の行に箇条書き）は、
-    // 指した先は段落の中にある。
-    const below = POINTS_BELOW.test(body), pointer = POINTER.test(body) && !DISMISS.test(body) && !body.includes('\n') && !/https?:\/\//i.test(body), subject = memoResearchHasSubject(body);
-    if (subject && !pointer) return body;
-    // 段落に調べる中身がないときと、「これについて」「上の記事を」のようにほかの段落を指して頼んだときは、指した先もいるので、
-    // すぐ前の段落（「以下の」「下記の」「下の」なら、すぐ後の段落）を足す。メモのほかの段落は渡さない。指す向きがある頼みは、その向きに段落がなければ
-    // 足さない（逆の向きの段落は指していない）。逆の向きを見るのは、中身のない「これ調べて」が先頭の段落のときだけ。
-    const at = paragraphs.indexOf(paragraph);
-    const neighbor = paragraphs[below ? at + 1 : at - 1] ?? (pointer ? undefined : paragraphs[below ? at - 1 : at + 1]);
-    if (!neighbor) return body;
-    const room = RESEARCH_QUESTION_CHARS - body.length - 2, other = neighbor[0].trim();
-    if (room <= 0) return body;
-    // 長い段落は、頼みの段落に近い側を残す。
-    const near = other.length <= room ? other : neighbor.index < paragraph.index ? sliceWhole(other, other.length - room, other.length).trim() : sliceWhole(other, 0, room).trim();
-    if (!near) return body;
-    return neighbor.index < paragraph.index ? `${near}\n\n${body}` : `${body}\n\n${near}`;
+    // 見出しの「調べて:」「#調べて」だけの段落なら、見出しの後の最初の段落までを頼みとする（「調べて:\n\nUPSの選び方」）。
+    if (paragraph === paragraphs[0] && HEAD.test(text) && !memoResearchHasSubject(body)) {
+      const next = paragraphs.find(p => p.index > paragraph.index);
+      if (next) return sliceWhole(`${body}\n\n${next[0].trim()}`, 0, RESEARCH_QUESTION_CHARS).trim();
+    }
+    return body;
   }
-  const whole = text.trim();
-  return whole.length <= RESEARCH_QUESTION_CHARS ? whole : window(0, text.length);
+  // 頼みが段落の中にない（空白だけのまとまりの中の頼み）ことはふつうないが、そのときも頼みの行から先だけを使う。
+  return window(text.lastIndexOf('\n', match.index - 1) + 1, text.length);
 }
 
 export interface MemoResearchInput {
@@ -178,9 +211,10 @@ export function memoResearchRequest(config: Pick<HubConfig, 'research' | 'privac
   if (!settings.enabled || settings.fromMemos === false || memo.research === false) return undefined;
   if (memo.reference === true || memo.meta?.research_id !== undefined || memo.meta?.capture_mode === 'guided') return undefined;
   if (memo.research === true) {
-    // 本人がメモごと調べると選んだときは、頼みの言い方があればその段落、なければメモ全体（長ければ先頭の500文字）を渡す。
-    const match = memoResearchMatch(memo.text);
-    const question = match ? memoResearchQuestion(memo.text, match) : sliceWhole(memo.text.trim(), 0, RESEARCH_QUESTION_CHARS).trim();
+    // 本人がメモごと調べると選んだときは、頼みの言い方があればその段落、なければ（または頼みの段落に調べる中身がない・ほかの段落を指すだけなら）
+    // メモ全体（長ければ先頭の500文字）を渡す。
+    const match = memoResearchMatch(memo.text), paragraph = match ? memoResearchQuestion(memo.text, match) : undefined;
+    const question = paragraph !== undefined && !memoResearchPointsOnly(paragraph) && memoResearchHasSubject(paragraph.replace(/\[伏せ字:[^\]]*\]/g, '')) ? paragraph : sliceWhole(memo.text.trim(), 0, RESEARCH_QUESTION_CHARS).trim();
     return question ? question : undefined;
   }
   // AIや道具が書いたメモ（作業ツールの名前・gitの下書きの印があるもの）は、本人の頼みではないので言い方では見分けない。
@@ -188,7 +222,8 @@ export function memoResearchRequest(config: Pick<HubConfig, 'research' | 'privac
   const match = memoResearchMatch(memo.text);
   if (!match) return undefined;
   const question = memoResearchQuestion(memo.text, match);
-  // 伏せ字（[伏せ字:APIキー]）は調べる中身に数えない。
+  // ほかの段落を指すだけの頼み（「この記事の主張を調べて欲しい」）は、ほかの段落を渡さないので依頼にしない。伏せ字（[伏せ字:APIキー]）は調べる中身に数えない。
+  if (memoResearchPointsOnly(question)) return undefined;
   return memoResearchHasSubject(question.replace(/\[伏せ字:[^\]]*\]/g, '')) ? question : undefined;
 }
 /** Writerロックを持つ呼び出し元（メモの保存）から使う。頼みのメモなら調べ待ちの依頼を記録し、その依頼IDを返す。 */
