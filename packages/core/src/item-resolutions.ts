@@ -2,7 +2,7 @@ import { itemTitleSchema } from './item-titles.js';
 import { z } from 'zod';
 import { foldEntrySchema, foldProposalSchema } from './item-folds.js';
 import { DECLINED_LISTED_MAX, declinedEntrySchema } from './candidate-decline-fields.js';
-import { projectCurrentIdSchema, projectCurrentLinesSchema } from './project-current.js';
+import { projectCurrentIdSchema, projectCurrentLineSchema, projectCurrentLinesSchema } from './project-current.js';
 import { decidedSchema } from './item-decided-fields.js';
 import { nowItemQuestionSchema } from './item-question-fields.js';
 import { ulid } from 'ulid';
@@ -123,7 +123,9 @@ export const nowItemsSchema = z.object({ schema_version: z.literal(1), project: 
   // 本人が「やらない」と断った候補（candidate-declines.ts。新しい順）。断った候補がない置き場と、旧版の一覧にはない。
   declined: z.array(declinedEntrySchema).max(DECLINED_LISTED_MAX).optional(),
   // 本人が書いた現在地（project-current.ts）。書いていないプロジェクトと、旧版の一覧にはない。
-  current: z.object({ id: projectCurrentIdSchema, lines: projectCurrentLinesSchema.min(1), written_at: z.string().datetime({ offset: true }) }).strict().optional() }).strict();
+  current: z.object({ id: projectCurrentIdSchema, lines: projectCurrentLinesSchema.min(1), written_at: z.string().datetime({ offset: true }) }).strict().optional(),
+  // メモからAIがまとめた現在地の下書き（current-drafts.ts。未確認）。input_idsはもとのメモ。出す下書きのないプロジェクトと、旧版の一覧にはない。
+  current_draft: z.object({ created_at: z.string().datetime({ offset: true }), lines: z.array(z.object({ text: projectCurrentLineSchema, input_ids: z.array(inputIdSchema).min(1).max(5) }).strict()).min(1).max(3) }).strict().optional() }).strict();
 export type NowItems = z.infer<typeof nowItemsSchema>;
 
 /**

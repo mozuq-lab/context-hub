@@ -112,9 +112,11 @@ export async function setProjectCurrent(config: HubConfig, request: ProjectCurre
     // 統合済みのプロジェクトは統合先として読むため、現在地も統合先で書く。
     assertNotMerged(projects, r.projectId);
     const last = lastRecord(records, projects, r.projectId), current = last?.lines.length ? last : undefined, on = (iso: string) => localDate(iso, config);
-    const same = last !== undefined && isDeepStrictEqual(last.lines, lines) && (!lines.length || on(last.written_at) === on(writtenAt));
+    // AIがまとめた下書き（current-drafts.ts）を出しているときは、何も書いていなくても下げられる（その下書きを出さなくなる）。同じ日の同じ文の書き直しも、下書きを片付けるので記録する。
+    const { readNowItems } = await import('./item-resolutions.js'), draft = await readNowItems(vault, r.projectId).then(i => i?.current_draft, () => undefined), drafted = draft !== undefined && Date.parse(draft.created_at) < Date.parse(writtenAt);
+    const same = !drafted && last !== undefined && isDeepStrictEqual(last.lines, lines) && (!lines.length || on(last.written_at) === on(writtenAt));
     if (same && r.sourceEventId) return result(last, true);
-    if (same || (!lines.length && !current)) throw new ProjectChangeError('unchanged', lines.length ? '現在地は、同じ日に書いたものと同じです' : 'このプロジェクトに、下げる現在地はありません');
+    if (same || (!lines.length && !current && !drafted)) throw new ProjectChangeError('unchanged', lines.length ? '現在地は、同じ日に書いたものと同じです' : 'このプロジェクトに、下げる現在地はありません');
     if ((current?.id ?? null) !== r.base) throw new ProjectChangeError('changed', '現在地は、確かめた後に別の端末などで書き直されています。同期して今の現在地を確かめてから、もう一度書いてください');
     const record: ProjectCurrentRecord = {
       schema_version: 1, id: `PCU-${ulid()}`, project_id: r.projectId, lines, base: r.base, written_at: writtenAt,

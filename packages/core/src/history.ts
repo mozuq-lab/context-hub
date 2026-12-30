@@ -146,7 +146,7 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
   // 本人が書いた現在地。書くたびに全文を載せる（上限があるため切り詰めない）。行は「 / 」でつなぐ。
   // 状態や節目と同じく、記録したプロジェクトの経緯にだけ載せる（統合元で書いた文は統合元の経緯に残る）。
   for (const r of sources.currents.filter(r => r.project_id === id)) {
-    events.push({ at: r.written_at, order: 1, line: `- ${day(r.written_at)} ${r.lines.length ? `本人が現在地を${r.base ? '書き直した' : '書いた'}: ${plain(r.lines.join(' / '))}` : '本人が書いた現在地を下げた'}（${r.id}）` });
+    events.push({ at: r.written_at, order: 1, line: `- ${day(r.written_at)} ${r.lines.length ? `本人が現在地を${r.base ? '書き直した' : '書いた'}: ${plain(r.lines.join(' / '))}` : r.base ? '本人が書いた現在地を下げた' : '本人が現在地の下書き（AIのまとめ）を下げた'}（${r.id}）` });
   }
   for (const r of sources.resolutions.filter(r => r.project_id === id)) {
     // 決めたことのある解決には、選んだ選択肢か本人が書いた決めたこと・理由・見送った案を添える。

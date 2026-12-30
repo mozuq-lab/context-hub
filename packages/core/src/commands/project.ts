@@ -295,14 +295,14 @@ function concernCommand(project: Command, config: LoadConfig): void {
 function currentCommand(project: Command, config: LoadConfig): void {
   project.command('current <id>').description(`プロジェクトの現在地を、本人が自分の言葉で書く（${PROJECT_CURRENT_LINES}行まで・1行${PROJECT_CURRENT_LINE_CHARS}文字以内）。NOWの現在地に、本人が書いたものとして日付付きで載る。前に書いたものは経緯に残る。AIは書かず、次の一手・未解決は変えない。指定がなければ今の現在地を示す`)
     .option('--line <text>', '現在地の1行（複数指定すると、指定した順に並べる）', collect, [])
-    .option('--clear', '書いた現在地を下げる（経緯には残る）')
+    .option('--clear', '書いた現在地と、AIがまとめた下書きを下げる（書いた現在地は経緯に残る）')
     .option('--base <id>', '確かめた現在地の記録のID（今の記録と違えば書かない。省くと今の記録に続けて書く）')
     .option('--confirm', '現在地を確認した本人による変更（変えるときに必要）')
     .action(async (id, opts) => {
       const c = await config(), lines = opts.line as string[], projects = await readProjects(c);
       if (!projects.some(p => p.id === id)) throw new Error('プロジェクトが見つかりません');
       const current = effectiveProjectCurrent((await readProjectCurrents(new Vault(c))).records, projects, id);
-      if (!lines.length && !opts.clear) { output({ projectId: id, currentId: current?.id ?? null, lines: current?.lines ?? [], writtenAt: current?.written_at ?? null }); return; }
+      if (!lines.length && !opts.clear) { const draft = (await readNowItems(new Vault(c), id))?.current_draft; output({ projectId: id, currentId: current?.id ?? null, lines: current?.lines ?? [], writtenAt: current?.written_at ?? null, ...(draft ? { draft: { createdAt: draft.created_at, lines: draft.lines.map(l => ({ text: l.text, inputIds: l.input_ids })) } } : {}) }); return; }
       if (lines.length && opts.clear) throw new Error('--lineと--clearは同時に指定できません');
       if (lines.some(l => !splitProjectCurrent(l).length)) throw new Error('--lineが空です（下げるときは--clearを使います）');
       if (!opts.confirm) throw new Error('現在地を書くときは--confirmを指定してください');

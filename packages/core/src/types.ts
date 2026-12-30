@@ -26,6 +26,8 @@ export interface HubConfig {
   intake?: { archiveAfterDays: number | null };
   /** 似た行のまとめで、言い換えをAIに判定させる設定（item-dedupe.ts）。省略時は既定値（有効）。 */
   dedupe?: { enabled: boolean; timeoutSec: number; maxRows: number };
+  /** 現在地の下書きをAIに作らせる設定（current-drafts.ts）。省略時は既定値（有効・7日に1回まで）。 */
+  currentDraft?: { enabled: boolean; intervalDays: number; timeoutSec: number };
   /**
    * 週次の統合。たまったメモをモデルがまとめて読み、メモ1件を読むだけでは分からないこと（つながり・考えの変化・止まっている意図・次の一手・問い）を返す。
    * 既定では無効。有効にすると、cycleがintervalDaysごとに1回だけ実行する。モデルの接続先はorganize.llmを使い、思考の深さ（thinking）は整理と別に決める。

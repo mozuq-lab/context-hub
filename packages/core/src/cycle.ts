@@ -12,6 +12,7 @@ import { nowItemsPath } from './item-resolutions.js';
 import { readProjects,inspectProjects } from './projects.js';
 import { nowActivitiesOutdated,nowOutcomeOutdated,projectCurrentsOutdated,rebuildNow } from './views.js';
 import { runSynthesis,type SynthesisOutcome } from './synthesis.js';
+import { runCurrentDrafts,type CurrentDraftOutcome } from './current-drafts.js';
 import { applyFoldsOnce,runItemDedupe,type DedupeOutcome } from './item-dedupe.js';
 import { answerPending,type AnswerPendingResult } from './ask.js';
 import { researchPending,researchSettings,type ResearchPendingResult } from './research.js';
@@ -20,7 +21,7 @@ import { userFacingError } from './error-message.js';
 import { BACKGROUND_LOCK_WAIT_MS,Vault,waitingForLocks } from './storage.js';
 import { markCycleFinished,markCycleStarted,type RunFailure,type RunFailurePart } from './run-status.js';
 import type { HubConfig,LlmClient } from './types.js';
-export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 似た行の判定（言い換えのまとめ）。モデルを呼んだときだけ入る。 */ dedupe?:DedupeOutcome|{error:string}; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 調べてまとめるの調べ待ちを調べた結果。設定で有効にし、調べ待ちがあったときだけ入る。 */ research?:ResearchPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; /** メモに書いた #タグ の一覧。書き直した・消したときだけ入る。 */ tags?:TagsWrite|{error:string}; /** 受け付けた古い依頼のまとめ。設定で有効にし、まとめたか止めたときだけ入る。 */ archive?:IntakeArchiveResult|{skipped:string}|{error:string}; dryRun:boolean }
+export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; /** 現在地の下書き（モデルを呼んだ回だけ）。 */ currentDraft?:CurrentDraftOutcome|{error:string}; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 似た行の判定（言い換えのまとめ）。モデルを呼んだときだけ入る。 */ dedupe?:DedupeOutcome|{error:string}; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 調べてまとめるの調べ待ちを調べた結果。設定で有効にし、調べ待ちがあったときだけ入る。 */ research?:ResearchPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; /** メモに書いた #タグ の一覧。書き直した・消したときだけ入る。 */ tags?:TagsWrite|{error:string}; /** 受け付けた古い依頼のまとめ。設定で有効にし、まとめたか止めたときだけ入る。 */ archive?:IntakeArchiveResult|{skipped:string}|{error:string}; dryRun:boolean }
 export interface CycleExtras {
  /** 週次の統合に使うモデル。思考の深さを整理と分けるには、synthesisLlmConfigの設定で作ったクライアントを渡す。省略時は整理と同じllmを使う。 */ synthesisLlm?:LlmClient;
  /** 記録に聞くに使うモデル。出力の上限を答えに合わせるには、askLlmConfigの設定で作ったクライアントを渡す。省略時は整理と同じllmを使う。 */ askLlm?:LlmClient;
@@ -40,11 +41,12 @@ export function cycleOutcome(result:CycleResult):{empty:boolean;failed:boolean}{
  const failures=cycleFailures(result),derivedFailed=failures.some(f=>(['ask','research','history','references','people','archive','git'] as RunFailurePart[]).includes(f.part));
  const synthesized=result.synthesis!==undefined&&('error' in result.synthesis||result.synthesis.ran);
  const deduped=result.dedupe!==undefined&&('error' in result.dedupe||result.dedupe.status==='failed'||result.dedupe.folded>0);
+ const drafted=result.currentDraft!==undefined&&('error' in result.currentDraft||result.currentDraft.status==='failed'||result.currentDraft.drafted>0);
  const answered=(result.ask!==undefined&&!('error' in result.ask)&&(result.ask.answered>0||result.ask.failed>0))||(result.research!==undefined&&!('error' in result.research)&&(result.research.done>0||result.research.failed>0));
  // 試し実行（--dry-run）は何も処理しないので、受け付ける・整理する予定のものがあれば空とはしない。
  const planned=result.organize.dryRun&&(result.organize.inputIds.length>0||!!result.organize.recovered||result.intake.requestIds.length>0);
  const empty=!planned&&!result.intake.blocked&&!result.intake.accepted&&!result.intake.rejected&&!result.organize.processed&&!result.organize.failed
-  &&!result.intake.conflicts.length&&!result.dashboard?.conflict&&!result.digest?.conflict&&!result.git?.created.length&&!synthesized&&!deduped&&!answered&&!derivedFailed;
+  &&!result.intake.conflicts.length&&!result.dashboard?.conflict&&!result.digest?.conflict&&!result.git?.created.length&&!synthesized&&!deduped&&!drafted&&!answered&&!derivedFailed;
  return{empty,failed:failures.length>0};
 }
 /** cycleの失敗を部分ごとに挙げる（cycleOutcomeのfailedと、動作状況の記録に使う）。 */
@@ -54,6 +56,7 @@ export function cycleFailures(result:CycleResult):RunFailure[]{
  if(result.intake.blocked)failures.push({part:'intake-blocked'});
  if(result.organize.failed)failures.push({part:'organize',count:result.organize.failed});
  if(result.dedupe!==undefined&&('error' in result.dedupe||result.dedupe.status==='failed'))failures.push({part:'dedupe'});
+ if(result.currentDraft!==undefined&&('error' in result.currentDraft||result.currentDraft.status==='failed'))failures.push({part:'current-draft'});
  if(result.synthesis!==undefined&&('error' in result.synthesis||(result.synthesis.ran&&result.synthesis.status==='failed')))failures.push({part:'synthesis'});
  for(const part of ['ask','research','history','references','people','archive'] as const)if(errored(result[part]))failures.push({part});
  if(result.git?.errors.length)failures.push({part:'git',count:result.git.errors.length});
@@ -98,6 +101,9 @@ async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extr
  // 一覧の作り直しの後・HOMEの生成の前に行う。失敗してもcycleは止めない（見せた記録を残さず、次の回にもう一度渡す）。
  let dedupe:CycleResult['dedupe'];
  try{await applyFoldsOnce(config,extras.now);const done=await runItemDedupe(config,llm,extras.now?{now:extras.now}:{});if(done.ran)dedupe=done;}catch(error){dedupe={error:userFacingError(error)};}
+ // メモの増えたプロジェクトの現在地の下書き。モデルを呼ぶのは週に1回まで。失敗してもcycleは止めない（次は間隔の後）。
+ let currentDraft:CycleResult['currentDraft'];
+ try{const done=await runCurrentDrafts(config,llm,extras.now?{now:extras.now}:{});if(done.ran)currentDraft=done;}catch(error){currentDraft={error:userFacingError(error)};}
  // 設定で有効にしたときだけ、間隔ごとに週次の統合を実行する。同じcycleのふりかえりとHOMEに出せるよう、整理の後・生成の前に行う。失敗してもcycleは止めない。
  let synthesis:CycleResult['synthesis'];
  if(config.synthesis.enabled)try{synthesis=await patient(config,()=>runSynthesis(config,extras.synthesisLlm??llm,{...(extras.now?{now:extras.now}:{}),retryFailed:options.retryFailed===true}));}catch(error){synthesis={error:userFacingError(error)};}
@@ -125,7 +131,7 @@ async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extr
  // アプリから届いた調べてまとめるの依頼を調べる。設定で有効にしたときだけ。1件で数分かかるので、HOMEなどを作り終えてから行う。失敗してもcycleは止めない。
  let research:CycleResult['research'];
  if(researchSettings(config).enabled&&extras.researchAgent)try{const agent=extras.researchAgent,done=await patient(config,()=>researchPending(config,agent,extras.askLlm??llm,extras.now?{now:extras.now}:{}));if(done.done||done.failed||done.waiting||done.removed)research=done;}catch(error){research={error:userFacingError(error)};}
- return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(tags?{tags}:{}),...(archive?{archive}:{}),...(dedupe?{dedupe}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),...(research?{research}:{}),dryRun:false};
+ return{intake,organize:organized,dashboard,digest,history,references,...(people?{people}:{}),...(tags?{tags}:{}),...(archive?{archive}:{}),...(dedupe?{dedupe}:{}),...(currentDraft?{currentDraft}:{}),...(git?{git}:{}),...(synthesis?{synthesis}:{}),...(ask?{ask}:{}),...(research?{research}:{}),dryRun:false};
 }
 
 /**

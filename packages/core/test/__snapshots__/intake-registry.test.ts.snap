@@ -180,6 +180,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "line_max_chars": 100,
     "stale_days": 14
   },
+  "project_current_draft": {
+    "enabled": true,
+    "interval_days": 7
+  },
   "project_status_note": {
     "max_chars": 300,
     "max_lines": 3

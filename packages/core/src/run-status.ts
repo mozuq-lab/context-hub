@@ -18,7 +18,7 @@ const WATCH_ALIVE_MS = 5 * 60_000;
 const RECORD_LOCK_WAIT_MS = 3_000;
 const at = z.string().datetime({ offset: true }), count = z.number().int().min(0);
 /** 失敗した部分。stoppedは、cycle全体が途中のエラーで止まった回（messageに利用者向けの文）。interruptedは、終わる前に止められた回（制限時間・再起動など）。 */
-export const runFailureParts = ['intake', 'intake-blocked', 'organize', 'dedupe', 'synthesis', 'ask', 'research', 'git', 'history', 'references', 'people', 'archive', 'stopped', 'interrupted'] as const;
+export const runFailureParts = ['intake', 'intake-blocked', 'organize', 'dedupe', 'current-draft', 'synthesis', 'ask', 'research', 'git', 'history', 'references', 'people', 'archive', 'stopped', 'interrupted'] as const;
 export type RunFailurePart = typeof runFailureParts[number];
 const failureSchema = z.object({ part: z.enum(runFailureParts), count: count.optional(), message: z.string().max(500).optional() }).strict();
 export type RunFailure = z.infer<typeof failureSchema>;
