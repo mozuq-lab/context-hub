@@ -11,7 +11,7 @@ import { join } from 'node:path';
 export const generated = [
   /^(HOME|REVIEW|DIGEST|POLICY)\.md$/,
   /^10_projects\/[^/]+\/(NOW|HISTORY|REFERENCES|POLICY)\.md$/,
-  /^40_people\/[^/]+\.md$/,
+  /^40_people\/(?:[^/]+|[^/]+\/SUMMARY)\.md$/,
   /^90_system\/(now-items|now-generated|policies|people)\/[^/]+\.json$/,
   /^90_system\/periods\/\d{4}-\d{2}\.json$/,
   /^90_system\/(folds\/checked|review\/index|item-flow|intake-features|now-day-starts|unassigned-actions|someday|idea-index|references|item-titles|record-links|project-keyword-hints|wait-replies|decisions|mixed-memos|weekly-review|tags|mcp-access|run-status)\.json$/,
