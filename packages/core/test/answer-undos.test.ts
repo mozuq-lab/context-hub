@@ -559,10 +559,12 @@ test('別のプロジェクトへ引き取った後に同じ文面の行が出�
 });
 
 test('毎月末の定例は、丸めた回を挟んでも日の指定ごと戻る', async () => {
-  const { config, item, key } = await hub(), repeat = { unit: 'month', every: 1 } as const;
-  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2027-01-31', reviewAfter: null, repeat, source: 'cli' });
+  // 次の年の1月末・2月末・3月末。
+  const { config, item, key } = await hub(), repeat = { unit: 'month', every: 1 } as const, year = Number(todayIn(config).slice(0, 4)) + 1;
+  const dues = [`${year}-01-31`, addDays(`${year}-03-01`, -1), `${year}-03-31`];
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: dues[0]!, reviewAfter: null, repeat, source: 'cli' });
   const start = (await item('請求書を出す')).schedule!, rounds = [];
-  for (const due of ['2027-01-31', '2027-02-28', '2027-03-31']) rounds.push(await finish(config, 'hub', key, due));
+  for (const due of dues) rounds.push(await finish(config, 'hub', key, due));
   for (const round of rounds.reverse()) { await undoAnswer(config, { answerId: round.occurrenceId, ...NONE }); await pause(); }
   expect((await item('請求書を出す')).schedule).toEqual({ ...start, id: expect.any(String) });
 });

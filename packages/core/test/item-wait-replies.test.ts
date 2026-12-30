@@ -15,6 +15,8 @@ import { setItemWait } from '../src/item-waits.js';
 import { setPerson } from '../src/people.js';
 import { mergeProjects } from '../src/project-merges.js';
 import { hash } from '../src/storage.js';
+import { ulid } from 'ulid';
+import { readEffectiveInputs } from '../src/effective-inputs.js';
 import { buildWaitReplies, computeWaitReplies, dismissWaitReply, readWaitReplies, waitRepliesPath } from '../src/item-wait-replies.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -170,3 +172,16 @@ function encodeTime(ms: number): string {
   for (let i = 0; i < 10; i++) { out = alphabet[ms % 32]! + out; ms = Math.floor(ms / 32); }
   return out;
 }
+
+test('0時すぎに付けた連絡待ちは、頼んだ日を暦の日付で書いた前の版の記録でも、付けた後のメモから返事を探す', async () => {
+  const at = (value: string) => new Date(`${value}:00+09:00`);
+  for (const since of ['2026-11-12', '2026-11-11']) {
+    const { config, vault, estimate } = await fixture();
+    const id = `WAIT-${ulid(at('2026-11-12T01:00').getTime())}`, item = (await readNowItems(vault, 'hub'))!.items.find(i => i.key === estimate)!;
+    const found = async () => buildWaitReplies(config, { waiting: [{ scope: 'hub', item: { ...item, waiting: { id, who: '田中さん', since } } }], effective: await readEffectiveInputs(config), people: [], dismissals: [] }, clock).replies.map(r => r.excerpt);
+    await memo(config, '田中さんから見積もり（付ける前）', at('2026-11-12T00:30').toISOString());
+    expect(await found()).toEqual([]);
+    await memo(config, '田中さんから見積もり（同じ夜）', at('2026-11-12T02:00').toISOString());
+    expect(await found()).toEqual(['田中さんから見積もり（同じ夜）']);
+  }
+});

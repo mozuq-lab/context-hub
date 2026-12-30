@@ -39,7 +39,7 @@ export type SomedayReviewAction = typeof somedayReviewActions[number];
 export const somedayReviewIdSchema = z.string().regex(/^SDR-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const somedayReviewSchema = z.object({
   schema_version: z.literal(1), id: somedayReviewIdSchema, target: z.enum(somedayTargets), target_id: z.string().min(1).max(100), action: z.enum(somedayReviewActions),
-  /** 本人が判断した日（設定のタイムゾーンでの暦日）。 */
+  /** 本人が判断した日（設定の1日の区切りで数えた日）。 */
   on: scheduleDateSchema,
   /** 休止中のプロジェクトの、次に再開を考える日（project-resumes.ts。nullは日を外した。省いた記録は日を決めていない見直し）。 */
   resume_on: scheduleDateSchema.nullable().optional(),

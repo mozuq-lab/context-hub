@@ -22,7 +22,7 @@ export const PROGRESS_NOTE_CHARS = 80;
 /** どこまで進んだかのひとこと。1行で、制御文字を含めず、前後に空白を付けない。 */
 export const progressNoteSchema = z.string().min(1, 'ひとことが空です').max(PROGRESS_NOTE_CHARS, `ひとことは${PROGRESS_NOTE_CHARS}文字以内にしてください`)
   .regex(/^[^\p{Cc}\u2028\u2029]+$/u, 'ひとことは1行で書いてください').refine(v => v.trim() === v, 'ひとことの前後に空白は付けられません');
-/** 印の全体。sinceは始めた日（設定のタイムゾーンでの暦日）、noteはどこまで進んだか（任意）。 */
+/** 印の全体。sinceは始めた日（設定の1日の区切りで数えた日）、noteはどこまで進んだか（任意）。 */
 export const itemProgressSchema = z.object({ since: scheduleDateSchema, note: progressNoteSchema.optional() }).strict();
 export type ItemProgress = z.infer<typeof itemProgressSchema>;
 
@@ -46,7 +46,7 @@ export const progressPath = (id: string) => `${progressDir}/${id}.json`;
 export const progressCleared = (r: Pick<ItemProgressRecord, 'progress'>) => r.progress === null;
 const sameProgress = (a: ItemProgress | null, b: ItemProgress | null) => a === null ? b === null : b !== null && a.since === b.since && a.note === b.note;
 
-/** 項目一覧（now-items）に載せる取りかかり中の印。idは効いている記録、updatedはその記録を書いた日（設定のタイムゾーンでの暦日）。 */
+/** 項目一覧（now-items）に載せる取りかかり中の印。idは効いている記録、updatedはその記録を書いた日（設定の1日の区切りで数えた日）。 */
 export interface NowItemProgress { id: string; since: string; updated: string; note?: string }
 
 /**

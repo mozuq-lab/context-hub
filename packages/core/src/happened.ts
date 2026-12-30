@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { calendarDate, localDate, type DayRule } from './day-rule.js';
+import { DAY_START_MAX, calendarDate, localDate, type DayRule } from './day-rule.js';
 
 /**
  * 出来事の日付（happened_on）。昨日の会議を今日書くように、本人が後から記録したメモの「いつのことか」。
@@ -55,6 +55,12 @@ export function happenedOnMessage(reason: { cause: HappenedOnProblem; max_days: 
 /** 記録した日（0時から区切りの時刻までは、暦の日付も）と同じ出来事の日付は、指定がないのと同じに扱う（原文に余計な欄を作らない）。 */
 export function effectiveHappenedOn(happenedOn: string | undefined, recordedAt: string, rule: DayRule): string | undefined {
   return happenedOn !== undefined && happenedOn !== localDate(recordedAt, rule) && happenedOn !== calendarDate(recordedAt, rule.timezone) ? happenedOn : undefined;
+}
+
+/** 保存済みの原文の出来事の日付が、依頼のとおりか。保存した後に1日の区切りが変わっていても、同じ依頼とみなす（停止の後の再送のため）。 */
+export function happenedOnMatches(saved: string | undefined, requested: string | undefined, recordedAt: string, rule: DayRule): boolean {
+  if (saved !== undefined || requested === undefined) return saved === requested;
+  return requested === calendarDate(recordedAt, rule.timezone) || requested === localDate(recordedAt, { ...rule, dayStartHour: DAY_START_MAX });
 }
 
 /**

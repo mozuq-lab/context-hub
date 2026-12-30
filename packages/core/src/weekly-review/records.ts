@@ -6,7 +6,7 @@ import { scheduleDateSchema } from '../item-schedules.js';
 export const weeklyReviewIdSchema = z.string().regex(/^WRV-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const weeklyReviewRecordSchema = z.object({
   schema_version: z.literal(1), id: weeklyReviewIdSchema,
-  /** 本人が見直しを終えた日（設定のタイムゾーンでの暦日）。 */
+  /** 本人が見直しを終えた日（設定の1日の区切りで数えた日）。 */
   on: scheduleDateSchema,
   source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
 }).strict();

@@ -36,11 +36,11 @@ test('確かめる日時は、どれも今より後で、名前か、タイム�
   const at = (name: string, now: string) => label(parseMoment(name, Date.parse(now)));
   const now = '2026-12-25T05:45:00Z';
   expect(Object.fromEntries(Object.keys(moments).map(name => [name, at(name, now)]))).toEqual({
-    'next-week': '2027-01-01 14:45', 'next-month': '2027-01-24 14:45', 'jst-morning': '2026-12-26 00:30', 'month-end': '2026-12-31 12:00', 'new-year': '2027-01-01 00:30', 'leap-day': '2028-02-29 12:00',
+    'next-week': '2027-01-01 14:45', 'next-month': '2027-01-24 14:45', 'jst-morning': '2026-12-26 00:30', 'month-end': '2026-12-31 12:00', 'new-year-night': '2027-01-01 00:30', 'new-year': '2027-01-01 04:30', 'leap-day': '2028-02-29 12:00',
   });
   // 日本時間では翌日・翌月・翌年になっている時刻でも、日本時間で数える。
   expect(at('jst-morning', '2026-12-31T16:00:00Z')).toBe('2027-01-02 00:30');
-  expect(at('new-year', '2026-12-31T16:00:00Z')).toBe('2028-01-01 00:30');
+  expect(at('new-year', '2026-12-31T16:00:00Z')).toBe('2028-01-01 04:30');
   expect(at('month-end', '2027-01-31T04:00:00Z')).toBe('2027-02-28 12:00');
   expect(at('leap-day', '2028-02-29T04:00:00Z')).toBe('2032-02-29 12:00');
   expect(parseMoment('2027-01-01T00:30+09:00', 0)).toBe(Date.parse('2026-12-31T15:30:00Z'));

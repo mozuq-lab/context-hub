@@ -94,12 +94,20 @@ export async function readClientPreferences(vault: Vault): Promise<ClientPrefere
   return clientPreferencesSchema.parse(JSON.parse(raw));
 }
 
+/** 記録の一部が読めないときに、読めるまとまりだけを引き継ぐ（1日の区切りのように、本体の動きが変わる好みを黙って消さないため）。 */
+async function readableGroups(vault: Vault): Promise<ClientPreferences> {
+  let groups: Record<string, unknown> = {};
+  try { groups = Object(JSON.parse((await vault.read(clientPreferencesPath)) ?? 'null')?.groups) as Record<string, unknown>; } catch { /* JSONとして読めなければ、何も引き継げない。 */ }
+  const kept = preferenceGroups.flatMap(g => { const parsed = storedEntry(valueSchemas[g]).safeParse(groups[g]); return parsed.success ? [[g, parsed.data] as const] : []; });
+  return clientPreferencesSchema.parse({ schema_version: 1, groups: Object.fromEntries(kept) });
+}
+
 export interface PreferencesRequest { payload: PreferencesPayload; source: string; sourceEventId: string; now?: Date }
 export interface PreferencesResult { applied: PreferenceGroup[]; deduped: boolean }
 /**
  * 好みのまとまりを、記録より新しいものだけ書き換える。同じ日時なら先に届いた方を残す。
  * ひな形に秘密情報らしい文字列があれば、どのまとまりも書かずに断る（同期するファイルへ広げないため）。
- * 記録が壊れているときは、届いたまとまりだけで作り直す（好みは端末にも残っているため）。
+ * 記録が壊れているときは、読めるまとまりと届いたまとまりだけで作り直す（好みは端末にも残っているため）。
  */
 export async function setClientPreferences(config: HubConfig, request: PreferencesRequest): Promise<PreferencesResult> {
   const payload = preferencesPayloadSchema.parse(request.payload), vault = new Vault(config), now = request.now ?? new Date();
@@ -110,7 +118,7 @@ export async function setClientPreferences(config: HubConfig, request: Preferenc
   }
   return vault.withLock(async () => {
     let current: ClientPreferences;
-    try { current = (await readClientPreferences(vault)) ?? { schema_version: 1, groups: {} }; } catch { current = { schema_version: 1, groups: {} }; }
+    try { current = (await readClientPreferences(vault)) ?? { schema_version: 1, groups: {} }; } catch { current = await readableGroups(vault); }
     // 同じ受付IDの再送（書いた後、受領記録の前に停止したとき）は、書き直さずに前の結果を返す。
     // 時計の進んだ端末の日時は受け付けた時刻に丸めるため、再送で比べ直すと、その間に届いた新しい変更を巻き戻してしまう。
     const stored = preferenceGroups.filter(g => current.groups[g]?.request_id === request.sourceEventId);

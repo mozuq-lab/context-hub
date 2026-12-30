@@ -401,8 +401,8 @@ Options:
                   knowledge, now, reference, done）
   --tag <tag>     本文にこの #タグ を含む元のメモ・作業要約だけ（訂正があれば最新の訂正の本文で判定。# は省略可。#仕事 は #仕事/会議
                   も含む）
-  --since <date>  この日付（YYYY-MM-DD、JST）または日時以降
-  --until <date>  この日付（YYYY-MM-DD、JST）または日時以前
+  --since <date>  この日付（YYYY-MM-DD、JST。1日の区切りから）または日時以降
+  --until <date>  この日付（YYYY-MM-DD、JST。1日の区切りまで）または日時以前
   --sort <order>  並び順。検索語がなければnewest (choices: "relevance", "newest")
   --limit <n>     表示件数（1〜200、既定50）
   --offset <n>    先頭から飛ばす件数

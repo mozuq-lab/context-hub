@@ -8,13 +8,14 @@ import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { loadConfig } from '../src/config.js';
 import { calendarDate, localDate, todayIn } from '../src/day-rule.js';
-import { applyDayStart } from '../src/day-start.js';
+import { applyDayStart, nowDayStartsPath } from '../src/day-start.js';
 import { clientPreferencesPath, setClientPreferences } from '../src/client-preferences.js';
 import { ingest, readIntakeReceipts, INTAKE_FEATURES_PATH } from '../src/intake.js';
-import { happenedOnProblem } from '../src/happened.js';
+import { happenedOnMatches, happenedOnProblem } from '../src/happened.js';
 import { readNowItems } from '../src/item-resolutions.js';
 import { completeOccurrence, readItemOccurrences, setItemSchedule } from '../src/item-schedules.js';
 import { rebuildDashboard } from '../src/dashboard.js';
+import { rebuildNow } from '../src/views.js';
 import { dayView } from '../src/day-view.js';
 import { setItemProgress } from '../src/item-progress.js';
 const roots: string[] = [];
@@ -126,16 +127,70 @@ test('区切りが変わったら、項目一覧に書いた日付も次のHOME�
   const before = await generated();
   await rebuildDashboard(config);
   expect(await generated()).toBe(before);
-  // 区切りを知らない前の版が書いた機能一覧からの更新でも、1回だけ作り直す。
-  const features = JSON.parse((await vault.read(INTAKE_FEATURES_PATH))!);
-  delete features.day_start;
-  await vault.write(INTAKE_FEATURES_PATH, JSON.stringify(features));
-  await new Promise(resolve => setTimeout(resolve, 5));
-  await rebuildDashboard(config);
+  // 区切りを知らない前の版が作った項目一覧（どの区切りで数えたかの記録がない・生成時点が合わない）は、1回だけ作り直す。
+  const later = () => new Promise(resolve => setTimeout(resolve, 5));
+  await vault.remove(nowDayStartsPath);
+  await later(); await rebuildDashboard(config);
   const after = await generated();
   expect(after).not.toBe(before);
+  await vault.write(path, after.replace(/"generated_at":"[^"]+"/, '"generated_at":"2026-11-20T00:00:00.000Z"'));
   await rebuildDashboard(config);
-  expect(await generated()).toBe(after);
+  const again = await generated();
+  expect(again).not.toContain('"generated_at":"2026-11-20T00:00:00.000Z"');
+  await later(); await rebuildDashboard(config);
+  expect(await generated()).toBe(again);
+});
+
+test('定義の不正や、処理の途中の区切りの変更で数え直せなかったNOWも、後のHOMEの作り直しで数え直す', async () => {
+  const { config, vault } = await fixture(), hours = async () => JSON.parse((await vault.read(nowDayStartsPath))!).projects.hub.hour;
+  await rebuildDashboard(config);
+  expect(await hours()).toBe(4);
+  // 定義が不正な間に区切りが変わり、機能一覧だけが新しくなっても、定義を直した後に数え直す。
+  await vault.write('10_projects/broken/project.md', '---\nid: broken\n---\n');
+  await setClientPreferences(config, { payload: day(1, '2026-11-21T01:00:00Z'), source: 'flutter', sourceEventId: 'REQ-1' });
+  await rebuildDashboard(config);
+  expect(await hours()).toBe(4);
+  await vault.remove('10_projects/broken/project.md');
+  await rebuildDashboard(config);
+  expect(await hours()).toBe(1);
+  // 長い処理が、手元の古い区切りのままNOWを作った。
+  await rebuildNow({ ...config, dayStartHour: 4 }, 'hub');
+  expect(await hours()).toBe(4);
+  await rebuildDashboard({ ...config, dayStartHour: 4 });
+  expect(await hours()).toBe(1);
+});
+
+test('項目の記録が読めず数え直せないときも、HOMEは作って知らせる', async () => {
+  const { config, vault } = await fixture();
+  await vault.remove(nowDayStartsPath);
+  await vault.write('90_system/item-resolutions/RES-01K5ABCDEFGHJKMNPQRSTVWXYZ.json', '{');
+  await rebuildDashboard(config);
+  expect(await vault.read('HOME.md')).toContain('今の1日の区切り（4時）で数え直せませんでした');
+  await vault.remove('90_system/item-resolutions/RES-01K5ABCDEFGHJKMNPQRSTVWXYZ.json');
+  await rebuildDashboard(config);
+  expect(await vault.read('HOME.md')).not.toContain('数え直せませんでした');
+});
+
+test('ほかの好みが読めない記録に別の好みが届いても、区切りは消えない', async () => {
+  const { config, vault } = await fixture();
+  await setClientPreferences(config, { payload: day(0, '2026-11-21T01:00:00Z'), source: 'flutter', sourceEventId: 'REQ-1' });
+  const stored = JSON.parse((await vault.read(clientPreferencesPath))!);
+  await vault.write(clientPreferencesPath, JSON.stringify({ ...stored, groups: { ...stored.groups, unknown: { value: 1 } } }));
+  await setClientPreferences(config, { payload: { schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T02:00:00Z', value: { ids: ['hub'] } } } }, source: 'flutter', sourceEventId: 'REQ-2' });
+  const groups = JSON.parse((await vault.read(clientPreferencesPath))!).groups;
+  expect(Object.keys(groups).sort()).toEqual(['day', 'pins']);
+  expect(groups.day.value).toEqual({ starts_at: 0 });
+});
+
+test('保存した後に区切りが変わっても、出来事の日付の同じ依頼は同じ原文とみなす', () => {
+  const at = jst('2026-12-02T01:00').toISOString();
+  for (const hour of [0, 4]) {
+    expect(happenedOnMatches('2026-12-01', '2026-12-01', at, rule(hour))).toBe(true);
+    expect(happenedOnMatches(undefined, '2026-12-01', at, rule(hour))).toBe(true);
+    expect(happenedOnMatches(undefined, '2026-12-02', at, rule(hour))).toBe(true);
+    expect(happenedOnMatches(undefined, '2026-11-30', at, rule(hour))).toBe(false);
+    expect(happenedOnMatches('2026-12-01', '2026-11-30', at, rule(hour))).toBe(false);
+  }
 });
 
 test('まだVaultがなくても、設定の区切りのまま読み込める', async () => {

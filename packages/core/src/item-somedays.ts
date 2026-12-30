@@ -10,7 +10,7 @@ import { todayIn } from './day-rule.js';
  * NOWの「次の一手」「未解決」の項目を、本人が「いつかやる」へ移した記録（GTDの「いつかやる／多分やる」）。
  * 今はやらないが捨てたくもない項目を、HOMEの「次の一手」の一覧と件数から外し、「いつかやる」の一覧で定期的に見直す。
  * 期日・連絡待ちと同じく、AIは移さず本人の指定だけを記録する。原文・整理結果・解決報告は変えない。
- * sinceは移した日、reviewedは最後に見直した日（「そのまま」を選んだ日。省くと移した日）。どちらも設定のタイムゾーンでの暦日。
+ * sinceは移した日、reviewedは最後に見直した日（「そのまま」を選んだ日。省くと移した日）。どちらも設定の1日の区切りで数えた日。
  */
 export const itemSomedaySchema = z.object({ since: scheduleDateSchema, reviewed: scheduleDateSchema.optional() }).strict()
   .refine(v => v.reviewed === undefined || v.reviewed >= v.since, '見直した日は移した日より前にできません');

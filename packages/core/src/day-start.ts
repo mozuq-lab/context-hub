@@ -19,3 +19,16 @@ export async function applyDayStart<T extends HubConfig>(config: T): Promise<T> 
   } catch { /* 読めない記録は、好みとして読むところ（doctor・受付）が扱う。 */ }
   return config;
 }
+
+/** プロジェクトごとの、NOWと項目一覧の日付をどの区切りで数えたか（区切りの変わり目を見つけるための派生物。端末は読まない）。 */
+export const nowDayStartsPath = '90_system/now-day-starts.json';
+const nowDayStartsSchema = z.object({ schema_version: z.literal(1), projects: z.record(z.string(), z.object({ hour: z.number().int(), generated_at: z.string() }).strict()) }).strict();
+/** 読めない記録は空とみなす（NOWをもう一度作り直せば済むため）。 */
+export async function readNowDayStarts(vault: Vault): Promise<z.infer<typeof nowDayStartsSchema>['projects']> {
+  try { return nowDayStartsSchema.parse(JSON.parse((await vault.read(nowDayStartsPath)) ?? 'null')).projects; } catch { return {}; }
+}
+/** Writerロックを持つ呼び出し元から、項目一覧を書いた直後に使う。generatedAtは項目一覧の生成時点（この記録を書かない前の版が作り直したことも、食い違いで分かる）。 */
+export async function recordNowDayStartLocked(vault: Vault, projectId: string, hour: number, generatedAt: string): Promise<void> {
+  const projects = { ...await readNowDayStarts(vault), [projectId]: { hour, generated_at: generatedAt } };
+  await vault.write(nowDayStartsPath, JSON.stringify({ schema_version: 1, projects }) + '\n');
+}

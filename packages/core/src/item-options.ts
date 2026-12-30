@@ -32,7 +32,7 @@ export type ItemOption = z.infer<typeof itemOptionSchema>;
 /** 選択肢の並び。同じ名前の選択肢は置けない（決めるときに名前で選ぶため）。 */
 export const itemOptionListSchema = z.array(itemOptionSchema).min(ITEM_OPTIONS_MIN, `選択肢は${ITEM_OPTIONS_MIN}個以上並べてください`).max(ITEM_OPTIONS_MAX, `選択肢は${ITEM_OPTIONS_MAX}個までです`)
   .refine(list => new Set(list.map(o => o.label)).size === list.length, '同じ名前の選択肢があります');
-/** 印の全体。sinceは最初に並べた日（設定のタイムゾーンでの暦日）、listは選択肢の並び。 */
+/** 印の全体。sinceは最初に並べた日（設定の1日の区切りで数えた日）、listは選択肢の並び。 */
 export const itemOptionsSchema = z.object({ since: scheduleDateSchema, list: itemOptionListSchema }).strict();
 export type ItemOptions = z.infer<typeof itemOptionsSchema>;
 const resolutionIdSchema = z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/);
