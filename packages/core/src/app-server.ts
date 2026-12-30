@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -26,6 +26,8 @@ export const APP_SERVER_PORT = 8787;
 /** アプリが読むフォルダーと、Vault直下の生成物。Mac・Androidのアプリ（VaultBridge）と同じ。 */
 const FOLDERS = ['00_inbox', '10_projects', '20_ideas', '30_knowledge', '40_people', 'Input', '90_system'];
 const ROOT_FILES = ['POLICY.md', 'REVIEW.md'];
+/** `ctx init`が必ず作るフォルダー。これがなければ、ディスクが外れて空のフォルダーだけが残ったなど、Vaultそのものを読めていないとみなす。 */
+const REQUIRED_FOLDERS = ['00_inbox', '90_system'];
 /** 読み取りの上限。アプリの上限と同じ。 */
 export const SNAPSHOT_LIMITS = { fileBytes: 1_048_576, files: 20_000, entries: 100_000, totalBytes: 64 * 1_048_576, depth: 12 };
 export type SnapshotLimits = typeof SNAPSHOT_LIMITS;
@@ -76,18 +78,48 @@ export async function issueAppServerToken(config: HubConfig, now = new Date()): 
 }
 
 interface SnapshotFile { raw: string; sha256: string; bytes: number }
-export interface VaultSnapshotRead { files: Map<string, SnapshotFile>; warnings: string[]; recognized: boolean }
+/** unreadは、あるのにOSが読ませなかったファイル。消えたものとは分ける。 */
+export interface VaultSnapshotRead { files: Map<string, SnapshotFile>; unread: Set<string>; warnings: string[]; recognized: boolean }
 /** 前回の読み取り。大きさ・時刻・inodeが変わらないファイルは、本文を読み直さずに使う。 */
 type SnapshotCache = Map<string, { stamp: string; file: SnapshotFile }>;
 /** 更新時刻の粒度を見込んで、読み始めの直前（この時間以内）に書かれたファイルは次回も読み直す。アプリの読み取りと同じ。 */
 const RACY_MS = 3_000;
 
-/** アプリが読む記録（.md・.json）をすべて読む。読む場所・上限・注意の文は、Mac・Androidのアプリの読み取りと同じ。 */
+/** Vaultのフォルダーを読めなかった。端末は受け取った一覧にない記録を写しから消すので、読めた分だけを返さず、読み取り全体を失敗にする。 */
+class VaultUnreadableError extends Error {
+  constructor(what: string, cause?: unknown) {
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+    super(`Vaultを読み切れませんでした: ${what}${code ? `（${code}）` : ''}`);
+  }
+}
+/** 権限が外れた・ディスクが外れたなど、OSが読ませなかった失敗か。symlink・大きすぎる・文字コードの違いのような、記録そのものの問題は含めない。 */
+const isIoFailure = (error: unknown) => { const code = (error as NodeJS.ErrnoException).code; return typeof code === 'string' && /^E(?!RR_)[A-Z]/.test(code) && !['ENOENT', 'ENOTDIR', 'ELOOP'].includes(code); };
+/** Vaultのフォルダーそのものの印。読む間に外れた・入れ替わったことに気付くため。 */
+const vaultMark = async (config: HubConfig) => {
+  try { const info = await stat(resolve(config.vaultPath)); return `${info.dev}:${info.ino}`; }
+  catch (error) { throw new VaultUnreadableError('Vaultのフォルダー', error); }
+};
+/** Vaultの中身がその場所にあるか。空のフォルダーに依頼を置いたり、そこを見て「依頼はない」と答えたりしないため、読み書きの前に確かめる。 */
+async function requireVault(config: HubConfig): Promise<void> {
+  for (const folder of REQUIRED_FOLDERS) {
+    let directory: boolean;
+    try { directory = (await lstat(join(resolve(config.vaultPath), folder))).isDirectory(); }
+    catch (error) { throw new VaultUnreadableError(folder, error); }
+    if (!directory) throw new VaultUnreadableError(folder);
+  }
+}
+
+/**
+ * アプリが読む記録（.md・.json）をすべて読む。読む場所・上限・注意の文は、Mac・Androidのアプリの読み取りと同じ。
+ * OSがフォルダーを読ませなかったとき・読む間にVaultが外れたときは、消えたものと取り違えないよう、VaultUnreadableErrorを投げる。
+ * 読めないのがファイルだけなら、1件のために全体を止めず、unreadに分けて続ける。
+ */
 export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<string> = new Set(), limits: SnapshotLimits = SNAPSHOT_LIMITS, cache: SnapshotCache = new Map()): Promise<VaultSnapshotRead> {
-  const vault = new Vault(config), files: VaultSnapshotRead['files'] = new Map(), warnings: string[] = [];
+  const vault = new Vault(config), files: VaultSnapshotRead['files'] = new Map(), unread = new Set<string>(), warnings: string[] = [];
   const limitWarning = `読取の上限（ファイル${limits.files}件・合計${Math.floor(limits.totalBytes / 1_048_576)}MB）に達したため、`;
   class OverLimit extends Error {}
-  let entries = 0, count = 0, total = 0, recognized = false;
+  let entries = 0, count = 0, total = 0;
+  const mark = await vaultMark(config), present: string[] = [];
   const settled = Date.now() - RACY_MS;
   const readFileAt = async (path: string, absolute: string): Promise<void> => {
     if (++count > limits.files) throw new OverLimit();
@@ -104,6 +136,7 @@ export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<str
         if (Math.max(info.mtimeMs, info.ctimeMs) < settled) cache.set(path, { stamp, file });
       }
     } catch (error) {
+      if (isIoFailure(error)) unread.add(path);
       // 一覧を見た後に消えたファイルは、もうないものとして扱う。
       if (!isMissing(error)) warnings.push(`読取できないファイル: ${path}`);
       return;
@@ -117,7 +150,12 @@ export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<str
     let absolute: string, found;
     // 一覧を見た後に消えたフォルダーも、もうないものとして扱う（残りのフォルダーは読む）。
     try { absolute = await vault.path(dir); found = await readdir(absolute, { withFileTypes: true }); }
-    catch (error) { if (isMissing(error)) return; throw error; }
+    catch (error) {
+      if (isIoFailure(error)) throw new VaultUnreadableError(dir, error);
+      // symlinkやファイルに置き換わったフォルダーは、そこだけを除く。
+      if (!isMissing(error)) warnings.push(`フォルダーの読取を中断: ${dir}`);
+      return;
+    }
     for (const entry of found.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       if (++entries > limits.entries) throw new OverLimit();
       if (entry.name.startsWith('.') || entry.name.endsWith('.tmp')) continue;
@@ -132,9 +170,10 @@ export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<str
   for (const folder of FOLDERS) {
     try {
       if (!await vault.exists(folder)) continue;
-      recognized = true;
+      present.push(folder);
       await visit(folder, 1);
     } catch (error) {
+      if (error instanceof VaultUnreadableError || isIoFailure(error)) throw error instanceof VaultUnreadableError ? error : new VaultUnreadableError(folder, error);
       if (error instanceof OverLimit) { warnings.push(`${limitWarning}${folder}の一部を読めませんでした。`); over = true; break; }
       warnings.push(`フォルダーの読取を中断: ${folder}`);
     }
@@ -144,11 +183,17 @@ export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<str
       if (over) { if (await vault.exists(name)) warnings.push(`${limitWarning}${name}を読めませんでした。`); continue; }
       if (await vault.exists(name)) await readFileAt(name, await vault.path(name));
     } catch (error) {
+      if (error instanceof VaultUnreadableError || isIoFailure(error)) throw error instanceof VaultUnreadableError ? error : new VaultUnreadableError(name, error);
       if (error instanceof OverLimit) { warnings.push(`${limitWarning}${name}を読めませんでした。`); over = true; } else warnings.push(`読取できないファイル: ${name}`);
     }
   }
+  // 読む間にVaultが外れると、残りは「ない」と見える。始めにあったものが終わりにもあることを確かめる。
+  if (await vaultMark(config) !== mark) throw new VaultUnreadableError('読む間にVaultが入れ替わりました');
+  for (const folder of present) {
+    if (!await vault.exists(folder).catch(() => false)) throw new VaultUnreadableError(folder);
+  }
   for (const path of cache.keys()) if (!files.has(path)) cache.delete(path);
-  return { files, warnings, recognized };
+  return { files, unread, warnings, recognized: REQUIRED_FOLDERS.every(folder => present.includes(folder)) };
 }
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
@@ -268,21 +313,26 @@ export function createAppServer(load: () => Promise<HubConfig>, options: AppServ
     const url = new URL(request.url ?? '/', 'http://127.0.0.1'), about = { api: APP_SERVER_API, vault_id: state.vault_id };
     if (url.pathname === '/v1/info' && request.method === 'GET') return { status: 200, body: { ...about, service: 'context-hub', name: basename(resolve(config.vaultPath)) } };
     // 前につないだVaultあての依頼や写しを、別のVaultのものと混ぜない。
-    const expectVault = () => { if (request.headers['x-context-hub-vault'] !== state.vault_id) throw new HttpError(409, 'other_vault', 'つないだVaultが違います'); };
+    const expectVault = async () => {
+      if (request.headers['x-context-hub-vault'] !== state.vault_id) throw new HttpError(409, 'other_vault', 'つないだVaultが違います');
+      await requireVault(config);
+    };
     if (url.pathname === '/v1/snapshot' && request.method === 'POST') {
-      expectVault();
+      await expectVault();
       let asked: z.infer<typeof snapshotRequestSchema>;
       const text = utf8(await readBody(request, SNAPSHOT_REQUEST_BYTES));
       try { asked = snapshotRequestSchema.parse(JSON.parse(text)); } catch { throw new HttpError(400, 'invalid', '要求の形が正しくありません'); }
-      const { files, warnings, recognized } = await reader.read(config, asked.skip), known = new Map(Object.entries(asked.known));
+      const { files, unread, warnings, recognized } = await reader.read(config, asked.skip), known = new Map(Object.entries(asked.known));
       // 読めないVaultを「全部消えた」と返して、端末の写しを空にさせない。
-      if (!recognized) throw new HttpError(503, 'vault_unreadable', 'Vaultのフォルダーを読めません');
+      if (!recognized) throw new VaultUnreadableError('Vaultのフォルダー');
+      // 読めなかったファイルは、端末にある写しをそのまま残させる（指紋も、残した写しを含めて計算する）。
+      const kept = [...known].filter(([path]) => unread.has(path));
       const changed = Object.fromEntries([...files].filter(([path, file]) => known.get(path) !== file.sha256).map(([path, file]) => [path, file.raw]));
-      return { status: 200, body: { ...about, files: changed, removed: [...known.keys()].filter(path => !files.has(path)), digest: snapshotDigest([...files].map(([path, file]) => [path, file.sha256] as const)), warnings, recognized } };
+      return { status: 200, body: { ...about, files: changed, removed: [...known.keys()].filter(path => !files.has(path) && !unread.has(path)), digest: snapshotDigest([...[...files].map(([path, file]) => [path, file.sha256] as const), ...kept]), warnings, recognized } };
     }
     const id = /^\/v1\/requests\/([^/]+)$/.exec(url.pathname)?.[1];
     if (id !== undefined && (request.method === 'PUT' || request.method === 'DELETE')) {
-      expectVault();
+      await expectVault();
       if (!requestIdPattern.test(id)) throw new HttpError(400, 'invalid', '受付IDの形が正しくありません');
       if (request.method === 'PUT') {
         const raw = utf8(await readBody(request, maxRequestBytes(config)));
@@ -304,7 +354,10 @@ export function createAppServer(load: () => Promise<HubConfig>, options: AppServ
     catch (error) {
       if (error instanceof HttpError) result = { status: error.status, body: { error: error.code, message: error.message } };
       else if (error instanceof LockTimeoutError) result = { status: 503, body: { error: 'busy', message: '本体が処理中です。少し待ってからもう一度試してください' } };
-      else {
+      else if (error instanceof VaultUnreadableError) {
+        options.onProblem?.(error.message);
+        result = { status: 503, body: { error: 'vault_unreadable', message: 'Vaultのフォルダーを読めません' } };
+      } else {
         // 理由はMac miniの記録にだけ残し、端末へは返さない。
         options.onProblem?.(`${request.method} ${(request.url ?? '').split(/[?]/)[0]!.replace(/REQ-.*/, '…')}: ${problemOf(error)}`);
         result = { status: 500, body: { error: 'failed', message: '本体で処理できませんでした' } };
