@@ -8,6 +8,7 @@ export * from './doctor.js';
 export * from './organize.js';
 export * from './organize-retries.js';
 export * from './organize-skips.js';
+export * from './item-titles.js';
 export * from './llm.js';
 export * from './infer.js';
 export * from './approvals.js';

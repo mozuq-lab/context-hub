@@ -14,7 +14,7 @@ export const generated = [
   /^40_people\/[^/]+\.md$/,
   /^90_system\/(now-items|now-generated|policies|people)\/[^/]+\.json$/,
   /^90_system\/periods\/\d{4}-\d{2}\.json$/,
-  /^90_system\/(folds\/checked|review\/index|item-flow|intake-features|now-day-starts|unassigned-actions|someday|idea-index|references|record-links|project-keyword-hints|wait-replies|decisions|mixed-memos|weekly-review|tags|mcp-access|run-status)\.json$/,
+  /^90_system\/(folds\/checked|review\/index|item-flow|intake-features|now-day-starts|unassigned-actions|someday|idea-index|references|item-titles|record-links|project-keyword-hints|wait-replies|decisions|mixed-memos|weekly-review|tags|mcp-access|run-status)\.json$/,
 ];
 
 /**
@@ -25,7 +25,7 @@ export const generated = [
 export const intended = [];
 
 /** 項目一覧の欄のうち、本人の記録ではないもの（それ以外の、値のある欄を「印」として比べる）。 */
-const NOT_MARKS = new Set(['key', 'section', 'text', 'label', 'input_id', 'resolution', 'action', 'hints', 'proposals', 'worked']);
+const NOT_MARKS = new Set(['key', 'section', 'text', 'title', 'label', 'input_id', 'resolution', 'action', 'hints', 'proposals', 'worked']);
 
 /** Vaultの全ファイルのハッシュと、項目一覧。生成した時刻だけの違いは、同じ内容として扱う。 */
 export async function snapshot(vaultPath) {
