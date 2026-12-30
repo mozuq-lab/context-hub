@@ -3,13 +3,14 @@ import { rm } from 'node:fs/promises';
 import { workflowSetup } from './workflow-fixtures.js';
 import { addProject } from '../src/projects.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
-import { mergeProjects } from '../src/project-merges.js';
+import { mergeProjects, unmergeProject } from '../src/project-merges.js';
 import { capture } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
 import { organize } from '../src/organize.js';
 import { MockLlm, type OpenItemRef } from '../src/llm.js';
 import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { dismissResolutionHint } from '../src/resolution-hints.js';
+import { undoAnswer } from '../src/answer-undo-actions.js';
 import { doctor } from '../src/doctor.js';
 import { intakeFeatures } from '../src/intake.js';
 import { itemRelationsPath, modelRelations, readItemRelations } from '../src/item-relations.js';
@@ -51,12 +52,13 @@ test('違うと見送った組と、訂正が未反映のメモは出さない�
   await dismissResolutionHint(config, { projectId: 'hub', itemKey: (await item('名前を決める'))!.key, inputId: first, source: 'cli' });
   expect((await item('名前を決める'))!.related).toBeUndefined();
   await correctInput(config, second, { text: '関連: 名前を決める', source: 'cli', occurredAt: at(4) });
+  await correctInput(config, first, { text: '書き直した\n関連: 名前を決める', source: 'cli', occurredAt: at(4) });
   const { rebuildNow } = await import('../src/views.js'); await rebuildNow(config, 'hub');
   expect((await item('利用者に見せる'))!.related).toBeUndefined();
   await organize(config, new MockLlm());
   expect((await item('利用者に見せる'))!.related).toBeUndefined();
   expect((await item('名前を決める'))!.related).toEqual([{ input_id: second, quote: '関連: 名前を決める' }]);
-  expect((await readItemRelations(vault)).relations.map(r => r.memo_id)).toEqual([first, second]);
+  expect((await readItemRelations(vault)).relations.map(r => [r.memo_id, r.dismissal_id !== undefined]).sort()).toEqual([[first, true], [second, false]].sort());
 });
 
 test('片付いたかもに挙がった項目と、本人が選んだ項目には付けない。同じ項目が作業要約で挙がり直しても引き継ぐ', async () => {
@@ -78,6 +80,40 @@ test('統合したプロジェクトの項目へ引き継ぐ', async () => {
   const linked = await memo('関連: 名前を決める', 2), catalog = await readProjectCatalog(vault), hashOf = (id: string) => catalog.find(p => p.id === id)!.hash;
   await mergeProjects(config, { fromId: 'hub', intoId: 'big', fromHash: hashOf('hub'), intoHash: hashOf('big'), source: 'cli' });
   expect((await item('名前を決める', 'big'))!.related).toEqual([{ input_id: linked, quote: '関連: 名前を決める' }]);
+});
+
+test('統合していた間に統合先の項目へつながったメモは、取り消すと残さない。もう一度統合すると戻る', async () => {
+  const { config, vault, memo, item } = await fixture();
+  await addProject(config, { id: 'big', title: '大きい計画' });
+  await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'big', occurredAt: at(1), receivedAt: at(1), text: '## 次の一手\n- [確認済み] 予算を決める' }); await organize(config, new MockLlm());
+  const request = async () => { const catalog = await readProjectCatalog(vault), hashOf = (id: string) => catalog.find(p => p.id === id)!.hash; return { fromId: 'hub', intoId: 'big', fromHash: hashOf('hub'), intoHash: hashOf('big'), source: 'cli' }; };
+  await mergeProjects(config, await request());
+  await memo('関連: 予算を決める', 2);
+  expect((await item('予算を決める', 'big'))!.related).toHaveLength(1);
+  await unmergeProject(config, await request());
+  expect((await item('予算を決める', 'big'))!.related).toBeUndefined();
+});
+
+test('見送りは、項目の根拠が変わっても・行動に引き取っても効く。取り消すとまた出る', async () => {
+  const { config, memo, item } = await fixture();
+  const linked = await memo('関連: 名前を決める', 2), summaryAgain = async (day: number) => { await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: at(day), receivedAt: at(day), text: summary }); await organize(config, new MockLlm()); };
+  await summaryAgain(5);
+  const { dismissalId } = await dismissResolutionHint(config, { projectId: 'hub', itemKey: (await item('名前を決める'))!.key, inputId: linked, source: 'cli' });
+  await summaryAgain(6);
+  expect((await item('名前を決める'))!.related).toBeUndefined();
+  const row = (await item('名前を決める'))!;
+  await capture(config, { source: 'cli', kind: 'action', text: '名前を決める', project: 'hub', occurredAt: at(7), meta: { action_from_input: row.input_id, action_from_text: row.text, action_from_key: row.key } });
+  expect((await item('名前を決める'))!.action).toBeDefined(); expect((await item('名前を決める'))!.related).toBeUndefined();
+  await undoAnswer(config, { answerId: dismissalId, source: 'cli' });
+  expect((await item('名前を決める'))!.related).toEqual([{ input_id: linked, quote: '関連: 名前を決める' }]);
+});
+
+test('ほぼ同じ行にまとめた行のつながりは、代表の行に載せる', async () => {
+  const { config, memo, item } = await fixture();
+  const linked = await memo('関連: 名前を決める', 2);
+  await capture(config, { source: 'cli', kind: 'action', text: '名前を決める。', project: 'hub', occurredAt: at(3) }); await organize(config, new MockLlm());
+  expect(await item('名前を決める')).toBeUndefined();
+  expect((await item('名前を決める。'))!.related).toEqual([{ input_id: linked, quote: '関連: 名前を決める' }]);
 });
 
 test('プロジェクトを指定しないメモと作業要約では頼まない。出力が上限を超えたら、つながりを頼まずに読み直す', async () => {

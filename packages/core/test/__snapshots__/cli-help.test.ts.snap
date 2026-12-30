@@ -632,7 +632,7 @@ Commands:
   decline [options] <scope> <keys...>                AIの候補（提案の行・AIが挙げた未解決・プロジェクト未定のメモの行）を「やらない」と断る（scopeはプロジェクトIDか_unassigned。keyは\`item candidates\`で確認。100件までまとめて指定できる）。元のメモは変えず、次からの整理でAIが同じ候補を挙げないように渡す
   restore-candidate [options] <scope> <keys...>      「やらない」と断った候補を元の欄へ戻す（keyは\`item candidates\`のdeclinedで確認）
   candidates <scope>                                 AIの候補と、「やらない」と断った候補をキー付きで表示（scopeはプロジェクトIDか_unassigned）
-  dismiss-hint [options] <project> <key> <input-id>  「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
+  dismiss-hint [options] <project> <key> <input-id>  「片付いたかも」や関係しそうなメモ（AIの推定）が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
   unfold [options] <scope> <key>                     ほぼ同じ行としてまとめた行を分けて、元の欄へ戻す（scopeはプロジェクトID・_unassigned・_policies、keyは項目一覧のfoldsのkeyか方針の候補ID）
   decision-check                                     決めたことの答え合わせ: 解決にしたときに付けた答え合わせの日が来た決めごとを確かめ、よかった・まずかった・まだ分からないを残す（AIは評価しない）
   schedule [options] <project> <key>                 項目に期日・次に見直す日・繰り返しを付ける（noneで外す。指定しなかったものは今のものを保つ）
@@ -794,7 +794,7 @@ Options:
 ",
   "ctx item dismiss-hint": "Usage: ctx item dismiss-hint [options] <project> <key> <input-id>
 
-「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
+「片付いたかも」や関係しそうなメモ（AIの推定）が違うとき、そのメモからの候補を見送る（項目は未解決のまま）
 
 Options:
   --confirm   候補と引用を確認した本人による見送り
