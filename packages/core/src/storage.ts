@@ -171,7 +171,8 @@ export function releaseHeldLocksSync(): void {
  * 書き込みは一時ファイルからの置き換えで、途中で止まった操作は記録から回復する設計のため、解放してから終了しても整合性は保たれる。
  */
 export function releaseLocksOnSignal(): void {
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => {
+  // onceにすると、片付けを待つ間（onExitSignal。同期で待つ）に同じ合図をもう一度受けたとき、処理が外れていて既定の動きで即座に終わり、ロックが残る。
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => {
     for (const hook of exitHooks) { try { hook(); } catch { /* 片付けの失敗で終了を止めない */ } }
     releaseHeldLocksSync();
     process.exit(128 + osConstants.signals[signal]);
