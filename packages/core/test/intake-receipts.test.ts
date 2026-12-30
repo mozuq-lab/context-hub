@@ -4,7 +4,6 @@ import { packet } from './workflow-fixtures.js';
 import { intakeScenarios, today } from './intake-scenarios.js';
 import { parseMarkdown, Vault } from '../src/storage.js';
 import { ingest, intakeOperationNames, intakeOperations, intakeReceiptSchema } from '../src/intake.js';
-import { nextOccurrenceDue } from '../src/item-schedules.js';
 import type { HubConfig } from '../src/types.js';
 
 /**
