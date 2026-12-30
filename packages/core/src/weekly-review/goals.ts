@@ -18,7 +18,7 @@ export const goalsStage = defineStage({
     // 記録を読めなくても一覧は作る（不正な記録はHOMEとdoctorで示す）。
     let goalList: Goal[] = [];
     try { goalList = latestGoals((await readGoals(vault)).records)?.goals ?? []; } catch { /* 上のとおり。 */ }
-    const rows: GoalRow[] = goalList.length ? goalSummaries(goalList, projects, await goalActivity(vault, goalList, projects), now, config.timezone)
+    const rows: GoalRow[] = goalList.length ? goalSummaries(goalList, projects, await goalActivity(vault, goalList, projects), now, config)
       .filter(s => s.phase === 'ended' || s.allDone || s.quiet)
       .map(s => ({ goal_id: s.goal.id, title: s.goal.title, start: s.goal.start, end: s.goal.end, days_left: s.daysLeft, active: s.active, moved: s.moved, all_done: s.allDone, ended: s.phase === 'ended', quiet: s.quiet })) : [];
     return { finish: () => rows.length ? { goals: rows, goal_quiet_days: GOAL_QUIET_DAYS } : {} };

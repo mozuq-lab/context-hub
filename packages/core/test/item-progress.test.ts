@@ -178,7 +178,7 @@ test('印もひとことも14日更新がないと週次レビューとふりか
   expect(list.progress_stale_days).toBe(14);
   // 取りかかり中の項目は「長く残っている項目」には数えない。
   expect(list.lingering.map(r => r.item_key)).not.toContain(show.key);
-  const lines = weeklyReviewDigestLines(list, clock, config.timezone).join('\n');
+  const lines = weeklyReviewDigestLines(list, clock, config).join('\n');
   expect(lines).toContain('止まった取りかかり中（14日以上更新なし 1件');
   expect(lines).toContain('利用者に見せる（2026-10-31から・19日更新なし・どこまで: 録画まで）');
   expect(progressDetail({ since: '2026-10-31', updated: '2026-11-01', note: '録画まで' }, '2026-11-20')).toBe('2026-10-31から20日・19日更新なし・どこまで: 録画まで');

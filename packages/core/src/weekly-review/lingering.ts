@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { scheduleDateSchema, todayIn } from '../item-schedules.js';
+import { scheduleDateSchema } from '../item-schedules.js';
 import { waitingDays } from '../item-waits.js';
 import { optionsUndecided } from '../item-options.js';
 import { ROWS_MAX, defineStage, itemRef, itemRow, nestedRows, place, rowText, type DigestContext } from './shared.js';
+import { todayIn } from '../day-rule.js';
 
 /** 根拠のメモからこの日数以上たった次の一手を「長く残っている」とする。 */
 export const WEEKLY_NEXT_STALE_DAYS = 14;
@@ -19,7 +20,7 @@ export const lingeringStage = defineStage({
   collect({ config, today, effective }) {
     // 項目の根拠のメモの日付。訂正のあるメモは元のメモの日付で数える（AIの行は訂正の後も同じ話が続いているため）。
     const sinceOf = new Map<string, string>();
-    for (const u of effective) for (const i of [u.chain.root, ...u.chain.revisions]) sinceOf.set(i.id, todayIn(config.timezone, new Date(u.chain.root.occurred_at)));
+    for (const u of effective) for (const i of [u.chain.root, ...u.chain.revisions]) sinceOf.set(i.id, todayIn(config, new Date(u.chain.root.occurred_at)));
     const rows: LingeringRow[] = [];
     return {
       item({ scope, item: i, schedule, waitingRow, inProject }) {

@@ -15,6 +15,7 @@ import {
   INSIGHT_ANSWERS_MAX, INSIGHT_TALLY_RUNS, type InsightFeedback, type InsightReaction, type InsightReactionValue,
 } from './insight-feedback.js';
 import type { HubConfig } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * 今週の気づき（90_system/insights.json）。
@@ -145,7 +146,7 @@ const leadText = (text: string): string => {
 export function insightsSection(config: HubConfig, insights: Insights, now = new Date()): string {
   const latest = insights.latest;
   if (!insights.enabled || !latest?.items.length) return '';
-  const day = (iso: string) => dateLabel(iso, config.timezone).slice(0, 10), age = daysAgo(latest.created_at, now), { counts } = latest;
+  const day = (iso: string) => localDate(iso, config), age = daysAgo(latest.created_at, now), { counts } = latest;
   const row = (item: InsightItem) => `- ${leadText(item.text)}${item.first_step ? `（最初の一歩: ${listText(item.first_step)}）` : ''} — 根拠: ${item.sources.map(s => `[${day(s.occurred_at)}のメモ](${destination(s.path)})${s.corrected ? '（訂正あり）' : ''}`).join('、')}`;
   const blocks = SYNTHESIS_SECTIONS.flatMap(section => {
     const rows = latest.items.filter(item => item.section === section).map(row);

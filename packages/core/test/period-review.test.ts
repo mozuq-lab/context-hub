@@ -26,7 +26,7 @@ async function fixture() {
   const { config, vault } = await workflowSetup(roots);
   await addProject(config, { id: 'hub', title: '集約ツール' });
   await addProject(config, { id: 'book', title: '読書会' });
-  const today = todayIn(config.timezone), month = today.slice(0, 7), at = new Date().toISOString();
+  const today = todayIn(config), month = today.slice(0, 7), at = new Date().toISOString();
   await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: at, receivedAt: at, text: '## 現在地\n- [確認済み] 動いた\n## 次の一手\n- [確認済み] 説明を書く\n- [確認済み] 画面を直す\n- [確認済み] 読み違い\n## 未解決\n- 配布方法が決まっていない' });
   await organize(config, new MockLlm());
   const key = async (text: string) => (await readNowItems(vault, 'hub'))!.items.find(i => i.text === text)!.key;
@@ -150,7 +150,7 @@ test('入口はHOMEに1行だけ出し、記録のない月には出さない', 
 
 test('ひとことは書き直し・取り消しができ、次の月を開くと前のひとことが先頭に出て、まだ始まっていない月は断る', async () => {
   const { config, vault, today, month } = await fixture();
-  const last = addDays(`${month}-01`, -1).slice(0, 7), next = addDays(`${month}-28`, 5).slice(0, 7), set = (period: string, note: string | null, id?: string) => setPeriodNote(config, { period, note, source: 'cli', ...(id ? { sourceEventId: id } : {}) });
+  const last = addDays(`${month}-01`, -1).slice(0, 7), /* 暦の月は区切りより先に替わるので、2つ先の月にする。 */ next = addDays(`${month}-28`, 40).slice(0, 7), set = (period: string, note: string | null, id?: string) => setPeriodNote(config, { period, note, source: 'cli', ...(id ? { sourceEventId: id } : {}) });
   await set(last, '調べ物は先に終わりを決める', 'a');
   expect(await set(last, '調べ物は先に終わりを決める', 'a')).toMatchObject({ deduped: true });
   await expect(set(last, '別の文', 'a')).rejects.toThrow('同じ受付ID');

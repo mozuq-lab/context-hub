@@ -8,9 +8,9 @@ import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js'
 import { findMention, inspectPeople, mentionExcerpt, personTerms, type Person } from './people.js';
 import { keywordTermKey, keywordTerms } from './project-keyword-hints.js';
 import { redactText, secretSettings } from './secrets.js';
-import { localDate } from './happened.js';
 import { withoutUndone } from './answer-undos.js';
 import type { HubConfig, Project } from './types.js';
+import { DAY_START_MAX, calendarDate, type DayRule, localDate } from './day-rule.js';
 
 /**
  * 連絡待ちの「返事が来たかも」。連絡待ちの印は本人が外すまで残るので、返事が届いたらしいメモを、モデルを使わずに見つけて印を外すきっかけを出す。
@@ -77,18 +77,23 @@ function counterpart(who: string | undefined, people: Person[]): { terms: string
 function markedTime(id: string): number {
   try { return decodeTime(id.replace(/^WAIT-/, '')); } catch { return Number.POSITIVE_INFINITY; }
 }
-/** 印を付けた日（設定のタイムゾーン）。読めなければundefined。 */
-function markedOn(id: string, tz: string): string | undefined {
+/**
+ * 頼んだ日に付けた印なら、印を付けた時刻。頼んだ日をさかのぼって付けた印・読めない印はundefined。
+ * 頼んだ日は付けたときの1日の区切りで決まっていて、区切りは後から変わるため、どの区切りで数えた日でも当日の印とみなす。
+ */
+function markedThatDay(id: string, since: string, rule: DayRule): number | undefined {
   const at = markedTime(id);
-  return Number.isFinite(at) ? localDate(new Date(at).toISOString(), tz) : undefined;
+  if (!Number.isFinite(at)) return undefined;
+  const iso = new Date(at).toISOString();
+  return since === calendarDate(iso, rule.timezone) || since === localDate(iso, { ...rule, dayStartHour: DAY_START_MAX }) ? at : undefined;
 }
 /** 候補を計算する（書き込まない）。 */
 export function buildWaitReplies(config: HubConfig, sources: WaitReplySources, now = new Date()): WaitReplies {
-  const settings = secretSettings(config), tz = config.timezone, dismissed = new Set(sources.dismissals.map(d => `${d.project_id}\n${d.item_key}\n${d.input_id}`));
+  const settings = secretSettings(config), dismissed = new Set(sources.dismissals.map(d => `${d.project_id}\n${d.item_key}\n${d.input_id}`));
   // メモと作業要約（訂正があれば最新の本文）。伏せ字を通してから探す。新しい順。
   const memos = sources.effective
     .filter(u => (u.chain.root.kind === 'memo' || u.chain.root.kind === 'work-summary') && Date.parse(u.chain.root.occurred_at) <= now.getTime())
-    .map(u => ({ id: u.chain.root.id, at: Date.parse(u.chain.root.occurred_at), on: localDate(u.chain.root.occurred_at, tz), text: redactText(u.chain.latest.text, settings).text }))
+    .map(u => ({ id: u.chain.root.id, at: Date.parse(u.chain.root.occurred_at), on: localDate(u.chain.root.occurred_at, config), text: redactText(u.chain.latest.text, settings).text }))
     .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
   const replies: (WaitReply & { at: number })[] = [];
   for (const { scope, item } of sources.waiting) {
@@ -99,10 +104,11 @@ export function buildWaitReplies(config: HubConfig, sources: WaitReplySources, n
     const personal = (key: string) => who.terms.some(t => t.includes(key) || key.includes(t));
     const words = [...keywordTerms(item.text).keys()].filter(k => !personal(k)).map(keywordTermKey);
     if (!words.length) continue;
-    // 頼んだ日より後に書いたもの。頼んだ日に印を付けたときは、その日のメモは印を付けた時刻より後のものだけ（印を付ける前のメモを返事と読まない）。
-    // 頼んだ日をさかのぼって付けた印は、頼んだ日の翌日からを日付だけで数える（印を付け直しても基準を動かさない）。
-    const markedAt = markedOn(item.waiting.id, tz) === item.waiting.since ? markedTime(item.waiting.id) : Number.POSITIVE_INFINITY;
-    const found = memos.find(m => m.id !== item.input_id && (m.on > item.waiting.since || (m.on === item.waiting.since && m.at > markedAt))
+    // 頼んだ日の翌日からは、日付だけで数える（印を付け直しても基準を動かさない）。
+    // 頼んだ日に付けた印なら、その日のメモも、印を付けた時刻より後のものは数える（印を付ける前のメモを返事と読まない）。
+    // 区切りを早い時刻に変えた後だけは、明け方に付けた印の直前のメモも出ることがある（前の日の分を明け方に付け直した印と見分けられず、返事を見落とさない方を選ぶ）。
+    const markedAt = markedThatDay(item.waiting.id, item.waiting.since, config);
+    const found = memos.find(m => m.id !== item.input_id && (m.on > item.waiting.since || (markedAt !== undefined && m.at > markedAt))
       && !dismissed.has(`${scope}\n${item.key}\n${m.id}`) && findMention(m.text, who.terms) !== undefined && findMention(m.text, words) !== undefined);
     if (!found) continue;
     const excerpt = Array.from(mentionExcerpt(found.text, findMention(found.text, who.terms)!)).slice(0, WAIT_REPLY_EXCERPT_CHARS).join('');

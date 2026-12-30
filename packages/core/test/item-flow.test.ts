@@ -23,7 +23,7 @@ async function fixture() {
   await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-30T00:00:00Z', receivedAt: '2026-10-30T00:00:00Z', text: summary });
   await organize(config, new MockLlm());
   const items = (await readNowItems(vault, 'hub'))!.items, key = (text: string) => items.find(i => i.text === text)!.key;
-  const thisWeek = weekOf(todayIn(config.timezone));
+  const thisWeek = weekOf(todayIn(config));
   const read = async () => itemFlowSchema.parse(JSON.parse((await vault.read(itemFlowPath))!));
   return { config, vault, key, thisWeek, read };
 }
@@ -46,9 +46,9 @@ test('HOMEを作るたびに今週の残りを積み、片付けた数を記録�
 
   await setItemResolution(config, { projectId: 'hub', itemKey: key('名前を決める'), action: 'resolve', source: 'cli' });
   await setItemResolution(config, { projectId: 'hub', itemKey: key('見積もりを取る'), action: 'exclude', reason: 'outdated', source: 'cli' });
-  await setItemSomeday(config, { projectId: 'hub', itemKey: key('説明を書く'), someday: { since: addDays(todayIn(config.timezone), -1) }, source: 'cli' });
+  await setItemSomeday(config, { projectId: 'hub', itemKey: key('説明を書く'), someday: { since: addDays(todayIn(config), -1) }, source: 'cli' });
   // 定例の回の完了も片付けた数に入れる。定例は次の回を待っている間も残りに数える（回の完了で残りを減らさない）。
-  const due = addDays(todayIn(config.timezone), -1);
+  const due = addDays(todayIn(config), -1);
   await setItemSchedule(config, { projectId: 'hub', itemKey: key('請求書を出す'), due, reviewAfter: null, repeat: { unit: 'week', every: 1 }, source: 'cli' });
   await completeOccurrence(config, { projectId: 'hub', itemKey: key('請求書を出す'), action: 'done', due, source: 'cli' });
   await rebuildDashboard(config);
@@ -56,7 +56,7 @@ test('HOMEを作るたびに今週の残りを積み、片付けた数を記録�
   expect(flow.weeks.at(-1)).toMatchObject({ open: 2, closed: { resolved: 1, excluded: 1, rounds: 1, someday: 1 } });
   expect(flow.snapshots).toEqual([{ week: thisWeek, open: { hub: 2 } }]);
   // 「いつかやる」の見直し（そのまま）は、移した数に数えない。
-  await setItemSomeday(config, { projectId: 'hub', itemKey: key('説明を書く'), someday: { since: addDays(todayIn(config.timezone), -1), reviewed: todayIn(config.timezone) }, source: 'cli' });
+  await setItemSomeday(config, { projectId: 'hub', itemKey: key('説明を書く'), someday: { since: addDays(todayIn(config), -1), reviewed: todayIn(config) }, source: 'cli' });
   expect((await buildItemFlow(config, vault)).weeks.at(-1)?.closed.someday).toBe(1);
   // 戻した完了は数えない。
   await setItemResolution(config, { projectId: 'hub', itemKey: key('名前を決める'), action: 'reopen', source: 'cli' });
@@ -97,7 +97,7 @@ test('前の週の残りから増えた数を出し、続けて増えている�
 
 test('定例の回の完了と、残りに数えていない項目の片付けでは、増えた数を水増ししない', async () => {
   const { config, vault, key, thisWeek } = await fixture();
-  const today = todayIn(config.timezone), added = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
+  const today = todayIn(config), added = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
   // 前の週の残りは5件（今と同じ）。
   await vault.write(itemFlowPath, JSON.stringify({ schema_version: 1, generated_at: new Date().toISOString(), weeks_shown: FLOW_WEEKS, growing_weeks: 4, weeks: [], scopes: [], snapshots: [{ week: addDays(thisWeek, -7), open: { hub: 5 } }] }));
   expect(await added()).toMatchObject({ open: 5, added: 0 });
@@ -175,7 +175,7 @@ test('プロジェクト未定の最後の行動をプロジェクトへ移し�
 
 test('「いつかやる」の印は、同じ本文でも別の行や本人が追加した行動の片付けに当てない', async () => {
   const { config, vault, key, thisWeek } = await fixture();
-  const today = todayIn(config.timezone), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
+  const today = todayIn(config), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
   await vault.write(itemFlowPath, JSON.stringify({ schema_version: 1, generated_at: new Date().toISOString(), weeks_shown: FLOW_WEEKS, growing_weeks: 4, weeks: [], scopes: [], snapshots: [{ week: addDays(thisWeek, -7), open: { hub: 5 } }] }));
   await setItemSomeday(config, { projectId: 'hub', itemKey: key('説明を書く'), someday: { since: today }, source: 'cli' });
   const action = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: new Date().toISOString(), text: '説明を書く' });
@@ -188,7 +188,7 @@ test('「いつかやる」の印は、同じ本文でも別の行や本人が�
 
 test('「いつかやる」にある間に片付けたかは記録から決め、一覧が入れ替わっても同じ週の増えた数を変えない', async () => {
   const { config, vault, thisWeek } = await fixture();
-  const today = todayIn(config.timezone), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
+  const today = todayIn(config), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
   const keyOf = async (text: string) => (await readNowItems(vault, 'hub'))!.items.filter(i => i.text === text && i.resolution === null).at(-1)!.key;
   // 同じ行を含む作業要約がもう一度届くと、行のキーが変わる（印は同じ本文の行へ引き継ぐ）。
   let n = 0;
@@ -216,7 +216,7 @@ test('「いつかやる」にある間に片付けたかは記録から決め�
 
 test('先に片付いた項目の「いつかやる」の印は、同じ本文で出直した行の片付けに引き継がない', async () => {
   const { config, vault, key, thisWeek } = await fixture();
-  const today = todayIn(config.timezone), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
+  const today = todayIn(config), week = async () => (await buildItemFlow(config, vault)).weeks.at(-1);
   await vault.write(itemFlowPath, JSON.stringify({ schema_version: 1, generated_at: new Date().toISOString(), weeks_shown: FLOW_WEEKS, growing_weeks: 4, weeks: [], scopes: [], snapshots: [{ week: addDays(thisWeek, -7), open: { hub: 5 } }] }));
   // 「いつかやる」へ移して、そのまま片付けた（残りは4のまま、増えた数は0）。
   await setItemSomeday(config, { projectId: 'hub', itemKey: key('説明を書く'), someday: { since: today }, source: 'cli' });

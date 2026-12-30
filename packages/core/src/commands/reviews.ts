@@ -5,20 +5,20 @@ import { rebuildDigest } from '../digest.js';
 import { dayCounts, dayView } from '../day-view.js';
 import { lookingBack, LOOKING_BACK_PER_DAY } from '../looking-back.js';
 import { calendarDateSchema } from '../happened.js';
-import { todayIn } from '../item-schedules.js';
 import { buildSomedayList, setSomedayReview, somedayStale, readSomedayReviews, SOMEDAY_REVIEW_DAYS, type SomedayReviewAction } from '../someday.js';
 import { readProjectStatusChanges } from '../project-status.js';
 import { Vault, hash } from '../storage.js';
 import { buildWeeklyReview, daysSinceWeeklyReview, setWeeklyReview, WEEKLY_REVIEW_INTERVAL_DAYS } from '../weekly-review.js';
 import { buildItemFlow, closedTotal, FLOW_GROWING_WEEKS, FLOW_WEEKS } from '../item-flow.js';
 import { dateOrMonthsArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { todayIn } from '../day-rule.js';
 
 /** someday: 「いつかやる」の一覧を見直す。 */
 export const registerSomeday: RegisterCommand = (program, config) => {
   const someday = program.command('someday').description(`「いつかやる」の一覧（移した項目・休止中のプロジェクト・置いたアイデア）を見直す。最後に見直した日の古い順に並び、${SOMEDAY_REVIEW_DAYS}日以上見直していないものに印が付く。AIは置きも始めもしない`);
   someday.command('list').description('「いつかやる」の一覧（最後に見直した日の古い順）')
     .action(async () => {
-      const c = await config(), today = todayIn(c.timezone), list = await buildSomedayList(c, new Vault(c));
+      const c = await config(), today = todayIn(c), list = await buildSomedayList(c, new Vault(c));
       output(list.entries.map(e => ({ ...e, stale: somedayStale(e, today) })));
     });
   someday.command('closed').description('しまったアイデア（始めた・やめたアイデア）の一覧（しまった日の新しい順）。戻すときは someday idea <idea-id> reopen')
@@ -32,7 +32,7 @@ export const registerSomeday: RegisterCommand = (program, config) => {
 function somedayReviewCommands(someday: Command, config: LoadConfig): void {
   // 直前の記録を含めて受付IDにする。直前がCLIの同じ判断なら同じ受付IDで再送し、記録後の停止から回復する。
   const somedayReview = async (target: 'idea' | 'project', id: string, action: SomedayReviewAction, resume?: string | null) => {
-    const c = await config(), vault = new Vault(c), on = todayIn(c.timezone), resumeOn = typeof resume === 'string' ? dateOrMonthsArg('再開を考える日', resume, on) : resume, tag = resumeOn === undefined ? '' : `:resume=${resumeOn ?? 'none'}`, last = (await readSomedayReviews(vault)).records.filter(r => r.target === target && r.target_id === id).at(-1);
+    const c = await config(), vault = new Vault(c), on = todayIn(c), resumeOn = typeof resume === 'string' ? dateOrMonthsArg('再開を考える日', resume, on) : resume, tag = resumeOn === undefined ? '' : `:resume=${resumeOn ?? 'none'}`, last = (await readSomedayReviews(vault)).records.filter(r => r.target === target && r.target_id === id).at(-1);
     // 休止し直した後の見直しは、前の休止の間の同じ判断の再送ではない（前の休止の日は読まないので、別の記録にする）。
     const paused = target === 'project' ? (await readProjectStatusChanges(vault)).filter(c => c.project_id === id).at(-1) : undefined, again = last !== undefined && !(paused && Date.parse(paused.changed_at) > Date.parse(last.created_at));
     const event = again && last.source === 'cli' && last.action === action && last.on === on && last.resume_on === resumeOn && last.source_event_id ? last.source_event_id : `cli:someday:${target}:${id}:${action}:${on}:${last?.id ?? 'none'}${tag}`;
@@ -79,13 +79,13 @@ export const registerWeeklyReview: RegisterCommand = (program, config) => {
   weekly.command('show').description('点検の一覧（モデルを使わずに作る。アプリとREVIEW.mdの「週次レビューの点検」と同じ）')
     .action(async () => {
       const c = await config(), list = await buildWeeklyReview(c, new Vault(c));
-      output({ ...list, days_since_last_review: daysSinceWeeklyReview(list, todayIn(c.timezone)) });
+      output({ ...list, days_since_last_review: daysSinceWeeklyReview(list, todayIn(c)) });
     });
   weekly.command('done').description('週次レビューを終えた（見直した）と記録し、HOMEとふりかえりを作り直す。同じ日の記録が既にあれば増やさない')
     .option('--on <date>', '見直した日（YYYY-MM-DD。既定は今日）')
     .requiredOption('--confirm', '点検を終えた本人による報告')
     .action(async opts => {
-      const c = await config(), on = opts.on ?? todayIn(c.timezone);
+      const c = await config(), on = opts.on ?? todayIn(c);
       const result = await setWeeklyReview(c, { on, source: 'cli', sourceEventId: `cli:weekly-review:${on}` });
       await rebuildDigest(c);
       await rebuildDashboard(c);
@@ -110,7 +110,7 @@ function dayCloseCommand(day: Command, config: LoadConfig): void {
     .option('--note <text>', '明日へのひとこと（改行は\\nではなく、実際の改行で書く）')
     .requiredOption('--confirm', 'その日を締めた本人による報告')
     .action(async opts => {
-      const c = await config(), vault = new Vault(c), on = opts.on ?? todayIn(c.timezone), note = opts.note === undefined ? null : String(opts.note), last = (await readDayCloses(vault)).records.at(-1);
+      const c = await config(), vault = new Vault(c), on = opts.on ?? todayIn(c), note = opts.note === undefined ? null : String(opts.note), last = (await readDayCloses(vault)).records.at(-1);
       // 直前の記録を含めて受付IDにする。同じ内容の再実行は同じ受付IDになり、記録を増やさない。
       const tag = `cli:day-close:${on}:${hash(JSON.stringify(note)).slice(0, 16)}:`, event = last?.source === 'cli' && last.source_event_id?.startsWith(tag) ? last.source_event_id : `${tag}${last?.id ?? 'none'}`;
       const result = await setDayClose(c, { action: 'close', on, note, source: 'cli', sourceEventId: event });
@@ -145,7 +145,7 @@ function dayShowCommand(day: Command, config: LoadConfig): void {
   day.command('show [date]').description('日付から振り返る: その日（YYYY-MM-DD。省くと今日）に書いたメモ・作業要約・行動、完了・解決と報告した項目、片付けた定例の回、締めと週次レビューを一度に表示する。出来事の日付で記録したメモはその日に数える。記録のある前後の日も示す。モデルを使わず、記録は書かない')
     .action(async date => {
       const c = await config();
-      output(await dayView(c, date ?? todayIn(c.timezone)));
+      output(await dayView(c, date ?? todayIn(c)));
     });
 }
 
@@ -153,7 +153,7 @@ function dayMonthCommand(day: Command, config: LoadConfig): void {
   day.command('month [month]').description('月（YYYY-MM。省くと今月）の、記録のある日ごとの件数（メモ・完了と解決・定例の回・締め・週次レビュー）。day showで開く日を選ぶのに使う')
     .action(async month => {
       const c = await config();
-      output(await dayCounts(c, month ?? todayIn(c.timezone).slice(0, 7)));
+      output(await dayCounts(c, month ?? todayIn(c).slice(0, 7)));
     });
 }
 

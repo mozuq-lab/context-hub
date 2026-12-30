@@ -3,7 +3,7 @@ import { ulid } from 'ulid';
 import { clipText, listText } from './markdown-text.js';
 import { Vault } from './storage.js';
 import { UNASSIGNED_SCOPE, readNowItems } from './item-resolutions.js';
-import { addDays, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, scheduleDateSchema } from './item-schedules.js';
 import { waitingDays } from './item-waits.js';
 import { SomedayError } from './item-somedays.js';
 import { ideaIdSchema, readIdeas } from './idea-links.js';
@@ -11,6 +11,7 @@ import { assertNotMerged, mergeTargets, projectIdSchema, readProjects } from './
 import { lifecycleOf, readProjectStatusChanges, type ProjectStatusChange } from './project-status.js';
 import { assertProjectResumeDate, projectResumeDue, projectResumeOn } from './project-resumes.js';
 import type { HubConfig, Project } from './types.js';
+import { type DayRule, todayIn } from './day-rule.js';
 
 /**
  * 「いつかやる」の一覧（GTDの「いつかやる／多分やる」）。置き場は増やさず、今あるものを1つの見直しの入口に並べる。
@@ -38,7 +39,7 @@ export type SomedayReviewAction = typeof somedayReviewActions[number];
 export const somedayReviewIdSchema = z.string().regex(/^SDR-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const somedayReviewSchema = z.object({
   schema_version: z.literal(1), id: somedayReviewIdSchema, target: z.enum(somedayTargets), target_id: z.string().min(1).max(100), action: z.enum(somedayReviewActions),
-  /** 本人が判断した日（設定のタイムゾーンでの暦日）。 */
+  /** 本人が判断した日（設定の1日の区切りで数えた日）。 */
   on: scheduleDateSchema,
   /** 休止中のプロジェクトの、次に再開を考える日（project-resumes.ts。nullは日を外した。省いた記録は日を決めていない見直し）。 */
   resume_on: scheduleDateSchema.nullable().optional(),
@@ -92,9 +93,9 @@ export async function closedIdeaIds(vault: Vault): Promise<Set<string>> {
 }
 
 /** 休止した日。最後の状態の記録が休止への切り替えなら、その日（記録がない・手で書き換えたならnull）。 */
-function pausedOn(changes: ProjectStatusChange[], projectId: string, timezone: string): string | null {
+function pausedOn(changes: ProjectStatusChange[], projectId: string, rule: DayRule): string | null {
   const last = changes.filter(c => c.project_id === projectId).at(-1);
-  return last?.to === 'paused' ? todayIn(timezone, new Date(last.changed_at)) : null;
+  return last?.to === 'paused' ? todayIn(rule, new Date(last.changed_at)) : null;
 }
 
 /** 一覧の1行。reviewedは最後に見直した日（置いた日を含む）。項目のlabelはNOWの行頭の区分（「未解決: 」など。次の一手の本人が追加した行動は「本人が追加: 」）。休止した日も見直した記録もないプロジェクトはnull。 */
@@ -147,7 +148,7 @@ export async function buildSomedayList(config: HubConfig, vault: Vault, now = ne
   try { changes = await readProjectStatusChanges(vault); } catch { /* 壊れた状態の記録はdoctorで示す。休止した日は分からないものとして扱う。 */ }
   for (const p of projects) {
     if (merged.has(p.id) || lifecycleOf(p) !== 'paused') continue;
-    const since = pausedOn(changes, p.id, config.timezone);
+    const since = pausedOn(changes, p.id, config);
     const keeps = records.filter(r => r.target === 'project' && r.target_id === p.id && r.action === 'keep').map(r => r.on).sort();
     const last = keeps.at(-1), reviewed = since !== null && (last === undefined || last < since) ? since : last ?? since;
     const resumeOn = projectResumeOn(p.id, changes, records);
@@ -222,7 +223,7 @@ export async function setSomedayReview(config: HubConfig, request: SomedayReview
   if (!(r.target === 'idea' ? ideaIdSchema : projectIdSchema).safeParse(r.targetId).success) throw new Error('対象のIDが不正です');
   if (r.target === 'project' && r.action !== 'keep') throw new Error('休止中のプロジェクトを始める・やめるときは、プロジェクトの状態を切り替えてください');
   if (r.target !== 'project' && r.resumeOn !== undefined) throw new Error('再開を考える日は、休止中のプロジェクトにだけ付けられます');
-  if (r.on > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('判断した日に先の日付は付けられません');
+  if (r.on > addDays(todayIn(config, r.now), 1)) throw new Error('判断した日に先の日付は付けられません');
   const result = (reviewId: string, deduped: boolean): SomedayReviewResult => ({ target: r.target, targetId: r.targetId, action: r.action, reviewId, deduped });
   return vault.withLock(async () => {
     // 記録を増やさずに受け付けるときは、既にある記録のIDを返す（アプリはその記録の時刻で反映を確かめる）。

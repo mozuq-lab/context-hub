@@ -17,13 +17,14 @@ import { PROGRESS_STALE_DAYS, prerequisiteHold, progressBeforeResolution, progre
 import { buildSomedayList, somedayDigestLines } from './someday.js';
 import { buildWeeklyReview, weeklyReviewDigestLines } from './weekly-review.js';
 import { buildItemFlow, itemFlowDigestLines } from './item-flow.js';
-import { readItemOccurrences, todayIn } from './item-schedules.js';
+import { readItemOccurrences } from './item-schedules.js';
 import { dayClosesWithin, readDayCloses } from './day-closes.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import { readProjectCurrents, effectiveProjectCurrent } from './project-current.js';
 import { actionName, actionSection, actionSource, sourceRef } from './actions.js';
 import type { HubConfig, Input, ExtractedItem } from './types.js';
 import { inputWhen } from './happened.js';
+import { todayIn } from './day-rule.js';
 
 const DAY = 86_400_000;
 // 以前はHTMLコメントの開始を無効にしていなかった。ほかの生成物と同じ無害化にそろえる。
@@ -92,7 +93,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   if (config.synthesis.enabled) try { const build = await readInsights(config, vault, effective, now); insights = insightsSection(config, build.insights, now); feedback = insightFeedbackSection(config, build); } catch { /* HOMEで示す。 */ }
   // 週次レビューの点検（HOMEとアプリと同じ一覧）。今週の気づきの後、件数の集計より前に置き、Obsidianだけでも同じ順で確かめられるようにする。
   let weekly: string[] = [];
-  try { weekly = weeklyReviewDigestLines(await buildWeeklyReview(config, vault, now, { projects, effective }), now, config.timezone); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
+  try { weekly = weeklyReviewDigestLines(await buildWeeklyReview(config, vault, now, { projects, effective }), now, config); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
   const lines: string[] = [
     `# 直近${days}日のふりかえり`, '',
     `期間: ${label(start.toISOString())} 〜 ${label(now.toISOString())} ${config.timezone}`,
@@ -211,7 +212,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   }
   // 本人が連絡待ちの印を付けている項目（進行中のプロジェクトとプロジェクト未定の行動）。今の項目一覧から数え、長く待っている順に示す。
   {
-    const today = todayIn(config.timezone, now), waits: { days: number; since: string; place: string; text: string; who?: string }[] = [];
+    const today = todayIn(config, now), waits: { days: number; since: string; place: string; text: string; who?: string }[] = [];
     const lists: { id: string; place: string }[] = [...projects.filter(p => !merged.has(p.id) && lifecycleOf(p) === 'active').map(p => ({ id: p.id, place: `[${plain(p.title)}](10_projects/${p.id}/NOW.md)` })), { id: UNASSIGNED_SCOPE, place: UNASSIGNED_TITLE }];
     for (const { id, place } of lists) {
       let list; try { list = await readNowItems(vault, id); } catch { continue; /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
@@ -226,7 +227,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   }
   // 本人が「取りかかり中」の印を付けている次の一手と、期間内に完了した取りかかり中の項目（始めてから何日で済んだか）。どちらもなければ出さない。
   {
-    const today = todayIn(config.timezone, now), started: { updated: string; since: string; place: string; text: string; note?: string; worked?: string }[] = [], finished: { days: number; place: string; text: string; at: string }[] = [];
+    const today = todayIn(config, now), started: { updated: string; since: string; place: string; text: string; note?: string; worked?: string }[] = [], finished: { days: number; place: string; text: string; at: string }[] = [];
     const lists: { id: string; place: string }[] = [...projects.filter(p => !merged.has(p.id) && lifecycleOf(p) === 'active').map(p => ({ id: p.id, place: `[${plain(p.title)}](10_projects/${p.id}/NOW.md)` })), { id: UNASSIGNED_SCOPE, place: UNASSIGNED_TITLE }];
     // 先待ちの項目は、HOMEと同じく先待ちとして扱い、取りかかり中には数えない。
     const held = await prerequisiteHold(vault, [UNASSIGNED_SCOPE, ...projects.map(p => p.id)]), actions = new Map<string, Map<string, string>>();
@@ -244,7 +245,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
         if (r.action !== 'resolve' || r.section !== 'next' || !inWindow(r.created_at)) continue;
         const inputId = actions.get(id)?.get(r.item_key);
         const progress = progressBeforeResolution(records, { projectId: id, itemKey: r.item_key, section: r.section, text: r.text, ...(inputId !== undefined ? { inputId } : {}) }, r.created_at, resolutions);
-        if (progress) finished.push({ days: waitingDays(progress.since, todayIn(config.timezone, new Date(r.created_at))), place, text: clip(r.text), at: r.created_at });
+        if (progress) finished.push({ days: waitingDays(progress.since, todayIn(config, new Date(r.created_at))), place, text: clip(r.text), at: r.created_at });
       }
     }
     if (started.length || finished.length) {
@@ -257,12 +258,12 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   }
   // 本人がこの期間に締めた日と、明日へのひとこと（日付の古い順）。締めた日がなければ出さない。
   try {
-    const today = todayIn(config.timezone, now), from = todayIn(config.timezone, start);
+    const today = todayIn(config, now), from = todayIn(config, start);
     const closes = dayClosesWithin((await readDayCloses(vault)).records, from, today).filter(c => c.on > from);
     if (closes.length) lines.push('## 1日の締め', `- 締めた日: ${closes.length}日（直近${days}日のうち）`, ...closes.map(c => `- ${c.on}: ${c.note ? plain(c.note.split('\n').join(' / ')) : '（ひとことなし）'}`), '');
   } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
   // 「いつかやる」の件数と、長く見直していないもの（移した項目・休止中のプロジェクト・置いたアイデア）。
-  try { lines.push(...somedayDigestLines(await buildSomedayList(config, vault, now, projects), todayIn(config.timezone, now))); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
+  try { lines.push(...somedayDigestLines(await buildSomedayList(config, vault, now, projects), todayIn(config, now))); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
   lines.push('## 確認待ちの候補');
   if (!pending.length) lines.push('確認待ちの候補はありません。');
   for (const c of [...pending].sort((a, b) => (Date.parse(since(a) ?? '') || 0) - (Date.parse(since(b) ?? '') || 0))) {

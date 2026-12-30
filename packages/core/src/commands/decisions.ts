@@ -1,9 +1,9 @@
 import type { Command } from 'commander';
 import { Vault } from '../storage.js';
 import { readProjects, resolveProject } from '../projects.js';
-import { todayIn } from '../item-schedules.js';
 import { buildDecisions, decisionMarkNeedsItem, decisionText, readProjectDecisions, repeatText, setDecisionMark, type DecisionMarkAction } from '../decisions.js';
 import { output, type RegisterCommand } from '../cli-shared.js';
+import { todayIn } from '../day-rule.js';
 
 /** decisions: 決めたことの一覧と、似た未解決への返事。 */
 export const registerDecisions: RegisterCommand = (program, config) => {
@@ -12,7 +12,7 @@ export const registerDecisions: RegisterCommand = (program, config) => {
     .option('--all', '後で決め直した前の結論と、ふつうに解決にしただけの未解決も表示する')
     .option('--json', 'JSONで表示する')
     .action(async (project: string | undefined, opts: { all?: boolean; json?: boolean }) => {
-      const c = await config(), vault = new Vault(c), today = todayIn(c.timezone), projects = await readProjects(c), title = (id: string) => `${projects.find(p => p.id === id)?.title ?? id}（${id}）`;
+      const c = await config(), vault = new Vault(c), today = todayIn(c), projects = await readProjects(c), title = (id: string) => `${projects.find(p => p.id === id)?.title ?? id}（${id}）`;
       if (project === undefined) {
         const { decisions: list, problems } = await buildDecisions(c, vault);
         if (opts.json) { output({ ...list, problems }); return; }

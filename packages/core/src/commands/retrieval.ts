@@ -5,7 +5,7 @@ import { readProjects, resolveProject } from '../projects.js';
 import { find, findKinds, recent, pending, resume, context, bundle, bundleMaxIds, type FindKind } from '../retrieve.js';
 import { buildTagIndex, tagIndexText } from '../tags.js';
 import { askClient, output, positive, researchAgent, type RegisterCommand } from '../cli-shared.js';
-import { formatResearch, researchQuestion, researchRecords, researchSettings } from '../research.js';
+import { cancelResearch, formatResearch, researchQuestion, researchRecords, researchSettings } from '../research.js';
 
 /** find: 原文・アイデア・知識・NOWを検索する。 */
 export const registerFind: RegisterCommand = (program, config) => {
@@ -13,8 +13,8 @@ export const registerFind: RegisterCommand = (program, config) => {
     .option('--project <id>', 'このプロジェクトに帰属・関連する記録だけ（AI推定は区別して表示）')
     .option('--kind <kinds>', `種類、カンマ区切り（${findKinds.join(', ')}）`)
     .option('--tag <tag>', '本文にこの #タグ を含む元のメモ・作業要約だけ（訂正があれば最新の訂正の本文で判定。# は省略可。#仕事 は #仕事/会議 も含む）')
-    .option('--since <date>', 'この日付（YYYY-MM-DD、JST）または日時以降')
-    .option('--until <date>', 'この日付（YYYY-MM-DD、JST）または日時以前')
+    .option('--since <date>', 'この日付（YYYY-MM-DD、JST。1日の区切りから）または日時以降')
+    .option('--until <date>', 'この日付（YYYY-MM-DD、JST。1日の区切りまで）または日時以前')
     .addOption(new Option('--sort <order>', '並び順。検索語がなければnewest').choices(['relevance', 'newest']))
     .option('--limit <n>', '表示件数（1〜200、既定50）', positive)
     .option('--offset <n>', '先頭から飛ばす件数', (v: string) => {
@@ -102,6 +102,12 @@ export const registerResearch: RegisterCommand = (program, config) => {
       output(opts.json ? { question, ...result } : formatResearch(question, result));
       if (result.status === 'failed') process.exitCode = 1;
     });
+};
+
+/** research-cancel: 調べ待ちの依頼（アプリ・メモから頼んだもの）を取り消す。 */
+export const registerResearchCancel: RegisterCommand = (program, config) => {
+  program.command('research-cancel <research-id>').description('調べ待ちの調べものの依頼（アプリや「調べて:」と書いたメモから頼んだもの）を取り消す。調べ始めた・調べ終えた依頼は取り消せない')
+    .action(async (researchId: string) => output(await cancelResearch(await config(), { researchId })));
 };
 
 /** recent: 最近受け付けた入力の一覧。 */

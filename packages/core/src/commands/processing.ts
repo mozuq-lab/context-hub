@@ -50,14 +50,16 @@ export const registerIngest: RegisterCommand = (program, config) => {
     .option('--limit <n>', '受付操作の上限', positive)
     .option('--dry-run', '書き込みなし')
     .option('--watch', '動き続けて受付フォルダーを見張り、依頼が届いて落ち着いたら受付とHOMEの作り直しだけを行う（モデルは呼ばない）')
+    .option('--answer', '--watchで、受け付けた後に、アプリから届いた問い（記録に聞く）へ続けて答える（モデルを呼ぶ。上限は設定のask.dailyLimit）')
     .option('--settle <秒>', `--watchで、最後の依頼が届いてから受け付けるまでの秒数（既定${INTAKE_SETTLE_MS / 1000}。アプリの「取り消す」の12秒より長くする）`, positive)
     .action(async opts => {
       if (opts.settle !== undefined && !opts.watch) throw new Error('--settleは--watchと一緒に指定してください');
+      if (opts.answer && !opts.watch) throw new Error('--answerは--watchと一緒に指定してください');
       if (opts.watch) {
         if (opts.limit !== undefined || opts.dryRun) throw new Error('--watchは--limit・--dry-runと一緒に指定できません');
         await config(); // 起動時の設定の誤りは、見張りを始めずに終わる。
         const line = (value: object) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`);
-        await watchIntake(() => config(), { ...(opts.settle ? { settleMs: opts.settle * 1000 } : {}), onRun: line, onProblem: problem => line({ problem }) });
+        await watchIntake(() => config(), { ...(opts.settle ? { settleMs: opts.settle * 1000 } : {}), onRun: line, onProblem: problem => line({ problem }), ...(opts.answer ? { answerClient: askClient, onAnswer: (run: object) => line({ ask: run }) } : {}) });
         return;
       }
       const result = await waitingForLocks(async () => ingest(await config(), { limit: opts.limit, dryRun: opts.dryRun }));

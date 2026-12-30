@@ -1,10 +1,10 @@
 import { concernLastLooked, concernWeightLabels, dueConcerns, latestConcerns, readProjectConcerns } from '../project-concerns.js';
-import { todayIn } from '../item-schedules.js';
 import { lifecycleOf } from '../project-status.js';
 import { mergeTargets } from '../projects.js';
 import type { Vault } from '../storage.js';
 import type { HubConfig, Project } from '../types.js';
 import { DAY, clip, plain } from './shared.js';
+import { todayIn } from '../day-rule.js';
 
 /**
  * HOMEの「見直す懸念」の欄。本人がプロジェクトに置いた懸念のうち、見直す日が来たもの（今日以前）を、見直す日の古い順に並べる。
@@ -14,7 +14,7 @@ export async function concernSection(config: HubConfig, vault: Vault, errors: st
   let read: Awaited<ReturnType<typeof readProjectConcerns>>;
   try { read = await readProjectConcerns(vault); } catch { errors.push('- 懸念の記録を走査できません（`ctx doctor`で確認してください）'); return ''; }
   for (const path of read.problems) errors.push(`- [懸念の記録が不正です](${path})`);
-  const today = todayIn(config.timezone, clock), merged = mergeTargets(projects), rows: { on: string; line: string }[] = [];
+  const today = todayIn(config, clock), merged = mergeTargets(projects), rows: { on: string; line: string }[] = [];
   for (const project of projects) {
     if (merged.has(project.id) || lifecycleOf(project) === 'done') continue;
     for (const c of dueConcerns(latestConcerns(read.records, project.id)?.concerns ?? [], today)) {

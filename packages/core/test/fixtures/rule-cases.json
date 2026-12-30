@@ -17,7 +17,11 @@
     "concern-text": "懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
     "goal-title": "目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）",
     "goal-phase": "目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）",
-    "today-in": "設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
+    "memo-research-marker": "メモの最初の調べものの印（memoResearchMarker）。印の終わりの位置（UTF-16）。印がなければnull",
+    "memo-research-subject": "依頼の文に、頼みの印・指示語・つなぎの語・伏せ字を除いて調べる中身が残るか（memoResearchHasSubject）",
+    "memo-research-question": "印を付けたメモから作る依頼の文（memoResearchQuestion）。印の後の本文（前後の空白を除き、500文字まで。絵文字を割らない）。印がなければメモ全体",
+    "today-in": "区切りが0時のときの、設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）",
+    "day-of": "日時がどの日のことか（localDate・todayIn）。日付は日本時間のday_start時に変わり、その時刻より前は前の日に数える",
     "not-doing-lines": "project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く",
     "not-doing-normalize": "送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）",
     "not-doing-line": "「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか",
@@ -10059,6 +10063,406 @@
       "expected": []
     },
     {
+      "rule": "memo-research-marker",
+      "name": "colon",
+      "input": {
+        "text": "調べて: 小さなUPSの選び方"
+      },
+      "expected": 4
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "colon-wide",
+      "input": {
+        "text": "調べて：小さなUPSの選び方"
+      },
+      "expected": 4
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hiragana",
+      "input": {
+        "text": "しらべて: 電気代の比較"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "newline",
+      "input": {
+        "text": "調べて\nUPSの選び方"
+      },
+      "expected": 4
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "crlf",
+      "input": {
+        "text": "調べて\r\nUPSの選び方"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "bracket",
+      "input": {
+        "text": "【調べて】UPSの選び方"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "bracket-colon",
+      "input": {
+        "text": "【調べて】: UPSの選び方"
+      },
+      "expected": 6
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hash",
+      "input": {
+        "text": "#調べて UPSの選び方"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hash-wide",
+      "input": {
+        "text": "＃調べて　UPSの選び方"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hash-newline",
+      "input": {
+        "text": "#調べて\nUPSの選び方"
+      },
+      "expected": 4
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "leading-space",
+      "input": {
+        "text": "  　調べて: UPSの選び方"
+      },
+      "expected": 7
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "space-before-colon",
+      "input": {
+        "text": "調べて　: UPSの選び方"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "only-marker",
+      "input": {
+        "text": "調べて"
+      },
+      "expected": 3
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "phrase",
+      "input": {
+        "text": "UPSの選び方を調べて欲しい"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "phrase-please",
+      "input": {
+        "text": "UPSの選び方を調べてください"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "later-line",
+      "input": {
+        "text": "買い物\n調べて: UPSの選び方"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hash-word",
+      "input": {
+        "text": "#調べてみた"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "inside",
+      "input": {
+        "text": "メモ。調べて: UPSの選び方"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "quote",
+      "input": {
+        "text": "「調べて: UPS」と書くと頼める"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "empty",
+      "input": {
+        "text": ""
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "bom",
+      "input": {
+        "text": "﻿調べて: UPS"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "blank-lines-before",
+      "input": {
+        "text": "\n\n調べて: UPS"
+      },
+      "expected": 6
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "colon-only",
+      "input": {
+        "text": "調べて:"
+      },
+      "expected": 4
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "bracket-only",
+      "input": {
+        "text": "【調べて】"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hash-kudasai",
+      "input": {
+        "text": "#調べてください"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hash-colon",
+      "input": {
+        "text": "#調べて:UPS"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "tab-no-colon",
+      "input": {
+        "text": "調べて\tUPS"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hiragana-newline",
+      "input": {
+        "text": "しらべて\nUPS"
+      },
+      "expected": 5
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "hash-wide-hiragana",
+      "input": {
+        "text": "＃しらべて UPS"
+      },
+      "expected": 6
+    },
+    {
+      "rule": "memo-research-marker",
+      "name": "twice",
+      "input": {
+        "text": "調べて: 調べて: UPS"
+      },
+      "expected": 4
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "subject",
+      "input": {
+        "text": "UPSの選び方"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "kana-only",
+      "input": {
+        "text": "かに"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "kana-particles",
+      "input": {
+        "text": "もも"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "no-subject",
+      "input": {
+        "text": "これ"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "particles-only",
+      "input": {
+        "text": "これをはが"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "no-subject-polite",
+      "input": {
+        "text": "これについてお願いします"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "secret-only",
+      "input": {
+        "text": "[伏せ字:APIキー]"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "secret-and-subject",
+      "input": {
+        "text": "[伏せ字:APIキー]の扱い方"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "emoji",
+      "input": {
+        "text": "🎯の意味"
+      },
+      "expected": true
+    },
+    {
+      "rule": "memo-research-subject",
+      "name": "symbols",
+      "input": {
+        "text": "？！…"
+      },
+      "expected": false
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "colon",
+      "input": {
+        "text": "調べて: 小さなUPSの選び方"
+      },
+      "expected": "小さなUPSの選び方"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "paragraphs",
+      "input": {
+        "text": "調べて:\n\nUPSの選び方\n\n予算は1万円"
+      },
+      "expected": "UPSの選び方\n\n予算は1万円"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "trim",
+      "input": {
+        "text": "#調べて   UPSの選び方   "
+      },
+      "expected": "UPSの選び方"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "no-marker",
+      "input": {
+        "text": "  UPSの選び方  "
+      },
+      "expected": "UPSの選び方"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "long",
+      "input": {
+        "text": "調べて: ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+      },
+      "expected": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "emoji-cut",
+      "input": {
+        "text": "調べて: あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯"
+      },
+      "expected": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "crlf",
+      "input": {
+        "text": "調べて\r\nUPSの選び方\r\n"
+      },
+      "expected": "UPSの選び方"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "nel-kept",
+      "input": {
+        "text": "調べて: UPS"
+      },
+      "expected": "UPS"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "twice",
+      "input": {
+        "text": "調べて: 調べて: UPS"
+      },
+      "expected": "調べて: UPS"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "double-colon",
+      "input": {
+        "text": "調べて:: UPS"
+      },
+      "expected": ": UPS"
+    },
+    {
       "rule": "today-in",
       "name": "2026-12-16T14:59:59Z",
       "input": {
@@ -10087,6 +10491,276 @@
       "name": "2028-02-28T16:00:00Z",
       "input": {
         "now": "2028-02-28T16:00:00Z"
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2026-12-29T14:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T14:59:59.999Z",
+        "day_start": 0
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2026-12-29T15:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T15:00:00.000Z",
+        "day_start": 0
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2026-12-29T18:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T18:59:59.999Z",
+        "day_start": 0
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2026-12-29T19:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T19:00:00.000Z",
+        "day_start": 0
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2026-12-29T20:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T20:59:59.999Z",
+        "day_start": 0
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2026-12-29T21:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T21:00:00.000Z",
+        "day_start": 0
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2026-12-31T16:30:00.000Z",
+      "input": {
+        "at": "2026-12-31T16:30:00.000Z",
+        "day_start": 0
+      },
+      "expected": "2027-01-01"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2027-02-28T17:00:00.000Z",
+      "input": {
+        "at": "2027-02-28T17:00:00.000Z",
+        "day_start": 0
+      },
+      "expected": "2027-03-01"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2028-02-28T18:00:00.000Z",
+      "input": {
+        "at": "2028-02-28T18:00:00.000Z",
+        "day_start": 0
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "0-2028-02-29T18:00:00.000Z",
+      "input": {
+        "at": "2028-02-29T18:00:00.000Z",
+        "day_start": 0
+      },
+      "expected": "2028-03-01"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2026-12-29T14:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T14:59:59.999Z",
+        "day_start": 4
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2026-12-29T15:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T15:00:00.000Z",
+        "day_start": 4
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2026-12-29T18:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T18:59:59.999Z",
+        "day_start": 4
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2026-12-29T19:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T19:00:00.000Z",
+        "day_start": 4
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2026-12-29T20:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T20:59:59.999Z",
+        "day_start": 4
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2026-12-29T21:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T21:00:00.000Z",
+        "day_start": 4
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2026-12-31T16:30:00.000Z",
+      "input": {
+        "at": "2026-12-31T16:30:00.000Z",
+        "day_start": 4
+      },
+      "expected": "2026-12-31"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2027-02-28T17:00:00.000Z",
+      "input": {
+        "at": "2027-02-28T17:00:00.000Z",
+        "day_start": 4
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2028-02-28T18:00:00.000Z",
+      "input": {
+        "at": "2028-02-28T18:00:00.000Z",
+        "day_start": 4
+      },
+      "expected": "2028-02-28"
+    },
+    {
+      "rule": "day-of",
+      "name": "4-2028-02-29T18:00:00.000Z",
+      "input": {
+        "at": "2028-02-29T18:00:00.000Z",
+        "day_start": 4
+      },
+      "expected": "2028-02-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2026-12-29T14:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T14:59:59.999Z",
+        "day_start": 6
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2026-12-29T15:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T15:00:00.000Z",
+        "day_start": 6
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2026-12-29T18:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T18:59:59.999Z",
+        "day_start": 6
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2026-12-29T19:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T19:00:00.000Z",
+        "day_start": 6
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2026-12-29T20:59:59.999Z",
+      "input": {
+        "at": "2026-12-29T20:59:59.999Z",
+        "day_start": 6
+      },
+      "expected": "2026-12-29"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2026-12-29T21:00:00.000Z",
+      "input": {
+        "at": "2026-12-29T21:00:00.000Z",
+        "day_start": 6
+      },
+      "expected": "2026-12-30"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2026-12-31T16:30:00.000Z",
+      "input": {
+        "at": "2026-12-31T16:30:00.000Z",
+        "day_start": 6
+      },
+      "expected": "2026-12-31"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2027-02-28T17:00:00.000Z",
+      "input": {
+        "at": "2027-02-28T17:00:00.000Z",
+        "day_start": 6
+      },
+      "expected": "2027-02-28"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2028-02-28T18:00:00.000Z",
+      "input": {
+        "at": "2028-02-28T18:00:00.000Z",
+        "day_start": 6
+      },
+      "expected": "2028-02-28"
+    },
+    {
+      "rule": "day-of",
+      "name": "6-2028-02-29T18:00:00.000Z",
+      "input": {
+        "at": "2028-02-29T18:00:00.000Z",
+        "day_start": 6
       },
       "expected": "2028-02-29"
     }

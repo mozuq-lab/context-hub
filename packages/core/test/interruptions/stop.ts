@@ -96,7 +96,9 @@ export function comparable(files: ReadonlyMap<string, string>, before: ReadonlyM
   const known = new Set<string>(), minute = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
   for (const [path, text] of before) for (const value of `${path}\n${text}`.match(volatile) ?? []) if (!minute.test(value)) known.add(value);
   // 受領記録の「前回の続きか」「今回片付けた件数」は、その回の受付の報告なので、続きから受け付けたときだけ変わる。
-  const report = (path: string, text: string) => /^90_system\/intake\/REQ-[^/]+\.json$/.test(path) ? text.replace(/"deduped": (?:true|false)/, '"deduped": <run>').replace(/"archived": \d+/, '"archived": <run>') : text;
+  const report = (path: string, text: string) => /^90_system\/intake\/REQ-[^/]+\.json$/.test(path) ? text.replace(/"deduped": (?:true|false)/, '"deduped": <run>').replace(/"archived": \d+/, '"archived": <run>')
+    // 動作状況の件数は、続きから動いた回が受け付けた・整理した数なので、止めた後は少なくなる。
+    : path === '90_system/run-status.json' ? text.replace(/"(accepted|organized)": \d+/g, '"$1": <run>') : text;
   const tag = (value: string) => value.replace(volatile, m => known.has(m) ? m : m.includes(':') ? '<time>' : m.length === 64 ? '<hash>' : '<id>');
   return [...files].filter(([path]) => !isTemp(path)).map(([path, text]) => `${tag(path)}\n${tag(report(path, ordered(path, text)))}`).sort();
 }

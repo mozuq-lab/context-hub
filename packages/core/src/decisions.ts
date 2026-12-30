@@ -4,13 +4,14 @@ import { Vault } from './storage.js';
 import { assertNotMerged, mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { lifecycleOf } from './project-status.js';
 import { ItemTargetError, activeResolutions, itemKeySchema, readItemResolutions, readNowItems, type ItemResolution, type NowItem } from './item-resolutions.js';
-import { scheduleDateSchema, todayIn } from './item-schedules.js';
+import { scheduleDateSchema } from './item-schedules.js';
 import { DECIDED_CHARS, DECISION_REASON_CHARS, OPTION_LABEL_CHARS, decisionsByResolution, readItemOptions, type ItemOptionsRecord } from './item-options.js';
 import { DECISION_CHECK_NOTE_CHARS, decisionCheckOutcomeLabels, elapsedLabel, latestDecisionChecks, readDecisionChecks, type DecisionCheckRecord } from './item-decision-checks.js';
 import { ideaGrams } from './idea-links.js';
 import { clipText } from './markdown-text.js';
 import { redactText, secretSettings } from './secrets.js';
 import type { HubConfig, Project } from './types.js';
+import { type DayRule, localDate, todayIn } from './day-rule.js';
 
 /**
  * 決めたことの一覧と、同じ問いの蒸し返しの検出。モデルは使わず、今ある記録（完了・解決の報告・選択肢から決めた記録・答え合わせ）から組み立てる。
@@ -172,7 +173,7 @@ export const decisionsSchema = z.object({
 }).strict();
 export type Decisions = z.infer<typeof decisionsSchema>;
 
-export interface DecisionSources { resolutions: readonly ItemResolution[]; options: readonly ItemOptionsRecord[]; checks: readonly DecisionCheckRecord[]; marks: readonly DecisionMark[]; timezone: string }
+export interface DecisionSources { resolutions: readonly ItemResolution[]; options: readonly ItemOptionsRecord[]; checks: readonly DecisionCheckRecord[]; marks: readonly DecisionMark[]; /** 1日の区切り（決めた日を数える）。 */ day: DayRule }
 export interface ProjectDecisions { current: DecisionEntry[]; redecided: DecisionEntry[]; plain: z.infer<typeof plainSchema>[] }
 
 const sameText = (text: string) => text.normalize('NFKC').replace(/\s+/gu, ' ').trim();
@@ -188,13 +189,13 @@ function latestReplies(marks: readonly DecisionMark[], question: QuestionOf): Ma
 }
 
 /** プロジェクトごとの決めたこと（新しい順）。記録は統合先に読み替えたものを渡す（marksは記録のまま。解決の記録IDで結ぶ）。 */
-export function collectDecisions({ resolutions, options, checks, marks, timezone }: DecisionSources): Map<string, ProjectDecisions> {
+export function collectDecisions({ resolutions, options, checks, marks, day }: DecisionSources): Map<string, ProjectDecisions> {
   const chosen = decisionsByResolution(options, resolutions), checked = latestDecisionChecks(checks), live = new Set([...activeResolutions([...resolutions]).values()].map(r => r.id));
   const listed = new Map<string, boolean>();
   for (const m of marks) if (m.action === 'include' || m.action === 'exclude') listed.set(m.resolution, m.action === 'include');
   // 「考え直す」は、その後の最初の解決1回だけに効く（同じ本文の未解決がまた出て、ふつうに解決にしただけなら決め直しではない）。
   const revisits = [...latestReplies(marks, questionOf(resolutions)).values()].filter(m => m.action === 'revisit'), used = new Set<string>();
-  const on = (at: string) => todayIn(timezone, new Date(at));
+  const on = (at: string) => localDate(at, day);
   const result = new Map<string, ProjectDecisions>(), decided = new Map<string, ItemResolution>(), redecided = new Map<string, ItemResolution>(), latestByKey = new Map<string, string>();
   const replace = (id: string, by: ItemResolution) => { if (!redecided.has(id)) redecided.set(id, by); };
   const resolved = [...resolutions].filter(r => r.action === 'resolve' && r.section === 'open').sort((a, b) => a.id.localeCompare(b.id));
@@ -253,9 +254,9 @@ export function findRepeats(projectId: string, items: readonly Pick<NowItem, 'ke
   return out;
 }
 
-async function readSources(config: Pick<HubConfig, 'timezone'>, vault: Vault): Promise<{ sources: DecisionSources; problems: string[] }> {
+async function readSources(config: DayRule, vault: Vault): Promise<{ sources: DecisionSources; problems: string[] }> {
   const options = await readItemOptions(vault), checks = await readDecisionChecks(vault), marks = await readDecisionMarks(vault);
-  return { sources: { resolutions: await readItemResolutions(vault), options: options.records, checks: checks.records, marks: marks.records, timezone: config.timezone }, problems: marks.problems };
+  return { sources: { resolutions: await readItemResolutions(vault), options: options.records, checks: checks.records, marks: marks.records, day: config }, problems: marks.problems };
 }
 /** 1つのプロジェクトの決めたこと（書き込まない。CLI・MCP・resume用）。統合済みのプロジェクトは統合先のIDで渡す。 */
 export async function readProjectDecisions(config: HubConfig, vault: Vault, projectId: string): Promise<ProjectDecisions & { repeats: DecisionRepeat[] }> {
@@ -324,7 +325,7 @@ export async function decisionsSection(config: HubConfig, vault: Vault, projectI
   try { found = await readProjectDecisions(config, vault, projectId); } catch { return '\n# 決めたこと\n不明（決めたことの記録を読めません。doctorで確認してください）\n'; }
   if (!found.current.length) return '';
   const more = found.current.length > DECISIONS_RECENT ? `\n- ほか${found.current.length - DECISIONS_RECENT}件（\`ctx decisions ${projectId}\`かMCPのcontexthub_decisionsで読めます）` : '';
-  const today = todayIn(config.timezone), items = found.repeats.length ? new Map((await readNowItems(vault, projectId))?.items.map(i => [i.key, i.text]) ?? []) : new Map<string, string>();
+  const today = todayIn(config), items = found.repeats.length ? new Map((await readNowItems(vault, projectId))?.items.map(i => [i.key, i.text]) ?? []) : new Map<string, string>();
   const settings = secretSettings(config), recent = found.current.slice(0, DECISIONS_RECENT).map(d => hideDecision(config, d));
   const repeats = found.repeats.slice(0, DECISIONS_RECENT).map(r => `- 未解決「${clipText(redactText(items.get(r.item_key) ?? '', settings).text, 80, x => x)}」は、${repeatText({ ...r, decision: hideDecision(config, r.decision) }, today, personal)}`);
   return `\n# 決めたこと（直近${Math.min(found.current.length, DECISIONS_RECENT)}件）\n本人が決めた問いです。見送った案を勧め直すときや、同じ問いを考え直すときは、前の結論に触れてください。\n${recent.map(d => `- ${decisionText(d, personal)}`).join('\n')}${more}${repeats.length ? `\n\n前に決めた問いと似ている未解決:\n${repeats.join('\n')}` : ''}\n`;

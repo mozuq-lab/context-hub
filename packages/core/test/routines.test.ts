@@ -13,7 +13,7 @@ import { runCycle } from '../src/cycle.js';
 import { parseMarkdown } from '../src/storage.js';
 import { projectActivity, rebuildNow } from '../src/views.js';
 import { UNASSIGNED_SCOPE, readNowItems } from '../src/item-resolutions.js';
-import { advanceDue, awaitingRound, completeOccurrence, listedRepeat, nextOccurrenceDue, readItemOccurrences, readItemSchedules, repeatLabel, repeatOfListed, repeatRuleSchema, scheduleLabel, scheduleRepeatSchema, setItemSchedule, weekdayOf, type RepeatRule } from '../src/item-schedules.js';
+import { advanceDue, awaitingRound, completeOccurrence, listedRepeat, nextOccurrenceDue, readItemOccurrences, readItemSchedules, repeatLabel, repeatOfListed, repeatRuleSchema, scheduleLabel, scheduleRepeatSchema, setItemSchedule, todayIn, weekdayOf, type RepeatRule } from '../src/item-schedules.js';
 import { parseRepeat } from '../src/commands/item-marks.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -203,7 +203,7 @@ test('定例の回を完了しているプロジェクトは、新しいメモ�
   expect(await meta()).not.toHaveProperty('last_occurrence_at');
 
   // 見送りは、こなしたことにしない。
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: config.timezone }).format(clock);
+  const today = todayIn(config, clock);
   await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: today, reviewAfter: null, repeat: { unit: 'day', every: 1 }, source: 'cli' });
   const skipped = await completeOccurrence(config, { projectId: 'hub', itemKey: backup.key, action: 'skip', due: today, source: 'cli', now: clock });
   await rebuildDashboard(config, { now: clock });
@@ -232,7 +232,7 @@ test('定例の回を完了しているプロジェクトは、新しいメモ�
   expect(await home(vault)).toContain('## 停滞しているプロジェクト（1件）');
   expect(await stale()).toBe(true);
   // 週次レビューの要約は、日数を新しいほう（定例の完了）から数える。
-  expect(weeklyReviewDigestLines(await buildWeeklyReview(config, vault, clock), clock, config.timezone).join('\n')).toContain('[集約ツール](10_projects/hub/project.md)（定例の完了から20日）');
+  expect(weeklyReviewDigestLines(await buildWeeklyReview(config, vault, clock), clock, config).join('\n')).toContain('[集約ツール](10_projects/hub/project.md)（定例の完了から20日）');
 });
 
 test('更新前の版のNOWにもcycleで定例の完了日時を足し、ふりかえりは定例をこなしたプロジェクトを動きのあったものとして示す', async () => {
@@ -241,7 +241,7 @@ test('更新前の版のNOWにもcycleで定例の完了日時を足し、ふり
   const { config, vault, items } = await fixture(evidence);
   const backup = items.find(i => i.text === 'バックアップを確かめる')!, path = '10_projects/hub/NOW.md';
   const meta = async () => parseMarkdown((await vault.read(path))!).meta;
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: config.timezone }).format(clock);
+  const today = todayIn(config, clock);
   await setItemSchedule(config, { projectId: 'hub', itemKey: backup.key, due: today, reviewAfter: null, repeat: { unit: 'day', every: 1 }, source: 'cli' });
   await completeOccurrence(config, { projectId: 'hub', itemKey: backup.key, action: 'done', due: today, source: 'cli', now: clock });
   const occurrence = (await readItemOccurrences(vault)).records.at(-1)!;

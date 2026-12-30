@@ -3,6 +3,8 @@ export interface HubConfig {
   vaultPath: string;
   statePath: string;
   timezone: string;
+  /** 1日の区切りの時刻（0〜6時。既定4）。この時刻までは前の日の続きとして扱う。アプリの設定（client-preferencesのday）があれば、読み込みのときにその値で置き換える（day-start.ts）。 */
+  dayStartHour: number;
   policy: { projectRoots: {path:string;projectId:string}[]; /** 採用した方針（判断・好み）を、採用か前回「まだ有効」と確かめてからこの日数でHOMEの見直しに出す。0で出さない。既定90。 */ reviewDays?: number };
   capture: { maxInputChars: number; allowedSenderIds: string[]; /** 出来事の日付として受け付ける、記録した日からの日数の上限（既定365）。 */ maxBackdateDays?: number; /** メモに添えられるファイルの大きさの上限（バイト。既定25MiB、最大200MiB）。 */ maxFileBytes?: number };
   organize: {
@@ -43,8 +45,9 @@ export interface HubConfig {
    * 既定では無効。toolsは許す道具（web_search・web_fetch・browser。既定は前の2つ）で、それ以外の道具は禁じる。エージェントには本人の記録を渡さず、
    * 調べた後に道具を持たないモデル（記録に聞くと同じ呼び出し）で、依頼に近い記録を最大maxRecords件、伏せ字にして突き合わせる。
    * アプリからの依頼はcycleで1回にmaxPerCycle件まで調べ、直近24時間の呼び出しがdailyLimitに達したら次の日まで待たせる。modelとthinkingは省略時OpenClawの設定に従う。
+   * fromMemos（省略時は有効）は、最初に「調べて:」などの印を付けたメモも依頼にするか（research-memo.ts）。
    */
-  research?: { enabled: boolean; tools: ('web_search' | 'web_fetch' | 'browser')[]; maxRecords: number; timeoutSec: number; maxPerCycle: number; dailyLimit: number; model?: string; thinking?: ThinkingLevel };
+  research?: { enabled: boolean; tools: ('web_search' | 'web_fetch' | 'browser')[]; maxRecords: number; timeoutSec: number; maxPerCycle: number; dailyLimit: number; model?: string; thinking?: ThinkingLevel; fromMemos?: boolean };
   /**
    * 本人が付けた期日（と、選んだときは次に見直す日）を、カレンダーに読み込めるファイル（90_system/calendar/contexthub.ics）へ書き出す。既定では無効。
    * titlesがprojectなら、件名と説明に項目の本文を入れず、プロジェクト名と「次の一手」「未解決」だけにする。
@@ -91,6 +94,11 @@ export interface CaptureRequest {
    * メモにだけ付けられる。項目が見当たらないときは、結び付けのないふつうのメモとして保存する（本文を失わない）。
    */
   aboutItem?: string;
+  /**
+   * メモを調べものの依頼にもするか（research-memo.ts）。trueは印がなくても依頼にし、falseは依頼にしない。省くとメモの最初の印（「調べて:」など）で見分ける。
+   * 本体で調べてまとめるが無効なら、どれでもメモを保存するだけ。
+   */
+  research?: boolean;
 }
 export interface CaptureResult { inputId: string; deduped: boolean; path: string; receivedAt: string }
 export interface Input {

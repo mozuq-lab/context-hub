@@ -73,7 +73,7 @@ test('受付から締め・消すができ、同じ依頼の再送は記録を�
   const { config, vault, home } = await fixture();
   expect(intakeFeatures(config).operations).toContain('day-close');
   expect(intakeFeatures(config).day_close).toEqual({ max_chars: 300, max_lines: 3, back_days: 7 });
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   await packet(config, { operation: 'day-close', action: 'close', confirmed: true }, 'ひとこと'); expect((await ingest(config)).rejected).toBe(1);
   await packet(config, { operation: 'day-close', action: 'dismiss', close_id: 'DAY-01JZZZZZZZZZZZZZZZZZZZZZZZ', confirmed: true }, '本文は不可'); expect((await ingest(config)).rejected).toBe(1);
   const p = await packet(config, { operation: 'day-close', action: 'close', on: today, confirmed: true }, '請求書を出す');
@@ -114,7 +114,7 @@ test('受け付ける前に取り下げた（消した）依頼は、失敗と�
   expect(await vault.read('HOME.md') ?? '').not.toContain(bad.path);
   expect((await doctor(config)).issues.join('\n')).not.toContain(bad.path);
   // 取り下げた依頼は受け付けない（受付記録を作らない）。
-  const withdrawn = await packet(config, { operation: 'day-close', action: 'close', on: todayIn(config.timezone), confirmed: true }, '');
+  const withdrawn = await packet(config, { operation: 'day-close', action: 'close', on: todayIn(config), confirmed: true }, '');
   await unlink(join(config.vaultPath, withdrawn.path));
   expect(await ingest(config)).toMatchObject({ accepted: 0, rejected: 0 });
   expect((await readIntakeReceipts(config)).some(r => r.request_id === withdrawn.requestId)).toBe(false);
@@ -122,7 +122,7 @@ test('受け付ける前に取り下げた（消した）依頼は、失敗と�
 
 test('受付で、ひとことの上限・使えない文字は受け付ける前に断り、停止回復中の依頼の失敗は示し続ける', async () => {
   const { config, vault } = await fixture();
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   for (const note of ['あ'.repeat(301), '1\n2\n3\n4', 'タブ\tは不可']) {
     await packet(config, { operation: 'day-close', action: 'close', on: today, confirmed: true }, note);
     expect((await ingest(config)).rejected).toBe(1);

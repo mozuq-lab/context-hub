@@ -43,6 +43,8 @@ export const registerAdd: RegisterCommand = (program, config) => {
     .option('--worked <item>', '作業要約に添える、このセッションで取り組んだ項目（ctx item listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」。項目ごとに繰り返す（--kind work-summaryと--projectが必要。5件まで）', (value: string, previous: string[] | undefined) => [...(previous ?? []), value])
     .option('--about-item <key>', 'このメモを、次の一手・未解決の1つについてのメモとして残す（ctx item listのキー。プロジェクトの項目は--projectも指定する。--continuesとは一緒に使えない）')
     .option('--attach <path>', 'メモに添えるファイル（PDF・画像など）。Vaultの05_filesに複製し、資料として保存する。本文を省くとファイル名を本文にする')
+    .option('--research', 'このメモを調べてまとめるの依頼にもする（省くとメモの最初の「調べて:」などの印で見分ける。本体で有効なときだけ）')
+    .option('--no-research', '最初に「調べて:」と書いても、調べてまとめるの依頼にしない')
     .action(async (text, opts) => {
       const c = await config();
       // ファイルを添えるメモは資料として保存する。本文がなければファイル名を本文にする（標準入力は待たない）。
@@ -66,8 +68,16 @@ export const registerAdd: RegisterCommand = (program, config) => {
         ...(attach ? { attachment: attach } : {}),
         ...(opts.worked !== undefined ? { workedItems: parseWorked(opts.worked as string[]) } : {}),
         ...(opts.aboutItem !== undefined ? { aboutItem: String(opts.aboutItem).toLowerCase() } : {}),
+        ...(typeof opts.research === 'boolean' ? { research: opts.research } : {}),
       });
       output(saved);
+      // メモから調べものの依頼にしたか（または本人が選んだのに依頼にしなかったか）を、メモの結果とは別に知らせる。
+      if (opts.kind === 'memo') {
+        const { readResearchRecords } = await import('../research.js'), { MEMO_RESEARCH_SOURCE } = await import('../research-memo.js');
+        const asked = (await readResearchRecords(new Vault(c))).records.find(r => r.source === MEMO_RESEARCH_SOURCE && r.source_event_id === saved.inputId);
+        if (asked) process.stderr.write(`調べものの依頼にしました（${asked.id}）。次のcycleで調べます。取り消すときは ctx research-cancel ${asked.id}\n`);
+        else if (opts.research === true) process.stderr.write('警告: 調べものの依頼にしませんでした（調べてまとめるが無効か、資料として保存するメモです）。\n');
+      }
       // 項目が見当たらないときも本文は保存している。結び付かなかったことを黙って通さない。
       if (opts.aboutItem !== undefined && (await readInputs(c)).find(i => i.id === saved.inputId)?.about_item === undefined) process.stderr.write('警告: 指定した項目が見当たらないため、項目に結び付けないふつうのメモとして保存しました。ctx item listでキーを確かめてください。\n');
     });

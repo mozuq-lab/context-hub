@@ -2,14 +2,15 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目を、本人が「いつかやる」へ移した記録（GTDの「いつかやる／多分やる」）。
  * 今はやらないが捨てたくもない項目を、HOMEの「次の一手」の一覧と件数から外し、「いつかやる」の一覧で定期的に見直す。
  * 期日・連絡待ちと同じく、AIは移さず本人の指定だけを記録する。原文・整理結果・解決報告は変えない。
- * sinceは移した日、reviewedは最後に見直した日（「そのまま」を選んだ日。省くと移した日）。どちらも設定のタイムゾーンでの暦日。
+ * sinceは移した日、reviewedは最後に見直した日（「そのまま」を選んだ日。省くと移した日）。どちらも設定の1日の区切りで数えた日。
  */
 export const itemSomedaySchema = z.object({ since: scheduleDateSchema, reviewed: scheduleDateSchema.optional() }).strict()
   .refine(v => v.reviewed === undefined || v.reviewed >= v.since, '見直した日は移した日より前にできません');
@@ -124,7 +125,7 @@ const sameSomeday = (a: ItemSomeday | null, b: ItemSomeday | null) => a === null
  * 記録を先に作り、NOWの再生成前に停止した場合は同じ受付IDの再送で再生成だけを行う。
  */
 export async function setItemSomeday(config: HubConfig, request: ItemSomedayRequest): Promise<ItemSomedayResult> {
-  const r = requestSchema.parse(request), vault = new Vault(config), limit = addDays(todayIn(config.timezone, r.now), 1);
+  const r = requestSchema.parse(request), vault = new Vault(config), limit = addDays(todayIn(config, r.now), 1);
   if (r.someday && (r.someday.since > limit || (r.someday.reviewed ?? r.someday.since) > limit)) throw new Error('「いつかやる」の日付に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);

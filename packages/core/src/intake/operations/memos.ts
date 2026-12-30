@@ -5,7 +5,7 @@ import { ACTION_SECTION_KEY } from '../../actions.js';
 import { workedItemsSchema } from '../../worked-items.js';
 import { correctInput } from '../../corrections.js';
 import { projectIdSchema } from '../../projects.js';
-import { calendarDateSchema, effectiveHappenedOn } from '../../happened.js';
+import { calendarDateSchema, happenedOnMatches } from '../../happened.js';
 import { itemEffortSchema } from '../../item-efforts.js';
 import { dueFirmnessSchema, repeatRuleSchema, scheduleDateSchema } from '../../item-schedules.js';
 import { contextTagsSchema } from '../../item-contexts.js';
@@ -33,9 +33,10 @@ const inputResult = z.object({ inputId: inputIdSchema, path: z.string(), receive
 // attachmentは、メモに添えるファイルの名前・大きさ・SHA-256。端末はファイルをInput/files/<request_id>に置いてから依頼を書く（kind: memoでreference: trueのときだけ）。
 // about_itemは、メモを書くときに選んだ次の一手・未解決の項目キー（項目についてのメモ）。置き場はproject（省くとプロジェクト未定）。
 // 項目が見当たらないときは断らず、結び付けのないふつうのメモとして保存する（本文を失わない）。
+// researchは、メモを調べてまとめるの依頼にもするか（trueは依頼にする・falseはしない・省くとメモの最初の印（「調べて:」など）で見分ける。メモだけ）。
 export const capture = defineOperation({
   operation: 'capture',
-  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), firmness: dueFirmnessSchema.optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), worked_items: workedItemsSchema.optional(), about_item: itemKeySchema.optional(), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), firmness: dueFirmnessSchema.optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), worked_items: workedItemsSchema.optional(), about_item: itemKeySchema.optional(), research: z.boolean().optional(), text: z.string() }).strict()
     .refine(v => v.about_item === undefined || (v.kind === 'memo' && v.continues === undefined), '項目について書けるのはメモだけで、前のメモの続きとは一緒に使えません')
     .refine(v => v.kind !== 'action' || v.continues === undefined, '行動には前のメモを指定できません')
     .refine(v => v.kind !== 'action' || v.meta?.[ACTION_SECTION_KEY] === undefined || v.project !== undefined, '問い（未解決）はプロジェクトを指定して追加してください')
@@ -45,16 +46,18 @@ export const capture = defineOperation({
     .refine(v => v.firmness === undefined || v.due !== undefined, '必ず・目安には期日が必要です')
     .refine(v => v.kind !== 'action' || v.reference === undefined, '行動は資料として保存できません')
     .refine(v => v.reference_title === undefined || v.reference === true, '資料の名前は資料として保存するときだけ付けられます')
-    .refine(v => v.attachment === undefined || (v.kind === 'memo' && v.reference === true), 'ファイルはメモに添え、資料として保存します'),
+    .refine(v => v.attachment === undefined || (v.kind === 'memo' && v.reference === true), 'ファイルはメモに添え、資料として保存します')
+    .refine(v => v.research === undefined || v.kind === 'memo', '調べものを頼めるのはメモだけです')
+    .refine(v => v.research !== true || v.reference === undefined, '資料として保存するメモは、調べものの依頼にできません'),
   result: inputResult,
   checkText: (text, _packet, max) => requireMemoText(text, max),
   async run({ config, vault, id, packet }) {
-    const result = await captureInput(config, { source: packet.source, sourceEventId: id, text: packet.text, kind: packet.kind, occurredAt: packet.occurred_at, project: packet.project, tool: packet.tool, meta: packet.meta, happenedOn: packet.happened_on, ...(packet.continues !== undefined ? { continues: packet.continues } : {}), ...(packet.effort !== undefined ? { effort: packet.effort } : {}), ...(packet.contexts !== undefined ? { contexts: packet.contexts } : {}), ...(packet.due !== undefined ? { due: packet.due } : {}), ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), ...(packet.firmness !== undefined ? { firmness: packet.firmness } : {}), ...(packet.reference ? { reference: true } : {}), ...(packet.reference_title !== undefined ? { referenceTitle: packet.reference_title } : {}), ...(packet.worked_items !== undefined ? { workedItems: packet.worked_items } : {}), ...(packet.about_item !== undefined ? { aboutItem: packet.about_item } : {}), ...(packet.attachment ? { attachment: { file: await vault.path(attachmentTransportPath(id)), name: packet.attachment.name, bytes: packet.attachment.bytes, sha256: packet.attachment.sha256 } } : {}) });
+    const result = await captureInput(config, { source: packet.source, sourceEventId: id, text: packet.text, kind: packet.kind, occurredAt: packet.occurred_at, project: packet.project, tool: packet.tool, meta: packet.meta, happenedOn: packet.happened_on, ...(packet.continues !== undefined ? { continues: packet.continues } : {}), ...(packet.effort !== undefined ? { effort: packet.effort } : {}), ...(packet.contexts !== undefined ? { contexts: packet.contexts } : {}), ...(packet.due !== undefined ? { due: packet.due } : {}), ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), ...(packet.firmness !== undefined ? { firmness: packet.firmness } : {}), ...(packet.reference ? { reference: true } : {}), ...(packet.reference_title !== undefined ? { referenceTitle: packet.reference_title } : {}), ...(packet.worked_items !== undefined ? { workedItems: packet.worked_items } : {}), ...(packet.about_item !== undefined ? { aboutItem: packet.about_item } : {}), ...(packet.research !== undefined ? { research: packet.research } : {}), ...(packet.attachment ? { attachment: { file: await vault.path(attachmentTransportPath(id)), name: packet.attachment.name, bytes: packet.attachment.bytes, sha256: packet.attachment.sha256 } } : {}) });
     // 保存された原文1件だけを読み、依頼と一致するかを確かめる。
     const inputId = result.inputId, stored = await vault.read(result.path), saved = stored === undefined ? undefined : parseInput(result.path, stored); if (saved && saved.id !== inputId) throw new Error('event-conflict');
     // 出来事の日付を付けた原文は、occurred_atがその日の正午になり、送った日時はrecorded_atに残る。
     // 続きの原文は、前のメモが見つからなければつながず、プロジェクトを省いた続きは前のメモのプロジェクトを引き継ぐ。
-    if (!saved || saved.text !== packet.text || saved.kind !== packet.kind || (saved.recorded_at ?? saved.occurred_at) !== packet.occurred_at || saved.happened_on !== effectiveHappenedOn(packet.happened_on, packet.occurred_at, config.timezone) || (saved.continues_input_id !== undefined && packet.continues === undefined) || (saved.about_item !== undefined && packet.about_item === undefined) || (saved.project !== packet.project && !(packet.project === undefined && saved.continues_input_id !== undefined)) || saved.tool !== packet.tool || !isDeepStrictEqual(saved.meta, packet.meta) || (packet.attachment ? saved.attachment?.name !== packet.attachment.name || saved.attachment.bytes !== packet.attachment.bytes || saved.attachment.sha256 !== packet.attachment.sha256 : saved.attachment !== undefined)) throw new Error('event-conflict');
+    if (!saved || saved.text !== packet.text || saved.kind !== packet.kind || (saved.recorded_at ?? saved.occurred_at) !== packet.occurred_at || !happenedOnMatches(saved.happened_on, packet.happened_on, packet.occurred_at, config) || (saved.continues_input_id !== undefined && packet.continues === undefined) || (saved.about_item !== undefined && packet.about_item === undefined) || (saved.project !== packet.project && !(packet.project === undefined && saved.continues_input_id !== undefined)) || saved.tool !== packet.tool || !isDeepStrictEqual(saved.meta, packet.meta) || (packet.attachment ? saved.attachment?.name !== packet.attachment.name || saved.attachment.bytes !== packet.attachment.bytes || saved.attachment.sha256 !== packet.attachment.sha256 : saved.attachment !== undefined)) throw new Error('event-conflict');
     return result;
   },
 });

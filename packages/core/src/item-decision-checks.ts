@@ -3,9 +3,10 @@ import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { projectIdSchema } from './projects.js';
 import { activeResolutions, readItemResolutions, settleItemRecords, type ItemResolution, type NowItem } from './item-resolutions.js';
-import { addDays, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, scheduleDateSchema } from './item-schedules.js';
 import { decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
 import type { HubConfig } from './types.js';
+import { type DayRule, todayIn } from './day-rule.js';
 
 /**
  * 決めたことの答え合わせ（90_system/decision-checks/DCK-*.json）。未解決を解決にするとき（選択肢から決めたときも、ふつうの解決でも）、
@@ -121,11 +122,11 @@ export interface DecisionCheckView {
   id: string; projectId: string; itemKey: string; text: string; resolution: string; resolvedOn: string; checkOn: string;
   outcome: DecisionCheckOutcome | null; note?: string; chosen?: string; reason?: string; answeredOn?: string;
 }
-function view(r: DecisionCheckRecord, resolvedOn: string, decision: ResolvedDecision | undefined, timezone: string): DecisionCheckView {
+function view(r: DecisionCheckRecord, resolvedOn: string, decision: ResolvedDecision | undefined, rule: DayRule): DecisionCheckView {
   return {
     id: r.id, projectId: r.project_id, itemKey: r.item_key, text: r.text, resolution: r.resolution, resolvedOn, checkOn: r.check_on, outcome: r.outcome,
     ...(r.note !== undefined ? { note: r.note } : {}), ...(decision ? { chosen: decision.chosen.label, ...(decision.reason !== undefined ? { reason: decision.reason } : {}) } : {}),
-    ...(r.outcome === 'good' || r.outcome === 'bad' ? { answeredOn: todayIn(timezone, new Date(r.created_at)) } : {}),
+    ...(r.outcome === 'good' || r.outcome === 'bad' ? { answeredOn: todayIn(rule, new Date(r.created_at)) } : {}),
   };
 }
 
@@ -133,14 +134,14 @@ function view(r: DecisionCheckRecord, resolvedOn: string, decision: ResolvedDeci
  * 答え合わせの状態。pendingはまだ答えていない（答え合わせの日が来ていないものを含む）答え合わせで、解決が今も効いているものだけ。
  * answeredは「よかった」「まずかった」と答えたもの（未解決に戻した後も残す）。どちらも答え合わせの日の古い順。
  */
-export function decisionCheckViews(records: readonly DecisionCheckRecord[], resolutions: readonly ItemResolution[], decisions: ReadonlyMap<string, ResolvedDecision>, timezone: string): { pending: DecisionCheckView[]; answered: DecisionCheckView[] } {
+export function decisionCheckViews(records: readonly DecisionCheckRecord[], resolutions: readonly ItemResolution[], decisions: ReadonlyMap<string, ResolvedDecision>, rule: DayRule): { pending: DecisionCheckView[]; answered: DecisionCheckView[] } {
   const byId = new Map(resolutions.map(r => [r.id, r])), live = new Set([...activeResolutions([...resolutions]).values()].map(r => r.id));
   const pending: DecisionCheckView[] = [], answered: DecisionCheckView[] = [];
   for (const r of latestDecisionChecks(records).values()) {
     const resolution = byId.get(r.resolution);
     // 解決の記録を書く前に止まった依頼の記録（解決の記録がない）は出さない。
     if (!resolution || resolution.action !== 'resolve') continue;
-    const v = view(r, todayIn(timezone, new Date(resolution.created_at)), decisions.get(r.resolution), timezone);
+    const v = view(r, todayIn(rule, new Date(resolution.created_at)), decisions.get(r.resolution), rule);
     if (r.outcome === 'good' || r.outcome === 'bad') answered.push(v);
     else if (live.has(r.resolution)) pending.push(v);
   }
@@ -151,14 +152,14 @@ export function decisionCheckViews(records: readonly DecisionCheckRecord[], reso
 export const dueDecisionChecks = (pending: readonly DecisionCheckView[], today: string): DecisionCheckView[] => pending.filter(v => v.checkOn <= today);
 
 /** 答え合わせの日が来た答え合わせ（HOMEの欄と週次レビューの段が使う）。記録を読めなければ例外。 */
-export async function readDueDecisionChecks(config: Pick<HubConfig, 'timezone'>, vault: Vault, clock: Date): Promise<{ due: DecisionCheckView[]; problems: string[] }> {
+export async function readDueDecisionChecks(config: DayRule, vault: Vault, clock: Date): Promise<{ due: DecisionCheckView[]; problems: string[] }> {
   const checks = await readDecisionChecks(vault);
   if (!checks.records.length) return { due: [], problems: checks.problems };
   let resolutions: ItemResolution[], options: Awaited<ReturnType<typeof readItemOptions>>;
   try { resolutions = await readItemResolutions(vault); options = await readItemOptions(vault); }
   catch (error) { throw new Error(`答え合わせに使う完了・解決の報告か選択肢の記録を読めません: ${error instanceof Error ? error.message : String(error)}`); }
-  const { pending } = decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records, resolutions), config.timezone);
-  return { due: dueDecisionChecks(pending, todayIn(config.timezone, clock)), problems: checks.problems };
+  const { pending } = decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records, resolutions), config);
+  return { due: dueDecisionChecks(pending, todayIn(config, clock)), problems: checks.problems };
 }
 
 /** 何を決めたかの表示（選択肢から決めたか、決めたことを書いたときは「「X」にした」、ふつうの解決は「「本文」を解決にした」）。 */
@@ -172,9 +173,9 @@ export function decisionCheckAnswerText(v: Pick<DecisionCheckView, 'outcome' | '
 }
 
 /** 解決に添える答え合わせの日の確かめ（解決の報告で、未解決を解決にするときだけ）。 */
-export function assertDecisionCheckTarget(request: { projectId: string; action: string; item: Pick<NowItem, 'section'>; checkOn: string; timezone: string; now?: Date; unassigned: boolean }): void {
+export function assertDecisionCheckTarget(request: { projectId: string; action: string; item: Pick<NowItem, 'section'>; checkOn: string; rule: DayRule; now?: Date; unassigned: boolean }): void {
   if (request.unassigned || request.action !== 'resolve' || request.item.section !== 'open') throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'target' });
-  if (!decisionCheckDateAllowed(request.checkOn, todayIn(request.timezone, request.now))) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'date' });
+  if (!decisionCheckDateAllowed(request.checkOn, todayIn(request.rule, request.now))) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'date' });
 }
 
 /**
@@ -248,7 +249,7 @@ export async function answerDecisionCheck(config: HubConfig, request: DecisionCh
     // 未解決に戻した後は、日を延ばす答え（まだ分からない）だけを断る。よかった・まずかったは、その決めごとへの答えとして残す
     // （端末が「まずかった」と元の問いを未解決に戻す依頼を続けて送り、戻す依頼が先に処理されても答えを失わない）。
     if (r.outcome === 'unsure' && activeResolutions(resolutions, resolution.project_id).get(resolution.item_key)?.id !== resolution.id) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'reopened' });
-    if (r.checkOn !== undefined && !decisionCheckDateAllowed(r.checkOn, todayIn(config.timezone, r.now))) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'date' });
+    if (r.checkOn !== undefined && !decisionCheckDateAllowed(r.checkOn, todayIn(config, r.now))) throw new DecisionCheckError({ code: 'decision-check-refused', cause: 'date' });
     const record: DecisionCheckRecord = {
       schema_version: 1, id: `DCK-${ulid()}`, project_id: current.project_id, item_key: current.item_key, section: 'open', text: current.text, input_id: current.input_id,
       resolution: current.resolution, check_on: r.checkOn ?? current.check_on, outcome: r.outcome, ...(note !== undefined ? { note } : {}),

@@ -30,8 +30,8 @@ test('日付は実在する暦日だけを受け付け、今日と週の区切�
   expect(scheduleDateSchema.safeParse('2026-11-20').success).toBe(true);
   for (const bad of ['2026-02-30', '2026-13-01', '26-11-20', '1999-12-31', '2100-01-01', '2026-11-20T00:00:00Z']) expect(scheduleDateSchema.safeParse(bad).success).toBe(false);
   // UTCでは前日でも、東京では翌日になる時刻。
-  expect(todayIn('Asia/Tokyo', new Date('2026-11-14T16:00:00Z'))).toBe('2026-11-15');
-  expect(todayIn('UTC', new Date('2026-11-14T16:00:00Z'))).toBe('2026-11-14');
+  expect(todayIn({ timezone: 'Asia/Tokyo', dayStartHour: 0 }, new Date('2026-11-14T16:00:00Z'))).toBe('2026-11-15');
+  expect(todayIn({ timezone: 'UTC', dayStartHour: 0 }, new Date('2026-11-14T16:00:00Z'))).toBe('2026-11-14');
   expect(addDays('2026-12-30', 3)).toBe('2027-01-02');
   const today = '2026-11-15';
   expect(scheduleBucket({ due: '2026-11-14', review_after: null }, today)).toEqual({ bucket: 'overdue', hidden: false });
@@ -48,7 +48,7 @@ test('日付は実在する暦日だけを受け付け、今日と週の区切�
 test('期日と見直す日を付け、NOWの行末とHOMEの区分に出し、外すと元に戻る', async () => {
   const { config, vault, items } = await fixture();
   const [show, name, write, open] = items as [typeof items[0], typeof items[0], typeof items[0], typeof items[0]];
-  const clock = new Date('2026-11-15T03:00:00Z'), today = todayIn(config.timezone, clock);
+  const clock = new Date('2026-11-15T03:00:00Z'), today = todayIn(config, clock);
   await rebuildDashboard(config, { now: clock });
   const before = await home(vault);
   expect(before).not.toContain('### プロジェクトごと');

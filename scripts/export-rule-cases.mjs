@@ -29,7 +29,11 @@ const RULES = {
   'concern-text': '懸念の文（60文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
   'goal-title': '目標の名前（40文字・1行・前後の空白なし）として受け付けるか。文字数はコードポイントで数える（zod 4の上限と同じ。絵文字1つは1文字）',
   'goal-phase': '目標の期間の状態（goalPhase）と終了日までの日数（goalDaysLeft）',
-  'today-in': '設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
+  'memo-research-marker': 'メモの最初の調べものの印（memoResearchMarker）。印の終わりの位置（UTF-16）。印がなければnull',
+  'memo-research-subject': '依頼の文に、頼みの印・指示語・つなぎの語・伏せ字を除いて調べる中身が残るか（memoResearchHasSubject）',
+  'memo-research-question': '印を付けたメモから作る依頼の文（memoResearchQuestion）。印の後の本文（前後の空白を除き、500文字まで。絵文字を割らない）。印がなければメモ全体',
+  'today-in': '区切りが0時のときの、設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
+  'day-of': '日時がどの日のことか（localDate・todayIn）。日付は日本時間のday_start時に変わり、その時刻より前は前の日に数える',
   'not-doing-lines': 'project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く',
   'not-doing-normalize': '送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）',
   'not-doing-line': '「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか',
@@ -172,8 +176,18 @@ export function buildRuleCases(core) {
     add('record-link-id', name, { text }, core.linkIdOf(text) ?? null);
   for (const [name, text] of [['paragraphs', '一つめの話\n続き\n\n二つめの話'], ['bullets', '予定\n- 見積もり\n  - 山田さん\n  続き\n- 写真\n\n雑談'], ['numbers', '1. 一\n2) 二\n３．全角の数字\n3．全角の点\n1.5倍'], ['dots', '・全角の点\r\n・もう1つ\r\n\r\n'], ['headings', '# 見出し\n本文\n## 次\n本文'], ['fence', '前\n```\n- 中\n\n中\n```\n後\n\n次'], ['indent', '  - 字下げ\n- 浅い\n\t- タブ'], ['wide-indent', '・親\n　・子\n・次'], ['minus', '-5度\n- 箇条'], ['emoji', '🎯目標\n\n👩‍👩‍👧の話 '], ['blank', ' \n　\n'], ['empty', '']])
     add('memo-blocks', name, { text }, core.memoBlocks(text));
+  for (const [name, text] of [['colon', '調べて: 小さなUPSの選び方'], ['colon-wide', '調べて：小さなUPSの選び方'], ['hiragana', 'しらべて: 電気代の比較'], ['newline', '調べて\nUPSの選び方'], ['crlf', '調べて\r\nUPSの選び方'], ['bracket', '【調べて】UPSの選び方'], ['bracket-colon', '【調べて】: UPSの選び方'], ['hash', '#調べて UPSの選び方'], ['hash-wide', '＃調べて　UPSの選び方'], ['hash-newline', '#調べて\nUPSの選び方'], ['leading-space', '  \u3000調べて: UPSの選び方'], ['space-before-colon', '調べて\u3000: UPSの選び方'], ['only-marker', '調べて'],
+    ['phrase', 'UPSの選び方を調べて欲しい'], ['phrase-please', 'UPSの選び方を調べてください'], ['later-line', '買い物\n調べて: UPSの選び方'], ['hash-word', '#調べてみた'], ['inside', 'メモ。調べて: UPSの選び方'], ['quote', '「調べて: UPS」と書くと頼める'], ['empty', ''], ['bom', '\uFEFF調べて: UPS'], ['blank-lines-before', '\n\n調べて: UPS'], ['colon-only', '調べて:'], ['bracket-only', '【調べて】'], ['hash-kudasai', '#調べてください'], ['hash-colon', '#調べて:UPS'], ['tab-no-colon', '調べて\tUPS'], ['hiragana-newline', 'しらべて\nUPS'], ['hash-wide-hiragana', '＃しらべて UPS'], ['twice', '調べて: 調べて: UPS']])
+    add('memo-research-marker', name, { text }, core.memoResearchMarker(text) ?? null);
+  for (const [name, text] of [['subject', 'UPSの選び方'], ['kana-only', 'かに'], ['kana-particles', 'もも'], ['no-subject', 'これ'], ['particles-only', 'これをはが'], ['no-subject-polite', 'これについてお願いします'], ['secret-only', '[伏せ字:APIキー]'], ['secret-and-subject', '[伏せ字:APIキー]の扱い方'], ['emoji', '🎯の意味'], ['symbols', '？！…']])
+    add('memo-research-subject', name, { text }, core.memoResearchHasSubject(text));
+  for (const [name, text] of [['colon', '調べて: 小さなUPSの選び方'], ['paragraphs', '調べて:\n\nUPSの選び方\n\n予算は1万円'], ['trim', '#調べて   UPSの選び方   '], ['no-marker', '  UPSの選び方  '], ['long', `調べて: ${'あ'.repeat(800)}`], ['emoji-cut', `調べて: ${'あ'.repeat(499)}${'🎯'.repeat(10)}`], ['crlf', '調べて\r\nUPSの選び方\r\n'], ['nel-kept', '調べて: UPS\u0085'], ['twice', '調べて: 調べて: UPS'], ['double-colon', '調べて:: UPS']])
+    add('memo-research-question', name, { text }, core.memoResearchQuestion(text));
   for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
-    add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
+    add('today-in', now, { now }, core.todayIn({ timezone: 'Asia/Tokyo', dayStartHour: 0 }, new Date(now)));
+  // 1日の区切り（0〜6時）。区切りの直前と直後、0時すぎ、月・年・うるう日の境目。
+  for (const day_start of [0, 4, 6]) for (const at of ['2026-12-29T14:59:59.999Z', '2026-12-29T15:00:00.000Z', '2026-12-29T18:59:59.999Z', '2026-12-29T19:00:00.000Z', '2026-12-29T20:59:59.999Z', '2026-12-29T21:00:00.000Z', '2026-12-31T16:30:00.000Z', '2027-02-28T17:00:00.000Z', '2028-02-28T18:00:00.000Z', '2028-02-29T18:00:00.000Z'])
+    add('day-of', `${day_start}-${at}`, { at, day_start }, core.localDate(at, { timezone: 'Asia/Tokyo', dayStartHour: day_start }));
   return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };
 }
 

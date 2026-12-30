@@ -149,7 +149,7 @@ test('見直した記録は本人の報告だけで作り、HOMEとふりかえ�
 test('受付ファイルで見直しを報告でき、本文付き・日付なしの依頼は受け付けない', async () => {
   const { config, vault } = await fixture();
   expect(intakeFeatures(config).operations).toContain('weekly-review');
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   const fields = { operation: 'weekly-review', source: 'flutter', on: today, confirmed: true };
   await packet(config, fields, '本文は不可'); expect((await ingest(config)).rejected).toBe(1);
   await packet(config, { operation: 'weekly-review', source: 'flutter', confirmed: true }, ''); expect((await ingest(config)).rejected).toBe(1);

@@ -29,7 +29,7 @@ import type { HubConfig, LlmClient, OrganizeResult } from '../src/types.js';
 /** 依頼を1件置いて受け付け、書かれた受領記録の`result`を返す（fileは依頼に添えるファイルの中身）。確かめる中身は使う側のテストが決める。 */
 export type AcceptIntake = (config: HubConfig, fields: Record<string, unknown>, text?: string, file?: Buffer) => Promise<Record<string, any>>;
 export interface IntakeScenario { name: string; run: (accept: AcceptIntake, roots: string[]) => Promise<void> }
-export const today = (config: HubConfig) => todayIn(config.timezone);
+export const today = (config: HubConfig) => todayIn(config);
 const summary = '## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n- [確認済み] 利用者に見せる\n- [確認済み] 名前を決める\n- [確認済み] 請求書を出す\n- [確認済み] 見積もりを取る\n- [確認済み] 配布先を探す\n- [確認済み] 説明を書く\n## 未解決\n- 配布方法が決まっていない';
 async function projectFixture(roots: string[]) {
   const { config, vault } = await workflowSetup(roots);
@@ -93,6 +93,11 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     await accept(config, { operation: 'client-preferences', confirmed: true }, JSON.stringify({ schema_version: 1, device: 'mac', groups: { pins: { updated_at: '2026-11-21T01:00:00Z', value: { ids: ['hub'] } } } }));
     await accept(config, { operation: 'ask', project: 'hub' }, '配布方法はどうなった？');
     await accept(config, { operation: 'research', project: 'hub', records: false }, '配布方法の選択肢を調べて');
+    {
+      const { requestResearch } = await import('../src/research.js');
+      const asked = await requestResearch(config, { question: '梱包材の選び方', source: 'cli' });
+      await accept(config, { operation: 'research-cancel', research_id: asked.researchId, confirmed: true });
+    }
     await accept(config, { operation: 'weekly-review', on: today(config), confirmed: true });
     await accept(config, { operation: 'day-close', action: 'close', on: today(config), confirmed: true }, '請求書を出す');
     await accept(config, { operation: 'period-note', period: today(config).slice(0, 7), confirmed: true }, '人に話すと決まりやすかった');

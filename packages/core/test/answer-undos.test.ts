@@ -158,7 +158,7 @@ test('「返事が来たかも」の見送りを取り消すと、また一覧�
 const pause = () => new Promise(resolve => setTimeout(resolve, 5));
 test('定例の今回の完了を取り消すと、期日・見直す日・重み・手順が戻り、回数にも数えない', async () => {
   const { config, vault, item, key } = await hub();
-  const due = addDays(todayIn(config.timezone), 3), review = addDays(due, -1);
+  const due = addDays(todayIn(config), 3), review = addDays(due, -1);
   await setItemSchedule(config, { projectId: 'hub', itemKey: key, due, reviewAfter: review, repeat: { unit: 'week', every: 1 }, firmness: 'firm', source: 'cli' });
   await setItemSteps(config, { projectId: 'hub', itemKey: key, steps: { items: ['金額を確かめる', '送る'], done: 1 }, source: 'cli' });
   await pause();
@@ -184,7 +184,7 @@ test('定例の今回の完了を取り消すと、期日・見直す日・重�
 });
 
 test('定例の回は新しい方から順に戻せる。日付を変えた後・片付けた後は断る', async () => {
-  const { config, item, key } = await hub(), due = addDays(todayIn(config.timezone), 1);
+  const { config, item, key } = await hub(), due = addDays(todayIn(config), 1);
   await setItemSchedule(config, { projectId: 'hub', itemKey: key, due, reviewAfter: null, repeat: { unit: 'day', every: 1 }, source: 'cli' });
   const round = async (on: string) => { await pause(); return completeOccurrence(config, { projectId: 'hub', itemKey: key, action: 'done', due: on, source: 'cli' }); };
   const first = await round(due), second = await round(first.nextDue);
@@ -206,10 +206,10 @@ test('定例の回は新しい方から順に戻せる。日付を変えた後�
 });
 
 test('答え合わせの答えを取り消すと、答える前の日に戻り、もう一度答えられる', async () => {
-  const { config, vault, item } = await hub(), key = (await item('配布方法が決まっていない')).key, today = todayIn(config.timezone), first = addDays(today, 30), later = addDays(today, 60);
+  const { config, vault, item } = await hub(), key = (await item('配布方法が決まっていない')).key, today = todayIn(config), first = addDays(today, 30), later = addDays(today, 60);
   const { resolutionId } = await setItemResolution(config, { projectId: 'hub', itemKey: key, action: 'resolve', checkOn: first, source: 'cli' });
   const answer = async (fields: object) => { await pause(); return answerDecisionCheck(config, { projectId: 'hub', itemKey: key, resolutionId, source: 'cli', ...fields } as Parameters<typeof answerDecisionCheck>[1]); };
-  const views = async () => decisionCheckViews((await readDecisionChecks(vault)).records, await readItemResolutions(vault), new Map(), config.timezone);
+  const views = async () => decisionCheckViews((await readDecisionChecks(vault)).records, await readItemResolutions(vault), new Map(), config);
   const unsure = await answer({ outcome: 'unsure', checkOn: later }), good = await answer({ outcome: 'good', note: '早く試せた' });
   expect((await views()).answered).toHaveLength(1);
   await expect(undoAnswer(config, { answerId: unsure.decisionCheckId, ...NONE })).rejects.toMatchObject(refused('changed'));
@@ -253,7 +253,7 @@ test.each([
   ['見直す日', { reviewAfter: 1 }],
   ['繰り返し（別の置き場へ移した行動）', { repeat: { unit: 'week', every: 2 } }],
 ] as const)('期日を変えずに%sだけを変えていれば、後の回を取り消しても、その前の回は断って本人の設定を残す', async (name, change) => {
-  const { config, vault } = await hub(), due = todayIn(config.timezone), moves = name.includes('移した');
+  const { config, vault } = await hub(), due = todayIn(config), moves = name.includes('移した');
   await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '花に水をやる' });
   await rebuildDashboard(config);
   const { key } = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '花に水をやる')!;
@@ -271,7 +271,7 @@ test.each([
 });
 
 test('同じ作業要約の別の定例を、取り違えて戻さない', async () => {
-  const { config, item, key } = await hub(), other = (await item('見積もりを取る')).key, due = todayIn(config.timezone);
+  const { config, item, key } = await hub(), other = (await item('見積もりを取る')).key, due = todayIn(config);
   // 一覧で先に並ぶ方（A）の2回目を取り消してから、後に並ぶ方（B）の1回目を取り消す。
   await daily(config, 'hub', key, due); await daily(config, 'hub', other, due);
   const b = await finish(config, 'hub', other, due), a = await finish(config, 'hub', key, due), a2 = await finish(config, 'hub', key, a.nextDue);
@@ -285,7 +285,7 @@ test('同じ作業要約の別の定例を、取り違えて戻さない', async
 });
 
 test('作業要約が届き直して項目のキーが変わっても、新しい回から順に戻せる', async () => {
-  const { config, item, key } = await hub(), due = todayIn(config.timezone);
+  const { config, item, key } = await hub(), due = todayIn(config);
   await daily(config, 'hub', key, due);
   const first = await finish(config, 'hub', key, due);
   await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '## 次の一手\n- [確認済み] 請求書を出す' });
@@ -299,7 +299,7 @@ test('作業要約が届き直して項目のキーが変わっても、新し�
 });
 
 test('片付けた後に別の置き場へ移した行動は、移った先で期日と手順を戻す', async () => {
-  const { config, vault } = await hub(), due = todayIn(config.timezone);
+  const { config, vault } = await hub(), due = todayIn(config);
   await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '花に水をやる' });
   await rebuildDashboard(config);
   const loose = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '花に水をやる')!;
@@ -379,7 +379,7 @@ test('統合を取り消した後に見送りを取り消すと、元のプロ�
 });
 
 test('同じ文面の別の項目の手順と見直す日を、定例へ書き込まない', async () => {
-  const { config, vault, key } = await hub(), due = addDays(todayIn(config.timezone), 9), steps = (itemKey: string, items: string[], done: number) => setItemSteps(config, { projectId: 'hub', itemKey, steps: { items, done }, source: 'cli' });
+  const { config, vault, key } = await hub(), due = addDays(todayIn(config), 9), steps = (itemKey: string, items: string[], done: number) => setItemSteps(config, { projectId: 'hub', itemKey, steps: { items, done }, source: 'cli' });
   await setItemSchedule(config, { projectId: 'hub', itemKey: key, due, reviewAfter: addDays(due, -1), repeat: { unit: 'day', every: 1 }, source: 'cli' });
   await steps(key, ['金額', '送る'], 1);
   await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-10-04T00:00:00Z', receivedAt: '2026-10-04T00:00:00Z', text: '請求書を出す' });
@@ -396,7 +396,7 @@ test('同じ文面の別の項目の手順と見直す日を、定例へ書き�
 });
 
 test('文面を直した行動でも、見直す日と手順を戻す', async () => {
-  const { config, vault } = await hub(), due = addDays(todayIn(config.timezone), 5);
+  const { config, vault } = await hub(), due = addDays(todayIn(config), 5);
   const own = async () => (await readNowItems(vault, 'hub'))!.items.find(i => i.action)!;
   const { inputId } = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-10-04T00:00:00Z', receivedAt: '2026-10-04T00:00:00Z', text: '花に水' });
   await rebuildDashboard(config);
@@ -410,7 +410,7 @@ test('文面を直した行動でも、見直す日と手順を戻す', async ()
 });
 
 test.each(['移してから2回目を取り消す', '2回目を取り消してから移す'])('2回片付けた行動は、%s順でも1回目まで戻せる', async order => {
-  const { config, vault } = await hub(), due = todayIn(config.timezone);
+  const { config, vault } = await hub(), due = todayIn(config);
   await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '花に水をやる' });
   await rebuildDashboard(config);
   const { key } = (await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.text === '花に水をやる')!;
@@ -425,7 +425,7 @@ test.each(['移してから2回目を取り消す', '2回目を取り消して�
 });
 
 test('AIの行を2回片付けて「やることに確定」した後も、1回目まで戻せる', async () => {
-  const { config, vault, key } = await hub(), due = todayIn(config.timezone);
+  const { config, vault, key } = await hub(), due = todayIn(config);
   await daily(config, 'hub', key, due);
   const first = await finish(config, 'hub', key, due), second = await finish(config, 'hub', key, first.nextDue), row = (await readNowItems(vault, 'hub'))!.items.find(i => i.key === key)!;
   await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: new Date().toISOString(), text: row.text, meta: { action_from_input: row.input_id, action_from_text: row.text, action_from_key: key } });
@@ -438,7 +438,7 @@ test('AIの行を2回片付けて「やることに確定」した後も、1回�
 });
 
 test('次の回の日付の記録が未同期なら、断らずに待つ', async () => {
-  const { config, vault, key } = await hub(), due = todayIn(config.timezone);
+  const { config, vault, key } = await hub(), due = todayIn(config);
   await daily(config, 'hub', key, due);
   const done = await finish(config, 'hub', key, due), path = join(config.vaultPath, `90_system/item-schedules/${(await readItemOccurrences(vault)).records[0]!.schedule_id}.json`);
   await rename(path, `${path}.later`);
@@ -464,7 +464,7 @@ test('次の回の日付の記録が未同期なら、断らずに待つ', async
 
 /** 期日・見直す日・手順の付いた毎日の行動と、置き場を移しながら片付ける・取り消す操作。 */
 async function watering() {
-  const { config, vault } = await hub(), due = todayIn(config.timezone);
+  const { config, vault } = await hub(), due = todayIn(config);
   for (const id of ['p2', 'p3']) await addProject(config, { id, title: id });
   await capture(config, { source: 'cli', kind: 'action', occurredAt: '2026-10-05T00:00:00Z', receivedAt: '2026-10-05T00:00:00Z', text: '花に水をやる' });
   await rebuildDashboard(config);
@@ -528,7 +528,7 @@ const resend = async (config: HubConfig) => {
 };
 
 test.each([true, false])('キーが変わった行を「やることに確定」した後も、間の変更（%s）を残して新しい回から戻す', async changed => {
-  const { config, vault, key, item } = await hub(), due = todayIn(config.timezone), next = addDays(due, 1);
+  const { config, vault, key, item } = await hub(), due = todayIn(config), next = addDays(due, 1);
   await daily(config, 'hub', key, due);
   const first = await finish(config, 'hub', key, due);
   if (changed) await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: next, reviewAfter: due, source: 'cli' });
@@ -545,7 +545,7 @@ test.each([true, false])('キーが変わった行を「やることに確定」
 });
 
 test('別のプロジェクトへ引き取った後に同じ文面の行が出直しても、引き取った行動の期日を戻す', async () => {
-  const { config, vault, key, item } = await hub(), due = todayIn(config.timezone);
+  const { config, vault, key, item } = await hub(), due = todayIn(config);
   await addProject(config, { id: 'main', title: '本業' });
   await daily(config, 'hub', key, due);
   const first = await finish(config, 'hub', key, due), second = await finish(config, 'hub', key, first.nextDue);
@@ -559,16 +559,18 @@ test('別のプロジェクトへ引き取った後に同じ文面の行が出�
 });
 
 test('毎月末の定例は、丸めた回を挟んでも日の指定ごと戻る', async () => {
-  const { config, item, key } = await hub(), repeat = { unit: 'month', every: 1 } as const;
-  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: '2027-01-31', reviewAfter: null, repeat, source: 'cli' });
+  // 次の年の1月末・2月末・3月末。
+  const { config, item, key } = await hub(), repeat = { unit: 'month', every: 1 } as const, year = Number(todayIn(config).slice(0, 4)) + 1;
+  const dues = [`${year}-01-31`, addDays(`${year}-03-01`, -1), `${year}-03-31`];
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: dues[0]!, reviewAfter: null, repeat, source: 'cli' });
   const start = (await item('請求書を出す')).schedule!, rounds = [];
-  for (const due of ['2027-01-31', '2027-02-28', '2027-03-31']) rounds.push(await finish(config, 'hub', key, due));
+  for (const due of dues) rounds.push(await finish(config, 'hub', key, due));
   for (const round of rounds.reverse()) { await undoAnswer(config, { answerId: round.occurrenceId, ...NONE }); await pause(); }
   expect((await item('請求書を出す')).schedule).toEqual({ ...start, id: expect.any(String) });
 });
 
 test.each(['移す', '文面を直す'])('同じ文面の行動を%sと、AIの行と行動の回を取り違えずに、それぞれ戻す', async how => {
-  const { config, vault, key } = await hub(), today = todayIn(config.timezone), due = addDays(today, 6);
+  const { config, vault, key } = await hub(), today = todayIn(config), due = addDays(today, 6);
   await addProject(config, { id: 'p2', title: 'p2' });
   // 本人が日付を付けた行は、同じ文面の行動を足してもまとめられず、別の項目として並ぶ。
   await setItemSchedule(config, { projectId: 'hub', itemKey: key, due, reviewAfter: addDays(due, -1), repeat: { unit: 'day', every: 1 }, firmness: 'soft', source: 'cli' });
@@ -593,7 +595,7 @@ test.each(['移す', '文面を直す'])('同じ文面の行動を%sと、AIの�
 });
 
 test('期日を変えて移した後に文面を直した行動は「変わった」、片付けた行は同じ文面の行動があっても「片付いた」として断る', async () => {
-  const { config, vault, key } = await hub(), due = todayIn(config.timezone);
+  const { config, vault, key } = await hub(), due = todayIn(config);
   await daily(config, 'hub', key, due);
   await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-09-30T00:00:00Z', receivedAt: '2026-09-30T00:00:00Z', text: '請求書を出す' });
   await rebuildDashboard(config);

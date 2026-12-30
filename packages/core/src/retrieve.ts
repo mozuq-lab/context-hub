@@ -6,7 +6,6 @@ import { readEffectiveInputs, correctionNotice, type EffectiveInput } from './ef
 import { readInputs } from './capture.js';
 import { actionName } from './actions.js';
 import { effectiveProjectCurrent, projectCurrentStale, readProjectCurrents } from './project-current.js';
-import { todayIn } from './item-schedules.js';
 import { readCorrectionChains } from './corrections.js';
 import { OUTCOME_HEADING, outcomeSection, readProjects, projectIdSchema, resolveProject } from './projects.js';
 import { NOT_DOING_HEADING, notDoingSection } from './project-not-doing.js';
@@ -15,7 +14,7 @@ import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, Project } from './types.js';
 import { redactText, secretSettings } from './secrets.js';
 import { readIdeaGroupMap } from './idea-links.js';
-import { inputWhen, localDate } from './happened.js';
+import { inputWhen } from './happened.js';
 import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks } from './reference-marks.js';
 import { nowText, sliceUnits } from './markdown-text.js';
 import { projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf } from './project-status.js';
@@ -23,6 +22,7 @@ import { parseTagQuery, recordTags, tagKey, tagMatches } from './tags.js';
 import { activeResolutions, readItemResolutions, UNASSIGNED_SCOPE } from './item-resolutions.js';
 import { decisionHowLabel, decisionLabel, decisionsByResolution, readItemOptions, type ResolvedDecision } from './item-options.js';
 import { historyPath } from './history.js';
+import { type DayRule, localDate, todayIn } from './day-rule.js';
 
 export function displayTime(value: string): string {
   if (!Number.isFinite(Date.parse(value))) return '不明';
@@ -84,9 +84,9 @@ export interface FindOptions extends ExcerptOptions {
   kinds?: FindKind[];
   /** 本文（訂正があれば最新の訂正）にこの #タグ（# は省略可）を含む元のメモ・作業要約だけにする。#仕事 は #仕事/会議 も含む。 */
   tag?: string;
-  /** 日付（YYYY-MM-DD、日本時間の0時）またはタイムゾーン付き日時。この時点以降。 */
+  /** 日付（YYYY-MM-DD、その日の始まり＝1日の区切り）またはタイムゾーン付き日時。この時点以降。 */
   since?: string;
-  /** 日付（YYYY-MM-DD、日本時間のその日の終わりまで）またはタイムゾーン付き日時。この時点以前。 */
+  /** 日付（YYYY-MM-DD、その日の終わり＝次の区切りまで）またはタイムゾーン付き日時。この時点以前。 */
   until?: string;
   /** relevanceは一致数の多い順、newestは日時の新しい順。検索語がなければnewest。 */
   sort?: 'relevance' | 'newest';
@@ -97,13 +97,14 @@ export interface FindOptions extends ExcerptOptions {
   /** falseなら、片付けた項目のうち決めたことのある未解決の、選んだ案（か本人が書いた決めたこと）と理由を載せず、探す対象にもしない（MCPで本人のメモを返さないとき）。既定はtrue。 */
   personal?: boolean;
 }
-/** 検索の期間指定を解釈する。日付だけなら日本時間の1日の始まり（endOfDayなら終わり）にする。 */
-export function parseFindTime(value: string, endOfDay = false): number {
+/** 検索の期間指定を解釈する。日付だけなら、その日の始まり（日本時間の区切りの時刻。endOfDayなら次の区切りの直前）にする。 */
+export function parseFindTime(value: string, endOfDay: boolean, rule: Pick<DayRule, 'dayStartHour'>): number {
   const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (date) {
     const start = Date.parse(`${value}T00:00:00+09:00`);
     if (!Number.isFinite(start) || new Date(start + 9*3600_000).toISOString().slice(0,10) !== value) throw new Error('期間はYYYY-MM-DDまたはタイムゾーン付き日時で指定してください');
-    return endOfDay ? start + 86_400_000 - 1 : start;
+    const from = start + rule.dayStartHour * 3600_000;
+    return endOfDay ? from + 86_400_000 - 1 : from;
   }
   if (!/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error('期間はYYYY-MM-DDまたはタイムゾーン付き日時で指定してください');
   return Date.parse(value);
@@ -177,7 +178,7 @@ export async function find(config: HubConfig, query: string, options: FindOption
   const kinds = options.kinds?.length ? new Set(options.kinds) : undefined;
   if (options.kinds?.some(k => !findKinds.includes(k))) throw new Error(`種類は ${findKinds.join(', ')} から指定してください`);
   if (options.project !== undefined && !projectIdSchema.safeParse(options.project).success) throw new Error('プロジェクトIDは英小文字・数字・ハイフンで指定してください');
-  const since = options.since === undefined ? undefined : parseFindTime(options.since), until = options.until === undefined ? undefined : parseFindTime(options.until, true);
+  const since = options.since === undefined ? undefined : parseFindTime(options.since, false, config), until = options.until === undefined ? undefined : parseFindTime(options.until, true, config);
   if (since !== undefined && until !== undefined && since > until) throw new Error('期間の開始が終了より後になっています');
   const limit = options.limit ?? 50, offset = options.offset ?? 0;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('表示件数は1〜200にしてください');
@@ -256,8 +257,8 @@ async function staleCurrentNotice(config: HubConfig, projects: Project[], projec
   let written;
   try { written = effectiveProjectCurrent((await readProjectCurrents(new Vault(config))).records, projects, project); } catch { return ''; }
   if (!written) return '';
-  const at = Date.parse(written.written_at), since = mine.filter(e => e.chain.root.kind !== 'action' && Date.parse(e.chain.root.occurred_at) > at).length, writtenOn = localDate(written.written_at, config.timezone);
-  return projectCurrentStale(writtenOn, todayIn(config.timezone), since) ? `注意: 本人が書いた現在地（${writtenOn}）の後に、記録が${since}件あります。今とは違うことがあります。` : '';
+  const at = Date.parse(written.written_at), since = mine.filter(e => e.chain.root.kind !== 'action' && Date.parse(e.chain.root.occurred_at) > at).length, writtenOn = localDate(written.written_at, config);
+  return projectCurrentStale(writtenOn, todayIn(config), since) ? `注意: 本人が書いた現在地（${writtenOn}）の後に、記録が${since}件あります。今とは違うことがあります。` : '';
 }
 /**
  * プロジェクトの現在地。末尾に、本人が決めたことの直近の数件を添える（NOWと整理用のモデルへ渡す資料には載せない）。

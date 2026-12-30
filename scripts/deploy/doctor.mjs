@@ -15,7 +15,8 @@ async function intakeState(c,requestId,issues){
  const semantic=error===undefined?null:{...error};if(semantic)delete semantic.updated_at;
  return{requestId,inputHash,pendingHash:pendingBytes===undefined?null:sha(pendingBytes),errorHash:semantic===null?null:sha(JSON.stringify(semantic))};
 }
-// 受付の見張りやcycleが動いている間は、doctorがロックを「実行中」と示す。サービスを止める前の診断では、終わるのを少し待って確かめ直す。
+// 受付の見張りやcycleが動いている間は、doctorがロックを「実行中」と示す。サービスを止める前の診断では、終わるのを待って確かめ直す
+// （見張りが問いに答えている間は、整理用ロックを1件で最大90秒ほど持つため、2分まで待つ）。
 const busy=issue=>/^(?:Writer|整理|受付)実行中: /.test(issue);
 const pause=()=>new Promise(r=>setTimeout(r,2000));
 export async function coreDoctor(root,c,deps={},baseline){
@@ -23,7 +24,7 @@ export async function coreDoctor(root,c,deps={},baseline){
  for(let tries=0;;tries++){
   r=await(deps.run??run)(process.execPath,[join(root,'packages/core/dist/cli.js'),'--config',c.hubConfigPath,'doctor'],{env:{...process.env,CONTEXT_HUB_CONFIG:c.hubConfigPath},logFile:deps.logFile});
   try{d=JSON.parse(r.stdout);}catch{throw new Error('Vaultのdoctor診断の応答形式を確認してください');}
-  if(tries>=5||!Array.isArray(d?.issues)||!d.issues.some(v=>typeof v==='string'&&busy(v)))break;
+  if(tries>=60||!Array.isArray(d?.issues)||!d.issues.some(v=>typeof v==='string'&&busy(v)))break;
   await(deps.pause??pause)();
  }
  if(!d||!Array.isArray(d.issues)||d.issues.some(v=>typeof v!=='string')||new Set(d.issues).size!==d.issues.length||!Number.isSafeInteger(d.inputs)||d.inputs<0||r.signal!=null||r.timedOut===true||r.code!==(d.issues.length?1:0))throw new Error('Vaultのdoctor診断の応答・終了状態を確認してください');

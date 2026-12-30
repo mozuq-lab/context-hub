@@ -85,7 +85,10 @@ test('不正な条件は検索前に止める', async () => {
   await expect(find(config, '同期', { kinds: ['note' as never] })).rejects.toThrow('種類');
   await expect(find(config, '同期', { limit: 201 })).rejects.toThrow('表示件数');
   await expect(find(config, '同期', { project: '../x' })).rejects.toThrow('プロジェクトIDは英小文字');
-  expect(parseFindTime('2026-09-14', true) - parseFindTime('2026-09-14')).toBe(86_400_000 - 1);
+  expect(parseFindTime('2026-09-14', true, config) - parseFindTime('2026-09-14', false, config)).toBe(86_400_000 - 1);
+  // 日付だけの指定は、1日の区切り（既定は午前4時）から次の区切りの直前まで。
+  expect(new Date(parseFindTime('2026-09-14', false, { dayStartHour: 4 })).toISOString()).toBe('2026-09-13T19:00:00.000Z');
+  expect(new Date(parseFindTime('2026-09-14', false, { dayStartHour: 0 })).toISOString()).toBe('2026-09-13T15:00:00.000Z');
 });
 
 test('CLIの絞り込みオプションを検索に渡す', async () => {

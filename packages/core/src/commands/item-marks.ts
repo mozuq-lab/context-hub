@@ -8,7 +8,7 @@ import { setItemEffort, readItemEfforts, itemEfforts, itemEffortLabels, type Ite
 import { setItemProgress, readItemProgress, effectiveProgress, PROGRESS_NOTE_CHARS, PROGRESS_STALE_DAYS, type ItemProgress } from '../item-progress.js';
 import { readNowItems, readItemResolutions, activeResolutions, UNASSIGNED_SCOPE } from '../item-resolutions.js';
 import { eventAfterUndos } from '../answer-undos.js';
-import { setItemSchedule, readItemSchedules, activeSchedules, effectiveSchedules, completeOccurrence, readItemOccurrences, repeatLabel, todayIn, dueFirmnessLabels, REPEAT_EVERY_MAX, type DueFirmness, type RepeatRule } from '../item-schedules.js';
+import { setItemSchedule, readItemSchedules, activeSchedules, effectiveSchedules, completeOccurrence, readItemOccurrences, repeatLabel, dueFirmnessLabels, REPEAT_EVERY_MAX, type DueFirmness, type RepeatRule } from '../item-schedules.js';
 import { setItemSomeday, readItemSomedays, effectiveSomedays, type ItemSomeday } from '../item-somedays.js';
 import { setItemSteps, readItemSteps, stepsLabel, ITEM_STEPS_MIN, ITEM_STEPS_MAX } from '../item-steps.js';
 import { setItemWait, readItemWaits, effectiveWaits, WAIT_WHO_CHARS, type ItemWaiting } from '../item-waits.js';
@@ -28,6 +28,7 @@ import { findSecrets, secretSettings } from '../secrets.js';
 import { SOMEDAY_REVIEW_DAYS } from '../someday.js';
 import { Vault, hash } from '../storage.js';
 import { output, type LoadConfig } from '../cli-shared.js';
+import { todayIn } from '../day-rule.js';
 
 /**
  * itemの下の、本人が項目に付ける印（期日・手間の目安・札・手順・連絡待ち・次に話すこと・頼まれたこと・AIに任せる・選択肢・節目・取りかかり中・先に済ませること・いつかやる・定例の回）。
@@ -209,7 +210,7 @@ function waitCommand(item: Command, config: LoadConfig): void {
       // 既に印が付いている項目では、省いた相手・頼んだ日は今の印のままにする（相手だけ変えても待った日数を数え直さない）。
       const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectiveWaits(records, id, list, activeResolutions(await readItemResolutions(vault), id)).get(key) : undefined;
       const who = opts.who === false ? undefined : opts.who !== undefined ? String(opts.who) : current?.who;
-      const waiting: ItemWaiting | null = opts.clear ? null : { ...(who !== undefined ? { who } : {}), since: opts.since ?? current?.since ?? todayIn(c.timezone) };
+      const waiting: ItemWaiting | null = opts.clear ? null : { ...(who !== undefined ? { who } : {}), since: opts.since ?? current?.since ?? todayIn(c) };
       // 直前の記録を含めて受付IDにする。直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する（受付IDには相手の名前ではなく、内容の短いハッシュを入れる）。
       const tag = waiting ? hash(JSON.stringify(waiting)).slice(0, 16) : 'none';
       const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
@@ -254,7 +255,7 @@ function promiseCommand(item: Command, config: LoadConfig): void {
       const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectivePromises(records, id, list, activeResolutions(await readItemResolutions(vault), id)).get(key) : undefined;
       const from = opts.person !== undefined ? { person: String(opts.person) } : opts.who !== undefined ? { who: String(opts.who) } : current?.person !== undefined ? { person: current.person } : current?.who !== undefined ? { who: current.who } : undefined;
       if (!opts.clear && !from) throw new Error('--personか--whoで頼んだ相手を指定してください');
-      const promise: ItemPromise | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c.timezone), ...from };
+      const promise: ItemPromise | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c), ...from };
       // 受付IDには相手の名前ではなく、内容の短いハッシュを入れる。
       const tag = promise ? hash(JSON.stringify(promise)).slice(0, 16) : 'none';
       const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
@@ -283,7 +284,7 @@ function delegateCommand(item: Command, config: LoadConfig): void {
       const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectiveDelegations(records, id, list, activeResolutions(await readItemResolutions(vault), id)).get(key) : undefined;
       const to = opts.to === false ? undefined : opts.to !== undefined ? String(opts.to) : current?.to;
       const note = opts.note === false ? undefined : opts.note !== undefined ? String(opts.note) : current?.note;
-      const delegation: ItemDelegation | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c.timezone), ...(to !== undefined ? { to } : {}), ...(note !== undefined ? { note } : {}) };
+      const delegation: ItemDelegation | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c), ...(to !== undefined ? { to } : {}), ...(note !== undefined ? { note } : {}) };
       const tag = delegation ? hash(JSON.stringify(delegation)).slice(0, 16) : 'none';
       const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
       const event = last && last.source === 'cli' && last.source_event_id?.startsWith(`cli:${key}:delegate:${tag}:`) ? last.source_event_id : `cli:${key}:delegate:${tag}:${last?.id ?? 'none'}`;
@@ -421,10 +422,10 @@ function progressCommand(item: Command, config: LoadConfig): void {
       if (opts.clear && (opts.note !== undefined || opts.since !== undefined)) throw new Error('--clearと--note・--sinceは同時に指定できません');
       const c = await config(), vault = new Vault(c), records = (await readItemProgress(vault)).records;
       // 既に印が付いている項目では、省いたひとこと・始めた日は今の印のままにする（ひとことだけ書き直しても始めた日を変えない）。
-      const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectiveProgress(records, id, list, activeResolutions(await readItemResolutions(vault), id), c.timezone).get(key) : undefined;
+      const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectiveProgress(records, id, list, activeResolutions(await readItemResolutions(vault), id), c).get(key) : undefined;
       const note = opts.note === false ? undefined : opts.note !== undefined ? String(opts.note).trim() : current?.note;
       if (typeof opts.note === 'string' && !note) throw new Error('ひとことが空です。ひとことを外すときは--no-noteを指定してください');
-      const progress: ItemProgress | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c.timezone), ...(note ? { note } : {}) };
+      const progress: ItemProgress | null = opts.clear ? null : { since: opts.since ?? current?.since ?? todayIn(c), ...(note ? { note } : {}) };
       // 直前の記録を含めて受付IDにする。直前がCLIの同じ内容なら同じ受付IDで再送し、記録後の停止から回復する（受付IDにはひとことではなく、内容の短いハッシュを入れる）。
       const tag = progress ? hash(JSON.stringify(progress)).slice(0, 16) : 'none';
       const last = records.filter(r => r.project_id === id && r.item_key === key).at(-1);
@@ -465,7 +466,7 @@ function somedayCommand(item: Command, config: LoadConfig): void {
     .requiredOption('--confirm', '項目を確認した本人による操作')
     .action(async (id, key, opts) => {
       if (opts.keep && opts.clear) throw new Error('--keepと--clearは同時に指定できません');
-      const c = await config(), vault = new Vault(c), records = (await readItemSomedays(vault)).records, today = todayIn(c.timezone);
+      const c = await config(), vault = new Vault(c), records = (await readItemSomedays(vault)).records, today = todayIn(c);
       const list = (await readNowItems(vault, id))?.items ?? [], current = list.some(i => i.key === key) ? effectiveSomedays(records, id, list, activeResolutions(await readItemResolutions(vault), id)).get(key) : undefined;
       if (opts.keep && !current) throw new Error('この項目は「いつかやる」にありません。item listで確かめてください');
       const someday: ItemSomeday | null = opts.clear ? null : opts.keep ? { since: current!.since, reviewed: today } : { since: today };

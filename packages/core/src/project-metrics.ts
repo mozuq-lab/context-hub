@@ -3,8 +3,9 @@ import { ulid } from 'ulid';
 import { isDeepStrictEqual } from 'node:util';
 import { Vault } from './storage.js';
 import { ProjectChangeError, assertNotMerged, projectIdSchema, readProjects } from './projects.js';
-import { addDays, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig } from './types.js';
+import { calendarDate, type DayRule, todayIn } from './day-rule.js';
 
 /**
  * プロジェクトで追っている数字（原稿の枚数・テストの通過率・残りの問い合わせなど）。本人がプロジェクトに3つまで置き、値を本人が記録する。
@@ -185,7 +186,7 @@ export async function setMetricValue(config: HubConfig, request: MetricValueRequ
     assertNotMerged(projects, r.projectId);
     const metric = latestMetrics((await readProjectMetrics(vault)).records, r.projectId)?.metrics.find(m => m.id === r.metric);
     if (!metric) throw new MetricError({ code: 'metric-refused', cause: 'missing' });
-    if (r.on > todayIn(config.timezone)) throw new MetricError({ code: 'metric-refused', cause: 'future' });
+    if (r.on > calendarDate(new Date(), config.timezone)) throw new MetricError({ code: 'metric-refused', cause: 'future' });
     const current = valuesByDay(records, r.metric).get(r.on);
     if (r.value === null && current === undefined) throw new MetricError({ code: 'metric-refused', cause: 'unchanged' });
     const record: MetricValue = {
@@ -270,12 +271,12 @@ export function metricSummaryLabel(s: MetricSummary): string {
 }
 
 /** プロジェクトの数字のまとめ（今の並びの順）。定義がなければ空。 */
-export function projectMetricSummaries(definitions: readonly ProjectMetricsRecord[], values: readonly MetricValue[], projectId: string, today: string, timezone: string): MetricSummary[] {
+export function projectMetricSummaries(definitions: readonly ProjectMetricsRecord[], values: readonly MetricValue[], projectId: string, today: string, rule: DayRule): MetricSummary[] {
   const latest = latestMetrics(definitions, projectId);
   if (!latest) return [];
   return latest.metrics.map(m => {
     // 数字を置いた日は、その数字が初めて並びに入った記録の日。
     const first = definitions.find(r => r.project_id === projectId && r.metrics.some(x => x.id === m.id));
-    return metricSummary(m, metricSeries(values, m.id), today, first ? todayIn(timezone, new Date(first.changed_at)) : undefined);
+    return metricSummary(m, metricSeries(values, m.id), today, first ? todayIn(rule, new Date(first.changed_at)) : undefined);
   });
 }

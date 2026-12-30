@@ -75,12 +75,14 @@ export const itemSchedule = defineOperation({
   run: ({ config, id, packet }) => setItemSchedule(config, { projectId: packet.project_id, itemKey: packet.item_key, due: packet.due, reviewAfter: packet.review_after, ...(packet.repeat !== undefined ? { repeat: packet.repeat } : {}), ...(packet.firmness !== undefined ? { firmness: packet.firmness } : {}), source: packet.source, sourceEventId: id }),
 });
 
+// 本人が操作した時刻。受付が日付の区切りをまたいで遅れても、次の回を1つ飛ばさないように使う。端末の時計が進んでいれば、受け付けた時刻にする。
+const reportedAt = (occurredAt: string) => new Date(Math.min(Date.parse(occurredAt), Date.now()));
 // 定例の今回を完了（done）・見送り（skip）。dueは本人が確認した回の期日で、今の期日と違えば受け付けない。
 export const itemOccurrence = defineOperation({
   operation: 'item-occurrence',
   request: z.object({ ...requestBase, operation: z.literal('item-occurrence'), project_id: itemScopeSchema, item_key: itemKeySchema, action: occurrenceActionSchema, due: scheduleDateSchema, confirmed: z.literal(true), text: z.string() }).strict(),
   result: z.object({ projectId: itemScopeSchema, itemKey: digest, action: occurrenceActionSchema, occurrenceId: occurrenceIdSchema, nextDue: scheduleDateSchema, deduped: z.boolean() }).strict(),
-  run: ({ config, id, packet }) => completeOccurrence(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, due: packet.due, source: packet.source, sourceEventId: id }),
+  run: ({ config, id, packet }) => completeOccurrence(config, { projectId: packet.project_id, itemKey: packet.item_key, action: packet.action, due: packet.due, source: packet.source, sourceEventId: id, now: reportedAt(packet.occurred_at) }),
 });
 
 // 手間の目安。effortは変更後の目安で、nullは外す依頼。
