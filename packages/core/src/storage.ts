@@ -407,6 +407,8 @@ export class Vault {
     }
     return files;
   }
+  /** ほかの処理（または自分）がロックを持っているか。持ち主が動いているかまでは確かめない。 */
+  async locked(scope: LockScope): Promise<boolean> { return await directoryInfo(await lockPath(this.config, scope)) !== undefined; }
   async withLock<T>(fn: () => Promise<T>, scope: LockScope = 'writer'): Promise<T> {
     const root = await this.root();
     await mkdir(this.config.statePath, { recursive: true, mode: 0o700 });

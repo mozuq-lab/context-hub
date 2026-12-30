@@ -15,7 +15,7 @@ export const INTAKE_POLL_MS = 3_000;
 /** 受け付けられなかった（添えたファイルの到着待ち・ロックの混雑）依頼を試し直す間隔の上限。その間もcycleの受付は続く。 */
 const RETRY_MAX_MS = 600_000;
 const HOME_RETRY_MS = 60_000;
-/** cycleなどが整理用ロックを使っていて答えられなかった問いを試し直す間隔と、続けて答えるときに間を空ける時間（待っているcycleに先を譲る）。 */
+/** cycleなどが整理用ロックを使っていて答えられなかった問いを見直す間隔と、続けて答えるときに間を空ける時間（待っているcycleに先を譲る）。 */
 const ANSWER_RETRY_MS = 60_000;
 const ANSWER_PAUSE_MS = 1_000;
 
@@ -41,6 +41,8 @@ export class IntakeWatcher {
   private home: { due: boolean; retryAt: number } = { due: false, retryAt: 0 };
   /** 答え待ちを見る時刻。起動した時と、受け付けた後に見る。 */ private answerAt: number | undefined;
   private answering: Promise<void> | undefined;
+  /** ロックが空かず答えられなかった。次に見た時刻から数えて試し直す。 */ private yielded = false;
+  private answerProblem: string | undefined;
   constructor(private readonly load: () => Promise<HubConfig>, private readonly settleMs = INTAKE_SETTLE_MS, private readonly answer?: { client: (config: HubConfig) => LlmClient; onRun?: (run: AnswerRun) => void }) { if (answer) this.answerAt = 0; }
   /** 動いている答えが終わるのを待つ。 */
   async idle(): Promise<void> { await this.answering; }
@@ -78,27 +80,35 @@ export class IntakeWatcher {
     }
   }
 
-  /** 答え待ちの問いに、受付を止めずに答える。1件ごとに整理用ロックを放し、待っているcycleに先を譲る。 */
+  /**
+   * 答え待ちの問いに、受付を止めずに答える。1件ごとに整理用ロックを放し、ほかの処理（cycleなど）が使っていれば待たずに譲る
+   * （待っていると、cycleが次の処理へ移る間に割り込み、cycleを何度も待たせるため）。1つの問いを試すのは1回だけで、残りはcycleに任せる。
+   */
   private answerPending(config: HubConfig, vault: Vault, now: number): void {
     const answer = this.answer;
-    if (!answer || this.answering || this.answerAt === undefined || now < this.answerAt) return;
+    if (!answer || this.answering) return;
+    if (this.yielded) { this.yielded = false; this.answerAt ??= now + ANSWER_RETRY_MS; }
+    if (this.answerAt === undefined || now < this.answerAt) return;
     this.answerAt = undefined;
     if (!config.ask.enabled) return;
     this.answering = (async () => {
       const run: AnswerRun = { answered: 0, failed: 0 };
       try {
         while (await hasPendingAsk(vault)) {
-          const result = await waitingForLocks(() => answerPending(config, answer.client(config), { limit: 1, keepUnavailable: true }));
+          if (await vault.locked('organize')) { this.yielded = true; break; }
+          const result = await answerPending(config, answer.client(config), { once: true });
           run.answered += result.answered; run.failed += result.failed;
-          if (result.unavailable) run.problem = userFacingError(new Error('infer:spawn'));
-          // 1日の上限に達した・答え待ちが減らないときは、残りをcycleに任せる。
+          // モデルを呼べない・1日の上限に達した・答え待ちが減らないときは、残りをcycleに任せる。
+          if (result.unavailable) run.problem = 'OpenClawを呼び出せないため、問いにはcycleが答えます（見張りのPATHとGatewayの状態を確かめてください）';
           if (!result.waiting || result.limited || !(result.answered + result.failed)) break;
           await new Promise(done => setTimeout(done, ANSWER_PAUSE_MS));
         }
       } catch (error) {
-        if (error instanceof LockTimeoutError) this.answerAt ??= now + ANSWER_RETRY_MS; else run.problem = userFacingError(error);
+        if (error instanceof LockTimeoutError) this.yielded = true; else run.problem = userFacingError(error);
       } finally { this.answering = undefined; }
-      if (run.answered || run.failed || run.problem) answer.onRun?.(run);
+      // 同じ失敗が続くだけの回は、知らせを繰り返さない。
+      if (run.answered || run.failed || (run.problem && run.problem !== this.answerProblem)) answer.onRun?.(run);
+      if (run.answered || run.failed || run.problem) this.answerProblem = run.problem;
     })();
   }
 
@@ -134,10 +144,10 @@ export class IntakeWatcher {
   }
 }
 
-/** 答え待ちの問いがあるか。読めない記録は、cycleとdoctorが示すので数えない。 */
+/** まだ試していない答え待ちの問いがあるか。読めない記録は、cycleとdoctorが示すので数えない。 */
 async function hasPendingAsk(vault: Vault): Promise<boolean> {
   for (const path of await vault.files(askDir)) {
-    try { const record = askRecordSchema.parse(JSON.parse((await vault.read(path))!)); if (record.status === 'pending' && path === askPath(record.id)) return true; } catch { /* 数えない。 */ }
+    try { const record = askRecordSchema.parse(JSON.parse((await vault.read(path))!)); if (record.status === 'pending' && record.attempts === 0 && path === askPath(record.id)) return true; } catch { /* 数えない。 */ }
   }
   return false;
 }

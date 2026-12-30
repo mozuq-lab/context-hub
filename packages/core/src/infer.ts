@@ -2,8 +2,8 @@ import type { HubConfig, LlmClient, LlmCompletion, LlmOptions } from './types.js
 import { spawn } from 'node:child_process';
 
 function failure(kind: string): Error { return new Error(`infer:${kind}`); }
-/** モデルを呼ぶコマンドを起動できなかったときのエラーか（モデルには何も渡っていない）。 */
-export const isInferUnavailable = (error: unknown): boolean => error instanceof Error && error.message === 'infer:spawn';
+/** モデルを呼べる状態になかったときのエラーか（コマンドを起動できない・OpenClawのGatewayが止まっているなどで失敗した）。 */
+export const isInferUnavailable = (error: unknown): boolean => error instanceof Error && (error.message === 'infer:spawn' || error.message === 'infer:exit');
 /** OpenClawの呼び出しが時間切れで止まったときのエラーか（整理・関連付けの記録では「時間切れ」として残す）。 */
 export const isInferTimeout = (error: unknown): boolean => error instanceof Error && error.message === 'infer:timeout';
 

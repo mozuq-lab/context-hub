@@ -223,12 +223,14 @@ test('答えている間も受付を続け、重なったcycleは待ってから
   expect(await statuses()).toEqual(['not-found']); expect(model.calls).toBe(1);
 });
 
-test('モデルを呼ぶコマンドを起動できないときは、失敗にせず答え待ちのまま残し、cycleが答える', async () => {
-  const { config, vault, watcher, runs, statuses } = await asking(new Answerer(async () => { throw new Error('infer:spawn'); }));
+test.each(['infer:spawn', 'infer:exit'])('モデルを呼べる状態にないとき（%s）は、失敗にせず1回で止め、cycleが答える', async kind => {
+  const model = new Answerer(async () => { throw new Error(kind); }), { config, vault, watcher, runs, statuses } = await asking(model, ['水やりはいつ？', '水やりは朝だっけ？']);
   await watcher.tick(23_000); await watcher.idle();
-  expect((await readAskRecords(vault)).records).toMatchObject([{ status: 'pending', attempts: 0, last_attempt_at: null, error: null }]);
-  expect(runs).toEqual([{ answered: 0, failed: 0, problem: expect.stringContaining('起動できません') }]);
-  await runCycle(config, new MockLlm(), {}, { askLlm: new Answerer() }); expect(await statuses()).toEqual(['not-found']);
+  expect((await readAskRecords(vault)).records).toMatchObject([{ status: 'pending', attempts: 1 }, { status: 'pending', attempts: 0 }]); expect(model.calls).toBe(1);
+  // 1つの問いを試すのは1回だけ。同じ失敗は繰り返し知らせない。
+  for (const now of [30_000, 80_000]) { await packet(config, {}, `メモ${now}`); await watcher.tick(now); await watcher.tick(now + 20_000); await watcher.idle(); }
+  expect(model.calls).toBe(2); expect(runs).toEqual([{ answered: 0, failed: 0, problem: expect.stringContaining('cycleが答えます') }]);
+  await runCycle(config, new MockLlm(), {}, { askLlm: new Answerer() }); expect(await statuses()).toEqual(['not-found', 'not-found']);
 });
 
 test('1日の上限に達した問いと、記録に聞くを無効にした間の問いは、答え待ちのまま残す', async () => {
@@ -240,12 +242,13 @@ test('1日の上限に達した問いと、記録に聞くを無効にした間�
   expect(model.calls).toBe(1);
 });
 
-test('ほかの処理が整理用ロックを使っていて答えられないときは、60秒後に試し直す', async () => {
-  const model = new Answerer(), { watcher, statuses } = await asking(model), withLock = Vault.prototype.withLock;
-  vi.spyOn(Vault.prototype, 'withLock').mockImplementation(async function (this: Vault, fn, scope) { if (scope === 'organize') throw new LockTimeoutError('organize'); return withLock.call(this, fn, scope) as never; });
-  await watcher.tick(23_000); await watcher.idle(); vi.restoreAllMocks();
-  await watcher.tick(60_000); await watcher.idle(); expect(model.calls).toBe(0);
-  await watcher.tick(83_000); await watcher.idle(); expect(await statuses()).toEqual(['not-found']);
+test('cycleなどが整理用ロックを使っている間は待たずに譲り、60秒後に試し直す', async () => {
+  const model = new Answerer(), { vault, watcher, statuses } = await asking(model), hold = gate(), held = gate();
+  const other = vault.withLock(async () => { held.resolve(); await hold.promise; }, 'organize'); await held.promise;
+  const started = performance.now(); await watcher.tick(23_000); await watcher.idle(); expect(performance.now() - started).toBeLessThan(5_000);
+  await watcher.tick(26_000); hold.resolve(); await other;
+  await watcher.tick(80_000); await watcher.idle(); expect(model.calls).toBe(0);
+  await watcher.tick(86_000); await watcher.idle(); expect(await statuses()).toEqual(['not-found']);
 });
 
 test('ctx ingest --watchは、届いた依頼を受け付けてSIGTERMで終わる', async () => {

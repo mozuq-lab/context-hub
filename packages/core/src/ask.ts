@@ -204,7 +204,7 @@ const errorKindOf = (error: unknown): AskErrorKind => error instanceof InvalidAs
 
 export interface AskAnswer {
   status: Exclude<AskStatus, 'pending'>; sentences: AskRecord['sentences']; candidates: AskRecord['candidates']; dropped: number; model: string | null; error: AskErrorKind | null;
-  /** モデルを呼ぶコマンドを起動できなかった（モデルには何も渡していない）。 */ unavailable?: true;
+  /** モデルを呼べる状態になかった（コマンドを起動できない・OpenClawのGatewayが止まっているなど）。 */ unavailable?: true;
 }
 /**
  * 問いに答える（記録は書かない）。根拠の候補がなければモデルを呼ばない。形式が崩れた応答は1回だけ作り直させる。
@@ -317,11 +317,14 @@ export async function requestAnswer(config: HubConfig, request: AskRequest): Pro
   });
 }
 
-export interface AnswerPendingResult { answered: number; failed: number; waiting: number; limited: boolean; removed: number; /** モデルを呼ぶコマンドを起動できず、答え待ちのまま残した（keepUnavailableのときだけ）。 */ unavailable?: true }
+export interface AnswerPendingResult { answered: number; failed: number; waiting: number; limited: boolean; removed: number; /** モデルを呼べる状態になく、答え待ちのまま残した（onceのときだけ）。 */ unavailable?: true }
 export interface AnswerPendingOptions {
   now?: Date;
-  /** 1回に答える件数（既定はmaxPerCycle）。受付の見張りは、cycleを長く待たせないよう1件ずつ答える。 */ limit?: number;
-  /** モデルを呼ぶコマンドを起動できないとき、失敗として閉じずに答え待ちのまま残す（受付の見張りの環境だけの問題で、cycleなら答えられるため）。 */ keepUnavailable?: boolean;
+  /**
+   * 受付の見張りの答え方。まだ試していない問いを1件だけ試す（整理用ロックを1件ごとに放し、cycleを長く待たせない）。
+   * モデルを呼べる状態にないとき（見張りの環境の問題や、Gatewayの再起動中など）は、失敗として閉じずに答え待ちのまま残し、cycleに任せる。
+   */
+  once?: boolean;
 }
 /**
  * 答え待ちの問いに答える（cycleと受付の見張りから使う）。古い問いから、1回にmaxPerCycle件まで。
@@ -345,7 +348,7 @@ export async function answerPending(config: HubConfig, llm: LlmClient, options: 
     // 古い答えを片付ける。答え待ちは残す。
     const cutoff = now().getTime() - ASK_RETENTION_DAYS * DAY;
     for (const r of records) if (r.status !== 'pending' && Date.parse(r.answered_at ?? r.asked_at) < cutoff) { await vault.withLock(() => vault.remove(askPath(r.id))); result.removed++; }
-    const pending = records.filter(r => r.status === 'pending');
+    const pending = records.filter(r => r.status === 'pending' && (!options.once || r.attempts === 0));
     const recent = records.filter(r => r.last_attempt_at && now().getTime() - Date.parse(r.last_attempt_at) < DAY).reduce((n, r) => n + Math.max(1, r.attempts), 0);
     let budget = Math.max(0, config.ask.dailyLimit - recent), taken = 0;
     // プロジェクトを選んだ問いがあるときだけ定義を読む。定義を読めない回は確かめず、プロジェクトなしの問いには答える。
@@ -359,15 +362,15 @@ export async function answerPending(config: HubConfig, llm: LlmClient, options: 
       if (record.attempts >= ASK_MAX_ATTEMPTS) {
         await write({ ...record, status: 'failed', answered_at: now().toISOString(), error: 'interrupted' }); result.failed++; continue;
       }
-      if (result.unavailable || taken >= (options.limit ?? config.ask.maxPerCycle) || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
+      if (result.unavailable || taken >= (options.once ? 1 : config.ask.maxPerCycle) || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
       taken++; budget--;
       const started = Date.now(), opened: AskRecord = { ...record, attempts: record.attempts + 1, last_attempt_at: now().toISOString(), error: 'interrupted' };
       await write(opened);
       let answer: AskAnswer;
       try { answer = await answerQuestion(config, llm, record.question, record.project ? { project: record.project } : {}); }
       catch (failure) { answer = { status: 'failed', sentences: [], candidates: [], dropped: 0, model: null, error: failure instanceof AskError && failure.reason.code === 'ask-project-missing' ? 'project-missing' : 'llm-error' }; }
-      // 試した回数にも数えず、受け付けたときのまま残す。
-      if (answer.unavailable && options.keepUnavailable) { await write(record); result.waiting++; result.unavailable = true; continue; }
+      // 試した回数には数えたまま残す（作り直しの途中で止まったときなど、モデルを呼んでいることがあるため）。
+      if (answer.unavailable && options.once) { result.waiting++; result.unavailable = true; continue; }
       const closed = askRecordSchema.safeParse({ ...opened, status: answer.status, answered_at: now().toISOString(), sentences: answer.sentences, candidates: answer.candidates, dropped: Math.min(100, answer.dropped), model: answer.model, error: answer.error });
       await write(closed.success ? closed.data : { ...opened, status: 'failed', answered_at: now().toISOString(), error: 'invalid-output' });
       if (answer.status === 'failed') result.failed++; else result.answered++;
