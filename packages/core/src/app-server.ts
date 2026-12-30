@@ -92,8 +92,8 @@ class VaultUnreadableError extends Error {
     super(`Vaultを読み切れませんでした: ${what}${code ? `（${code}）` : ''}`);
   }
 }
-/** 権限が外れた・ディスクが外れたなど、OSが読ませなかった失敗か。symlink・大きすぎる・文字コードの違いのような、記録そのものの問題は含めない。 */
-const isIoFailure = (error: unknown) => { const code = (error as NodeJS.ErrnoException).code; return typeof code === 'string' && /^E(?!RR_)[A-Z]/.test(code) && !['ENOENT', 'ENOTDIR', 'ELOOP'].includes(code); };
+/** 権限が外れた・ディスクが外れたなど、OSが読ませなかった失敗か（Nodeが名前を持たない番号の失敗も含む）。symlink・大きすぎる・文字コードの違いのような、記録そのものの問題は含めない。 */
+const isIoFailure = (error: unknown) => { const code = (error as NodeJS.ErrnoException).code; return typeof code === 'string' && /^(E(?!RR_)[A-Z]|Unknown system error)/.test(code) && !['ENOENT', 'ENOTDIR', 'ELOOP'].includes(code); };
 /** Vaultのフォルダーそのものの印。読む間に外れた・入れ替わったことに気付くため。 */
 const vaultMark = async (config: HubConfig) => {
   try { const info = await stat(resolve(config.vaultPath)); return `${info.dev}:${info.ino}`; }
@@ -166,11 +166,17 @@ export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<str
       if (entry.isFile() && /\.(md|json)$/.test(entry.name)) await readFileAt(path, join(absolute, entry.name));
     }
   };
-  let over = false;
+  // どのフォルダーがあるかは、本文より先にすべて確かめる（上限で途中までしか読まなくても、Vaultと分かるように）。
   for (const folder of FOLDERS) {
+    try { if (await vault.exists(folder)) present.push(folder); }
+    catch (error) {
+      if (isIoFailure(error)) throw new VaultUnreadableError(folder, error);
+      warnings.push(`フォルダーの読取を中断: ${folder}`);
+    }
+  }
+  let over = false;
+  for (const folder of present) {
     try {
-      if (!await vault.exists(folder)) continue;
-      present.push(folder);
       await visit(folder, 1);
     } catch (error) {
       if (error instanceof VaultUnreadableError || isIoFailure(error)) throw error instanceof VaultUnreadableError ? error : new VaultUnreadableError(folder, error);

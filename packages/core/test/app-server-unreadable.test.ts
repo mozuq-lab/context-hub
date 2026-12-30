@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { workflowSetup } from './workflow-fixtures.js';
-import { issueAppServerToken, snapshotDigest, startAppServer } from '../src/app-server.js';
+import { SNAPSHOT_LIMITS, issueAppServerToken, readVaultSnapshot, snapshotDigest, startAppServer } from '../src/app-server.js';
 import { hash } from '../src/storage.js';
 
 /** OSに断られる読み取りと、読む途中の出来事を起こす（rootで動かすテストでは、権限を外しても読めてしまうため）。 */
@@ -40,8 +40,8 @@ async function setup() {
 
 test('フォルダーはあるのに一覧を読めなければ、全部でも一部でも、消えたと返さず失敗にする', async () => {
   const { pull, problems } = await setup();
-  for (const [name, fails] of [['全部', () => true], ['一部のフォルダー', (p: string) => p.endsWith('/00_inbox')], ['中のフォルダー', (p: string) => p.endsWith('/10_projects/sample')]] as const) {
-    hooks.readdir = path => { if (fails(path)) throw denied('EPERM'); };
+  for (const [name, fails] of [['全部', () => true], ['名前のない番号の失敗', (p: string) => p.endsWith('/30_knowledge')], ['一部のフォルダー', (p: string) => p.endsWith('/00_inbox')], ['中のフォルダー', (p: string) => p.endsWith('/10_projects/sample')]] as const) {
+    hooks.readdir = path => { if (fails(path)) throw denied(name === '名前のない番号の失敗' ? 'Unknown system error -116' : 'EPERM'); };
     const { status, body } = await pull();
     expect([name, status, body.error, body.removed]).toEqual([name, 503, 'vault_unreadable', undefined]);
   }
@@ -105,3 +105,17 @@ test('本当に消えた記録とフォルダーは、今までどおり消え�
   const { status, body } = await pull();
   expect([status, body.warnings]).toEqual([200, []]); expect(body.removed.sort()).toEqual(['10_projects/sample/NOW.md', 'POLICY.md']);
 });
+
+test('90_systemより前で読み取りの上限に達しても、Vaultと認めて、注意を添えて返す', async () => {
+  const { config, vault, pull } = await setup();
+  for (const limits of [{ files: 1 }, { entries: 1 }, { totalBytes: 1 }]) {
+    const read = await readVaultSnapshot(config, new Set(), { ...SNAPSHOT_LIMITS, ...limits });
+    expect([read.recognized, read.warnings.some(w => w.startsWith('読取の上限'))]).toEqual([true, true]);
+  }
+  // 窓口を通しても（実際の上限の1ファイル1MB・合計64MBで）、失敗にしない。
+  const big = 'x'.repeat(1_048_000);
+  for (let i = 0; i < 65; i++) await writeFile(join(config.vaultPath, `00_inbox/big-${i}.md`), big);
+  await vault.write('REVIEW.md', '確認');
+  const { status, body } = await pull();
+  expect([status, body.recognized, body.warnings[0]]).toEqual([200, true, '読取の上限（ファイル20000件・合計64MB）に達したため、00_inboxの一部を読めませんでした。']);
+}, 20_000);
