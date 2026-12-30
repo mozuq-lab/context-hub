@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from 'vitest';
 import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
-import { readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { issueAppServerToken, readVaultSnapshot, snapshotDigest, startAppServer } from '../src/app-server.js';
 import { readInputs } from '../src/capture.js';
-import { ingest } from '../src/intake.js';
+import { archiveIntake, ingest } from '../src/intake.js';
 import { hash, Vault } from '../src/storage.js';
 import type { HubConfig } from '../src/types.js';
 import { workflowSetup } from './workflow-fixtures.js';
@@ -20,9 +21,9 @@ async function setup() {
   const { config, vault } = await workflowSetup(roots), { token, vaultId } = await issueAppServerToken(config), problems: string[] = [];
   const { server, port } = await startAppServer(async () => config, 0, { onProblem: p => problems.push(p) });
   servers.push(server);
-  const call = async (method: string, path: string, options: { body?: string; token?: string | null } = {}) => {
+  const call = async (method: string, path: string, options: { body?: string; token?: string | null; vaultId?: string } = {}) => {
     const key = options.token === undefined ? token : options.token;
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: key === null ? {} : { authorization: `Bearer ${key}` }, ...(options.body === undefined ? {} : { body: options.body }) });
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { 'x-context-hub-vault': options.vaultId ?? vaultId, ...(key === null ? {} : { authorization: `Bearer ${key}` }) }, ...(options.body === undefined ? {} : { body: options.body }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
   return { config, vault, token, vaultId, server, port, call, problems };
@@ -135,9 +136,82 @@ test('受付が動いている間の取り下げは、消さずに「処理中�
 
 test('本体での失敗の理由は手元にだけ知らせ、端末へは返さない', async () => {
   const { config, call, problems } = await setup();
-  await rm(config.vaultPath, { recursive: true }); await symlink(config.statePath, config.vaultPath);
+  await rm(join(config.vaultPath, 'Input'), { recursive: true, force: true }); await symlink(config.statePath, join(config.vaultPath, 'Input'));
   const { status, body } = await call('PUT', `/v1/requests/${requestId}`, { body: memo() });
-  expect(status).toBe(500); expect(body).toEqual({ error: 'failed', message: '本体で処理できませんでした' }); expect(problems.join()).toContain('symlink');
+  expect(status).toBe(500); expect(body).toEqual({ error: 'failed', message: '本体で処理できませんでした' }); expect(problems).toHaveLength(1); expect(problems[0]).toMatch(/^PUT \/v1\/requests\/…: .*symlink/);
+});
+
+test('つないだVaultと違う・Vaultの場所が変わった・Vaultを読めないときは、記録を返さず依頼も置かない', async () => {
+  const { config, vault, vaultId, call } = await setup(), path = `/v1/requests/${requestId}`, other = `VLT-${'0'.repeat(32)}`;
+  for (const [method, target, body] of [['POST', '/v1/snapshot', '{}'], ['PUT', path, memo()], ['DELETE', `${path}?sha256=${hash(memo())}`]] as const) {
+    const { status, body: reply } = await call(method, target, { vaultId: other, ...(body ? { body } : {}) });
+    expect([status, reply.error]).toEqual([409, 'other_vault']);
+  }
+  // 同じ状態ディレクトリのまま、設定を別のVaultへ向けた。
+  const moved = `${config.vaultPath}-other`; await cp(config.vaultPath, moved, { recursive: true });
+  const original = config.vaultPath; config.vaultPath = moved;
+  expect((await call('GET', '/v1/info')).body.error).toBe('vault_changed');
+  expect((await call('PUT', path, { body: memo() })).status).toBe(503);
+  expect((await issueAppServerToken(config)).vaultId).not.toBe(vaultId);
+  config.vaultPath = original; const { token } = await issueAppServerToken(config), info = await call('GET', '/v1/info', { token });
+  // 中身のないVault（外れたディスクなど）を「全部消えた」と返さない。
+  await rename(original, `${original}-away`); await mkdir(original);
+  const empty = await call('POST', '/v1/snapshot', { token, vaultId: info.body.vault_id, body: JSON.stringify({ known: { 'POLICY.md': hash('x') } }) });
+  expect([empty.status, empty.body.error]).toEqual([503, 'vault_unreadable']);
+  expect(await new Vault({ ...config, vaultPath: moved }).files('Input')).toEqual([]); await rename(original, `${original}-empty`); await rename(`${original}-away`, original); expect(await vault.files('Input')).toEqual([]);
+});
+
+test('まとめて片付けた古い依頼も、受け付け済みとして答える', async () => {
+  const { config, vault, call } = await setup(), raw = memo(), path = `/v1/requests/${requestId}`;
+  await call('PUT', path, { body: raw }); await settle(config, `Input/${requestId}.md`); await ingest(config);
+  expect((await archiveIntake(config, { olderThanDays: 30, now: new Date(Date.now() + 100 * 86_400_000) })).archived).toBe(1);
+  expect(await vault.exists(`90_system/intake/${requestId}.json`)).toBe(false);
+  expect((await call('PUT', path, { body: raw })).body.result).toBe('accepted');
+  expect((await call('PUT', path, { body: memo(requestId, '別の内容') })).status).toBe(409);
+  expect((await call('DELETE', `${path}?sha256=${hash(raw)}`)).body.result).toBe('started');
+  expect(await vault.files('Input')).toEqual([]);
+});
+
+test('読めない受領記録があっても失敗を繰り返さず、受け付け済みかもしれない依頼を置き直さない', async () => {
+  const { vault, call } = await setup(); await vault.create(`90_system/intake/${requestId}.json`, '{}');
+  expect((await call('PUT', `/v1/requests/${requestId}`, { body: memo() })).status).toBe(409);
+  expect((await call('DELETE', `/v1/requests/${requestId}?sha256=${hash(memo())}`)).body.result).toBe('started');
+  expect(await vault.files('Input')).toEqual([]);
+});
+
+test('添付を消せなくても、依頼を消せていれば取り下げたと答える', async () => {
+  const { config, vault, call } = await setup(); await call('PUT', `/v1/requests/${requestId}`, { body: memo() });
+  await mkdir(join(config.vaultPath, 'Input/files', requestId), { recursive: true });
+  expect((await call('DELETE', `/v1/requests/${requestId}?sha256=${hash(memo())}`)).body.result).toBe('withdrawn');
+  expect(await vault.exists(`Input/${requestId}.md`)).toBe(false);
+});
+
+test('変わらないファイルは読み直さず、同じ大きさの書き換え・消えたファイルは見つける', async () => {
+  const { config, vault } = await setup(), cache = new Map(), read = () => readVaultSnapshot(config, new Set(), undefined, cache);
+  await vault.create('00_inbox/a.md', 'あ'); await vault.create('00_inbox/b.md', 'い'); await settle(config, '00_inbox/a.md');
+  // 書かれた直後（ctimeが新しい）のファイルは覚えない。
+  await read(); expect(cache.has('00_inbox/a.md')).toBe(false);
+  await new Promise(done => setTimeout(done, 3_200));
+  const first = await read(), kept = first.files.get('00_inbox/a.md'); expect(kept?.raw).toBe('あ');
+  expect((await read()).files.get('00_inbox/a.md')).toBe(kept);
+  await vault.write('00_inbox/a.md', 'う'); await settle(config, '00_inbox/a.md'); await vault.remove('00_inbox/b.md');
+  const next = await read(); expect(next.files.get('00_inbox/a.md')?.raw).toBe('う'); expect(next.files.has('00_inbox/b.md')).toBe(false); expect(cache.has('00_inbox/b.md')).toBe(false);
+}, 15_000);
+
+test('重なった読み取りの要求は、直前に置いた依頼の抜けた一覧を返さない', async () => {
+  const { call } = await setup(), pull = () => call('POST', '/v1/snapshot', { body: '{}' });
+  const running = pull(); await call('PUT', `/v1/requests/${requestId}`, { body: memo() });
+  for (const { body } of await Promise.all([pull(), pull(), pull()])) expect(body.files).toHaveProperty([`Input/${requestId}.md`]);
+  expect((await running).status).toBe(200);
+});
+
+test('端末が送る途中で切ったのは、本体の失敗として知らせない', async () => {
+  const { port, token, vaultId, vault, problems, call } = await setup();
+  await new Promise<void>(done => {
+    const socket = connect(port, '127.0.0.1', () => { socket.write(`PUT /v1/requests/${requestId} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${token}\r\nx-context-hub-vault: ${vaultId}\r\ncontent-length: 1000\r\n\r\n途中`); setTimeout(() => { socket.destroy(); done(); }, 100); });
+  });
+  await new Promise(done => setTimeout(done, 100));
+  expect(problems).toEqual([]); expect(await vault.files('Input')).toEqual([]); expect((await call('GET', '/v1/info')).status).toBe(200);
 });
 
 test('CLI: 合鍵がなければ動かさず、作れば127.0.0.1だけで待ち受ける', async () => {

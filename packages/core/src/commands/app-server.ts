@@ -15,8 +15,9 @@ export const registerAppServer: RegisterCommand = (program, config) => {
       // 起動時の設定の誤りと合鍵の作り忘れは、待ち受けを始めずに終わる。
       if (!await readAppServerState(await config())) throw new Error('合鍵がまだありません。先に ctx app-server token で作ってください');
       const line = (value: object) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`);
-      let last: string | undefined;
-      const { port } = await startAppServer(() => config(), opts.port ?? APP_SERVER_PORT, { onProblem: problem => { if (problem !== last) line({ problem }); last = problem; } });
+      // 同じ失敗は、1時間に1回だけ書く（1分ごとの読み取りで同じ行を並べない）。
+      const seen = new Map<string, number>(), problem = (text: string) => { const now = Date.now(); if (now - (seen.get(text) ?? -Infinity) >= 3_600_000) { seen.set(text, now); line({ problem: text }); } };
+      const { port } = await startAppServer(() => config(), opts.port ?? APP_SERVER_PORT, { onProblem: problem });
       line({ listening: `http://127.0.0.1:${port}` });
     });
 };

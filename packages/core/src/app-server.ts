@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -8,8 +8,8 @@ import { gzip } from 'node:zlib';
 import { z } from 'zod';
 import { attachmentTransportPath } from './attachments.js';
 import { userFacingError } from './error-message.js';
+import { readIntakeArchive } from './intake/archive.js';
 import { ackPath, pendingPath } from './intake/paths.js';
-import { intakeReceiptSchema } from './intake/receipts.js';
 import { LockTimeoutError, Vault, fileDigest, hash, parseMarkdown } from './storage.js';
 import type { HubConfig } from './types.js';
 
@@ -31,7 +31,7 @@ export const SNAPSHOT_LIMITS = { fileBytes: 1_048_576, files: 20_000, entries: 1
 export type SnapshotLimits = typeof SNAPSHOT_LIMITS;
 /** 前回の一覧（パスとハッシュ）を含む要求の上限。 */
 const SNAPSHOT_REQUEST_BYTES = 8 * 1_048_576;
-/** 取り下げでロックを待つ時間。アプリの待ち時間（20秒）より短くする。 */
+/** 取り下げでロックを待つ時間。受付ロックとWriterロックで続けて待っても、アプリの待ち時間（30秒）より短くする。 */
 const WITHDRAW_LOCK_WAIT_MS = 5_000;
 
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -40,6 +40,8 @@ const stateSchema = z.object({
   schema_version: z.literal(1),
   /** このVaultの印。アプリは、つないだVaultが変わっていないかをこれで確かめる。 */
   vault_id: z.string().regex(/^VLT-[a-f0-9]{32}$/),
+  /** 印を付けたVaultの場所（実際のパス）のSHA-256。設定のVaultが別の場所に変わったら、前の印のまま別の記録を渡さない。 */
+  vault_path_sha256: digestSchema,
   token_sha256: digestSchema,
   issued_at: z.string().datetime(),
 }).strict();
@@ -56,10 +58,12 @@ export async function readAppServerState(config: HubConfig): Promise<AppServerSt
   catch { throw new Error('アプリの窓口の設定が壊れています。状態ディレクトリのapp-server.jsonを確かめてください'); }
 }
 
-/** 合鍵を新しく作る。前の合鍵は使えなくなる。Vaultの印は変えない。合鍵そのものは、この戻り値でしか分からない。 */
+const vaultPathHash = async (config: HubConfig) => hash(await realpath(resolve(config.vaultPath)));
+
+/** 合鍵を新しく作る。前の合鍵は使えなくなる。Vaultの印は、設定のVaultの場所が変わったときだけ新しくする。合鍵そのものは、この戻り値でしか分からない。 */
 export async function issueAppServerToken(config: HubConfig, now = new Date()): Promise<{ token: string; vaultId: string; replaced: boolean }> {
-  const previous = await readAppServerState(config), token = randomBytes(32).toString('base64url');
-  const state: AppServerState = { schema_version: 1, vault_id: previous?.vault_id ?? `VLT-${randomBytes(16).toString('hex')}`, token_sha256: hash(token), issued_at: now.toISOString() };
+  const previous = await readAppServerState(config), token = randomBytes(32).toString('base64url'), vaultPath = await vaultPathHash(config);
+  const state: AppServerState = { schema_version: 1, vault_id: previous?.vault_path_sha256 === vaultPath ? previous.vault_id : `VLT-${randomBytes(16).toString('hex')}`, vault_path_sha256: vaultPath, token_sha256: hash(token), issued_at: now.toISOString() };
   const target = statePath(config), directory = resolve(config.statePath), temp = `${target}.${randomUUID()}.tmp`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   if ((await lstat(directory)).isSymbolicLink()) throw new Error('状態ディレクトリのsymlinkは禁止です');
@@ -71,31 +75,49 @@ export async function issueAppServerToken(config: HubConfig, now = new Date()): 
   return { token, vaultId: state.vault_id, replaced: previous !== undefined };
 }
 
-export interface VaultSnapshotRead { files: Map<string, { raw: string; sha256: string }>; warnings: string[]; recognized: boolean }
+interface SnapshotFile { raw: string; sha256: string; bytes: number }
+export interface VaultSnapshotRead { files: Map<string, SnapshotFile>; warnings: string[]; recognized: boolean }
+/** 前回の読み取り。大きさ・時刻・inodeが変わらないファイルは、本文を読み直さずに使う。 */
+type SnapshotCache = Map<string, { stamp: string; file: SnapshotFile }>;
+/** 更新時刻の粒度を見込んで、読み始めの直前（この時間以内）に書かれたファイルは次回も読み直す。アプリの読み取りと同じ。 */
+const RACY_MS = 3_000;
 
 /** アプリが読む記録（.md・.json）をすべて読む。読む場所・上限・注意の文は、Mac・Androidのアプリの読み取りと同じ。 */
-export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<string> = new Set(), limits: SnapshotLimits = SNAPSHOT_LIMITS): Promise<VaultSnapshotRead> {
+export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<string> = new Set(), limits: SnapshotLimits = SNAPSHOT_LIMITS, cache: SnapshotCache = new Map()): Promise<VaultSnapshotRead> {
   const vault = new Vault(config), files: VaultSnapshotRead['files'] = new Map(), warnings: string[] = [];
   const limitWarning = `読取の上限（ファイル${limits.files}件・合計${Math.floor(limits.totalBytes / 1_048_576)}MB）に達したため、`;
   class OverLimit extends Error {}
   let entries = 0, count = 0, total = 0, recognized = false;
-  const readFileAt = async (path: string): Promise<void> => {
+  const settled = Date.now() - RACY_MS;
+  const readFileAt = async (path: string, absolute: string): Promise<void> => {
     if (++count > limits.files) throw new OverLimit();
-    let raw: string | undefined, bytes: Buffer;
+    let file: SnapshotFile;
     try {
-      const read = await vault.readBytes(path, limits.fileBytes);
+      // 本文より先に時刻を取る（読む間に書き換えられたら、次回の時刻が変わって読み直す）。
+      const info = await lstat(absolute), stamp = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`, kept = cache.get(path);
+      if (info.isFile() && kept?.stamp === stamp) file = kept.file;
+      else {
+        cache.delete(path);
+        const bytes = await vault.readBytes(path, limits.fileBytes);
+        if (bytes === undefined) return;
+        file = { raw: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
+        if (Math.max(info.mtimeMs, info.ctimeMs) < settled) cache.set(path, { stamp, file });
+      }
+    } catch (error) {
       // 一覧を見た後に消えたファイルは、もうないものとして扱う。
-      if (read === undefined) return;
-      bytes = read;
-      raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch { warnings.push(`読取できないファイル: ${path}`); return; }
-    total += bytes.length;
+      if (!isMissing(error)) warnings.push(`読取できないファイル: ${path}`);
+      return;
+    }
+    total += file.bytes;
     if (total > limits.totalBytes) throw new OverLimit();
-    files.set(path, { raw, sha256: createHash('sha256').update(bytes).digest('hex') });
+    files.set(path, file);
   };
   const visit = async (dir: string, depth: number): Promise<void> => {
     if (depth > limits.depth) { warnings.push('深さの上限に達しました。'); return; }
-    const found = await readdir(await vault.path(dir), { withFileTypes: true });
+    let absolute: string, found;
+    // 一覧を見た後に消えたフォルダーも、もうないものとして扱う（残りのフォルダーは読む）。
+    try { absolute = await vault.path(dir); found = await readdir(absolute, { withFileTypes: true }); }
+    catch (error) { if (isMissing(error)) return; throw error; }
     for (const entry of found.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       if (++entries > limits.entries) throw new OverLimit();
       if (entry.name.startsWith('.') || entry.name.endsWith('.tmp')) continue;
@@ -103,7 +125,7 @@ export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<str
       if (skip.has(path)) continue;
       if (entry.isSymbolicLink()) { warnings.push(`symlinkを除外: ${path}`); continue; }
       if (entry.isDirectory()) { await visit(path, depth + 1); continue; }
-      if (entry.isFile() && /\.(md|json)$/.test(entry.name)) await readFileAt(path);
+      if (entry.isFile() && /\.(md|json)$/.test(entry.name)) await readFileAt(path, join(absolute, entry.name));
     }
   };
   let over = false;
@@ -120,12 +142,36 @@ export async function readVaultSnapshot(config: HubConfig, skip: ReadonlySet<str
   for (const name of ROOT_FILES) {
     try {
       if (over) { if (await vault.exists(name)) warnings.push(`${limitWarning}${name}を読めませんでした。`); continue; }
-      await readFileAt(name);
+      if (await vault.exists(name)) await readFileAt(name, await vault.path(name));
     } catch (error) {
       if (error instanceof OverLimit) { warnings.push(`${limitWarning}${name}を読めませんでした。`); over = true; } else warnings.push(`読取できないファイル: ${name}`);
     }
   }
+  for (const path of cache.keys()) if (!files.has(path)) cache.delete(path);
   return { files, warnings, recognized };
+}
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+
+/**
+ * 記録の読み取りをまとめる。前回から変わらないファイルは読み直さず、読んでいる間に届いた要求は、その次の1回を分け合う
+ * （始まっている読み取りには加えない。直前に置いた依頼が抜けた一覧を返さないため）。
+ */
+class SnapshotReader {
+  private cache: SnapshotCache = new Map();
+  private cached = '';
+  private readonly waiting = new Map<string, Promise<VaultSnapshotRead>>();
+  private tail: Promise<unknown> = Promise.resolve();
+  read(config: HubConfig, skip: string[]): Promise<VaultSnapshotRead> {
+    const key = JSON.stringify([resolve(config.vaultPath), [...skip].sort()]), queued = this.waiting.get(key);
+    if (queued) return queued;
+    const next = this.tail.then(() => {
+      this.waiting.delete(key);
+      if (this.cached !== key) { this.cache = new Map(); this.cached = key; }
+      return readVaultSnapshot(config, new Set(skip), SNAPSHOT_LIMITS, this.cache);
+    });
+    this.waiting.set(key, next); this.tail = next.catch(() => {});
+    return next;
+  }
 }
 
 /** 記録の一覧の指紋。アプリは、差分を当てた後の自分の写しがこれと同じかを確かめる。 */
@@ -137,14 +183,25 @@ export function snapshotDigest(hashes: Iterable<readonly [path: string, sha256: 
 export type PutRequestResult = 'created' | 'same' | 'accepted' | 'conflict';
 export async function putRequest(config: HubConfig, id: string, raw: string): Promise<PutRequestResult> {
   const vault = new Vault(config), path = `Input/${id}.md`, sha256 = hash(raw);
-  const acknowledged = await receiptOf(vault, id);
-  if (acknowledged) return acknowledged.request_hash === sha256 ? 'accepted' : 'conflict';
-  if (await vault.create(path, raw)) return 'created';
-  return (await fileDigest(await vault.path(path), maxRequestBytes(config)))?.sha256 === sha256 ? 'same' : 'conflict';
+  for (let attempt = 0; ; attempt++) {
+    const accepted = await acceptedHash(vault, id);
+    if (accepted !== undefined) return accepted === sha256 ? 'accepted' : 'conflict';
+    if (await vault.create(path, raw)) return 'created';
+    const found = await fileDigest(await vault.path(path), maxRequestBytes(config));
+    // 見比べる前に片付いた（受け付けられた・消された）ときは、もう一度だけ確かめ直す。
+    if (found || attempt) return found?.sha256 === sha256 ? 'same' : 'conflict';
+  }
 }
-async function receiptOf(vault: Vault, id: string) {
+const acceptedSchema = z.object({ request_id: z.string(), request_hash: digestSchema });
+/** 受け付けた依頼の内容のハッシュ。受領記録と、受け付けた古い依頼のまとめを見る。受け付けたが内容を確かめられなければnull、受け付けていなければundefined。 */
+async function acceptedHash(vault: Vault, id: string): Promise<string | null | undefined> {
   const raw = await vault.read(ackPath(id));
-  return raw === undefined ? undefined : intakeReceiptSchema.parse(JSON.parse(raw));
+  if (raw !== undefined) {
+    // 新しい版の本体が書いた受領記録でも答えられるよう、要る欄だけを読む。
+    try { const receipt = acceptedSchema.parse(JSON.parse(raw)); return receipt.request_id === id ? receipt.request_hash : null; } catch { return null; }
+  }
+  const archive = await readIntakeArchive(vault, { verify: false });
+  return archive.unreadable.has(id) ? null : archive.entries.get(id)?.requestHash;
 }
 const maxRequestBytes = (config: HubConfig) => config.capture.maxInputChars * 4 + 8192;
 
@@ -154,13 +211,14 @@ export type WithdrawResult = 'withdrawn' | 'missing' | 'changed' | 'started';
 export async function withdrawRequest(config: HubConfig, id: string, expected: string): Promise<WithdrawResult> {
   const vault = new Vault(config), path = `Input/${id}.md`, waitMs = WITHDRAW_LOCK_WAIT_MS;
   return vault.withLock(async () => {
-    if (await vault.exists(ackPath(id)) || await vault.exists(pendingPath(id))) return 'started';
+    if (await acceptedHash(vault, id) !== undefined || await vault.exists(pendingPath(id))) return 'started';
     const found = await fileDigest(await vault.path(path), maxRequestBytes(config));
     if (!found) return 'missing';
     if (found.sha256 !== expected) return 'changed';
     await vault.withLock(async () => {
       await vault.remove(path);
-      await vault.remove(attachmentTransportPath(id));
+      // 依頼を消した後の失敗は取り下げを止めない。残った添付は`ctx doctor`が示す。
+      await vault.remove(attachmentTransportPath(id)).catch(() => {});
     }, 'writer', { waitMs });
     return 'withdrawn';
   }, 'intake', { waitMs });
@@ -169,10 +227,16 @@ export async function withdrawRequest(config: HubConfig, id: string, expected: s
 class HttpError extends Error { constructor(readonly status: number, readonly code: string, message: string) { super(message); } }
 async function readBody(request: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = []; let size = 0;
-  for await (const chunk of request as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, 'too_large', '送られた内容が大きすぎます');
-    chunks.push(chunk);
+  try {
+    for await (const chunk of request as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > limit) throw new HttpError(413, 'too_large', '送られた内容が大きすぎます');
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    // 端末が途中で切った（アプリが裏へ回ったなど）のは、本体の失敗として知らせない。
+    if (error instanceof HttpError || request.complete) throw error;
+    throw new HttpError(400, 'aborted', '送る途中で切れました');
   }
   return Buffer.concat(chunks);
 }
@@ -189,27 +253,36 @@ const snapshotRequestSchema = z.object({
   known: z.record(z.string().min(1).max(1024), digestSchema).default({}),
 }).strict();
 
+const problemOf = (error: unknown) => { const code = (error as NodeJS.ErrnoException)?.code; return `${userFacingError(error)}${typeof code === 'string' ? `（${code}）` : ''}`; };
 export interface AppServerOptions { onProblem?: (problem: string) => void }
 
 /** 窓口のHTTPサーバーを作る（待ち受けは始めない）。loadは要求のたびに設定を読む。 */
 export function createAppServer(load: () => Promise<HubConfig>, options: AppServerOptions = {}): Server {
+  const reader = new SnapshotReader();
   const handle = async (request: IncomingMessage): Promise<{ status: number; body: object }> => {
     const config = await load(), state = await readAppServerState(config);
     if (!state) throw new HttpError(503, 'not_ready', '合鍵がまだありません。ctx app-server tokenで作ってください');
     const token = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(request.headers.authorization ?? '')?.[1];
     if (!token || !timingSafeEqual(Buffer.from(hash(token), 'hex'), Buffer.from(state.token_sha256, 'hex'))) throw new HttpError(401, 'unauthorized', '合鍵が違います');
+    if (await vaultPathHash(config).catch(() => undefined) !== state.vault_path_sha256) throw new HttpError(503, 'vault_changed', '合鍵を作ったときのVaultがありません。場所を変えたときは、ctx app-server tokenで合鍵を作り直してください');
     const url = new URL(request.url ?? '/', 'http://127.0.0.1'), about = { api: APP_SERVER_API, vault_id: state.vault_id };
     if (url.pathname === '/v1/info' && request.method === 'GET') return { status: 200, body: { ...about, service: 'context-hub', name: basename(resolve(config.vaultPath)) } };
+    // 前につないだVaultあての依頼や写しを、別のVaultのものと混ぜない。
+    const expectVault = () => { if (request.headers['x-context-hub-vault'] !== state.vault_id) throw new HttpError(409, 'other_vault', 'つないだVaultが違います'); };
     if (url.pathname === '/v1/snapshot' && request.method === 'POST') {
+      expectVault();
       let asked: z.infer<typeof snapshotRequestSchema>;
       const text = utf8(await readBody(request, SNAPSHOT_REQUEST_BYTES));
       try { asked = snapshotRequestSchema.parse(JSON.parse(text)); } catch { throw new HttpError(400, 'invalid', '要求の形が正しくありません'); }
-      const { files, warnings, recognized } = await readVaultSnapshot(config, new Set(asked.skip)), known = new Map(Object.entries(asked.known));
+      const { files, warnings, recognized } = await reader.read(config, asked.skip), known = new Map(Object.entries(asked.known));
+      // 読めないVaultを「全部消えた」と返して、端末の写しを空にさせない。
+      if (!recognized) throw new HttpError(503, 'vault_unreadable', 'Vaultのフォルダーを読めません');
       const changed = Object.fromEntries([...files].filter(([path, file]) => known.get(path) !== file.sha256).map(([path, file]) => [path, file.raw]));
       return { status: 200, body: { ...about, files: changed, removed: [...known.keys()].filter(path => !files.has(path)), digest: snapshotDigest([...files].map(([path, file]) => [path, file.sha256] as const)), warnings, recognized } };
     }
     const id = /^\/v1\/requests\/([^/]+)$/.exec(url.pathname)?.[1];
     if (id !== undefined && (request.method === 'PUT' || request.method === 'DELETE')) {
+      expectVault();
       if (!requestIdPattern.test(id)) throw new HttpError(400, 'invalid', '受付IDの形が正しくありません');
       if (request.method === 'PUT') {
         const raw = utf8(await readBody(request, maxRequestBytes(config)));
@@ -233,7 +306,7 @@ export function createAppServer(load: () => Promise<HubConfig>, options: AppServ
       else if (error instanceof LockTimeoutError) result = { status: 503, body: { error: 'busy', message: '本体が処理中です。少し待ってからもう一度試してください' } };
       else {
         // 理由はMac miniの記録にだけ残し、端末へは返さない。
-        options.onProblem?.(userFacingError(error));
+        options.onProblem?.(`${request.method} ${(request.url ?? '').split(/[?]/)[0]!.replace(/REQ-.*/, '…')}: ${problemOf(error)}`);
         result = { status: 500, body: { error: 'failed', message: '本体で処理できませんでした' } };
       }
     }
@@ -250,7 +323,7 @@ export function createAppServer(load: () => Promise<HubConfig>, options: AppServ
     response.end(body);
   };
   const server = createServer((request, response) => {
-    respond(request, response).catch(error => { options.onProblem?.(userFacingError(error)); response.destroy(); });
+    respond(request, response).catch(error => { options.onProblem?.(problemOf(error)); response.destroy(); });
   });
   server.requestTimeout = 60_000;
   server.headersTimeout = 10_000;
