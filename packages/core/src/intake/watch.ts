@@ -176,11 +176,15 @@ export async function watchIntake(load: () => Promise<HubConfig>, options: Intak
   while (!options.signal?.aborted) {
     try {
       const run = await watcher.tick(performance.now());
-      // 動作状況のために、動いていることを残す（Vaultへは、受け付けた回だけ書く）。
-      if (run?.accepted || run?.rejected || seenAt === undefined || performance.now() - seenAt >= WATCH_SEEN_INTERVAL_MS) { seenAt = performance.now(); await markWatchSeen(await load(), { answers: options.answerClient !== undefined, accepted: !!(run?.accepted || run?.rejected) }); }
       // 同じ失敗が続くだけの回は、知らせを繰り返さない（常駐のログを埋めないため）。
       if (run && (run.accepted || run.rejected || run.home === 'written' || run.problem === undefined || run.problem !== last)) options.onRun?.(run);
       if (run) last = run.problem;
+      // 動作状況のために、動いていることを残す。残せなくても、受付の結果と見張りには影響させない。
+      const accepted = !!(run?.accepted || run?.rejected);
+      if (accepted || seenAt === undefined || performance.now() - seenAt >= WATCH_SEEN_INTERVAL_MS) {
+        seenAt = performance.now();
+        try { const config = await load(); await markWatchSeen(config, { answers: options.answerClient !== undefined && config.ask.enabled, accepted }); } catch { /* 次の回に残す。 */ }
+      }
     }
     catch (error) { const message = userFacingError(error); if (message !== last) options.onProblem?.(message); last = message; }
     await new Promise<void>(done => {

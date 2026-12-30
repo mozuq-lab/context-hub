@@ -68,7 +68,7 @@ const patient=<T>(config:HubConfig,fn:()=>Promise<T>)=>waitingForLocks(fn,BACKGR
 export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions={},extras:CycleExtras={}):Promise<CycleResult>{
  return patient(config,async()=>{
   if(options.dryRun)return cycle(config,llm,options,extras);
-  // 動作状況（アプリが読む）。始まりと終わりを書く。途中のエラーで止まった回も、失敗として終わりを書いてから投げ直す。
+  // 動作状況（アプリが読む）を、終わりに書く。途中のエラーで止まった回も、失敗として書いてから投げ直す。
   const vault=new Vault(config),started=new Date();
   await markCycleStarted(vault,started);
   try{

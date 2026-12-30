@@ -86,10 +86,12 @@ export function compareUpgrade(before, after, rules = intended) {
   return problems;
 }
 
+/** 動かすたびに書き換わるのが正しい生成物（動いた時刻の記録そのもの）。 */
+const EVERY_RUN = new Set(['90_system/run-status.json']);
 /** 続けて動かした2回目で、書き換わったファイル。 */
 export function compareSettled(first, second) {
   const paths = new Set([...Object.keys(first.files), ...Object.keys(second.files)]);
-  return [...paths].filter(p => first.files[p] !== second.files[p]).sort().map(p => `2回目の実行で${first.files[p] === undefined ? '増えました' : second.files[p] === undefined ? 'なくなりました' : '書き換わりました'}: ${p}`);
+  return [...paths].filter(p => first.files[p] !== second.files[p] && !(EVERY_RUN.has(p) && first.files[p] && second.files[p])).sort().map(p => `2回目の実行で${first.files[p] === undefined ? '増えました' : second.files[p] === undefined ? 'なくなりました' : '書き換わりました'}: ${p}`);
 }
 
 /** 新しい版のdoctorの指摘のうち、前からなかったもの。 */

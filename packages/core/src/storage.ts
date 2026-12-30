@@ -409,13 +409,16 @@ export class Vault {
   }
   /** ほかの処理（または自分）がロックを持っているか。持ち主が動いているかまでは確かめない。 */
   async locked(scope: LockScope): Promise<boolean> { return await directoryInfo(await lockPath(this.config, scope)) !== undefined; }
-  async withLock<T>(fn: () => Promise<T>, scope: LockScope = 'writer'): Promise<T> {
+  /** ロックがあり、その持ち主が動いているか（ロックがないか、残骸ならfalse）。 */
+  async lockHeldAlive(scope: LockScope): Promise<boolean> { return await this.locked(scope) && lockHolderAlive(await lockPath(this.config, scope)); }
+  /** waitMsを渡すと、通常の待ち時間（とwaitingForLocks）の代わりに、その時間だけ待つ。 */
+  async withLock<T>(fn: () => Promise<T>, scope: LockScope = 'writer', options: { waitMs?: number } = {}): Promise<T> {
     const root = await this.root();
     await mkdir(this.config.statePath, { recursive: true, mode: 0o700 });
     if ((await lstat(this.config.statePath)).isSymbolicLink()) throw new Error('状態ディレクトリのsymlinkは禁止です');
     outsideVault(root, await realpath(this.config.statePath));
-    const lock = await lockPath(this.config, scope), reaper = `${lock}.reap`, token = randomUUID(), patience = lockPatience.getStore();
-    let deadline = performance.now() + LOCK_WAIT_MS;
+    const lock = await lockPath(this.config, scope), reaper = `${lock}.reap`, token = randomUUID(), patience = options.waitMs === undefined ? lockPatience.getStore() : undefined;
+    let deadline = performance.now() + (options.waitMs ?? LOCK_WAIT_MS);
     await ensureLockRoot();
     while (true) {
       if (performance.now() >= deadline) {
