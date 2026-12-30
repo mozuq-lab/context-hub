@@ -29,7 +29,7 @@ const DAY = 86_400_000;
 const summary = (next: string[], open: string[] = [], current = '- [確認済み] 試作が動いた') => `## 現在地\n${current}\n## 次の一手\n${next.map(t => `- ${t}`).join('\n')}\n## 未解決\n${open.map(t => `- ${t}`).join('\n')}`;
 
 async function fixture() {
-  const { config, vault } = await workflowSetup(roots), now = new Date(), today = todayIn(config.timezone, now), day = (n: number) => addDays(today, n), ago = (n: number) => new Date(now.getTime() - n * DAY).toISOString();
+  const { config, vault } = await workflowSetup(roots), now = new Date(), today = todayIn(config, now), day = (n: number) => addDays(today, n), ago = (n: number) => new Date(now.getTime() - n * DAY).toISOString();
   const project = async (id: string, text?: string, days = 1) => {
     await addProject(config, { id, title: `企画${id}` });
     if (text) { await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: id, occurredAt: ago(days), receivedAt: ago(days), text }); await organize(config, new MockLlm()); }
@@ -78,14 +78,15 @@ test('期日が近いもの・取りかかり中・候補を、本人のもの�
 
 test('まだ決めていないことをまとまりごとに並べ、読み取りだけの行・順番待ち・いつかやるを分ける', async () => {
   const { config, day, project, at, schedule, state, texts } = await fixture();
-  await project('hub', summary(['先にやる', '[確認済み] 後でやる'], ['決めること', '期日のある問い', '順番待ちの問い', '休ませた問い', 'いつか決める'], '- 確かめていない現在地'));
+  await project('hub', summary(['先にやる', '[確認済み] 後でやる'], ['決めること', '期日のある問い', '休ませた問い', '順番待ちの問い', '毎日の問い', 'いつか決める'], '- 確かめていない現在地'));
   await schedule('期日のある問い', day(3)); await schedule('休ませた問い', null, { reviewAfter: day(10) });
   await setItemBlocks(config, { ...await at('順番待ちの問い'), after: [{ projectId: 'hub', itemKey: (await at('後でやる')).itemKey }] });
+  await schedule('毎日の問い', day(1), { repeat: { unit: 'day', every: 1 } });
   await setItemSomeday(config, { ...await at('いつか決める'), someday: { since: day(0) } });
   let s = await state();
   expect(texts(s.days[0]!.confirm.open)).toEqual(['期日のある問い', '決めること']);
   expect(s.days[0]!.confirm.open.rows.map(r => r.why)).toEqual(['due', 'project']);
-  expect(texts(s.days[0]!.confirm.shelved).sort()).toEqual(['休ませた問い', '順番待ちの問い'].sort());
+  expect(texts(s.days[0]!.confirm.shelved)).toEqual(['順番待ちの問い', '休ませた問い', '毎日の問い']);
   // 「未確認」の行は、次の一手として読んだものは候補に、現在地として読んだものは読み取りに分ける。
   expect(texts(s.confirm.candidates).sort()).toEqual(['先にやる', '後でやる'].sort());
   expect(texts(s.confirm.readings)).toEqual(['確かめていない現在地']);
@@ -146,6 +147,7 @@ test('中身が変わったときだけ書き、読めない記録があれば�
   await vault.withLock(() => rebuildScreenStateLocked(config, vault, new Date(now.getTime() + DAY)));
   expect((await readScreenState(vault))!.days[0]!.on).toBe(JSON.parse(raw!).days[1].on);
   await vault.write('90_system/now-items/side.json', '{'); await vault.write('90_system/project-concerns/PCN-01J00000000000000000000000.json', '{');
+  await vault.write('90_system/wait-replies.json', '{'); await vault.write('90_system/someday-reviews/SDR-01J00000000000000000000000.json', '{'); await vault.write('10_projects/hub/NOW.md', '壊れた');
   const broken = await buildScreenState(config, vault, now);
-  expect(broken.incomplete).toEqual(['now-items/side', 'project-concerns']); expect(broken.confirm.candidates.total).toBe(1);
+  expect(broken.incomplete).toEqual(['now-items/side', 'now/hub', 'project-concerns', 'someday-reviews', 'wait-replies']); expect(broken.confirm.candidates.total).toBe(1);
 });

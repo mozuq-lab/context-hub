@@ -8,17 +8,18 @@ import { readGitDraftRecords, type GitDraftView } from './git-drafts.js';
 import { blockSettled, prerequisiteLists, prerequisiteState } from './item-blocks.js';
 import { readDueDecisionChecks } from './item-decision-checks.js';
 import { questionWaiting } from './item-questions.js';
-import { itemKeySchema, itemScopeSchema, readNowItems, UNASSIGNED_SCOPE, type NowItem, type NowItems } from './item-resolutions.js';
-import { addDays, awaitingRound, duePlacement, repeatOfListed, scheduleBucket, scheduleDateSchema, todayIn } from './item-schedules.js';
-import { readWaitReplies, type WaitReply } from './item-wait-replies.js';
-import { autoRetryDue, autoRetryPlanned, pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
-import { readOrganizeSkipState } from './organize-skips.js';
+import { itemKeySchema, itemScopeSchema, readItemResolutions, readNowItems, UNASSIGNED_SCOPE, type NowItem, type NowItems } from './item-resolutions.js';
+import { type DayRule, todayIn } from './day-rule.js';
+import { addDays, awaitingRound, duePlacement, repeatOfListed, scheduleBucket, scheduleDateSchema } from './item-schedules.js';
+import { readWaitReplies, waitRepliesPath, type WaitReply } from './item-wait-replies.js';
+import { autoRetryDue, autoRetryPlanned, pendingOrganizeRetries, readOrganizeRetries, type OrganizeRetryRecord } from './organize-retries.js';
+import { readOrganizeSkips, readOrganizeSkipState } from './organize-skips.js';
 import { concernIdSchema, dueConcerns, latestConcerns, readProjectConcerns, type ProjectConcernsRecord } from './project-concerns.js';
-import { lifecycleOf } from './project-status.js';
+import { lifecycleOf, readProjectStatusChanges } from './project-status.js';
 import { mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { dueRevisits, readRecordRevisits, type RecordRevisit } from './record-revisits.js';
-import { buildSomedayList, dueResumes, somedayStale, type SomedayList } from './someday.js';
-import type { Vault } from './storage.js';
+import { buildSomedayList, dueResumes, readSomedayReviews, somedayStale, type SomedayList } from './someday.js';
+import { parseMarkdown, type Vault } from './storage.js';
 import { associatedProjects, autoRegion, projectActivity, readReceipts } from './views.js';
 import type { HubConfig, Input, Project } from './types.js';
 
@@ -68,7 +69,7 @@ const daySchema = z.object({
     /** 答え合わせの日が来た決めごと（解決の記録のID）。 */ decision_checks: list(z.object({ ...scoped, resolution_id: z.string() }).strict()),
     /** 止まっているプロジェクト（長く止まっている順）。last_atは最後に動いた日時。 */ stalled: list(z.object({ project_id: projectIdSchema, last_at: z.string() }).strict()),
     /** まだ決めていないこと。whyは並べる順のまとまり（先に済ませることが片付いた・期日・目安を過ぎた・プロジェクトごと・止まっているプロジェクト）。 */ open: list(z.object({ ...scoped, why: z.enum(openWhy) }).strict()),
-    /** まだ決めていないことのうち、いまは決めないもの（順番待ち・見直す日まで休ませた・次の回を待つ）。 */ shelved: list(itemRow),
+    /** まだ決めていないことのうち、いまは決めないもの（順番待ち、見直す日まで休ませたもの、次の回を待つものの順）。 */ shelved: list(itemRow),
     /** 「いつかやる」のうち、しばらく見直していないもの。idは項目キー・プロジェクトID・アイデアID。 */ someday: list(z.object({ kind: z.enum(['item', 'project', 'idea']), id: z.string(), scope: itemScopeSchema.optional() }).strict()),
   }).strict(),
 }).strict();
@@ -102,7 +103,7 @@ interface ProjectState { project: Project; list?: NowItems; pinned: boolean; lat
 /** 項目の1行。orderは置き場の中での並び。 */
 interface Row { scope: string; item: NowItem; order: number }
 interface Sources {
-  timezone: string; staleDays: number;
+  rule: DayRule; staleDays: number;
   /** 進行中のプロジェクト（ピン留めを本人の決めた順に先頭へ、残りは最近動いた順）。 */ active: ProjectState[];
   unassigned: NowItem[]; picked: Set<string>;
   settled: (item: NowItem) => boolean | undefined; reading: (item: NowItem) => 'next' | 'current' | undefined;
@@ -119,13 +120,13 @@ export function personMarked(item: NowItem, picked: ReadonlySet<string> = new Se
 }
 
 /** 1つの欄（次の一手・まだ決めていないこと）の行を、その日の置き場に分けた結果。 */
-interface Placed { progress: Row[]; ready: Row[]; due: Row[]; softLate: Row[]; promised: Row[]; projects: Row[]; stale: Row[]; unassigned: Row[]; shelved: Row[]; checks: Row[]; dated: Row[] }
+interface Placed { progress: Row[]; ready: Row[]; due: Row[]; softLate: Row[]; promised: Row[]; projects: Row[]; stale: Row[]; unassigned: Row[]; blocked: Row[]; resting: Row[]; routines: Row[]; checks: Row[]; dated: Row[] }
 const due = (r: Row) => r.item.schedule?.due ?? null;
 const byScope = (a: Row, b: Row) => compare(a.scope, b.scope) || a.order - b.order;
 const byDue = (a: Row, b: Row) => compare(due(a)!, due(b)!) || byScope(a, b);
 
 function place(s: Sources, section: 'next' | 'open', today: string, stale: (p: ProjectState) => boolean): Placed {
-  const out: Placed = { progress: [], ready: [], due: [], softLate: [], promised: [], projects: [], stale: [], unassigned: [], shelved: [], checks: [], dated: [] };
+  const out: Placed = { progress: [], ready: [], due: [], softLate: [], promised: [], projects: [], stale: [], unassigned: [], blocked: [], resting: [], routines: [], checks: [], dated: [] };
   const replied = new Set(s.replies.map(r => `${r.project_id}\n${r.item_key}`));
   const put = (row: Row, rest: Row[]) => {
     const { item } = row, schedule = item.schedule ? { due: item.schedule.due, review_after: item.schedule.review_after, repeat: repeatOfListed(item.schedule) } : undefined;
@@ -138,14 +139,14 @@ function place(s: Sources, section: 'next' | 'open', today: string, stale: (p: P
       return;
     }
     const settled = s.settled(item);
-    if (settled === false) { date(); out.shelved.push(row); return; }
+    if (settled === false) { date(); out.blocked.push(row); return; }
     if (section === 'next' && item.progress) { date(); out.progress.push(row); return; }
     if (settled) { date(); out.ready.push(row); return; }
     const { bucket, hidden } = scheduleBucket(schedule, today);
-    if (hidden) { out.shelved.push(row); return; }
+    if (hidden) { out.resting.push(row); return; }
     if (due(row) === null) { rest.push(row); return; }
     out.dated.push(row);
-    if (awaitingRound(schedule, today)) { out.shelved.push(row); return; }
+    if (awaitingRound(schedule, today)) { out.routines.push(row); return; }
     (bucket === 'overdue' && duePlacement(bucket, item.schedule!.firmness ?? null) === 'soft-late' ? out.softLate : out.due).push(row);
   };
   for (const p of s.active) {
@@ -159,7 +160,7 @@ function place(s: Sources, section: 'next' | 'open', today: string, stale: (p: P
   // 「必ず」の期限切れ・今日を先頭に、残りは期日の近い順。
   const first = (r: Row) => Number(r.item.schedule?.firmness === 'firm' && due(r)! <= today);
   out.due.sort((a, b) => first(b) - first(a) || byDue(a, b));
-  out.softLate.sort(byDue); out.dated.sort(byDue);
+  out.softLate.sort(byDue); out.dated.sort(byDue); out.routines.sort(byDue); out.blocked.sort(byScope);
   out.progress.sort((a, b) => compare(b.item.progress!.updated, a.item.progress!.updated) || compare(a.item.progress!.since, b.item.progress!.since) || byScope(a, b));
   out.promised.sort((a, b) => compare(due(a) ?? '9999', due(b) ?? '9999') || compare(a.item.promise!.since, b.item.promise!.since) || byScope(a, b));
   out.checks.sort((a, b) => compare(a.item.waiting!.since, b.item.waiting!.since) || byScope(a, b));
@@ -173,7 +174,7 @@ function toDecide(s: Sources, item: NowItem): boolean {
 
 const ref = (r: Row): ItemRef => ({ scope: r.scope, item_key: r.item.key });
 function dayOf(s: Sources, clock: Date, checks: ScreenDay['confirm']['decision_checks']['rows']): ScreenDay {
-  const today = todayIn(s.timezone, clock), at = (p: ProjectState) => p.latest === undefined ? Number.NEGATIVE_INFINITY : Date.parse(p.latest);
+  const today = todayIn(s.rule, clock), at = (p: ProjectState) => p.latest === undefined ? Number.NEGATIVE_INFINITY : Date.parse(p.latest);
   const stale = (p: ProjectState) => p.latest !== undefined && clock.getTime() - at(p) > s.staleDays * 86_400_000;
   const next = place(s, 'next', today, stale), open = place(s, 'open', today, stale);
   const near: Row[] = [], shown = new Set<string>(), id = (r: Row) => `${r.scope}\n${r.item.key}`;
@@ -199,9 +200,9 @@ function dayOf(s: Sources, clock: Date, checks: ScreenDay['confirm']['decision_c
     },
     confirm: {
       wait_checks: rowsOf(next.checks.map(ref)), resumes: rowsOf(dueResumes(s.someday, today).map(e => ({ project_id: e.project_id }))),
-      revisits: rowsOf(dueRevisits(s.revisits, s.inputs, s.timezone, clock).due.map(r => ({ input_id: r.inputId }))), concerns: rowsOf(concerns.map(c => c.row)), decision_checks: rowsOf(checks),
+      revisits: rowsOf(dueRevisits(s.revisits, s.inputs, s.rule, clock).due.map(r => ({ input_id: r.inputId }))), concerns: rowsOf(concerns.map(c => c.row)), decision_checks: rowsOf(checks),
       stalled: rowsOf(s.active.filter(stale).sort((a, b) => at(a) - at(b)).map(p => ({ project_id: p.project.id, last_at: p.latest! }))),
-      open: rowsOf([...why(open.ready, 'ready'), ...why(open.due, 'due'), ...why(open.softLate, 'soft-late'), ...why(open.projects, 'project'), ...why(open.stale, 'stale')]), shelved: rowsOf(open.shelved.map(ref)),
+      open: rowsOf([...why(open.ready, 'ready'), ...why(open.due, 'due'), ...why(open.softLate, 'soft-late'), ...why(open.projects, 'project'), ...why(open.stale, 'stale')]), shelved: rowsOf([...open.blocked, ...open.resting, ...open.routines].map(ref)),
       someday: rowsOf(s.someday.entries.filter(e => somedayStale(e, today)).map(e => e.kind === 'item' ? { kind: e.kind, id: e.item_key, scope: e.scope } : { kind: e.kind, id: e.kind === 'project' ? e.project_id : e.idea_id })),
     },
   };
@@ -229,7 +230,10 @@ export async function buildScreenState(config: HubConfig, vault: Vault, now = ne
   const nowOf = (scope: string) => safe<NowItems | undefined>(`now-items/${scope}`, () => readNowItems(vault, scope), undefined);
   const stateOf = async (project: Project): Promise<ProjectState> => {
     const nowList = await nowOf(project.id), latest = (await projectActivity(vault, project.id)).latest, memo = last.get(project.id);
-    const reported = nowList?.current ? false : hasReportedCurrent(await vault.read(`10_projects/${project.id}/NOW.md`));
+    const raw = await vault.read(`10_projects/${project.id}/NOW.md`);
+    // projectActivityは読めないNOWを「動きなし」と同じに返すので、ここで見分ける。
+    if (raw !== undefined) try { parseMarkdown(raw); } catch { incomplete.add(`now/${project.id}`); }
+    const reported = nowList?.current ? false : hasReportedCurrent(raw);
     const kind = nowList?.current ? 'own' : reported ? 'summary' : memo ? memo.chain.latest.origin === 'user-note' ? 'memo' : 'record' : 'none';
     return { project, pinned: pins.includes(project.id), kind, ...(nowList ? { list: nowList } : {}), ...(latest ? { latest } : {}), ...(memo && (kind === 'memo' || kind === 'record') ? { memo: memo.chain.root.id } : {}) };
   };
@@ -239,9 +243,13 @@ export async function buildScreenState(config: HubConfig, vault: Vault, now = ne
   active.sort((a, b) => pin(a.project.id) - pin(b.project.id) || (at(a) === at(b) ? 0 : at(b) - at(a)) || compare(a.project.id, b.project.id));
   /** ピン留めを先頭に、進行中、休止・完了の順（NOWの更新停止・質問・下書きの並び）。 */
   const ordered = [...live].sort((a, b) => pin(a.id) - pin(b.id) || Number(lifecycleOf(b) === 'active') - Number(lifecycleOf(a) === 'active')), placeOf = (id: string) => ordered.findIndex(p => p.id === id);
-  const unassigned = (await nowOf(UNASSIGNED_SCOPE))?.items ?? [];
+  const unassignedList = await nowOf(UNASSIGNED_SCOPE), unassigned = unassignedList?.items ?? [];
+  // 選んだ後で、ほぼ同じ行としてまとめられた項目は、代表の行を選んだものとする。
+  for (const f of [...active.map(p => p.list), unassignedList].flatMap(l => l?.folds ?? [])) if (picked.has(f.key)) picked.add(f.into.key);
 
   const before = await prerequisiteLists(vault, [...projects.map(p => p.id), UNASSIGNED_SCOPE]);
+  // prerequisiteListsと「いつかやる」の一覧は、読めない記録を黙って外すので、同じ記録を確かめておく。
+  await safe('item-resolutions', () => readItemResolutions(vault), []); await records('someday-reviews', () => readSomedayReviews(vault)); await safe('project-status', () => readProjectStatusChanges(vault), []);
   const settled = (item: NowItem) => item.after ? blockSettled(item.after.items.map(a => prerequisiteState(a, before.lists, before.resolutions, before.targets))) : undefined;
   // 「未確認」の行は、次の一手と現在地のどちらから抜き出したかを項目一覧に書かないので、処理記録で見分ける（両方にあれば次の一手）。
   const reading = (item: NowItem) => {
@@ -249,13 +257,15 @@ export async function buildScreenState(config: HubConfig, vault: Vault, now = ne
     return has(extracted?.next) ? 'next' as const : has(extracted?.current) ? 'current' as const : undefined;
   };
 
-  const waitReplies = (await readWaitReplies(vault))?.replies ?? [], items = new Map<string, NowItem>();
+  const waitList = await readWaitReplies(vault);
+  if (!waitList && await vault.read(waitRepliesPath) !== undefined) incomplete.add('wait-replies');
+  const waitReplies = waitList?.replies ?? [], items = new Map<string, NowItem>();
   for (const p of active) for (const i of p.list?.items ?? []) items.set(`${p.project.id}\n${i.key}`, i);
   for (const i of unassigned) items.set(`${UNASSIGNED_SCOPE}\n${i.key}`, i);
   const replies = waitReplies.filter(r => { const i = items.get(`${r.project_id}\n${r.item_key}`); return i?.resolution === null && i.waiting?.since === r.since && !i.someday && !i.delegation && !i.promise; });
   const emptySomeday: SomedayList = { schema_version: 1, generated_at: now.toISOString(), review_days: 1, entries: [], closed_ideas: [] };
   const sources: Sources = {
-    timezone: config.timezone, staleDays: config.retrieve.staleDays, active, unassigned, picked, settled, reading, replies,
+    rule: config, staleDays: config.retrieve.staleDays, active, unassigned, picked, settled, reading, replies,
     someday: await safe('someday', () => buildSomedayList(config, vault, now, projects), emptySomeday),
     revisits: await records('record-revisits', () => readRecordRevisits(vault)), inputs: await safe('inputs', () => readInputs(config), []),
     concerns: await records('project-concerns', () => readProjectConcerns(vault)), concernProjects: live.filter(p => lifecycleOf(p) !== 'done'),
@@ -265,8 +275,7 @@ export async function buildScreenState(config: HubConfig, vault: Vault, now = ne
     const clock = new Date(now.getTime() + n * 86_400_000);
     const checks = await safe('decision-checks', async () => { const { due: rows, problems } = await readDueDecisionChecks(config, vault, clock); if (problems.length) incomplete.add('decision-checks'); return rows; }, []);
     const day = dayOf(sources, clock, checks.map(v => ({ scope: merged.get(v.projectId) ?? v.projectId, item_key: v.itemKey, resolution_id: v.resolution })));
-    // 夏時間のある地域では、24時間後がまだ同じ日のことがある。
-    if (days.at(-1)?.on !== day.on) days.push(day);
+    days.push(day);
   }
 
   // 日付で変わらないもの。
@@ -296,7 +305,8 @@ export async function buildScreenState(config: HubConfig, vault: Vault, now = ne
   const conflicts = (await safe('conflicts', () => listConflicts(config), [])).flatMap(g => g.kind === 'now' && g.projectId && placeOf(g.projectId) >= 0 ? [g.projectId] : []).sort((a, b) => placeOf(a) - placeOf(b));
   const drafts = (inputs.drafts ?? await safe('git-drafts', async () => { const r = await readGitDraftRecords(config); if (r.problems.length) incomplete.add('git-drafts'); return r.drafts; }, []))
     .filter(d => d.status === 'pending').map((d, n) => ({ d, n, project: placeOf(merged.get(d.project_id) ?? d.project_id) })).filter(x => x.project >= 0).sort((a, b) => a.project - b.project || a.n - b.n);
-  const unread = await safe('receipts', () => unreadInputs(config, vault, effective, now), []);
+  await records('organize-skips', () => readOrganizeSkips(vault));
+  const retries = await records('organize-retries', () => readOrganizeRetries(vault)), unread = await safe('receipts', () => unreadInputs(config, vault, effective, retries, now), []);
 
   return screenStateSchema.parse({
     schema_version: 1, generated_at: now.toISOString(),
@@ -317,8 +327,8 @@ function hasReportedCurrent(raw: string | undefined): boolean {
   return section !== undefined && /\[IN-[0-9A-HJKMNP-TV-Z]{26}\]\(/.test(section);
 }
 /** AIが読めず、本人が答えないと進まないメモ（新しい順）。 */
-async function unreadInputs(config: HubConfig, vault: Vault, effective: readonly EffectiveInput[], now: Date): Promise<string[]> {
-  const receipts = new Map((await readReceipts(config)).map(r => [r.input_id, r])), retrying = pendingOrganizeRetries((await readOrganizeRetries(vault)).records, receipts), { skipped, reopened } = await readOrganizeSkipState(vault, receipts);
+async function unreadInputs(config: HubConfig, vault: Vault, effective: readonly EffectiveInput[], retries: OrganizeRetryRecord[], now: Date): Promise<string[]> {
+  const receipts = new Map((await readReceipts(config)).map(r => [r.input_id, r])), retrying = pendingOrganizeRetries(retries, receipts), { skipped, reopened } = await readOrganizeSkipState(vault, receipts);
   return effective.filter(u => u.chain.root.kind !== 'action').map(u => u.chain.latest).filter(i => {
     const r = receipts.get(i.id);
     return r?.status === 'failed' && !skipped.has(i.id) && !retrying.has(i.id) && !reopened.has(i.id) && !autoRetryDue(r, config.organize.maxAttempts, now) && !autoRetryPlanned(r, config.organize.maxAttempts);
