@@ -132,8 +132,9 @@ export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<
   if(permanent){outcome.deduped++;await dropPending(item.packet.request_id,item.path,hash(item.raw));if(item.packet.operation==='capture'&&item.packet.attachment)await dropTransport(item.packet.request_id,{path:item.path,requestHash:hash(item.raw)});continue;}
   ordered.push({...item,failedAt});
  }
- // 未試行を先に受け付け、失敗の再試行は古い試行から順に回す。
- ordered.sort((a,b)=>Number(a.failedAt!==undefined)-Number(b.failedAt!==undefined)||(a.failedAt!==undefined&&b.failedAt!==undefined?a.failedAt-b.failedAt:0)||Number(a.recovery)-Number(b.recovery)||a.path.localeCompare(b.path));
+ // 未試行を先に受け付け、失敗の再試行は古い試行から順に回す。未試行どうしは、本人が操作した日時の順にする
+ // （時計の進んだ端末の依頼は日時を受け付けた時刻に抑えて記録するので、まとめて届いても操作の順が残るように）。
+ ordered.sort((a,b)=>Number(a.failedAt!==undefined)-Number(b.failedAt!==undefined)||(a.failedAt!==undefined&&b.failedAt!==undefined?a.failedAt-b.failedAt:0)||Number(a.recovery)-Number(b.recovery)||Date.parse(a.packet.occurred_at)-Date.parse(b.packet.occurred_at)||a.path.localeCompare(b.path));
  // 別の受付（見張りとcycle）が同じ依頼を同時に処理しないよう、処理の間は受付ロックを持つ。待っている間に受け付けられた依頼は、受領記録を見て飛ばす。
  const handle=async()=>{
  let attempts=0;

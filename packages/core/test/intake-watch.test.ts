@@ -4,6 +4,7 @@ import { lstat, mkdir, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { workflowSetup, packet } from './workflow-fixtures.js';
+import { decodeTime } from 'ulid';
 import { capture, readInputs } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
 import { organize } from '../src/organize.js';
@@ -320,6 +321,18 @@ test('ほかに根拠があるときは、言い回しが重なるだけのメ�
   await capture(config, { source: 'cli', text: '物置の屋根は瓦で張り替えることに変えた。', occurredAt: at });
   expect(await ask('2')).toMatchObject({ answered: 0, waiting: 1 });
   expect(await answerPending(config, new Answerer(), { now: new Date(Date.now() + ASK_WAIT_MS + 60_000) })).toMatchObject({ answered: 1, waiting: 0 });
+});
+
+test('ほかに根拠がある問いも、失敗したメモの自動のやり直しが済んでから答える（1時間ごとのcycleで3時間の境目をまたぐとき）', async () => {
+  const { config, vault } = await setup(), at = '2026-10-03T00:00:00Z', model = new Answerer(); await addProject(config, { id: 'shed', title: '物置' });
+  await capture(config, { source: 'cli', text: '物置の屋根は波板で張り替えることにした。', project: 'shed', occurredAt: at }); await organize(config, new MockLlm());
+  const { inputId } = await capture(config, { source: 'cli', text: '物置の屋根は瓦で張り替えることに変えた。', occurredAt: at });
+  await requestAnswer(config, { question: '物置の屋根は何で張り替えることにしたんだっけ？', project: 'shed', source: 'flutter', sourceEventId: '1' });
+  const [record] = (await readAskRecords(vault)).records, hour = (n: number) => new Date(decodeTime(record!.id.slice(4)) + n * 3_600_000), status = async () => (await readAskRecords(vault)).records[0]!;
+  const cycle = (n: number, llm: LlmClient) => runCycle(config, llm, { now: hour(n) }, { now: hour(n), askLlm: model });
+  const down: LlmClient = { complete: async () => { throw new Error('infer:exit'); } };
+  for (const n of [0, 1, 2, 3]) { await cycle(n, down); expect(await status()).toMatchObject({ status: 'pending', attempts: 0 }); }
+  await cycle(4, new MockLlm()); expect(await status()).toMatchObject({ status: 'not-found', attempts: 1 }); expect((await status()).candidates.map(c => c.root_id)).toContain(inputId);
 });
 
 test('待つ問いがいくつあっても、記録を読むのは1回で、後ろの問いにも答える', async () => {

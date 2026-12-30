@@ -14,8 +14,10 @@ import { rebuildDashboard } from '../src/dashboard.js';
 import { doctor } from '../src/doctor.js';
 import { context, pending } from '../src/retrieve.js';
 import { buildDigest } from '../src/digest.js';
-import { autoRetryDue, requestOrganizeRetry } from '../src/organize-retries.js';
-import { organizeSkipState, readOrganizeSkips, setOrganizeSkip } from '../src/organize-skips.js';
+import { autoRetryDue, readOrganizeRetries, requestOrganizeRetry } from '../src/organize-retries.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { readReceipts } from '../src/views.js';
+import { organizeSkipState, readOrganizeSkipState, readOrganizeSkips, setOrganizeSkip } from '../src/organize-skips.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
 const broken = () => ({ complete: vi.fn(async () => ({ text: '{不正JSON' })) });
@@ -60,7 +62,8 @@ test('「読まなくてよい」としたメモは、失敗でも整理待ち�
   const llm = broken();
   await organize(config, llm);
   expect(await skip()).toMatchObject({ inputId: saved.inputId, action: 'skip', deduped: false });
-  expect((await skip()).deduped).toBe(true);
+  // 前の日時の同じ依頼が後から届いても、記録を増やさない。
+  expect((await setOrganizeSkip(config, { inputId: saved.inputId, action: 'skip', source: 'cli', decidedAt: '2026-11-22T00:00:00Z' })).deduped).toBe(true);
   const waiting = await capture(config, { source: 'cli', text: 'まだ読んでいない控え', occurredAt: '2026-11-21T00:00:00Z', receivedAt: '2026-11-21T00:00:00Z' });
   await skip('skip', waiting.inputId);
   llm.complete.mockClear();
@@ -92,7 +95,7 @@ test('印を外すと、失敗していたメモも次の整理で1回だけ読�
   await skip();
   expect((await organize(config, llm)).inputIds).toEqual([]);
   expect((await requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 3, source: 'cli' })).deduped).toBe(false);
-  expect((await requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 3, source: 'cli' })).deduped).toBe(true);
+  expect((await requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 3, source: 'cli', decidedAt: '2026-11-22T00:00:00Z' })).deduped).toBe(true);
   expect((await organize(config, new MockLlm())).processed).toBe(1);
   expect(await receipt()).toMatchObject({ status: 'organized', attempts: 4 });
 });
@@ -160,6 +163,60 @@ test('付ける・外すがまとめて届いたときは、受け付けた順�
   expect((await mark('skip', 'REQ-2', '2026-11-22T00:00:00Z')).deduped).toBe(true);
   expect((await readOrganizeSkips(vault)).records).toHaveLength(2);
   expect((await organize(config, new MockLlm())).inputIds).toEqual([saved.inputId]);
+});
+
+test('時計の進んだ端末の印ややり直しも、記録した時刻より後の判断にはせず、その後の操作で変えられる', async () => {
+  const { config, vault, saved } = await setup(), ahead = later(5).toISOString(), device = { inputId: saved.inputId, source: 'flutter' };
+  const skipped = async () => (await readOrganizeSkipState(vault, new Map((await readReceipts(config)).map(r => [r.input_id, r])))).skipped.has(saved.inputId);
+  await organize(config, broken());
+  await setOrganizeSkip(config, { ...device, action: 'skip', sourceEventId: '1', decidedAt: ahead }); expect(await skipped()).toBe(true);
+  await sleep(5); await setOrganizeSkip(config, { ...device, action: 'unskip', sourceEventId: '2' }); expect(await skipped()).toBe(false);
+  await sleep(5); await setOrganizeSkip(config, { ...device, action: 'skip', sourceEventId: '3', decidedAt: ahead }); expect(await skipped()).toBe(true);
+  await sleep(5); expect((await requestOrganizeRetry(config, { ...device, attempts: 1, sourceEventId: '4' })).deduped).toBe(false); expect(await skipped()).toBe(false);
+  // 進んだ時刻のやり直しの後に付けた印も効く。
+  await sleep(5); await requestOrganizeRetry(config, { ...device, attempts: 1, sourceEventId: '5', decidedAt: ahead });
+  await sleep(5); await setOrganizeSkip(config, { ...device, action: 'skip', sourceEventId: '6' }); expect(await skipped()).toBe(true);
+  for (const r of [...(await readOrganizeSkips(vault)).records, ...(await readOrganizeRetries(vault)).records]) expect(Date.parse(r.decided_at!)).toBeLessThanOrEqual(Date.parse(r.created_at));
+});
+
+const permutations = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+test.each(permutations)('印の付け外しとやり直しが順不同（%i・%i・%i）で届いても、本人の最後の操作が勝つ', async (...order) => {
+  const { config, vault, saved } = await setup(), at = (n: number) => `2026-11-22T00:0${n}:00Z`;
+  const state = async () => (await readOrganizeSkipState(vault, new Map((await readReceipts(config)).map(r => [r.input_id, r])))).skipped.has(saved.inputId);
+  const mark = (action: 'skip' | 'unskip', n: number) => setOrganizeSkip(config, { inputId: saved.inputId, action, source: 'flutter', sourceEventId: `m${n}`, decidedAt: at(n) });
+  const retry = (n: number) => requestOrganizeRetry(config, { inputId: saved.inputId, attempts: 1, source: 'flutter', sourceEventId: `r${n}`, decidedAt: at(n) });
+  await organize(config, broken());
+  const run = async (steps: (() => Promise<unknown>)[]) => { for (const i of order) await steps[i]!(); return state(); };
+  expect(await run([() => mark('skip', 1), () => mark('unskip', 2), () => mark('skip', 3)])).toBe(true);
+  expect(await run([() => retry(4), () => mark('skip', 5), () => retry(6)])).toBe(false);
+  expect(await run([() => mark('unskip', 7), () => mark('skip', 8), () => mark('unskip', 9)])).toBe(false);
+});
+
+test('印を外した後に読み取りがまた失敗したら、重ねて外しても続けては試さない。試した後に届いた古い印も、最後のやり直しを打ち消さない', async () => {
+  const { config, vault, saved, receipt } = await setup(), llm = broken(), at = (n: number) => `2026-11-22T00:0${n}:00Z`;
+  const mark = (action: 'skip' | 'unskip', n: number) => setOrganizeSkip(config, { inputId: saved.inputId, action, source: 'flutter', sourceEventId: `m${n}`, decidedAt: at(n) });
+  const retry = (n: number, attempts: number) => requestOrganizeRetry(config, { inputId: saved.inputId, attempts, source: 'flutter', sourceEventId: `r${n}`, decidedAt: at(n) });
+  await organize(config, llm); await mark('skip', 1); await mark('unskip', 3); await organize(config, llm); expect(await receipt()).toMatchObject({ attempts: 2 });
+  for (const n of [4, 2]) { await mark('unskip', n); expect((await organize(config, llm)).inputIds).toEqual([]); }
+  // 間に付け直していれば、その後に外したときの1回を試す。
+  await mark('skip', 5); await mark('unskip', 6); expect((await organize(config, llm)).inputIds).toEqual([saved.inputId]);
+  await retry(7, 3); await organize(config, llm); expect(await receipt()).toMatchObject({ attempts: 4 });
+  expect((await retry(9, 3)).deduped).toBe(false); await mark('skip', 8);
+  expect((await readOrganizeSkipState(vault, new Map([[saved.inputId, await receipt()]]))).skipped.size).toBe(0); expect((await organize(config, llm)).inputIds).toEqual([]);
+  await setOrganizeSkip(config, { inputId: saved.inputId, action: 'unskip', source: 'flutter', decidedAt: '-000001-01-01T00:00:00Z' }); expect((await readOrganizeSkips(vault)).problems).toEqual([]);
+});
+
+test('1回の受付でまとめて届いた付け外しは、端末の時計が進んでいても操作した順に決まる。秒のない日時も受け付ける', async () => {
+  for (const [first, last] of [['skip', 'unskip'], ['unskip', 'skip']] as const) for (const flip of [false, true]) {
+    const { config, vault, saved } = await setup(), id = (c: string) => `REQ-${c.repeat(32)}`, minute = (n: number) => `${later(n).toISOString().slice(0, 16)}Z`;
+    await organize(config, broken());
+    await packet(config, { request_id: id(flip ? 'b' : 'a'), operation: 'organize-skip', action: first, input_id: saved.inputId, confirmed: true, occurred_at: minute(5) }, '');
+    await packet(config, { request_id: id(flip ? 'a' : 'b'), operation: 'organize-skip', action: last, input_id: saved.inputId, confirmed: true, occurred_at: minute(6) }, '');
+    expect(await ingest(config)).toMatchObject({ accepted: 2, rejected: 0 });
+    expect((await readOrganizeSkipState(vault, new Map((await readReceipts(config)).map(r => [r.input_id, r])))).skipped.has(saved.inputId)).toBe(last === 'skip');
+    await packet(config, { operation: 'organize-retry', attempts: 1, input_id: saved.inputId, confirmed: true, occurred_at: '2026-11-21T00:00Z' }, '');
+    expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  }
 });
 
 test('プロジェクトの文脈では、読まないメモを未整理・失敗に並べない', async () => {
