@@ -7,6 +7,7 @@ import type { HubConfig, LlmClient } from '../types.js';
 import { answerPending, askDir, askPath, askRecordSchema } from '../ask.js';
 import { attachmentTransportPath } from '../attachments.js';
 import { ackPath } from './paths.js';
+import { WATCH_SEEN_INTERVAL_MS, markWatchSeen } from '../run-status.js';
 
 /** 最後の依頼が届いてから受け付けるまでの待ち時間。アプリの「取り消す」（12秒）より長くする。 */
 export const INTAKE_SETTLE_MS = 20_000;
@@ -171,13 +172,19 @@ export interface IntakeWatchOptions {
 /** 見張りを続ける。1回の失敗（同期中のフォルダーの異常・設定の書きかけなど）では止めず、次の回に見直す。 */
 export async function watchIntake(load: () => Promise<HubConfig>, options: IntakeWatchOptions = {}): Promise<void> {
   const watcher = new IntakeWatcher(load, options.settleMs ?? INTAKE_SETTLE_MS, options.answerClient ? { client: options.answerClient, ...(options.onAnswer ? { onRun: options.onAnswer } : {}) } : undefined), pollMs = options.pollMs ?? INTAKE_POLL_MS;
-  let last: string | undefined;
+  let last: string | undefined, seenAt: number | undefined;
   while (!options.signal?.aborted) {
     try {
       const run = await watcher.tick(performance.now());
       // 同じ失敗が続くだけの回は、知らせを繰り返さない（常駐のログを埋めないため）。
       if (run && (run.accepted || run.rejected || run.home === 'written' || run.problem === undefined || run.problem !== last)) options.onRun?.(run);
       if (run) last = run.problem;
+      // 動作状況のために、動いていることを残す。残せなくても、受付の結果と見張りには影響させない。
+      const accepted = !!(run?.accepted || run?.rejected);
+      if (accepted || seenAt === undefined || performance.now() - seenAt >= WATCH_SEEN_INTERVAL_MS) {
+        seenAt = performance.now();
+        try { const config = await load(); await markWatchSeen(config, { answers: options.answerClient !== undefined && config.ask.enabled, accepted }); } catch { /* 次の回に残す。 */ }
+      }
     }
     catch (error) { const message = userFacingError(error); if (message !== last) options.onProblem?.(message); last = message; }
     await new Promise<void>(done => {
