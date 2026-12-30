@@ -57,7 +57,12 @@ export async function undoAnswer(config: HubConfig, request: AnswerUndoRequest):
 
 /** 取り消しで変わる一覧を作り直す（Writerロック内）。候補の一覧はHOMEと一緒に作るため、ここでは作らない。 */
 async function rebuildAfterUndo(config: HubConfig, vault: Vault, undo: AnswerUndo, now: Date): Promise<void> {
-  if (undo.kind === 'occurrence') await (await itemRecordScope(config, vault, undo.project_id!)).rebuild(undo.created_at);
+  if (undo.kind === 'occurrence') {
+    await (await itemRecordScope(config, vault, undo.project_id!)).rebuild(undo.created_at);
+    // 回を片付けた後に別の置き場へ移していれば、片付けたときの置き場の一覧（終えた回の数など）も作り直す。
+    const home = (await readItemOccurrences(vault, { undone: true })).records.find(o => o.id === undo.answer_id)?.project_id;
+    if (home !== undefined && home !== undo.project_id) try { await (await itemRecordScope(config, vault, home)).rebuild(undo.created_at); } catch { /* 上の作り直しで、取り消しは反映済み。前の置き場の一覧は次のHOMEの作成で作り直す。 */ }
+  }
   // 一覧の作り直しは記録の後の手間で、失敗しても記録は残る（次のHOMEの作成で作り直す）。
   if (undo.kind === 'wait-reply') try { await rebuildWaitRepliesLocked(config, vault, now); } catch { /* 上のとおり。 */ }
   if (undo.kind === 'hint') {

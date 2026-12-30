@@ -37,7 +37,7 @@ import { evidenceBound, inputWhen } from './happened.js';
 import { dismissalKey, readHintDismissals } from './resolution-hints.js';
 import { computeScopeFolds, foldRecordsFor, foldSectionRows, proposalFoldKey, readFoldRecords, type FoldRow } from './item-folds.js';
 import { type CandidateSection } from './candidate-decline-fields.js';
-import { declinedAgain, declinedEntries, declinedRow, declinedSectionRows, listedDeclines, readDeclineIndex, withoutTaken, type DeclinedCandidate } from './candidate-declines.js';
+import { declinedAgain, declinedEntries, declinedRow, declinedFields, declinedSectionRows, readDeclineIndex, withoutTaken, type DeclinedCandidate } from './candidate-declines.js';
 import { appliedReread, readExclusionOverlays } from './item-rereads.js';
 import { actionLabel, actionName, actionSection, actionSource, movedActionIds, sourceRef, type ActionSection } from './actions.js';
 import { convertedAliases, hiddenBySplit, readMemoSplitState } from './memo-splits.js';
@@ -444,7 +444,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   for (const item of items.values()) { const title = titleOf(titles, item.text); if (title) item.title = title; }
   const titledProposals = listedProposals.map(p => { const title = titleOf(titles, p.text); return title ? { ...p, title } : p; });
   // 項目一覧はNOWの手動編集と無関係に、常に最新の整理結果から書き直す。
-  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(written ? { current: { id: written.id, lines: written.lines, written_at: written.written_at } } : {}), ...(draft ? { current_draft: draft } : {}), ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(declinedList.length ? { declined: listedDeclines(declinedList) } : {}), ...(titledProposals.length ? { proposals: titledProposals } : {}) }, null, 2) + '\n');
+  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(written ? { current: { id: written.id, lines: written.lines, written_at: written.written_at } } : {}), ...(draft ? { current_draft: draft } : {}), ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...declinedFields(declinedList), ...(titledProposals.length ? { proposals: titledProposals } : {}) }, null, 2) + '\n');
   await recordNowDayStartLocked(vault, projectId, config.dayStartHour, generatedAt);
   // NOWは書く直前に読み、手編集の有無を判定する（読んでから書くまでの間に同期で届いた手編集を上書きしにくくする）。
   const relative = `10_projects/${projectId}/NOW.md`; const existing = await vault.read(relative);

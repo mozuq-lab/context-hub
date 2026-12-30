@@ -14,6 +14,7 @@ import { doctor } from '../src/doctor.js';
 import { correctInput } from '../src/corrections.js';
 import { UNASSIGNED_SCOPE, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemBlocks } from '../src/item-blocks.js';
+import { moveAction } from '../src/action-moves.js';
 import { setItemSchedule, todayIn } from '../src/item-schedules.js';
 import { setItemSomeday } from '../src/item-somedays.js';
 import { unfoldItem } from '../src/item-folds.js';
@@ -338,6 +339,35 @@ test('別々のプロジェクトに分けたメモの候補を戻すと、ど�
   expect(await list('garden')).not.toHaveProperty('declined');
 });
 
+test('待っている行動を別の置き場へ移した後は、移した先の設定を外せば断れる', async () => {
+  const { config, target, send } = await fixture();
+  await addProject(config, { id: 'main', title: '本体' });
+  await memo(config, '話', '2026-11-02T00:00:00Z', result(open('色を決める')), { project: 'hub' });
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: '印刷を頼む', occurredAt: '2026-11-03T00:00:00Z' }); await organize(config, new MockLlm()); await rebuildDashboard(config);
+  const colour = await target('色を決める'), print = await target('印刷を頼む');
+  await setItemBlocks(config, { projectId: 'hub', itemKey: print.item_key, after: [{ projectId: 'hub', itemKey: colour.item_key }], source: 'cli' });
+  const moved = await moveAction(config, { from: 'hub', itemKey: print.item_key, to: 'main', source: 'cli', occurredAt: '2026-11-04T00:00:00Z' });
+  await expect(send('decline', [colour])).rejects.toMatchObject({ reason: { cause: 'in-use' } });
+  await setItemBlocks(config, { projectId: 'main', itemKey: moved.itemKey, after: null, source: 'cli' });
+  expect((await send('decline', [colour])).candidates).toEqual([colour]);
+});
+
+test('先に済ませることに選んだ行は、置き場を統合した後も、待っている側の一覧が作り直される前に止まっていても断れない', async () => {
+  const { config, vault, target, send } = await fixture();
+  for (const id of ['main', 'dest']) await addProject(config, { id, title: `置き場${id}` });
+  await memo(config, '話', '2026-11-02T00:00:00Z', result(open('色を決める')), { project: 'hub' });
+  await capture(config, { source: 'cli', kind: 'action', project: 'main', text: '印刷を頼む', occurredAt: '2026-11-03T00:00:00Z' }); await organize(config, new MockLlm()); await rebuildDashboard(config);
+  const colour = await target('色を決める'), print = await target('印刷を頼む', 'main'), path = '90_system/now-items/main.json', former = (await vault.read(path))!, used = { reason: { cause: 'in-use' } };
+  await setItemBlocks(config, { projectId: 'main', itemKey: print.item_key, after: [{ projectId: 'hub', itemKey: colour.item_key }], source: 'cli' });
+  const written = (await vault.read(path))!; expect(written).not.toBe(former);
+  await vault.write(path, former); await expect(send('decline', [colour])).rejects.toMatchObject(used); await vault.write(path, written);
+  const projectHash = async (p: string) => hash((await vault.read(`10_projects/${p}/project.md`))!);
+  await mergeProjects(config, { fromId: 'hub', intoId: 'dest', fromHash: await projectHash('hub'), intoHash: await projectHash('dest'), source: 'cli' });
+  await expect(send('decline', [await target('色を決める', 'dest')])).rejects.toMatchObject(used);
+  // 待っている側の一覧を読めなければ、記録から判断する。
+  await vault.write(path, '{broken'); await expect(send('decline', [await target('色を決める', 'dest')])).rejects.toMatchObject(used);
+});
+
 test('断った候補が多くても、戻せるものを先に一覧へ載せ、CLIの一覧には全部を出す', async () => {
   const { config, list, send, now } = await fixture();
   const texts = (from: number, n: number) => Array.from({ length: n }, (_, i) => `候補その${from + i}を試す`);
@@ -350,7 +380,7 @@ test('断った候補が多くても、戻せるものを先に一覧へ載せ�
   await correctInput(config, last.input_id, { text: '案は取り下げ', source: 'cli', occurredAt: '2026-11-20T00:00:00Z' });
   await organize(config, new MockLlm([result()]));
   const declined = (await list()).declined!;
-  expect(declined).toHaveLength(DECLINED_LISTED_MAX);
+  expect(declined).toHaveLength(DECLINED_LISTED_MAX); expect((await list()).declined_total).toBe(110);
   expect(declined.filter(d => d.gone)).toEqual([]);
   expect(await allDeclined(config, 'hub')).toHaveLength(110);
   expect(await now()).toContain('- ほか100件');

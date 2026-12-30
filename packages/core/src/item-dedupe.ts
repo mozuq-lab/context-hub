@@ -5,7 +5,8 @@ import { UNASSIGNED_SCOPE, readNowItems, type NowItem } from './item-resolutions
 import { completeRedacted } from './secrets.js';
 import { PROMPT_DATA_MARKER } from './llm.js';
 import { knowledgeCandidateSchema } from './knowledge-candidates.js';
-import { POLICY_FOLD_SCOPE, canLeadSection, computeScopeFolds, foldOrder, ulidTime, foldRecordsFor, readFoldRecords, writeItemFoldsLocked, type FoldRecords, type FoldRow, type FoldSection, type FoldWrite } from './item-folds.js';
+import { restoredCandidates } from './answer-undos.js';
+import { POLICY_FOLD_SCOPE, canLeadSection, computeScopeFolds, foldOrder, policyFoldsFor, readFoldRecords, ulidTime, writeItemFoldsLocked, type FoldRecords, type FoldRow, type FoldSection, type FoldWrite } from './item-folds.js';
 import { userFacingError } from './error-message.js';
 import type { HubConfig, LlmClient } from './types.js';
 
@@ -64,17 +65,17 @@ export async function collectDedupeRows(config: HubConfig, vault: Vault, records
   try { projects = await readProjects(config); } catch { /* 定義を読めないときはプロジェクトの行を渡さない（doctorで示す）。 */ }
   for (const p of projects) if (!p.merged_into) await fromItems(p.id);
   // 確認待ちの方針の候補（判断のない候補）。同じ文面のまとめと記録済みのまとめで外れる候補は渡さない。
-  const policies: DedupeRow[] = [];
+  const policies: DedupeRow[] = [], restored = await restoredCandidates(vault);
   for (const path of await vault.files('90_system/candidates')) {
     const m = /^90_system\/candidates\/(CAN-[0-9A-HJKMNP-TV-Z]{26})\.md$/.exec(path);
     if (!m || await vault.read(`90_system/approvals/APR-${m[1]!.slice(4)}.json`) !== undefined) continue;
     try {
       const meta = knowledgeCandidateSchema.parse(parseMarkdown((await vault.read(path))!).meta);
-      if (meta.id === m[1]) policies.push({ scope: POLICY_FOLD_SCOPE, key: meta.id, section: 'policy', text: meta.claim, own: false, locked: false, at: ulidTime(meta.id) });
+      if (meta.id === m[1]) policies.push({ scope: POLICY_FOLD_SCOPE, key: meta.id, section: 'policy', text: meta.claim, own: false, locked: false, at: ulidTime(restored.origin(meta.id)) });
     } catch { /* 読めない候補は確認待ち一覧で示す。 */ }
   }
   if (policies.length) {
-    const folded = computeScopeFolds(policies, foldRecordsFor(records ?? await readFoldRecords(vault), POLICY_FOLD_SCOPE));
+    const folded = computeScopeFolds(policies, policyFoldsFor(records ?? await readFoldRecords(vault), restored));
     const kept = policies.filter(p => !folded.into.has(p.key));
     if (kept.length) scopes.set(POLICY_FOLD_SCOPE, kept);
   }

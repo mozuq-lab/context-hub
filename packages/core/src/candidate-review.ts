@@ -1,6 +1,6 @@
 import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import {readProjectCatalog,type AdoptionTarget,type ReviewProject} from './knowledge-scope.js';
-import {readAnswerUndos} from './answer-undos.js';
+import {readAnswerUndos,restoredCandidates} from './answer-undos.js';
 import type { HubConfig } from './types.js';
 import {unlink} from 'node:fs/promises';
 import {Vault,hash,parseMarkdown} from './storage.js';
@@ -11,7 +11,7 @@ import {readProjects} from './projects.js';
 import {readKnowledgeCandidate,reviewRead,unavailableCandidate} from './knowledge-candidates.js';
 import {projectProposalSchema} from './llm.js';
 import {policyReviewDays,policyReviewItems} from './policy-reviews.js';
-import {POLICY_FOLD_SCOPE,computeScopeFolds,foldRecordsFor,readFoldRecords,ulidTime} from './item-folds.js';
+import {computeScopeFolds,policyFoldsFor,readFoldRecords,ulidTime} from './item-folds.js';
 export interface ReviewCandidate {
   id:string; kind:'project'|'knowledge'|'decision'|'preference'|'unknown';
   path:string; title:string; claim:string; rationale:string; inputIds:string[];
@@ -147,8 +147,8 @@ export async function readReviewCandidates(config:HubConfig,options:{now?:Date}=
  }catch{/* 上のとおり。 */}
  // ほぼ同じ内容の確認待ちの方針の候補を、代表の候補へまとめる（item-folds.ts）。まとめた候補も一覧に残し（まとめを知らない版の端末は個別に表示する）、代表の候補を示す。
  try{
-  const pending=items.filter(i=>i.id.startsWith('CAN-')&&i.status==='pending'),records=foldRecordsFor(await readFoldRecords(vault),POLICY_FOLD_SCOPE);
-  const folded=computeScopeFolds(pending.map(i=>({key:i.id,section:'policy' as const,text:i.claim,at:ulidTime(i.id)})),records);
+  const pending=items.filter(i=>i.id.startsWith('CAN-')&&i.status==='pending'),restored=await restoredCandidates(vault),records=policyFoldsFor(await readFoldRecords(vault),restored);
+  const folded=computeScopeFolds(pending.map(i=>({key:i.id,section:'policy' as const,text:i.claim,at:ulidTime(restored.origin(i.id))})),records);
   for(const e of folded.entries){byId.get(e.key)!.foldedInto=e.into.key;(byId.get(e.into.key)!.folded??=[]).push({id:e.key,source:e.source});}
  }catch{/* まとめの記録を読めないときは、まとめずに示す。 */}
  // 有効な方針に見直しの状態を添える。読めなくても一覧は作る（HOMEの「失敗と競合」に示す）。

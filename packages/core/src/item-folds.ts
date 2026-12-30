@@ -228,6 +228,14 @@ export function foldRecordsFor(records: FoldRecords, scopes: string | readonly s
     off: records.unreadable === true,
   };
 }
+/**
+ * 方針の候補の、まとめの材料。外してから戻した候補（answer-undos.ts）には、前の候補に残した記録を使う。
+ * 取り消しの記録を読めないときは、前の候補で分けた印を見落とさないよう、まとめない。
+ */
+export function policyFoldsFor(records: FoldRecords, restored: { latest: (id: string) => string; unreadable: boolean }): ScopeFolds {
+  const folds = foldRecordsFor(records, POLICY_FOLD_SCOPE, restored.latest);
+  return restored.unreadable ? { ...folds, off: true } : folds;
+}
 /** 置き場の行のまとめ。offなら何もまとめない。 */
 export function computeScopeFolds(rows: readonly FoldRow[], scoped: ScopeFolds): FoldResult {
   return scoped.off ? { into: new Map(), entries: [] } : computeFolds(rows, scoped.ai, scoped.unfolded);

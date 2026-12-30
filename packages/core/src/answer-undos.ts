@@ -55,6 +55,15 @@ export async function readAnswerUndos(vault: Vault): Promise<{ records: Readonly
   });
   return { records: new Map(records.map(r => [r.answer_id, r])), problems };
 }
+/**
+ * 却下を取り消して出し直した候補の、前の候補とのつながり。latestは前の候補→今の候補、originは今の候補→最初の候補（何度外して戻しても、たどる）。
+ * 前の候補に残した記録（まとめ・分けた印）を、出し直した候補の記録として読むのに使う。
+ */
+export async function restoredCandidates(vault: Vault): Promise<{ latest: (id: string) => string; origin: (id: string) => string; /** 読めない取り消しの記録がある（前の候補をたどれないことがある）。 */ unreadable: boolean }> {
+  const { records, problems } = await readAnswerUndos(vault), pairs = [...records.values()].flatMap(u => u.candidates ?? []);
+  const follow = (map: ReadonlyMap<string, string>) => (id: string): string => { const seen = new Set<string>(); let at = id; while (map.has(at) && !seen.has(at)) { seen.add(at); at = map.get(at)!; } return at; };
+  return { latest: follow(new Map(pairs.map(c => [c.from, c.to]))), origin: follow(new Map(pairs.map(c => [c.to, c.from]))), unreadable: problems.length > 0 };
+}
 /** 取り消した答えの記録を除く。 */
 export async function withoutUndone<T extends { id: string }>(vault: Vault, records: T[]): Promise<T[]> {
   if (!records.length) return records;

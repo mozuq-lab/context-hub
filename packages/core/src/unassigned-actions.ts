@@ -24,7 +24,7 @@ import { effectiveQuestions, readItemQuestions, type ItemQuestionRecord } from '
 import { effectiveSomedays, readItemSomedays, SOMEDAY_LABEL, type ItemSomedayRecord } from './item-somedays.js';
 import { computeScopeFolds, foldRecordsFor, noFoldRecords, readFoldRecords, type FoldRecords, type FoldRow } from './item-folds.js';
 import { type CandidateSection } from './candidate-decline-fields.js';
-import { declinedAgain, declinedEntries, declinedRow, listedDeclines, noDeclines, readDeclineIndex, withoutTaken, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
+import { declinedAgain, declinedEntries, declinedFields, declinedRow, noDeclines, readDeclineIndex, withoutTaken, type DeclineIndex, type DeclinedCandidate } from './candidate-declines.js';
 import { convertedAliases, readMemoSplitState, type MemoSplitState } from './memo-splits.js';
 import { readInputs } from './capture.js';
 import type { HubConfig, Input } from './types.js';
@@ -221,8 +221,8 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   }
   closedRows.sort((a, b) => b.resolution!.id.localeCompare(a.resolution!.id));
   ownClosed.sort((a, b) => b.resolution!.id.localeCompare(a.resolution!.id));
-  const generatedAt = now.toISOString(), declined = listedDeclines(declinedEntries(declines, UNASSIGNED_SCOPE, hidden));
-  const items: NowItems = { schema_version: 1, project: UNASSIGNED_SCOPE, generated_at: generatedAt, items: [...ownOpen, ...openRows.slice(0, UNASSIGNED_ITEM_MEMOS_MAX).flat(), ...ownClosed, ...closedRows.slice(0, UNASSIGNED_CLOSED_MAX)], ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(declined.length ? { declined } : {}) };
+  const generatedAt = now.toISOString(), declined = declinedFields(declinedEntries(declines, UNASSIGNED_SCOPE, hidden));
+  const items: NowItems = { schema_version: 1, project: UNASSIGNED_SCOPE, generated_at: generatedAt, items: [...ownOpen, ...openRows.slice(0, UNASSIGNED_ITEM_MEMOS_MAX).flat(), ...ownClosed, ...closedRows.slice(0, UNASSIGNED_CLOSED_MAX)], ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...declined };
   return { actions: { schema_version: 1, generated_at: generatedAt, total_memos: memos.length, memos: memos.slice(0, UNASSIGNED_MEMOS_MAX) }, items };
 }
 

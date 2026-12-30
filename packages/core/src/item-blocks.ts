@@ -49,6 +49,24 @@ export function blockTargetKeys(records: readonly ItemBlockRecord[]): Set<string
   return new Set([...latest.values()].flatMap(r => (r.after ?? []).map(a => a.item_key)));
 }
 /**
+ * 片付いていない項目が、今「先に済ませること」に指している項目のキー（Writerロック内）。
+ * 別の置き場へ移した・行動に引き取った項目の前の記録と、片付いた項目の記録は数えない（本人が外せないため）。一覧を読めないプロジェクトの記録は、すべて数える。
+ */
+export async function blockTargetsInUse(vault: Vault, projectIds: readonly string[]): Promise<Set<string>> {
+  const { records } = await readItemBlocks(vault), resolutions = await readItemResolutions(vault), keys = new Set<string>();
+  if (!records.length) return keys;
+  for (const id of projectIds) {
+    const own = records.filter(r => r.project_id === id), resolved = activeResolutions(resolutions, id);
+    let items: NowItem[] | undefined;
+    try { items = (await readNowItems(vault, id))?.items; } catch { /* 下のとおり、記録をすべて数える。 */ }
+    if (!items) { for (const key of blockTargetKeys(own.filter(r => !resolved.has(r.item_key)))) keys.add(key); continue; }
+    // 一覧に書いた印ではなく記録から求める（先の項目の統合や、一覧の作り直しの前の停止で、一覧の印が古いことがあるため）。
+    const effective = effectiveBlocks(records, id, items, resolved);
+    for (const i of items) if (!i.resolution && !resolved.has(i.key)) for (const a of effective.get(i.key)?.items ?? []) keys.add(a.item_key);
+  }
+  return keys;
+}
+/**
  * 記録と、読めなかった記録のパス。不正な記録があってもNOWやHOMEの生成は止めず、HOMEとdoctorで示す。
  * 統合元のプロジェクトで付けた印は、ほかの記録と同じく統合先の項目の記録として読み替える。先の項目も、統合元のものは統合先の項目として指し直す
  * （rawを指定すると記録のまま）。
