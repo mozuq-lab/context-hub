@@ -6,6 +6,7 @@ import { ingest, archiveIntake, INTAKE_ARCHIVE_DIR, INTAKE_ARCHIVE_MIN_DAYS, INT
 import { INTAKE_SETTLE_MS, watchIntake } from '../intake/watch.js';
 import { vaultUsage } from '../vault-usage.js';
 import { organize } from '../organize.js';
+import { setOrganizeSkip } from '../organize-skips.js';
 import { requestOrganizeRetry } from '../organize-retries.js';
 import { previewSynthesis, runSynthesis } from '../synthesis.js';
 import { waitingForLocks } from '../storage.js';
@@ -39,6 +40,19 @@ export const registerRetryOrganize: RegisterCommand = (program, config) => {
       const c = await config();
       const receipt = (await readReceipts(c)).find(r => r.input_id === id);
       const result = await requestOrganizeRetry(c, { inputId: id, attempts: receipt?.attempts ?? 1, source: 'cli' });
+      await rebuildDashboard(c);
+      output(result);
+    });
+};
+
+/** skip-organize: メモ1件を、整理（AIの読み取り）の対象から外す・戻す。 */
+export const registerSkipOrganize: RegisterCommand = (program, config) => {
+  program.command('skip-organize <input-id>').description('整理（AIの読み取り）に失敗したか、まだ整理していないメモ1件に「読まなくてよい」の印を付ける（メモは残り、検索や記録に聞くではこれまでどおり使う）')
+    .option('--undo', '印を外し、次の整理（cycle）で1回読み取る')
+    .requiredOption('--confirm', 'メモを確認した本人による操作')
+    .action(async (id, opts) => {
+      const c = await config();
+      const result = await setOrganizeSkip(c, { inputId: id, action: opts.undo ? 'unskip' : 'skip', source: 'cli' });
       await rebuildDashboard(c);
       output(result);
     });

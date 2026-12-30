@@ -1,4 +1,5 @@
-import { pendingOrganizeRetries,readOrganizeRetries } from '../organize-retries.js';
+import { autoRetryDue,autoRetryPlanned,ORGANIZE_AUTO_RETRY_HOURS,pendingOrganizeRetries,readOrganizeRetries } from '../organize-retries.js';
+import { readOrganizeSkipState } from '../organize-skips.js';
 import { hash } from '../storage.js';
 import { actionName } from '../actions.js';
 import { decodeIntake } from '../intake-format.js';
@@ -34,10 +35,13 @@ export async function receiptStatus(config:HubConfig,vault:Vault,{clock,acks,rec
  // 本人が直接追加した行動はモデルで整理しないため、整理待ちに数えない。
  // 本人がやり直しを頼んだ失敗は、次の整理で試すことを示す（記録を読めなければ示さず、doctorで示す）。
  let retrying=new Set<string>();try{retrying=pendingOrganizeRetries((await readOrganizeRetries(vault)).records,receiptsById);}catch{/* 上のとおり。 */}
- const inputRows=effective.map(unit=>{const latest=receiptsById.get(unit.chain.latest.id),action=unit.chain.root.kind==='action';return{row:`- [${unit.chain.root.id}](${unit.chain.root.path}): ${action?`${actionName(unit.chain.root)}（整理しません）`:latest?.status==='organized'?'整理済み':latest?.status==='failed'?retrying.has(unit.chain.latest.id)?'整理失敗（やり直しを頼まれています。次の整理で試します）':'整理失敗':'整理待ち'}${unit.chain.revisions.length?' / '+correctionNotice(unit):''}`,routine:action||latest?.status==='organized',at:Date.parse(unit.chain.root.received_at)};});
+ // 本人が「読まなくてよい」としたメモは、整理待ち・失敗に数えない。
+ const {skipped,reopened}=await readOrganizeSkipState(vault,receiptsById);
+ const failure=(id:string)=>{const r=receiptsById.get(id)!;return retrying.has(id)?'整理失敗（やり直しを頼まれています。次の整理で試します）':reopened.has(id)||autoRetryDue(r,config.organize.maxAttempts,clock)?'整理失敗（次の整理でやり直します）':autoRetryPlanned(r,config.organize.maxAttempts)?`整理失敗（${ORGANIZE_AUTO_RETRY_HOURS}時間ほどたったら、自動で1回やり直します）`:'整理失敗';};
+ const inputRows=effective.map(unit=>{const skip=skipped.has(unit.chain.latest.id),latest=receiptsById.get(unit.chain.latest.id),action=unit.chain.root.kind==='action';return{row:`- [${unit.chain.root.id}](${unit.chain.root.path}): ${action?`${actionName(unit.chain.root)}（整理しません）`:latest?.status==='organized'?'整理済み':skip?'読まないメモ（本人が「読まなくてよい」としました）':latest?.status==='failed'?failure(unit.chain.latest.id):'整理待ち'}${unit.chain.revisions.length?' / '+correctionNotice(unit):''}`,routine:action||skip||latest?.status==='organized',at:Date.parse(unit.chain.root.received_at)};});
  statuses.push(...recentRoutine(inputRows,'整理済み'));
  // 件数は1行にまとめて先に示す。行の一覧は対応が要るものと直近の分だけにし、全件はアプリの受付状況に任せる。
- const waitingIntake=intakeRows.filter(r=>!r.routine).length,failedInputs=effective.filter(u=>receiptsById.get(u.chain.latest.id)?.status==='failed').length,waitingInputs=inputRows.filter(r=>!r.routine).length-failedInputs;
+ const waitingIntake=intakeRows.filter(r=>!r.routine).length,failedInputs=effective.filter(u=>receiptsById.get(u.chain.latest.id)?.status==='failed'&&!skipped.has(u.chain.latest.id)).length,waitingInputs=inputRows.filter(r=>!r.routine).length-failedInputs;
  const statusSummary=intakeRows.length||inputRows.length?`受付ファイル ${intakeRows.length}件（受付待ち・内容変更 ${waitingIntake}件） / 入力 ${inputRows.length}件（整理待ち ${waitingInputs}件・整理失敗 ${failedInputs}件）。受領済み・断った依頼・整理済みは新しい${STATUS_ROWS}件ずつを並べます。全件はアプリの「受付状況」で確認できます。\n`:'';
  // アプリの読取の上限に近づいているとき（件数か大きさが上限の半分を超えたか、このままで180日のうちに件数の上限に達しそう）だけ、見通しと片付け方を示す。
  let usageNote='';

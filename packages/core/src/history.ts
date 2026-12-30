@@ -5,6 +5,7 @@ import { readProjects, outcomeOneLine } from './projects.js';
 import { readProjectMilestones, type ProjectMilestonesRecord } from './project-milestones.js';
 import { goalOutcomeLabels, readGoals, type GoalsRecord } from './goals.js';
 import { concernOutcomeLabels, concernWeightLabels, readProjectConcerns, type ProjectConcernsRecord } from './project-concerns.js';
+import { readOrganizeSkipState } from './organize-skips.js';
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact, readReceipts } from './views.js';
 import { groundedResult, readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { lifecycleOf, projectStatusLabels, readProjectStatusChanges, statusNoteLabels, statusNoteOf, type ProjectStatusChange } from './project-status.js';
@@ -57,7 +58,7 @@ export const historyPath = (projectId: string) => `10_projects/${projectId}/HIST
 
 interface Event { at: string; order: number; line: string }
 interface HistorySources {
-  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; /** AIの候補を断った・戻した記録。 */ declines: CandidateDecline[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[]; /** 休止中の見直しのうち、再開を考える日を決めた・外したもの。 */ resumes: SomedayReview[];
+  config: HubConfig; projects: Project[]; units: EffectiveInput[]; receipts: Receipt[]; /** 本人が「読まなくてよい」とした入力ID。 */ skipped: Set<string>; resolutions: ItemResolution[]; decisions: Map<string, ResolvedDecision>; decisionChecks: DecisionCheckRecord[]; /** AIの候補を断った・戻した記録。 */ declines: CandidateDecline[]; occurrences: ItemOccurrence[]; statuses: ProjectStatusChange[]; /** 休止中の見直しのうち、再開を考える日を決めた・外したもの。 */ resumes: SomedayReview[];
   /** 読めなかった記録の種類。経緯からは省き、本文にその旨を書く（cycleとHOMEを止めない）。 */ problems: string[];
   milestones: ProjectMilestonesRecord[]; concerns: ProjectConcernsRecord[]; goals: GoalsRecord[]; currents: ProjectCurrentRecord[];
   creations: Awaited<ReturnType<typeof readProjectCreations>>; definitions: Awaited<ReturnType<typeof readProjectDefinitionChanges>>; merges: ProjectMerge[]; knowledge: { projectId: string; id: string; kind: string; claim: string; approvedAt: string; retiredAt?: string; reviewedAt: string[] }[];
@@ -84,8 +85,9 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
   const problems: string[] = [];
   const tolerant = async <T>(label: string, read: () => Promise<T[]>): Promise<T[]> => { try { return await read(); } catch { problems.push(label); return []; } };
   const resolutions = await tolerant('完了・解決の報告', () => readItemResolutions(vault));
+  const receipts = await readReceipts(config);
   return {
-    config, projects: await readProjects(config), units: await readEffectiveInputs(config), receipts: await readReceipts(config),
+    config, projects: await readProjects(config), units: await readEffectiveInputs(config), receipts, skipped: (await readOrganizeSkipState(vault, new Map(receipts.map(r => [r.input_id, r])))).skipped,
     resolutions,
     // 選択肢から決めた記録と、本人が書いた決めたこと（解決の行に「◯◯にした」を添える）。読めない記録があっても、読めた記録の決め方は載せる（不正な記録はHOMEとdoctorで示す）。
     decisions: decisionsByResolution(await tolerant('選択肢', async () => (await readItemOptions(vault)).records), resolutions),
@@ -120,7 +122,7 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
     const root = u.chain.root;
     return u.receipt ? associatedProjects(root, u.receipt, config).includes(id) : root.project === id;
   }).sort((a, b) => Date.parse(a.chain.root.occurred_at) - Date.parse(b.chain.root.occurred_at) || a.chain.root.id.localeCompare(b.chain.root.id));
-  const state = (u: EffectiveInput) => { const latest = sources.receipts.find(r => r.input_id === u.chain.latest.id); return latest?.status === 'organized' ? 'organized' : latest?.status === 'failed' ? 'failed' : 'waiting'; };
+  const state = (u: EffectiveInput) => { const latest = sources.receipts.find(r => r.input_id === u.chain.latest.id); return latest?.status === 'organized' ? 'organized' : sources.skipped.has(u.chain.latest.id) ? 'skipped' : latest?.status === 'failed' ? 'failed' : 'waiting'; };
   const merged = mergeTargets(sources.projects);
   const events: Event[] = [], inputsByMonth = new Map<string, EffectiveInput[]>();
   for (const u of mine) { const key = month(u.chain.root.occurred_at); const list = inputsByMonth.get(key); if (list) list.push(u); else inputsByMonth.set(key, [u]); }
@@ -227,7 +229,7 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
       // 本人が直接追加した行動は整理しないため、最新の文面（訂正があれば訂正）を本人の言葉のまま示す。
       const summary = input.kind === 'action' ? u.chain.latest.text : u.receipt?.result?.summary;
       const flags = [u.chain.revisions.length ? (u.pendingCorrection ? '訂正未反映' : '訂正あり') : '', input.kind !== 'action' && input.project !== id ? '関連候補（AI推定）' : ''].filter(Boolean);
-      return `  - ${day(input.occurred_at)} ${input.kind === 'work-summary' ? '作業要約' : input.kind === 'action' ? actionName(input) : 'メモ'} ${ref(input)} ${summary ? clip(summary) : s === 'failed' ? '（整理失敗）' : '（整理待ち）'}${flags.length ? ` / ${flags.join(' / ')}` : ''}`;
+      return `  - ${day(input.occurred_at)} ${input.kind === 'work-summary' ? '作業要約' : input.kind === 'action' ? actionName(input) : 'メモ'} ${ref(input)} ${summary ? clip(summary) : s === 'skipped' ? '（読まないメモ）' : s === 'failed' ? '（整理失敗）' : '（整理待ち）'}${flags.length ? ` / ${flags.join(' / ')}` : ''}`;
     });
     const summaries = units.filter(u => u.chain.root.kind === 'work-summary').length, own = units.filter(u => u.chain.root.kind === 'action'), questions = own.filter(u => actionSection(u.chain.root) === 'open').length, actions = own.length - questions;
     events.push({ at: `${key}-01T00:00:00Z`, order: -1, line: [`- 届いた入力: ${units.length}件（作業要約 ${summaries} / メモ ${units.length - summaries - own.length}${actions ? ` / 本人が追加した行動 ${actions}` : ''}${questions ? ` / 本人が追加した問い ${questions}` : ''}）`, ...shown, ...(units.length > INPUTS_PER_MONTH ? [`  - ほか${units.length - INPUTS_PER_MONTH}件（検索で絞り込めます）`] : [])].join('\n') });

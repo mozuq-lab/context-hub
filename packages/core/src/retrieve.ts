@@ -1,6 +1,7 @@
 import { decisionsSection } from './decisions.js';
 import {readPolicies,formatPolicies,formatPoliciesFor} from './policies.js';
-import { receiptSchema } from './views.js';
+import { readReceipts, receiptSchema } from './views.js';
+import { readOrganizeSkipState } from './organize-skips.js';
 import { associatedProjects } from './views.js';
 import { readEffectiveInputs, correctionNotice, type EffectiveInput } from './effective-inputs.js';
 import { readInputs } from './capture.js';
@@ -63,13 +64,15 @@ export async function recent(config: HubConfig, n = 10, options: ExcerptOptions 
 }
 export async function pending(config: HubConfig, options: ExcerptOptions = {}): Promise<string> {
   const vault = new Vault(config), lines: string[] = [];
-  const splits = await readMemoSplitState(vault);
+  const splits = await readMemoSplitState(vault), { skipped } = await readOrganizeSkipState(vault, new Map((await readReceipts(config).catch(() => [])).map(r => [r.input_id, r])));
   for (const chain of await readCorrectionChains(config)) {
     if (hiddenBySplit(splits, chain.root)) continue;
     // 本人が直接追加した行動は整理しないため、未整理として挙げない。
     if (chain.root.kind === 'action') continue;
     const input=chain.latest;
     const status = await receiptStatus(vault,input);
+    // 本人が「読まなくてよい」としたメモは、待っていないので挙げない（処理記録が壊れているものは挙げる）。
+    if (skipped.has(input.id) && (status === '未整理' || status === '失敗')) continue;
     if (status !== '整理済み') lines.push(`${inputLine(input,200,options.hide)}\n  状態: ${status}`);
   }
   return lines.join('\n\n') || '見つかりません（未整理・失敗なし）';
