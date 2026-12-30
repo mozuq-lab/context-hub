@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, test } from 'vitest';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -155,7 +156,7 @@ describe('OpenClawのagent exec', () => {
     expect(browser.tools.deny).not.toContain('browser');
     // ブラウザはプラグインの道具なので、プラグインのまとまりを禁じると使えなくなる。
     expect(browser.tools.deny).not.toContain('group:plugins');
-    expect(browser.tools.deny).toEqual(expect.arrayContaining(['group:runtime', 'group:fs', 'group:messaging', 'group:automation', 'gateway']));
+    expect(browser.tools.deny).toEqual(expect.arrayContaining(['group:runtime', 'group:fs', 'group:messaging', 'group:automation', 'bundle-mcp', 'gateway']));
     const args = agentExecArgs('/tmp/x', { timeoutSec: 600, tools: ['web_search'], model: 'anthropic/claude-opus-5-5', thinking: 'low' });
     expect(args.slice(0, 11)).toEqual(['agent', 'exec', '--message-file', '-', '--json', '--cwd', '/tmp/x', '--timeout', '600', '--code-mode', 'direct']);
     expect(args.slice(11)).toEqual(['--config-override', JSON.stringify(researchToolPolicy(['web_search'])), '--model', 'anthropic/claude-opus-5-5', '--thinking', 'low']);
@@ -202,29 +203,73 @@ process.stdout.write(JSON.stringify({ ok: true, status: 'ok', final: JSON.string
     await expect(readdir(seen.cwd)).rejects.toThrow();
     expect(run).toMatchObject({ tools: [], toolCalls: 0 });
   });
-  test.skipIf(process.platform === 'win32')('封筒を出し終えて居座るエージェントは、結果を受け取って止める。ブラウザを許した回は、残したブラウザも止める', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);
-    const lingering = join(root, 'lingering'), pidFile = join(root, 'browser.pid');
-    // 孫プロセス（ブラウザの代わり。終了の合図を無視する）を残し、封筒を2回に分けて出してから終わらない。
-    await writeFile(lingering, `#!${process.execPath}
-const { spawn } = require('node:child_process');
-const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", ${JSON.stringify(pidFile)}], { stdio: 'ignore' });
-const envelope = JSON.stringify({ ok: true, status: 'ok', final: '本文', toolSummary: { calls: 1, tools: ['browser'] } });
+  /** 封筒を出し終えても終わらないOpenClawの代わり。孫プロセス（ブラウザの代わり）を残す。どちらも放っておけば30秒で終わる。 */
+  async function lingering(root: string, envelope: object, options: { ignoreTerm?: boolean; exit?: number } = {}) {
+    const executable = join(root, 'lingering'), pidFile = join(root, 'browser.pid'), cleaned = join(root, 'cleaned');
+    const onTerm = options.ignoreTerm ? '() => {}' : `() => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, ''); process.exit(0); }, 200)`;
+    const browser = `const fs = require('node:fs'); process.on('SIGTERM', ${onTerm}); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);`;
+    await writeFile(executable, `#!${process.execPath}
+const fs = require('node:fs');
+require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(browser)}], { stdio: 'ignore' }).unref();
+const envelope = Buffer.from(${JSON.stringify(JSON.stringify(envelope))});
+const at = envelope.indexOf('本') + 1;
 const wait = setInterval(() => {
-  if (!require('node:fs').existsSync(${JSON.stringify(pidFile)})) return;
+  if (!fs.existsSync(${JSON.stringify(pidFile)})) return;
   clearInterval(wait);
-  process.stdout.write(envelope.slice(0, 20));
-  setTimeout(() => process.stdout.write(envelope.slice(20) + '\\n'), 50);
+  process.stdout.write(envelope.subarray(0, at));
+  setTimeout(() => process.stdout.write(envelope.subarray(at), () => { ${options.exit === undefined ? '' : `process.exit(${options.exit});`} }), 50);
 }, 20);
-setInterval(() => {}, 1000);
+setTimeout(() => {}, 30000);
 `, { mode: 0o700 });
-    const run = await new OpenClawResearchAgent(lingering, { lingerMs: 100, killGraceMs: 2_000 }).run('x', { timeoutSec: 20, tools: ['web_fetch', 'browser'] });
-    expect(run).toEqual({ final: '本文', tools: ['browser'], toolCalls: 1 });
-    const { readFile } = await import('node:fs/promises');
-    const pid = Number(await readFile(pidFile, 'utf8'));
-    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    for (let i = 0; i < 100 && alive(); i++) await new Promise(done => setTimeout(done, 20));
-    expect(alive()).toBe(false);
+    const { existsSync, readFileSync } = await import('node:fs');
+    const gone = async () => {
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      for (let i = 0; i < 100; i++) { try { process.kill(pid, 0); } catch { return true; } await new Promise(done => setTimeout(done, 20)); }
+      return false;
+    };
+    return { executable, pidFile, gone, cleaned: () => existsSync(cleaned) };
+  }
+  const browserEnvelope = { ok: true, status: 'ok', final: '本文', toolSummary: { calls: 1, tools: ['browser'] } };
+  const browserRun = { timeoutSec: 20, tools: ['web_fetch', 'browser'] as const };
+  describe.skipIf(process.platform === 'win32')('ブラウザを許した回の後片付け', () => {
+    test('封筒を出し終えて居座れば、結果を受け取って止める。残したブラウザには片付けて終わる間を置く', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);
+      const agent = await lingering(root, browserEnvelope);
+      expect(await new OpenClawResearchAgent(agent.executable, { lingerMs: 100 }).run('x', browserRun)).toEqual({ final: '本文', tools: ['browser'], toolCalls: 1 });
+      expect(await agent.gone()).toBe(true);
+      expect(agent.cleaned()).toBe(true);
+    });
+    test('先に終わっても、応じないブラウザは強制終了する。居座った失敗の封筒は失敗として読む', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);
+      const exited = await lingering(root, browserEnvelope, { ignoreTerm: true, exit: 0 });
+      expect((await new OpenClawResearchAgent(exited.executable, { groupExitMs: 200 }).run('x', browserRun)).final).toBe('本文');
+      expect(await exited.gone()).toBe(true);
+      const other = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(other);
+      const failed = await lingering(other, { ok: false, status: 'error', final: '本文', error: { kind: 'incomplete_turn' }, toolSummary: { calls: 1, tools: ['browser'] } });
+      await expect(new OpenClawResearchAgent(failed.executable, { lingerMs: 100 }).run('x', browserRun)).rejects.toMatchObject({ kind: 'agent-error', detail: 'incomplete_turn' });
+    });
+    test('封筒を出し終えた後に期限が来ても、結果を捨てない', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);
+      const agent = await lingering(root, browserEnvelope);
+      expect((await new OpenClawResearchAgent(agent.executable, { lingerMs: 60_000, exitMarginMs: 0 }).run('x', { ...browserRun, timeoutSec: 3 })).final).toBe('本文');
+      expect(await agent.gone()).toBe(true);
+    });
+    test('本体が合図で終わるときは、応じないブラウザも強制終了する', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);
+      const agent = await lingering(root, browserEnvelope, { ignoreTerm: true });
+      const dist = (name: string) => JSON.stringify(new URL(`../dist/${name}`, import.meta.url).href);
+      const parent = spawn(process.execPath, ['--input-type=module', '-e', `
+const { OpenClawResearchAgent } = await import(${dist('research-agent.js')});
+const { releaseLocksOnSignal } = await import(${dist('storage.js')});
+releaseLocksOnSignal();
+await new OpenClawResearchAgent(${JSON.stringify(agent.executable)}, { lingerMs: 60000 }).run('x', { timeoutSec: 20, tools: ['browser'] });`], { stdio: 'ignore' });
+      const { existsSync } = await import('node:fs');
+      for (let i = 0; i < 250 && !existsSync(agent.pidFile); i++) await new Promise(done => setTimeout(done, 20));
+      const closed = new Promise<number | null>(done => parent.once('close', done));
+      parent.kill('SIGTERM');
+      expect(await closed).toBe(143);
+      expect(await agent.gone()).toBe(true);
+    });
   });
   test('起動できない・異常終了・時間切れを分類する', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ctx-research-')); roots.push(root);

@@ -88,7 +88,7 @@ export const RESEARCH_DATA_MARKER = '\n入力データ(JSON):\n';
 const toolLines: Record<ResearchTool, string> = {
   web_search: '- web_search: Webを検索する。',
   web_fetch: '- web_fetch: URLのページを取得して読む。',
-  browser: '- browser: ページを開いて読む。読むための移動・表示の操作だけにし、文字の入力・ログイン・送信・購入・ダウンロード・設定の変更はしない。既定のプロファイルだけを使う（profileを指定しない）。CAPTCHAや確認画面が出たら解かずに、別のサイトに移る。最後の応答の前に、必ずaction=stopでブラウザを止める。',
+  browser: '- browser: ページを開いて読む。読むための移動・表示の操作だけにし、文字の入力・ログイン・送信・購入・ダウンロード・設定の変更はしない。必ずprofile="openclaw"を指定し、ほかのプロファイルは使わない。CAPTCHAや確認画面が出たら解かずに、別のサイトに移る。最後の応答の前に、必ずaction=stopでブラウザを止める。',
 };
 /** 1段階目: Webを調べるエージェントへのプロンプト。本人の記録は含めない。 */
 export function buildResearchPrompt(question: string, tools: readonly ResearchTool[]): string {
