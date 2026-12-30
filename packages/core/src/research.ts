@@ -457,11 +457,14 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
     // メモから頼んだ依頼は、頼んだ時刻（メモを書いた時刻と本体が受け取った時刻の遅い方）から少し待ってから調べる（頼んだつもりのない依頼を取り消す間を置く）。
     // 調べる前にメモを訂正していれば訂正した本文で見分け直し、印を消していれば取り消したものとして閉じる。頼みの文が変わったときは、訂正を受け取ってからも同じだけ待つ
     // （印の後の本文を依頼にしたものだけ。印のないメモに本人が調べると選んだ（research: true）依頼は、訂正しても依頼のまま）。
+    // 話ごとに分けた元のメモも見る（訂正で印を消してから分けたメモも、取り消せるように）。
     let memoChains: Map<string, { root: { text: string; source: string; tool?: string; meta?: Record<string, string> }; latest: string; latestReceivedAt: string; corrected: boolean }> | undefined;
     const memoNow = async (id: string) => {
       if (!memoChains) {
         memoChains = new Map();
-        for (const { chain } of await readEffectiveInputs(config)) if (chain.root.kind === 'memo') memoChains.set(chain.root.id, { root: { text: chain.root.text, source: chain.root.source, ...(chain.root.tool !== undefined ? { tool: chain.root.tool } : {}), ...(chain.root.meta ? { meta: chain.root.meta } : {}) }, latest: chain.latest.text, latestReceivedAt: chain.latest.received_at, corrected: chain.latest.id !== chain.root.id });
+        // 分けた元のメモの原文を読めないときは、これまでどおり分けていないメモだけで見る（1件のために全体を止めない）。
+        const inputs = await readEffectiveInputs(config, { split: 'all' }).catch(() => readEffectiveInputs(config));
+        for (const { chain } of inputs) if (chain.root.kind === 'memo') memoChains.set(chain.root.id, { root: { text: chain.root.text, source: chain.root.source, ...(chain.root.tool !== undefined ? { tool: chain.root.tool } : {}), ...(chain.root.meta ? { meta: chain.root.meta } : {}) }, latest: chain.latest.text, latestReceivedAt: chain.latest.received_at, corrected: chain.latest.id !== chain.root.id });
       }
       return memoChains.get(id);
     };

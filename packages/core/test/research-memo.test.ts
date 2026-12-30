@@ -70,6 +70,12 @@ describe('メモの最初の印', () => {
     '',
   ])('印とみなさない: %s', text => { expect(memoResearchMarker(text)).toBeUndefined(); });
 
+  test('空白の長い並びがあっても、依頼の文を作るのに時間がかからない', () => {
+    const started = performance.now();
+    for (const text of [`調べて: UPS${' '.repeat(30_000)}x`, `調べて: ${' '.repeat(30_000)}x${' '.repeat(30_000)}`, `調べて: x${'\u3000'.repeat(30_000)}`]) memoResearchQuestion(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   test('依頼の文は印の後の本文（前後の空白を除き、500文字まで）。切り出しで絵文字を割らない', () => {
     expect(memoResearchQuestion('調べて: 小さなUPSの選び方')).toBe('小さなUPSの選び方');
     expect(memoResearchQuestion('調べて:\n\nUPSの選び方\n\n予算は1万円')).toBe('UPSの選び方\n\n予算は1万円');
@@ -251,6 +257,32 @@ describe('調べる前の待ちと確かめ直し', () => {
     expect(agent.calls.map(call => payload(call.prompt).question).sort()).toEqual(['NASの静音化とファンの交換', '庭の水やり']);
   });
 
+  test('訂正で印を消した後に話ごとに分けたメモも、取り消したものとして閉じる', async () => {
+    const { config, vault, memo } = await fixture();
+    const saved = await memo('調べて: UPSの選び方');
+    const text = 'UPSの選び方\n\n予算は1万円まで', cut = text.indexOf('\n\n');
+    const corrected = await correctInput(config, saved.inputId, { text, source: 'cli', occurredAt: '2026-10-12T01:00:00Z' });
+    await organize(config, new MockLlm());
+    await setMemoSplit(config, { action: 'split', inputId: saved.inputId, textInputId: corrected.inputId, textHash: hash(text), parts: [{ start: 0, end: cut }, { start: cut + 2, end: text.length }], source: 'cli', sourceEventId: 's-2' });
+    const agent = new Recorder();
+    await researchPending(config, agent, new LlmRecorder(), { now: new Date(Date.now() + 16 * 60 * 1000) });
+    expect(agent.calls).toHaveLength(0);
+    expect((await readResearchRecords(vault)).records[0]).toMatchObject({ status: 'failed', error: 'cancelled' });
+  });
+
+  test('印を残して本文を訂正してから話ごとに分けたメモは、訂正した本文で調べる', async () => {
+    const { config, vault, memo } = await fixture();
+    const saved = await memo('調べて: UPSの選び方');
+    const text = '調べて: NASの静音化\n\n予算は1万円まで', cut = text.indexOf('\n\n');
+    const corrected = await correctInput(config, saved.inputId, { text, source: 'cli', occurredAt: '2026-10-12T01:00:00Z' });
+    await organize(config, new MockLlm());
+    await setMemoSplit(config, { action: 'split', inputId: saved.inputId, textInputId: corrected.inputId, textHash: hash(text), parts: [{ start: 0, end: cut }, { start: cut + 2, end: text.length }], source: 'cli', sourceEventId: 's-3' });
+    const agent = new Recorder();
+    await researchPending(config, agent, new LlmRecorder(), { now: new Date(Date.now() + 16 * 60 * 1000) });
+    expect(agent.calls.map(call => payload(call.prompt).question)).toEqual(['NASの静音化\n\n予算は1万円まで']);
+    expect((await readResearchRecords(vault)).records[0]).toMatchObject({ status: 'done', question: 'NASの静音化\n\n予算は1万円まで' });
+  });
+
   test('調べている間に取り消された次の依頼は調べず、枠は後の依頼に回す', async () => {
     const { config, vault } = await fixture();
     config.research = { ...config.research!, maxPerCycle: 2, dailyLimit: 2 };
@@ -270,7 +302,8 @@ describe('調べる前の待ちと確かめ直し', () => {
     expect(memoResearchRequest(config, { text: '一行目\n\n二行目の話', research: true })).toBe('一行目\n\n二行目の話');
     expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', research: true })).toBe('UPSの選び方');
     expect(memoResearchRequest(config, { text: 'あ'.repeat(700), research: true })).toBe('あ'.repeat(500));
-    expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', source: 'mac-agent' })).toBeUndefined();
+    for (const source of ['mac-agent', 'linux-agent', 'windows-agent', 'ai-agent'])
+      expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', source })).toBeUndefined();
     expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', tool: 'claude-code' })).toBeUndefined();
     expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', research: false })).toBeUndefined();
     // 印のないメモは、頼む言い方でも、ほかの段落を指す頼みでも依頼にしない。
