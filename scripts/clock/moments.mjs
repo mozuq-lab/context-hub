@@ -11,7 +11,10 @@ export const moments = {
   // UTCではまだ前の日の時間帯。
   'jst-morning': { title: '日本時間の朝', at: now => { const { y, m, d } = parts(now); return jst(y, m, d + 1, 0, 30); } },
   'month-end': { title: '月末', at: now => { const { y, m } = parts(now), end = jst(y, m + 1, 0, 12); return end > now ? end : jst(y, m + 2, 0, 12); } },
-  'new-year': { title: '年明け', at: now => jst(parts(now).y + 1, 0, 1, 0, 30) },
+  // 暦では年が替わり、1日の区切り（既定は午前4時）の前なので、まだ前の年として数える時間帯。
+  'new-year-night': { title: '年明けの夜中', at: now => jst(parts(now).y + 1, 0, 1, 0, 30) },
+  // 1日の区切り（既定は午前4時）をすぎて年が替わり、UTCではまだ前の年の時間帯。
+  'new-year': { title: '年明け', at: now => jst(parts(now).y + 1, 0, 1, 4, 30) },
   'leap-day': { title: 'うるう日', at: now => { for (let y = parts(now).y; ; y++) if (isLeap(y) && jst(y, 1, 29, 12) > now) return jst(y, 1, 29, 12); } },
 };
 

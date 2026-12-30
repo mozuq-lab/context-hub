@@ -6,8 +6,9 @@ import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, pro
 import { rebuildPoliciesLocked } from './policies.js';
 import { normalizeShortNote } from './markdown-text.js';
 import { assertProjectResumeDate } from './project-resumes.js';
-import { scheduleDateSchema, todayIn } from './item-schedules.js';
+import { scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig, Project } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /** 人が切り替えるプロジェクトの状態。旧版の自由記述は進行中として扱う。 */
 export const projectStatuses = ['active', 'paused', 'done'] as const;
@@ -126,7 +127,7 @@ export async function setProjectStatus(config: HubConfig, request: ProjectStatus
     }
     if (current !== r.expectedHash) throw new ProjectChangeError('changed', 'プロジェクト定義が変更されています。再確認してください');
     if (project.status === r.status) throw new ProjectChangeError('unchanged', `既に${projectStatusLabels[r.status]}です`);
-    if (r.resumeOn !== undefined) assertProjectResumeDate(r.resumeOn, todayIn(config.timezone, r.decidedAt !== undefined ? new Date(r.decidedAt) : new Date()));
+    if (r.resumeOn !== undefined) assertProjectResumeDate(r.resumeOn, todayIn(config, r.decidedAt !== undefined ? new Date(r.decidedAt) : new Date()));
     const next = withStatus(raw, r.status);
     const change: ProjectStatusChange = {
       schema_version: 1, id: `PST-${ulid()}`, project_id: r.projectId, from: project.status, to: r.status,

@@ -5,13 +5,13 @@ import { dayInputs, monthSchema } from './day-view.js';
 import { collectDecisions, readDecisionMarks } from './decisions.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { goalOutcomeLabels, goalOutcomes, readGoals } from './goals.js';
-import { calendarDateSchema, localDate } from './happened.js';
+import { calendarDateSchema } from './happened.js';
 import { decisionCheckOutcomeLabels, decisionCheckViews, readDecisionChecks } from './item-decision-checks.js';
 import { decisionsByResolution, readItemOptions } from './item-options.js';
 import { waitingDays } from './item-waits.js';
 import { progressBeforeResolution, readItemProgress, type ItemProgressRecord } from './item-progress.js';
 import { UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, type ItemResolution } from './item-resolutions.js';
-import { readItemOccurrences, todayIn } from './item-schedules.js';
+import { readItemOccurrences } from './item-schedules.js';
 import { clipText, normalizeShortNote } from './markdown-text.js';
 import { metricNumber, metricSeries, readMetricValues, readProjectMetrics, type Metric } from './project-metrics.js';
 import { readProjectMilestones } from './project-milestones.js';
@@ -20,6 +20,7 @@ import { mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { redactText, secretSettings } from './secrets.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import type { HubConfig, Project } from './types.js';
+import { calendarDate, localDate, todayIn } from './day-rule.js';
 
 /**
  * 月と年のふりかえり。暦の月（設定のタイムゾーン）ごとに、プロジェクトをまたいで、終えたプロジェクト・越えた節目・閉じた目標・決めたことと答え合わせ・
@@ -146,7 +147,7 @@ export async function setPeriodNote(config: HubConfig, request: PeriodNoteReques
       }
     }
     // 端末とのタイムゾーンの違いを見込まず、本体の今日で確かめる（月・年が始まる前に振り返ることはないため）。
-    if (r.period > todayIn(config.timezone, r.now).slice(0, r.period.length)) throw new PeriodNoteError({ code: 'period-note-refused', cause: 'future' });
+    if (r.period > calendarDate(r.now ?? new Date(), config.timezone).slice(0, r.period.length)) throw new PeriodNoteError({ code: 'period-note-refused', cause: 'future' });
     const latest = records.filter(x => x.period === r.period).at(-1);
     if (latest && latest.note === note) return done(latest, true);
     const record: PeriodNote = { schema_version: 1, id: `PN-${ulid()}`, period: r.period, note, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
@@ -165,7 +166,7 @@ const byOn = <T extends { on: string }>(list: T[]): T[] => list.sort((a, b) => a
 export async function collectPeriods(config: HubConfig, vault: Vault, now = new Date(), inputs: PeriodInputs = {}): Promise<{ months: Map<string, PeriodMonth>; problems: string[] }> {
   const projects = inputs.projects ?? await readProjects(config), effective = inputs.effective ?? await readEffectiveInputs(config);
   const merged = mergeTargets(projects), titles = new Map(projects.map(p => [p.id, p.title])), settings = secretSettings(config), tz = config.timezone, problems: string[] = [];
-  const hide = (value: string) => redactText(value, settings).text, today = todayIn(tz, now), day = (iso: string) => localDate(iso, tz), target = (id: string) => merged.get(id) ?? id;
+  const hide = (value: string) => redactText(value, settings).text, today = todayIn(config, now), day = (iso: string) => localDate(iso, config), target = (id: string) => merged.get(id) ?? id;
   const name = (id: string) => id === UNASSIGNED_SCOPE ? UNASSIGNED_TITLE : hide(titles.get(id) ?? id);
   const note = (value: string | undefined) => value === undefined ? {} : { note: hide(value) };
   type Draft = Lists & { counts: PeriodCounts; byProject: Map<string, PeriodCounts> };
@@ -186,13 +187,13 @@ export async function collectPeriods(config: HubConfig, vault: Vault, now = new 
   const resolutions = await readItemResolutions(vault), options = await readItemOptions(vault), checks = await readDecisionChecks(vault), marks = await readDecisionMarks(vault), progress = await readItemProgress(vault), occurrences = await readItemOccurrences(vault);
   problems.push(...options.problems, ...checks.problems, ...marks.problems, ...progress.problems, ...occurrences.problems);
   const reasons = new Map<string, string>();
-  for (const [projectId, found] of collectDecisions({ resolutions, options: options.records, checks: checks.records, marks: marks.records, timezone: tz })) for (const d of [...found.current, ...found.redecided]) {
+  for (const [projectId, found] of collectDecisions({ resolutions, options: options.records, checks: checks.records, marks: marks.records, day: config })) for (const d of [...found.current, ...found.redecided]) {
     const chosen = d.chosen === undefined ? {} : { chosen: hide(d.chosen) }, shared = { project_id: projectId, project: name(projectId), resolution_id: d.resolution_id, question: hide(d.question) };
     at(d.decided_on).decisions.push({ ...shared, on: d.decided_on, ...chosen, ...(d.reason !== undefined ? { reason: hide(d.reason) } : {}), ...(d.redecided ? { redecided_on: d.redecided.on } : {}) });
     if (d.reason !== undefined) reasons.set(d.resolution_id, hide(d.reason));
   }
   // 答え合わせ。「まずかった」と答えて未解決に戻したもの・一覧から外したものも、答えたことは変わらないので載せる。
-  for (const c of decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records, resolutions), tz).answered) if (c.answeredOn && (c.outcome === 'good' || c.outcome === 'bad'))
+  for (const c of decisionCheckViews(checks.records, resolutions, decisionsByResolution(options.records, resolutions), config).answered) if (c.answeredOn && (c.outcome === 'good' || c.outcome === 'bad'))
     at(c.answeredOn).checks.push({ project_id: c.projectId, project: name(c.projectId), resolution_id: c.resolution, question: hide(c.text), ...(c.chosen !== undefined ? { chosen: hide(c.chosen) } : {}), decided_on: c.resolvedOn, outcome: c.outcome, on: c.answeredOn, ...note(c.note) });
   const began = progressIndex(progress.records, resolutions);
   for (const r of activeResolutions(resolutions).values()) {
@@ -289,7 +290,7 @@ export function sumYear(year: string, months: ReadonlyMap<string, PeriodMonth>):
 /** 月（YYYY-MM）か年（YYYY）のまとめと、本人のひとこと（書き込まない）。 */
 export async function periodView(config: HubConfig, period: string, options: { now?: Date } = {}): Promise<PeriodView> {
   periodSchema.parse(period);
-  const vault = new Vault(config), now = options.now ?? new Date(), today = todayIn(config.timezone, now), { months, problems } = await collectPeriods(config, vault, now), notes = await readPeriodNotes(vault), settings = secretSettings(config);
+  const vault = new Vault(config), now = options.now ?? new Date(), today = todayIn(config, now), { months, problems } = await collectPeriods(config, vault, now), notes = await readPeriodNotes(vault), settings = secretSettings(config);
   const hide = (value: string) => redactText(value, settings).text, current = periodNotes(notes.records), own = current.get(period), previous = previousPeriodNote(current, period);
   const shared = { period, timezone: config.timezone, complete: period < today.slice(0, period.length), note: own === undefined ? null : hide(own), previous_note: previous && { ...previous, note: hide(previous.note) }, problems: [...problems, ...notes.problems] };
   if (period.length === 4) return { ...shared, ...sumYear(period, months) };
@@ -304,7 +305,7 @@ export async function periodView(config: HubConfig, period: string, options: { n
  * 返り値のproblemsは、読めずに除いた記録。
  */
 export async function rebuildPeriodsLocked(config: HubConfig, vault: Vault, now = new Date(), inputs: PeriodInputs = {}): Promise<{ months: Map<string, PeriodMonth>; written: string[]; problems: string[] }> {
-  const { months, problems } = await collectPeriods(config, vault, now, inputs), written: string[] = [], today = todayIn(config.timezone, now);
+  const { months, problems } = await collectPeriods(config, vault, now, inputs), written: string[] = [], today = todayIn(config, now);
   const all = new Map(months);
   for (const path of await vault.files(periodsDir)) {
     const month = /^90_system\/periods\/(\d{4}-\d{2})\.json$/.exec(path)?.[1];

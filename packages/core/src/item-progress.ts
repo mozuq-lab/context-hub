@@ -3,11 +3,12 @@ import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
 import { isActionInput } from './action-inputs.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import { blockSettled, prerequisiteLists, prerequisiteState } from './item-blocks.js';
 import { waitingDays } from './item-waits.js';
 import { readProjects } from './projects.js';
 import type { HubConfig } from './types.js';
+import { type DayRule, todayIn } from './day-rule.js';
 
 /**
  * 次の一手に本人が付けた「取りかかり中」の印（始めた日と、どこまで進んだかのひとこと）。
@@ -21,7 +22,7 @@ export const PROGRESS_NOTE_CHARS = 80;
 /** どこまで進んだかのひとこと。1行で、制御文字を含めず、前後に空白を付けない。 */
 export const progressNoteSchema = z.string().min(1, 'ひとことが空です').max(PROGRESS_NOTE_CHARS, `ひとことは${PROGRESS_NOTE_CHARS}文字以内にしてください`)
   .regex(/^[^\p{Cc}\u2028\u2029]+$/u, 'ひとことは1行で書いてください').refine(v => v.trim() === v, 'ひとことの前後に空白は付けられません');
-/** 印の全体。sinceは始めた日（設定のタイムゾーンでの暦日）、noteはどこまで進んだか（任意）。 */
+/** 印の全体。sinceは始めた日（設定の1日の区切りで数えた日）、noteはどこまで進んだか（任意）。 */
 export const itemProgressSchema = z.object({ since: scheduleDateSchema, note: progressNoteSchema.optional() }).strict();
 export type ItemProgress = z.infer<typeof itemProgressSchema>;
 
@@ -45,7 +46,7 @@ export const progressPath = (id: string) => `${progressDir}/${id}.json`;
 export const progressCleared = (r: Pick<ItemProgressRecord, 'progress'>) => r.progress === null;
 const sameProgress = (a: ItemProgress | null, b: ItemProgress | null) => a === null ? b === null : b !== null && a.since === b.since && a.note === b.note;
 
-/** 項目一覧（now-items）に載せる取りかかり中の印。idは効いている記録、updatedはその記録を書いた日（設定のタイムゾーンでの暦日）。 */
+/** 項目一覧（now-items）に載せる取りかかり中の印。idは効いている記録、updatedはその記録を書いた日（設定の1日の区切りで数えた日）。 */
 export interface NowItemProgress { id: string; since: string; updated: string; note?: string }
 
 /**
@@ -70,13 +71,13 @@ export async function readItemProgress(vault: Vault, options: { raw?: boolean } 
  * 今のNOW項目に効く取りかかり中の印。引き継ぎの規則は期日と同じ（作業要約が届いて根拠が変わっても、同じ欄・同じ本文なら引き継ぐ）。
  * 引き継ぎ先のない印は、連絡待ちと同じく付け直しを求めず、そのまま使わない。
  */
-export function effectiveProgress(records: ItemProgressRecord[], projectId: string, items: Parameters<typeof effectiveItemRecords>[2], resolvedKeys: { has(key: string): boolean }, timezone: string): Map<string, NowItemProgress> {
+export function effectiveProgress(records: ItemProgressRecord[], projectId: string, items: Parameters<typeof effectiveItemRecords>[2], resolvedKeys: { has(key: string): boolean }, rule: DayRule): Map<string, NowItemProgress> {
   const { byKey } = effectiveItemRecords(records, projectId, items, resolvedKeys, progressCleared);
-  return new Map([...byKey].flatMap(([key, r]) => r.progress ? [[key, { id: r.id, since: r.progress.since, updated: updatedOn(r, timezone), ...(r.progress.note !== undefined ? { note: r.progress.note } : {}) }] as const] : []));
+  return new Map([...byKey].flatMap(([key, r]) => r.progress ? [[key, { id: r.id, since: r.progress.since, updated: updatedOn(r, rule), ...(r.progress.note !== undefined ? { note: r.progress.note } : {}) }] as const] : []));
 }
 /** 記録を書いた日。始めた日より前にはしない（始めた日を後から前へ直したときも、更新は始めた日以降として数える）。 */
-function updatedOn(record: Pick<ItemProgressRecord, 'created_at' | 'progress'>, timezone: string): string {
-  const on = todayIn(timezone, new Date(record.created_at)), since = record.progress?.since;
+function updatedOn(record: Pick<ItemProgressRecord, 'created_at' | 'progress'>, rule: DayRule): string {
+  const on = todayIn(rule, new Date(record.created_at)), since = record.progress?.since;
   return since && since > on ? since : on;
 }
 
@@ -144,7 +145,7 @@ async function blockedItem(config: HubConfig, vault: Vault, item: NowItem): Prom
  */
 export async function setItemProgress(config: HubConfig, request: ItemProgressRequest): Promise<ItemProgressResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.progress && r.progress.since > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('始めた日に先の日付は付けられません');
+  if (r.progress && r.progress.since > addDays(todayIn(config, r.now), 1)) throw new Error('始めた日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);
     if (r.sourceEventId) {

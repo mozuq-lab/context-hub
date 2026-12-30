@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { inputIdSchema, readInputs } from './capture.js';
-import { scheduleDateSchema, todayIn } from './item-schedules.js';
+import { scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig, Input } from './types.js';
+import { type DayRule, todayIn } from './day-rule.js';
 
 /**
  * 記録の「また読む日」（読み返しの予約）。本人がメモ・作業要約に、もう一度読みたい日を付ける（90_system/record-revisits/RRV-*.json）。
@@ -134,14 +135,14 @@ export interface DueRevisit { inputId: string; revisitId: string; on: string; no
  * その日が来た予約（今日以前）を、読み返す日の古い順・予約の古い順に返す。元の記録が見つからない予約は返さない（missingに数える）。
  * titleは記録の1行目（見出しの記号を外し、60文字まで）。
  */
-export function dueRevisits(records: readonly RecordRevisit[], inputs: readonly Input[], timezone: string, now: Date = new Date()): { due: DueRevisit[]; upcoming: number; missing: number } {
-  const today = todayIn(timezone, now), byId = new Map(inputs.map(i => [i.id, i])), due: DueRevisit[] = [];
+export function dueRevisits(records: readonly RecordRevisit[], inputs: readonly Input[], rule: DayRule, now: Date = new Date()): { due: DueRevisit[]; upcoming: number; missing: number } {
+  const today = todayIn(rule, now), byId = new Map(inputs.map(i => [i.id, i])), due: DueRevisit[] = [];
   let upcoming = 0, missing = 0;
   for (const r of activeRevisits(records).values()) {
     if (r.on > today) { upcoming++; continue; }
     const input = byId.get(r.input_id);
     if (!input) { missing++; continue; }
-    due.push({ inputId: input.id, revisitId: r.id, on: r.on, ...(r.note ? { note: r.note } : {}), title: revisitTitle(latestText(inputs, input)), occurredAt: input.occurred_at, path: input.path, reservedOn: todayIn(timezone, new Date(r.decided_at)), overdueDays: daysBetween(r.on, today) });
+    due.push({ inputId: input.id, revisitId: r.id, on: r.on, ...(r.note ? { note: r.note } : {}), title: revisitTitle(latestText(inputs, input)), occurredAt: input.occurred_at, path: input.path, reservedOn: todayIn(rule, new Date(r.decided_at)), overdueDays: daysBetween(r.on, today) });
   }
   due.sort((a, b) => a.on.localeCompare(b.on) || a.reservedOn.localeCompare(b.reservedOn) || a.revisitId.localeCompare(b.revisitId));
   return { due, upcoming, missing };

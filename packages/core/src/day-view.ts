@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { dayClosesByDate, readDayCloses } from './day-closes.js';
 import { readEffectiveInputs, readUnlinkedInputs, type EffectiveInput } from './effective-inputs.js';
-import { calendarDateSchema, localDate } from './happened.js';
+import { calendarDateSchema } from './happened.js';
 import { activeResolutions, readItemResolutions, UNASSIGNED_SCOPE, type ItemSection } from './item-resolutions.js';
 import { readItemOccurrences, type OccurrenceAction } from './item-schedules.js';
 import { mergeTargets, readProjects } from './projects.js';
@@ -10,9 +10,10 @@ import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import { associatedProjects } from './views.js';
 import { readWeeklyReviews } from './weekly-review.js';
 import type { HubConfig, Input, Project } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
- * 日付から振り返る。1日（設定のタイムゾーンでの暦日）に書いたメモ・作業要約・行動、完了・解決と報告した項目、
+ * 日付から振り返る。1日（設定の1日の区切りで数えた日）に書いたメモ・作業要約・行動、完了・解決と報告した項目、
  * 片付けた定例の回、1日の締めと週次レビューを、記録からモデルを使わずに集める。読むだけで、記録は書かない。
  * アプリの「日付から振り返る」も同じ規則で集める（lib/core/repository/day_view.dart）。
  *
@@ -65,7 +66,7 @@ function projectNames(projects: Project[]): { names: Record<string, string>; tar
  * 「日付から振り返る」と「前の今ごろ」（looking-back.ts）が同じ数え方を使う。hideは抜粋の前に本文へかける処理（秘密情報の伏せ字）。
  */
 export function dayInputs(config: HubConfig, effective: readonly EffectiveInput[], projects: Project[], hide: (text: string) => string = t => t): Map<string, DayViewInput[]> {
-  const tz = config.timezone, day = (iso: string) => localDate(iso, tz), { names, target } = projectNames(projects);
+  const day = (iso: string) => localDate(iso, config), { names, target } = projectNames(projects);
   const days = new Map<string, DayViewInput[]>();
   for (const unit of effective) {
     const root = unit.chain.root, latest = unit.chain.latest;
@@ -91,8 +92,8 @@ export function dayInputs(config: HubConfig, effective: readonly EffectiveInput[
 /** すべての日の記録を集める（日付→その日の記録）。1回の読み込みで、前後の日と月の件数も求める。 */
 /** hideは抜粋の前に本文へかける処理（秘密情報の伏せ字）。切ってから伏せると、途中で切れた値が検出されずに残る。 */
 async function collect(config: HubConfig, hide: (text: string) => string = t => t): Promise<{ days: Map<string, DayRecords>; projects: Record<string, string>; problems: string[] }> {
-  const vault = new Vault(config), tz = config.timezone, problems: string[] = [];
-  const day = (iso: string) => localDate(iso, tz);
+  const vault = new Vault(config), problems: string[] = [];
+  const day = (iso: string) => localDate(iso, config);
   const days = new Map<string, DayRecords>();
   const at = (date: string) => {
     let v = days.get(date);

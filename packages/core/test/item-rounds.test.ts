@@ -60,7 +60,7 @@ test('定例の回の記録から続き具合を項目一覧に載せ、続い�
   const list = await buildWeeklyReview(config, vault, now);
   expect(list.lagging_repeats).toEqual([expect.objectContaining({ scope: 'hub', item_key: key, due: '2026-11-30', recent: ['done', 'skip', 'skip', 'skip'], skip_streak: 3 })]);
   expect(list.lagging_repeats_total).toBe(1);
-  expect(weeklyReviewDigestLines(list, now, config.timezone).join('\n')).toContain('続いていない定例（3回続けて見送ったか、直近の回の完了が半分に満たない 1件。間隔を変える・繰り返しを外す・そのまま）');
+  expect(weeklyReviewDigestLines(list, now, config).join('\n')).toContain('続いていない定例（3回続けて見送ったか、直近の回の完了が半分に満たない 1件。間隔を変える・繰り返しを外す・そのまま）');
 
   // 「そのまま」にすると、その後の回だけで判断し直す（並びの表示は変えない）。
   const kept = await keepItemRounds(config, { projectId: 'hub', itemKey: key, source: 'flutter', sourceEventId: 'REQ-keep' });

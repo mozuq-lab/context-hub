@@ -41,7 +41,7 @@ test('必ず・目安の表示と、期日の欄での置き場', () => {
 test('必ずはHOMEの期日の欄の先頭に出し、過ぎた目安は1行にまとめる。重みは省くと保ち、nullや期日を外すと外れる', async () => {
   const { config, vault, items } = await fixture();
   const [quote, name, write, open] = items as [typeof items[0], typeof items[0], typeof items[0], typeof items[0]];
-  const clock = new Date('2026-12-17T03:00:00Z'), today = todayIn(config.timezone, clock);
+  const clock = new Date('2026-12-17T03:00:00Z'), today = todayIn(config, clock);
   await setItemSchedule(config, { projectId: 'hub', itemKey: quote.key, due: addDays(today, -2), reviewAfter: null, firmness: 'firm', source: 'cli' });
   await setItemSchedule(config, { projectId: 'hub', itemKey: name.key, due: addDays(today, -3), reviewAfter: null, firmness: 'soft', source: 'cli' });
   await setItemSchedule(config, { projectId: 'hub', itemKey: write.key, due: addDays(today, -1), reviewAfter: null, source: 'cli' });
@@ -120,7 +120,7 @@ test('カレンダーは設定で必ずだけを書き出し、件名に必ず�
 
 test('目安を7日以上過ぎたままの項目を週次レビューに出し、受付と行動の追加でも重みを付けられる', async () => {
   const { config, vault, items } = await fixture();
-  const clock = new Date('2026-12-17T03:00:00Z'), today = todayIn(config.timezone, clock);
+  const clock = new Date('2026-12-17T03:00:00Z'), today = todayIn(config, clock);
   await setItemSchedule(config, { projectId: 'hub', itemKey: items[1]!.key, due: addDays(today, -7), reviewAfter: null, firmness: 'soft', source: 'cli' });
   await setItemSchedule(config, { projectId: 'hub', itemKey: items[2]!.key, due: addDays(today, -6), reviewAfter: null, firmness: 'soft', source: 'cli' });
   const list = await buildWeeklyReview(config, vault, clock);
@@ -129,7 +129,7 @@ test('目安を7日以上過ぎたままの項目を週次レビューに出し�
   // 過ぎた目安はHOMEと同じく期限切れに数えない。
   expect(list.dated.filter(d => d.item_key === items[1]!.key || d.item_key === items[2]!.key)).toEqual([]);
   expect(list.dated_counts.overdue).toBe(0);
-  expect(weeklyReviewDigestLines(list, clock, config.timezone).join('\n')).toContain('目安を7日以上過ぎたままの項目（1件。付け直す・期日を外す・いつかやるへ移す）');
+  expect(weeklyReviewDigestLines(list, clock, config).join('\n')).toContain('目安を7日以上過ぎたままの項目（1件。付け直す・期日を外す・いつかやるへ移す）');
 
   // 受付の期日の依頼（firmness）。
   const fields = { operation: 'item-schedule', source: 'flutter', project_id: 'hub', item_key: items[0]!.key, due: '2026-12-24', review_after: null, confirmed: true };

@@ -128,7 +128,7 @@ test('整理を待っている間に分けた・やめたメモからは、ア�
 });
 
 test('分けた元のメモの「また読む日」は、記録が見つからないとせずに読み返せる', async () => {
-  const f = await fixture(), today = todayIn(f.config.timezone);
+  const f = await fixture(), today = todayIn(f.config);
   await setRecordRevisit(f.config, { inputId: f.inputId, on: addDays(today, 1), source: 'cli' });
   await f.split('1');
   await rebuildDashboard(f.config, { now: new Date(Date.now() + 2 * 86_400_000) });

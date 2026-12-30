@@ -3,12 +3,13 @@ import { listText } from './markdown-text.js';
 import { Vault } from './storage.js';
 import { UNASSIGNED_SCOPE, activeResolutions, itemKey, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
 import { noDeclines, readDeclineIndex } from './candidate-declines.js';
-import { addDays, readItemOccurrences, takenOverRecordIds, todayIn, weekdayOf } from './item-schedules.js';
+import { addDays, readItemOccurrences, takenOverRecordIds, weekdayOf } from './item-schedules.js';
 import { readItemSomedays, somedayCleared } from './item-somedays.js';
 import { lifecycleOf } from './project-status.js';
 import { mergeTargets, readProjects } from './projects.js';
 import { UNASSIGNED_TITLE } from './unassigned-actions.js';
 import type { HubConfig, Project } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * 増えた項目と片付けた項目の週ごとの推移（たまり具合）。モデルを使わず、本人の記録と項目一覧から数えるだけで、良い・悪いの判定はしない。
@@ -21,7 +22,7 @@ import type { HubConfig, Project } from './types.js';
  *   全体は、置き場をまとめた残りの差から同じように数える（置き場ごとの数の合計ではない）。行動を別の置き場へ移しても全体では増えていないので、
  *   全体の増えた数には入れない。そのため、ある置き場で項目が消えた・移った週は、全体が置き場ごとの数より小さくなることがある。
  * - 週の残りは、その週に最後にHOMEを作ったときの数。項目一覧を読めなかった置き場は、その週の前の値を残す。
- * 週は月曜始まりで、日付は設定のタイムゾーンの暦日で区切る。
+ * 週は月曜始まりで、日付は設定の1日の区切りで区切る。
  */
 export const itemFlowPath = '90_system/item-flow.json';
 /** 並べる週の数（今週を含む）。 */
@@ -73,7 +74,7 @@ function counted(item: NowItem): boolean {
  * 読めない記録・項目一覧は数えない（HOMEとdoctorで示す）。
  */
 export async function buildItemFlow(config: HubConfig, vault: Vault, now = new Date(), inputs: { projects?: Project[] } = {}): Promise<ItemFlow> {
-  const today = todayIn(config.timezone, now), thisWeek = weekOf(today), projects = inputs.projects ?? await readProjects(config), merged = mergeTargets(projects);
+  const today = todayIn(config, now), thisWeek = weekOf(today), projects = inputs.projects ?? await readProjects(config), merged = mergeTargets(projects);
   const active = projects.filter(p => !merged.has(p.id) && lifecycleOf(p) === 'active');
   const safe = async <T>(read: () => Promise<T>, fallback: T): Promise<T> => { try { return await read(); } catch { return fallback; } };
 
@@ -111,7 +112,7 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
   // 片付けた数（週・置き場ごと）。統合元の記録は統合先のものとして読む。
   const weeks = Array.from({ length: FLOW_WEEKS }, (_, i) => addDays(thisWeek, -7 * (FLOW_WEEKS - 1 - i))), first = weeks[0]!;
   const closed = new Map<string, Closed>(), slot = (scope: string, at: string) => {
-    const week = weekOf(todayIn(config.timezone, new Date(at)));
+    const week = weekOf(todayIn(config, new Date(at)));
     if (week < first || week > thisWeek) return undefined;
     const k = `${scope}\n${week}`;
     if (!closed.has(k)) closed.set(k, emptyClosed());
@@ -146,10 +147,10 @@ export async function buildItemFlow(config: HubConfig, vault: Vault, now = new D
     const c = slot(r.project_id, r.created_at);
     if (!c || (r.action !== 'resolve' && r.action !== 'exclude')) continue;
     if (r.action === 'resolve') c.resolved++; else c.excluded++;
-    if (wasSetAside(r)) { const k = `${r.project_id}\n${weekOf(todayIn(config.timezone, new Date(r.created_at)))}`; idle.set(k, (idle.get(k) ?? 0) + 1); }
+    if (wasSetAside(r)) { const k = `${r.project_id}\n${weekOf(todayIn(config, new Date(r.created_at)))}`; idle.set(k, (idle.get(k) ?? 0) + 1); }
   }
   // 「やらない」と断った未解決の行も、残りから外れるので、外した数に入れる（提案の行は残りに数えていないので入れない）。
-  for (const d of (await safe(() => readDeclineIndex(vault), noDeclines)).active) { const c = d.section === 'open' && d.with === undefined ? slot(d.scope, d.at) : undefined; if (!c) continue; c.excluded++; if (wasSetAside({ project_id: d.scope, item_key: itemKey(d.scope, 'open', d.input_id, d.text), section: 'open', text: d.text, input_id: d.input_id, created_at: d.at })) { const k = `${d.scope}\n${weekOf(todayIn(config.timezone, new Date(d.at)))}`; idle.set(k, (idle.get(k) ?? 0) + 1); } }
+  for (const d of (await safe(() => readDeclineIndex(vault), noDeclines)).active) { const c = d.section === 'open' && d.with === undefined ? slot(d.scope, d.at) : undefined; if (!c) continue; c.excluded++; if (wasSetAside({ project_id: d.scope, item_key: itemKey(d.scope, 'open', d.input_id, d.text), section: 'open', text: d.text, input_id: d.input_id, created_at: d.at })) { const k = `${d.scope}\n${weekOf(todayIn(config, new Date(d.at)))}`; idle.set(k, (idle.get(k) ?? 0) + 1); } }
   for (const o of (await safe(() => readItemOccurrences(vault), { records: [], problems: [] })).records) if (o.action === 'done') { const c = slot(o.project_id, o.created_at); if (c) c.rounds++; }
   // 「いつかやる」へ移した記録（見直した日のない記録）。見直し（そのまま）の記録と、行動にしたとき・移したときの写しは数えない。
   for (const r of somedays) {

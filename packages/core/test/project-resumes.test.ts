@@ -21,7 +21,7 @@ const at = (day: string) => new Date(`${day}T03:00:00Z`);
 async function setup() {
   const { config, vault } = await workflowSetup(roots);
   await addProject(config, { id: 'garden', title: '庭づくり', outcome: '花壇が3つできている' });
-  return { config, vault, today: todayIn(config.timezone) };
+  return { config, vault, today: todayIn(config) };
 }
 const pause = async (config: HubConfig, vault: Vault, extra: Partial<Parameters<typeof setProjectStatus>[1]> = {}) =>
   setProjectStatus(config, { projectId: 'garden', status: 'paused', expectedHash: await definition(vault, 'garden'), source: 'cli', ...extra });

@@ -189,7 +189,7 @@ test('受付から選択肢を並べ、選んで解決にでき、断った理�
 
 test('並べて14日たっても決めていない未解決は週次レビューの「決めかねている問い」に出て、長く残っている項目には重ねない', async () => {
   const { config, vault, open } = await fixture();
-  const now = new Date(), today = todayIn(config.timezone, now);
+  const now = new Date(), today = todayIn(config, now);
   await setItemOptions(config, { projectId: 'hub', itemKey: open.key, options: choices, source: 'cli', now: new Date(Date.parse(`${addDays(today, -13)}T12:00:00Z`)) });
   let list = await buildWeeklyReview(config, vault, now);
   expect(list.undecided).toBeUndefined();
@@ -201,7 +201,7 @@ test('並べて14日たっても決めていない未解決は週次レビュー
   expect(list.undecided_days).toBe(14);
   expect(list.lingering.some(r => r.item_key === open.key)).toBe(false);
   expect(list.lingering.some(r => r.text === '名前が決まっていない')).toBe(true);
-  const digest = weeklyReviewDigestLines(list, now, config.timezone).join('\n');
+  const digest = weeklyReviewDigestLines(list, now, config).join('\n');
   expect(digest).toContain('決めかねている問い（選択肢を並べて14日以上 1件');
   expect(digest).toContain('配布方法が決まっていない（選択肢3個・並べてから15日）');
   expect(digest).not.toContain('ストアで配る');

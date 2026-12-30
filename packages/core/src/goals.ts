@@ -3,10 +3,10 @@ import { ulid } from 'ulid';
 import { isDeepStrictEqual } from 'node:util';
 import { Vault } from './storage.js';
 import { ProjectChangeError, mergeTargets, projectIdSchema, readProjects } from './projects.js';
-import { localDate } from './happened.js';
 import { lifecycleOf } from './project-status.js';
 import { scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig, Project } from './types.js';
+import { type DayRule, localDate } from './day-rule.js';
 
 /**
  * 期間のある目標。本人が「この3か月ほどで何を進めたいか」を3件まで置き、進行中のプロジェクトを結ぶ（複数のプロジェクトをまたぐ上位の意図）。
@@ -127,7 +127,7 @@ const titleKey = (text: string) => text.normalize('NFKC').trim().toLowerCase();
  */
 export async function setGoals(config: HubConfig, request: GoalsRequest): Promise<GoalsResult> {
   const r = requestSchema.parse(request), vault = new Vault(config), closes = r.closed ?? [];
-  const on = localDate(new Date(Math.min(Date.parse(r.decidedAt), Date.now())), config.timezone);
+  const on = localDate(new Date(Math.min(Date.parse(r.decidedAt), Date.now())), config);
   return vault.withLock(async () => {
     const { records } = await readGoals(vault);
     if (r.sourceEventId) {
@@ -203,8 +203,8 @@ export interface GoalSummary {
  * 目標ごとのまとめ（モデルは使わない）。activityはプロジェクトの最後に動いた日時（NOWの最終根拠と定例の完了の新しいほう。なければundefined）。
  * 休止・完了したプロジェクトは結んだまま、動きの数からは外す。
  */
-export function goalSummaries(goals: readonly Goal[], projects: readonly Project[], activity: ReadonlyMap<string, string | undefined>, clock: Date, timezone: string): GoalSummary[] {
-  const today = localDate(clock, timezone), since = clock.getTime() - GOAL_QUIET_DAYS * DAY;
+export function goalSummaries(goals: readonly Goal[], projects: readonly Project[], activity: ReadonlyMap<string, string | undefined>, clock: Date, rule: DayRule): GoalSummary[] {
+  const today = localDate(clock, rule), since = clock.getTime() - GOAL_QUIET_DAYS * DAY;
   return goals.map(goal => {
     const states: GoalProjectState[] = goalProjectIds(goal, projects).map(id => {
       const project = projects.find(p => p.id === id)!, lifecycle = lifecycleOf(project), latest = activity.get(id) ?? null;

@@ -7,7 +7,7 @@ import { stepsLabel,type ItemStepsValue } from '../item-steps.js';
 import { progressTouched, type NowItemProgress } from '../item-progress.js';
 import { blockSettled,locatePrerequisite,prerequisiteLists,prerequisiteState,type NowItemAfter } from '../item-blocks.js';
 import { readItemSomedays,orphanedSomedays } from '../item-somedays.js';
-import { awaitingRound,dueNotes,duePlacement,effectiveSchedules,firmnessOf,readItemSchedules,repeatOfListed,scheduleBucket,scheduleLabel,todayIn,type DuePlacement } from '../item-schedules.js';
+import { awaitingRound,dueNotes,duePlacement,effectiveSchedules,firmnessOf,readItemSchedules,repeatOfListed,scheduleBucket,scheduleLabel,type DuePlacement } from '../item-schedules.js';
 import { lifecycleOf,projectStatusLabels } from '../project-status.js';
 import { mergeTargets } from '../projects.js';
 import { dateLabel,projectActivity } from '../views.js';
@@ -28,6 +28,7 @@ import type { NowItemPromise } from '../item-promises.js';
 import type { NowItemDelegation } from '../item-delegations.js';
 import type { NowItemQuestion } from '../item-question-fields.js';
 import { questionWaiting } from '../item-questions.js';
+import { todayIn } from '../day-rule.js';
 
 /** 「プロジェクト未定」の項目一覧を返す関数の結果。HOMEは作り直した結果を、読み取りだけの呼び出し元は書いてある一覧を渡す。 */
 export interface UnassignedSource { items: { items: NowItem[] } }
@@ -50,7 +51,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
  const areaMode=usesAreas(projects.filter(p=>!mergedInto.has(p.id))),areaVocabulary=areaMode?await readAreaVocabulary(vault):[],areaTag=(p:{area?:string})=>areaMode&&p.area?`（${plain(p.area)}）`:'';
  const nextGroups:{at:number;id:string;rows:string[]}[]=[],nextProblems:string[]=[],nextUnread:string[]=[];
  // 本人が付けた期日・見直す日。期日が7日以内の項目はプロジェクトをまたいで前に出し、見直す日が先の項目はたたむ。
- const today=todayIn(config.timezone,clock),schedules=await readItemSchedules(vault);
+ const today=todayIn(config,clock),schedules=await readItemSchedules(vault);
  // 「いつかやる」の記録。期日の記録と同じく、片付いた項目の記録は外れたものとして示さないので、どちらかがあれば完了・解決の記録を読む
  // （期日の記録が1件もないVaultで、「いつかやる」にある間に片付けた項目を「外れた項目」に出さない）。
  const somedayRecords=(await readItemSomedays(vault)).records,somedayOrphans:string[]=[];
@@ -119,7 +120,7 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
   const evidence=(last?` / 最終根拠: ${dateLabel(last,config.timezone)}（${daysSince(last,clock)}日前）`:'')+routine;
   listed.push({row:`- [${plain(project.title)}](${target}) — ${project.id} / ${label}${areaMode&&project.area?` / 領域: ${plain(project.area)}`:''}${evidence}${target===now?'':' / NOW未生成・根拠未登録'}`,at,group:lifecycle!=='active'?'inactive':stale?'stale':'active',...(project.area?{area:project.area}:{})});
   // 本人が追っている数字（今の値・目標・7日の変化・見込み）。進行中のプロジェクトにだけ添える。
-  if(lifecycle==='active'){const metrics=projectMetricSummaries(metricRecords,metricValues,project.id,today,config.timezone);if(metrics.length)listed.at(-1)!.row+=` / 数字: ${metrics.map(m=>plain(metricSummaryLabel(m))).join('・')}`;
+  if(lifecycle==='active'){const metrics=projectMetricSummaries(metricRecords,metricValues,project.id,today,config);if(metrics.length)listed.at(-1)!.row+=` / 数字: ${metrics.map(m=>plain(metricSummaryLabel(m))).join('・')}`;
    // 本人が見張っている懸念の件数（重さ「大」の数）。中身はプロジェクトの画面と`ctx project concern`で見る。
    const concerns=concernCountLabel(latestConcerns(concernRecords,project.id)?.concerns??[]);if(concerns)listed.at(-1)!.row+=` / ${concerns}`;}
   if(lifecycle==='paused'&&target===now)try{

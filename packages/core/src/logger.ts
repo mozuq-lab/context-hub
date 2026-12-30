@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { mkdir, lstat, realpath, open, readdir, unlink } from 'node:fs/promises';
 import { join, relative, isAbsolute, sep } from 'node:path';
 import type { HubConfig } from './types.js';
+import { calendarDate } from './day-rule.js';
 export interface OperationLog { op:'capture'|'organize'|'approve'|'reject'|'propose'|'synthesize'|'ask'|'research'; input_id?:string; ms?:number; error_kind?:'storage'|'llm'|'validation'; counts?:Record<string,number> }
 export async function logOperation(config: HubConfig, event: OperationLog): Promise<boolean> {
   try {
@@ -16,7 +17,7 @@ export async function logOperation(config: HubConfig, event: OperationLog): Prom
       ...(event.input_id&&/^IN-[0-9A-HJKMNP-TV-Z]{26}$/.test(event.input_id)?{input_id:event.input_id}:{}),
       ...(Number.isFinite(event.ms)&&event.ms!>=0?{ms:Math.round(event.ms!)}:{}),
       ...(event.error_kind&&['storage','llm','validation'].includes(event.error_kind)?{error_kind:event.error_kind}:{}),counts};
-    const date=new Intl.DateTimeFormat('sv-SE',{timeZone:config.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const date=calendarDate(new Date(),config.timezone);
     const handle=await open(join(dir,`${date}.jsonl`),constants.O_WRONLY|constants.O_APPEND|constants.O_CREAT|constants.O_NOFOLLOW,0o600);
     try{await handle.writeFile(JSON.stringify(record)+'\n');}finally{await handle.close();}
     const cutoff=Date.now()-config.logging.retentionDays*86400000;

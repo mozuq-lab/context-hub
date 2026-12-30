@@ -42,7 +42,7 @@ async function fixture(...open: string[]) {
 
 test('選択肢から決めた未解決と答え合わせを付けた未解決が一覧に入り、ふつうに解決したものは本人が入れると加わる', async () => {
   const { config, vault, item, resolve, decide, read } = await fixture('配布方法が決まっていない', '名前が決まっていない', '会場をどこにするか');
-  const today = todayIn(config.timezone), checkOn = addDays(today, 30);
+  const today = todayIn(config), checkOn = addDays(today, 30);
   const chosen = await decide('配布方法が決まっていない'), checked = await resolve('名前が決まっていない', { checkOn }), key = (await item('会場をどこにするか')).key, plain = await resolve('会場をどこにするか');
   let list = await read();
   // 新しい順。
@@ -84,7 +84,7 @@ test('前に決めた問いと似た未解決を示し、「別の問い」で�
   const [repeat, ...rest] = (await read()).repeats;
   expect(rest).toEqual([]);
   expect(repeat).toMatchObject({ project_id: 'hub', item_key: open.key, state: 'new', decision: { resolution_id: first, chosen: '直接渡す' } });
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   expect(repeatText(repeat!, addDays(today, 95), true)).toBe(`前に決めています: 「直接渡す」（${today}・3か月前）`);
   expect(repeatText(repeat!, today, false)).not.toContain('直接渡す');
 
@@ -103,7 +103,7 @@ test('前に決めた問いと似た未解決を示し、「別の問い」で�
 
 test('考え直して決め直すと、前の結論に決め直した日が付き、一覧では今の結論だけを前に出す', async () => {
   const { config, item, resolve, decide, read } = await fixture('配布方法が決まっていない');
-  const today = todayIn(config.timezone), first = await decide('配布方法が決まっていない');
+  const today = todayIn(config), first = await decide('配布方法が決まっていない');
   await report(config, '配布方法をどうするか');
   await setDecisionMark(config, { projectId: 'hub', resolutionId: first, action: 'revisit', itemKey: (await item('配布方法をどうするか')).key, source: 'cli' });
   expect((await read()).current.map(d => d.resolution_id)).toEqual([first]);
@@ -182,7 +182,7 @@ test('資料に載せる問いは、切る前に伏せ字をかける', async ()
   const { config, resolve } = await fixture('配布方法が決まっていない');
   // 伏せ字を止めていた間に整理した項目。
   await report({ ...config, privacy: { redactSecrets: false, patterns: [] } } as unknown as HubConfig, question);
-  await resolve(question, { checkOn: addDays(todayIn(config.timezone), 30) });
+  await resolve(question, { checkOn: addDays(todayIn(config), 30) });
   const section = (await resume(config, 'hub', { personal: false })).split('# 決めたこと')[1]!;
   expect(section).toContain('ああ');
   expect(section).not.toContain('ghp_');

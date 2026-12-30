@@ -30,7 +30,7 @@ test('また読む日が来た記録はHOMEの「今日読み返す」に出て�
 
   const inputs = await readInputs(config), { records } = await readRecordRevisits(vault);
   const now = new Date('2026-12-12T00:00:00Z');
-  const due = dueRevisits(records, inputs, config.timezone, now);
+  const due = dueRevisits(records, inputs, config, now);
   expect(due.upcoming).toBe(1);
   expect(due.due).toEqual([expect.objectContaining({ inputId: memo.inputId, on: '2026-12-10', note: '月末の見直しの前に', title: '同期の設計を見直す案（改）', overdueDays: 2 })]);
   await rebuildDashboard(config, { now });
@@ -41,7 +41,7 @@ test('また読む日が来た記録はHOMEの「今日読み返す」に出て�
 
   // 同じ日を付け直しても重ねない（受付IDがないときは記録する）。日を進めると、その日まで出ない。
   await setRecordRevisit(config, { inputId: memo.inputId, on: '2026-12-15', source: 'cli' });
-  expect(dueRevisits((await readRecordRevisits(vault)).records, inputs, config.timezone, now).due).toEqual([]);
+  expect(dueRevisits((await readRecordRevisits(vault)).records, inputs, config, now).due).toEqual([]);
   // 読んだら外れる。外す予約がなければ断る。
   await setRecordRevisit(config, { inputId: memo.inputId, on: null, reason: 'read', source: 'cli' });
   await expect(setRecordRevisit(config, { inputId: memo.inputId, on: null, reason: 'read', source: 'cli' })).rejects.toMatchObject({ reason: { code: 'revisit-refused', cause: 'unchanged' } });

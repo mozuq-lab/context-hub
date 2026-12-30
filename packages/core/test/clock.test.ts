@@ -36,11 +36,11 @@ test('確かめる日時は、どれも今より後で、名前か、タイム�
   const at = (name: string, now: string) => label(parseMoment(name, Date.parse(now)));
   const now = '2026-12-25T05:45:00Z';
   expect(Object.fromEntries(Object.keys(moments).map(name => [name, at(name, now)]))).toEqual({
-    'next-week': '2027-01-01 14:45', 'next-month': '2027-01-24 14:45', 'jst-morning': '2026-12-26 00:30', 'month-end': '2026-12-31 12:00', 'new-year': '2027-01-01 00:30', 'leap-day': '2028-02-29 12:00',
+    'next-week': '2027-01-01 14:45', 'next-month': '2027-01-24 14:45', 'jst-morning': '2026-12-26 00:30', 'month-end': '2026-12-31 12:00', 'new-year-night': '2027-01-01 00:30', 'new-year': '2027-01-01 04:30', 'leap-day': '2028-02-29 12:00',
   });
   // 日本時間では翌日・翌月・翌年になっている時刻でも、日本時間で数える。
   expect(at('jst-morning', '2026-12-31T16:00:00Z')).toBe('2027-01-02 00:30');
-  expect(at('new-year', '2026-12-31T16:00:00Z')).toBe('2028-01-01 00:30');
+  expect(at('new-year', '2026-12-31T16:00:00Z')).toBe('2028-01-01 04:30');
   expect(at('month-end', '2027-01-31T04:00:00Z')).toBe('2027-02-28 12:00');
   expect(at('leap-day', '2028-02-29T04:00:00Z')).toBe('2032-02-29 12:00');
   expect(parseMoment('2027-01-01T00:30+09:00', 0)).toBe(Date.parse('2026-12-31T15:30:00Z'));
@@ -127,7 +127,7 @@ const ownToday = [
 const findOwnToday = (text: string) => text.split('\n').flatMap((line, i) => !line.includes(skipMark) && ownToday.some(p => p.test(line)) ? [i + 1] : []);
 test('テストの「今日」は、設定のタイムゾーンで数えるtodayInで作る', () => {
   expect(findOwnToday(['const a = new Date().toISOString().slice(0, 10);', "const b = new Date().toISOString().split('T')[0];", "new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date())", // clock-check: skip
-    'const c = todayIn(config.timezone);', 'const d = new Date().toISOString();'].join('\n'))).toEqual([1, 2, 3]);
+    'const c = todayIn(config);', 'const d = new Date().toISOString();'].join('\n'))).toEqual([1, 2, 3]);
   const found = testFiles().flatMap(file => findOwnToday(source(file)).map(line => `${file}:${line}`));
-  expect(found, `「今日」は item-schedules.ts の todayIn(config.timezone) と addDays で作ってください（意図した書き方の行は、行末に ${skipMark}）`).toEqual([]);
+  expect(found, `「今日」は item-schedules.ts の todayIn(config) と addDays で作ってください（意図した書き方の行は、行末に ${skipMark}）`).toEqual([]);
 });

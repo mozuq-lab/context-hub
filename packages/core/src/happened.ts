@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DAY_START_MAX, calendarDate, localDate, type DayRule } from './day-rule.js';
 
 /**
  * 出来事の日付（happened_on）。昨日の会議を今日書くように、本人が後から記録したメモの「いつのことか」。
@@ -19,10 +20,6 @@ export const calendarDateSchema = z.string().refine(value => {
   return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
 }, '日付はYYYY-MM-DDの実在する日で指定してください（2000〜2099年）');
 
-/** 設定のタイムゾーンでの暦日（YYYY-MM-DD）。 */
-export function localDate(iso: string | Date, timezone: string): string {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(typeof iso === 'string' ? new Date(iso) : iso);
-}
 function shiftDays(date: string, days: number): string {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y!, m! - 1, d!) + days * DAY).toISOString().slice(0, 10);
@@ -38,9 +35,10 @@ export function localNoon(date: string, timezone: string): string {
 
 export type HappenedOnProblem = 'future' | 'too-old';
 /** 出来事の日付が、記録した日（設定のタイムゾーン）より後か、上限より古ければ理由を返す。 */
-export function happenedOnProblem(happenedOn: string, recordedAt: string, timezone: string, maxDays: number): HappenedOnProblem | undefined {
-  const recorded = localDate(recordedAt, timezone);
-  if (happenedOn > recorded) return 'future';
+export function happenedOnProblem(happenedOn: string, recordedAt: string, rule: DayRule, maxDays: number): HappenedOnProblem | undefined {
+  const recorded = localDate(recordedAt, rule);
+  // 0時から区切りの時刻までに暦の今日を指定しても、先の日付とはしない。
+  if (happenedOn > calendarDate(recordedAt, rule.timezone)) return 'future';
   if (happenedOn < shiftDays(recorded, -maxDays)) return 'too-old';
   return undefined;
 }
@@ -54,9 +52,15 @@ export function happenedOnMessage(reason: { cause: HappenedOnProblem; max_days: 
     ? '出来事の日付が記録した日より後です。今日までの日付を選んで、新しい依頼を送ってください。'
     : `出来事の日付が古すぎます（記録した日から${reason.max_days}日前まで）。日付を見直して、新しい依頼を送ってください。`;
 }
-/** 記録した日と同じ出来事の日付は、指定がないのと同じに扱う（原文に余計な欄を作らない）。 */
-export function effectiveHappenedOn(happenedOn: string | undefined, recordedAt: string, timezone: string): string | undefined {
-  return happenedOn !== undefined && happenedOn !== localDate(recordedAt, timezone) ? happenedOn : undefined;
+/** 記録した日（0時から区切りの時刻までは、暦の日付も）と同じ出来事の日付は、指定がないのと同じに扱う（原文に余計な欄を作らない）。 */
+export function effectiveHappenedOn(happenedOn: string | undefined, recordedAt: string, rule: DayRule): string | undefined {
+  return happenedOn !== undefined && happenedOn !== localDate(recordedAt, rule) && happenedOn !== calendarDate(recordedAt, rule.timezone) ? happenedOn : undefined;
+}
+
+/** 保存済みの原文の出来事の日付が、依頼のとおりか。保存した後に1日の区切りが変わっていても、同じ依頼とみなす（停止の後の再送のため）。 */
+export function happenedOnMatches(saved: string | undefined, requested: string | undefined, recordedAt: string, rule: DayRule): boolean {
+  if (saved !== undefined || requested === undefined) return saved === requested;
+  return requested === calendarDate(recordedAt, rule.timezone) || requested === localDate(recordedAt, { ...rule, dayStartHour: DAY_START_MAX });
 }
 
 /**

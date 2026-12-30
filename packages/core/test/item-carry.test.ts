@@ -23,7 +23,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(r => rm(r, { recur
 const TEXT = '請求書を出す';
 
 async function twins() {
-  const { config, vault } = await workflowSetup(roots), today = todayIn(config.timezone);
+  const { config, vault } = await workflowSetup(roots), today = todayIn(config);
   for (const id of ['hub', 'p2']) await addProject(config, { id, title: id });
   const send = async (day: string) => {
     await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: `${day}T00:00:00Z`, receivedAt: `${day}T00:00:00Z`, text: `## 次の一手\n- [確認済み] ${TEXT}` });

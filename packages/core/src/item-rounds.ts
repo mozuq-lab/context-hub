@@ -3,8 +3,9 @@ import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
 import { isActionInput } from './action-inputs.js';
-import { OccurrenceError, assertRecordTarget, itemRecordScope, todayIn, type ItemOccurrence } from './item-schedules.js';
+import { OccurrenceError, assertRecordTarget, itemRecordScope, type ItemOccurrence } from './item-schedules.js';
 import type { HubConfig } from './types.js';
+import { type DayRule, todayIn } from './day-rule.js';
 
 /**
  * 定例の続き具合。定例の回の記録（item-occurrences）から、直近の回の完了・見送りの並びと、見送りの続き、完了した回の期日からの遅れを出す。
@@ -91,10 +92,10 @@ export function roundsLagging(actions: readonly ('done' | 'skip')[]): boolean {
 
 /**
  * 今の項目一覧の定例の項目に、続き具合を付ける（itemsを書き換える）。片付いた項目・繰り返しのない項目・回の記録のない項目には付けない。
- * occurrencesとkeepsは全置き場の記録（統合の読み替え済み）。takenKeysは行動にした元の行のキー。timezoneは日付の暦日に使う。
+ * occurrencesとkeepsは全置き場の記録（統合の読み替え済み）。takenKeysは行動にした元の行のキー。ruleは回を記録した日を決めるのに使う。
  * 数えるのは、今と同じ繰り返しで続けて記録した直近の回だけ（間に別の繰り返しの回があれば、それより前の回は数えない）。
  */
-export function attachRounds(scope: string, items: NowItem[], occurrences: ItemOccurrence[], keeps: ItemRoundKeep[], timezone: string, takenKeys: ReadonlySet<string> = new Set()): void {
+export function attachRounds(scope: string, items: NowItem[], occurrences: ItemOccurrence[], keeps: ItemRoundKeep[], rule: DayRule, takenKeys: ReadonlySet<string> = new Set()): void {
   const keys = new Set(items.map(i => i.key));
   for (const item of items) {
     delete item.rounds;
@@ -109,11 +110,11 @@ export function attachRounds(scope: string, items: NowItem[], occurrences: ItemO
     const recent = rounds.slice(-ROUNDS_RECENT), actions = recent.map(o => o.action);
     let streak = 0;
     for (let i = actions.length - 1; i >= 0 && actions[i] === 'skip'; i--) streak++;
-    const delays = recent.filter(o => o.action === 'done').map(o => Math.max(0, dayDiff(o.due, todayIn(timezone, new Date(o.created_at)))));
+    const delays = recent.filter(o => o.action === 'done').map(o => Math.max(0, dayDiff(o.due, todayIn(rule, new Date(o.created_at)))));
     // 「そのまま」を選んだ後の回だけで、続いていないかを判断する。
     const keep = keeps.filter(k => belongs(k, scope, item, others, takenKeys)).sort((a, b) => order(a.id).localeCompare(order(b.id))).at(-1);
     const judged = keep ? rounds.filter(o => order(o.id) > order(keep.id)).slice(-ROUNDS_RECENT).map(o => o.action) : actions;
-    item.rounds = { recent: actions, skip_streak: streak, delay_days: delays.length ? median(delays) : null, lagging: roundsLagging(judged), ...(keep ? { kept_on: todayIn(timezone, new Date(keep.created_at)) } : {}) };
+    item.rounds = { recent: actions, skip_streak: streak, delay_days: delays.length ? median(delays) : null, lagging: roundsLagging(judged), ...(keep ? { kept_on: todayIn(rule, new Date(keep.created_at)) } : {}) };
   }
 }
 

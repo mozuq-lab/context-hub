@@ -10,6 +10,7 @@ import { PROMISE_RETURNED_DAYS, promiseBeforeResolution, readItemPromises, type 
 import { associatedProjects, dateLabel, generatedMarkdown, isGeneratedIntact } from './views.js';
 import { redactText, secretSettings } from './secrets.js';
 import type { HubConfig, Project } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * 人ごとの見返し。本人が登録した人（名前と呼び名）が本文に出てくる記録と、その人が出てくる未完了の次の一手・未解決を、
@@ -311,7 +312,7 @@ export async function collectPeople(config: HubConfig, vault: Vault, people: Per
         // 完了・解決にした頼まれたことは、片付けてからPROMISE_RETURNED_DAYS日の間「返した」として残す（誤りとして外したものは残さない）。
         if (item.resolution.action === 'exclude' || Date.parse(item.resolution.at) < returnedSince || !promiseRecords.length) continue;
         const was = promiseBeforeResolution(promiseRecords, { projectId: scope.id, itemKey: item.key, section: item.section, text: item.text, ...(item.action ? { inputId: item.input_id } : {}) }, item.resolution.at, resolutionRecords, listedKeys);
-        if (was) for (const id of promisedBy(was)) returned.get(id)?.push({ ...row, on: dateLabel(item.resolution.at, config.timezone).slice(0, 10) });
+        if (was) for (const id of promisedBy(was)) returned.get(id)?.push({ ...row, on: localDate(item.resolution.at, config) });
         continue;
       }
       // 「頼まれたこと」の相手にした項目は、その人の「この人に頼まれていること」に載せ、ほかの一覧には重ねない。
@@ -341,7 +342,7 @@ const sectionLabel = { next: '次の一手', open: '未解決' } as const;
 /** 1人の画面の本文。日時は設定のタイムゾーンで表示し、生成時点に依存する表現は使わない。 */
 export function buildPersonText(config: HubConfig, summary: PersonSummary, projects: Project[]): string {
   const tz = config.timezone, { person, records, items } = summary, title = (id: string) => projects.find(p => p.id === id)?.title ?? id;
-  const day = (iso: string) => dateLabel(iso, tz).slice(0, 10);
+  const day = (iso: string) => localDate(iso, config);
   const lines = [`# ${plain(person.name)}`, ''];
   if (person.aliases.length) lines.push(`呼び名: ${person.aliases.map(plain).join('、')}`, '');
   lines.push(`最後に出てきた日: ${summary.lastSeen ? day(summary.lastSeen) : 'まだありません'} / 記録 ${records.length}件 / 未完了の項目 ${items.length}件${summary.promised.length ? ` / 頼まれていること ${summary.promised.length}件` : ''}${summary.agenda.length ? ` / 次に話すこと ${summary.agenda.length}件` : ''}`, '');
@@ -399,7 +400,7 @@ export function buildPersonText(config: HubConfig, summary: PersonSummary, proje
 
 /** 一覧（PEOPLE.md）の本文。最後に出てきた日の新しい順に並べる。 */
 export function buildPeopleIndexText(config: HubConfig, summaries: PersonSummary[], issues: PersonDefinitionIssue[]): string {
-  const day = (iso: string | null) => iso ? dateLabel(iso, config.timezone).slice(0, 10) : '—';
+  const day = (iso: string | null) => iso ? localDate(iso, config) : '—';
   // 最後に出てきた日時は時差の書き方が混ざることがあるので、文字列ではなく時刻で比べる。
   const seen = (s: PersonSummary) => s.lastSeen ? Date.parse(s.lastSeen) || 0 : -Infinity;
   const sorted = [...summaries].sort((a, b) => seen(b) - seen(a) || a.person.id.localeCompare(b.person.id));

@@ -3,18 +3,19 @@ import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection } from './item-resolutions.js';
 import { isActionInput } from './action-inputs.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, takenOverRecordIds, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, takenOverRecordIds } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import { waitWhoSchema, waitingDays } from './item-waits.js';
 // people.tsはviews.tsを通してこのファイルを読み込むため、人のIDの形はここで書く（読み込みの順で未定義にならないように）。
 import { PersonDefinitionError, inspectPeople } from './people.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目に本人が付けた「頼まれたこと」の印（人から頼まれて、自分が返すもの。資料を送る・レビューする・確認して返事するなど）。
  * 連絡待ち（自分が頼んで相手の返事を待つ）とは向きが逆の印。返すと言った日は項目の期日をそのまま使い、ここには持たない。
  * 相手は本人が登録した人（person。40_people/<id>/person.md）を優先し、登録していない相手は連絡待ちの相手と同じ形の短い文字列（who）で書く。どちらか一方だけ。
- * sinceは頼まれた日（設定のタイムゾーンでの暦日）。AIは付けず本人の指定だけを記録する。原文・整理結果・解決報告は変えない。
+ * sinceは頼まれた日（設定の1日の区切りで数えた日）。AIは付けず本人の指定だけを記録する。原文・整理結果・解決報告は変えない。
  * 相手は人の画面（SUMMARY.md）・項目一覧（now-items）・HOME・アプリにだけ示し、NOW.md（別AI向けのcontext・bundleの元）と整理用のモデルへ渡す資料には載せない。
  */
 /** 頼まれてから、この日数がたっても期日のないものを週次レビューに出す。 */
@@ -111,7 +112,7 @@ const samePromise = (a: ItemPromise | null, b: ItemPromise | null) => a === null
  */
 export async function setItemPromise(config: HubConfig, request: ItemPromiseRequest): Promise<ItemPromiseResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.promise && r.promise.since > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('頼まれた日に先の日付は付けられません');
+  if (r.promise && r.promise.since > addDays(todayIn(config, r.now), 1)) throw new Error('頼まれた日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);
     if (r.sourceEventId) {

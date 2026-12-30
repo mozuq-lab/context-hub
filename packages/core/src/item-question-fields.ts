@@ -41,7 +41,7 @@ const questionFields = {
 type StateFields = { state: QuestionState; answer?: string | undefined; answered_on?: string | undefined };
 /** 答えがあるのは答えた質問だけ、答えた（取り下げた）日があるのは終わった質問だけ。 */
 const consistent = (q: StateFields) => (q.answer !== undefined) === (q.state === 'answered') && (q.answered_on !== undefined) === (q.state !== 'open');
-/** 質問の今の状態。answered_onは答えた（取り下げた）日。日付は設定のタイムゾーンでの暦日。 */
+/** 質問の今の状態。answered_onは答えた（取り下げた）日。日付は設定の1日の区切りで数えた日。 */
 export const itemQuestionSchema = z.object(questionFields).strict().refine(consistent, '質問の状態と答えが合っていません');
 export type ItemQuestion = z.infer<typeof itemQuestionSchema>;
 /** 項目一覧（now-items）に載せる質問。idは効いている記録、ask_idは質問そのもののID（答えるときに指定する）。 */

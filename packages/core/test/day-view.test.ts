@@ -17,9 +17,9 @@ afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: tr
 test('その日に書いたメモ（出来事の日付はその日に数える）・訂正・前後の日を集め、記録は書かない', async () => {
   const { config, vault } = await workflowSetup(roots);
   await addProject(config, { id: 'hub', title: '集約ツール' });
-  // 日本時間の11/20 23:30（UTCでは11/20 14:30）。日の区切りは設定のタイムゾーン。
+  // 日本時間の11/20 23:30（UTCでは11/20 14:30）と、11/21の区切り（午前4時）の直後。
   await capture(config, { source: 'cli', occurredAt: '2026-11-20T14:30:00Z', project: 'hub', text: '夜に思いついたこと' });
-  await capture(config, { source: 'cli', occurredAt: '2026-11-20T15:30:00Z', text: '日付が変わってから書いた' });
+  await capture(config, { source: 'cli', occurredAt: '2026-11-20T19:00:00Z', text: '日付が変わってから書いた' });
   // 11/22に書いた「11/20の会議」は11/20に数え、書いた日を添える。
   await capture(config, { source: 'cli', occurredAt: '2026-11-22T01:00:00Z', happenedOn: '2026-11-20', text: '会議で\n決めたこと' });
   const early = await capture(config, { source: 'cli', occurredAt: '2026-11-18T01:00:00Z', text: '古い本文' });
@@ -54,7 +54,7 @@ test('完了・解決（後で戻したものと誤りとして外したもの�
   const items = (await readNowItems(vault, 'hub'))!.items;
   const key = (text: string) => items.find(i => i.text === text)!.key;
   const open = items.find(i => i.section === 'open')!;
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
 
   await setItemResolution(config, { projectId: 'hub', itemKey: key('発注する'), action: 'resolve', source: 'cli' });
   await setItemResolution(config, { projectId: 'hub', itemKey: open.key, action: 'resolve', source: 'cli' });
