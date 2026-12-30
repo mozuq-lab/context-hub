@@ -5,7 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { RootsListChangedNotificationSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
-  DEFAULT_MAX_BACKDATE_DAYS, Vault, calendarDateSchema, periodSchema, periodText, periodView, context, decisionsReport, find, findKinds, formatPolicies, happenedOnMessage, happenedOnProblem,
+  DEFAULT_MAX_BACKDATE_DAYS, Vault, applyDayStart, calendarDateSchema, periodSchema, periodText, periodView, context, decisionsReport, find, findKinds, formatPolicies, happenedOnMessage, happenedOnProblem,
   lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects,
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
   UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, linksReport, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
@@ -81,7 +81,8 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     : value;
   const json = (value: unknown) => text(JSON.stringify(hideValues(value), null, 2));
   const guard = async (run: () => Promise<CallToolResult>): Promise<CallToolResult> => {
-    try { return await run(); } catch (error) { return text(`取得できませんでした: ${userFacingError(error)}`, true); }
+    // 起動し直さなくても、アプリで変えた1日の区切りに従う。
+    try { await applyDayStart(config); return await run(); } catch (error) { return text(`取得できませんでした: ${userFacingError(error)}`, true); }
   };
 
   // rootsの問い合わせに失敗したクライアントへは、一覧が変わったと知らされるまで問い合わせない（呼び出しのたびに待たせない）。
@@ -183,8 +184,8 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       project: projectIdSchema.optional().describe('このプロジェクトに帰属・関連する記録だけにする'),
       kinds: z.array(z.enum(findKinds)).max(findKinds.length).optional().describe('種類で絞る'),
       tag: z.string().max(60).optional().describe('本文（訂正があれば最新の訂正）にこの #タグ を含む元のメモ・作業要約だけにする（# は省略可。#仕事 は #仕事/会議 も含む）'),
-      since: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間）またはタイムゾーン付き日時以降'),
-      until: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間）またはタイムゾーン付き日時以前'),
+      since: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間。1日は設定の区切り、既定は午前4時から）またはタイムゾーン付き日時以降'),
+      until: z.string().max(40).optional().describe('この日付（YYYY-MM-DD、日本時間。1日は設定の区切り、既定は午前4時から）またはタイムゾーン付き日時以前'),
       sort: z.enum(['relevance', 'newest']).optional().describe('並び順。検索語がなければnewest'),
       limit: z.number().int().min(1).max(200).optional().describe('表示件数（既定50）'),
       offset: z.number().int().min(0).max(100_000).optional().describe('先頭から飛ばす件数'),
@@ -377,10 +378,10 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   server.registerTool('contexthub_day', {
     title: '日付から振り返る',
     description: `ある1日に書いたメモ・作業要約・行動、完了・解決と報告した項目、片付けた定例の回、1日の締めと週次レビューを返す（ctx day showと同じ）。「昨日どこまでやったか」を確かめるのに使う。出来事の日付で記録したメモはその日に数える。${personal ? '' : '1日の締めの明日へのひとことは返しません（設定mcp.includePersonalNotesを有効にしたときだけ返します）。'}${dataNotice}`,
-    inputSchema: { date: z.string().max(10).optional().describe('YYYY-MM-DD（日本時間）。省くと今日') },
+    inputSchema: { date: z.string().max(10).optional().describe('YYYY-MM-DD（日本時間。1日は設定の区切り、既定は午前4時から）。省くと今日') },
     annotations: { title: '日付から振り返る', ...readOnly },
   }, async ({ date }) => guard(async () => {
-    const day = date ?? todayIn(config.timezone, options.now?.() ?? new Date());
+    const day = date ?? todayIn(config, options.now?.() ?? new Date());
     if (!calendarDateSchema.safeParse(day).success) return text('dateはYYYY-MM-DDの実在する日付で指定してください', true);
     const view = await dayView(config, day, { hide });
     if (personal || view.day_close === null || view.day_close.note === null) return json(view);
@@ -393,7 +394,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     inputSchema: { period: z.string().max(7).optional().describe('月（YYYY-MM）か年（YYYY）。省くと今月'), all: z.boolean().optional().describe('trueなら、片付けた項目を全部並べる') },
     annotations: { title: '月と年のふりかえり', ...readOnly },
   }, async ({ period, all }) => guard(async () => {
-    const now = options.now?.() ?? new Date(), value = period ?? todayIn(config.timezone, now).slice(0, 7);
+    const now = options.now?.() ?? new Date(), value = period ?? todayIn(config, now).slice(0, 7);
     if (!periodSchema.safeParse(value).success) return text('periodは月（YYYY-MM）か年（YYYY）で指定してください', true);
     return text(hide(periodText(await periodView(config, value, { now }), { personal, all: all === true })));
   }));
@@ -427,7 +428,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       const now = (options.now ?? (() => new Date()))().toISOString();
       if (happened_on !== undefined) {
         if (!calendarDateSchema.safeParse(happened_on).success) return refuse('作業日はYYYY-MM-DDの実在する日付で指定してください');
-        const maxDays = config.capture.maxBackdateDays ?? DEFAULT_MAX_BACKDATE_DAYS, problem = happenedOnProblem(happened_on, now, config.timezone, maxDays);
+        const maxDays = config.capture.maxBackdateDays ?? DEFAULT_MAX_BACKDATE_DAYS, problem = happenedOnProblem(happened_on, now, config, maxDays);
         if (problem) return refuse(happenedOnMessage({ cause: problem, max_days: maxDays }));
       }
       let chosen: string | undefined, basis: string;

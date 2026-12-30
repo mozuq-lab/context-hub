@@ -6,6 +6,7 @@ import { actionTextSchema } from './actions.js';
 import { readReceipts,rebuildNowLocked } from './views.js';
 import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js';
+import { calendarDate } from './day-rule.js';
 
 export type CorrectionRequest = Omit<CaptureRequest, 'kind' | 'project' | 'tool'>;
 export type CorrectionTargetReason = { code:'stale-correction-target'; latest_input_id:string } | { code:'missing-correction-target' };
@@ -93,7 +94,7 @@ export async function correctInput(config: HubConfig, targetId: string, request:
     const meta = inputSchema.omit({ text:true,path:true }).parse({ schema_version:1,id:`IN-${ulid()}`,kind:'correction',corrects_input_id:targetId,source:request.source,source_event_id:request.sourceEventId??ulid(),occurred_at:request.occurredAt,received_at:request.receivedAt??new Date().toISOString(),origin:chain.root.origin,tool:chain.root.tool,meta:request.meta });
     const marker = eventMarker(meta.source,meta.source_event_id);
     if (await vault.read(marker) !== undefined) throw new Error('訂正イベント記録に原文がありません');
-    const date = new Intl.DateTimeFormat('sv-SE',{ timeZone:config.timezone,year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date(meta.occurred_at));
+    const date = calendarDate(meta.occurred_at, config.timezone);
     const path = `00_inbox/${date}_${meta.id}.md`;
     if (!await vault.create(path,markdown(meta,request.text))) throw new Error('訂正IDが競合しました');
     if (!await vault.create(marker,`${meta.id}\n`)) throw new Error('訂正イベントが競合しました。再送してください');

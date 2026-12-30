@@ -65,7 +65,7 @@ function listCommand(revisit: Command, config: LoadConfig): void {
     .option('--all', 'この先の予約も一覧にする')
     .action(async opts => {
       const c = await config(), records = (await readRecordRevisits(new Vault(c))).records, inputs = await readInputs(c);
-      const { due, upcoming, missing } = dueRevisits(records, inputs, c.timezone);
+      const { due, upcoming, missing } = dueRevisits(records, inputs, c);
       output({
         due, upcoming, missing,
         ...(opts.all ? { reserved: [...activeRevisits(records).values()].sort((a, b) => a.on.localeCompare(b.on)).map(r => ({ input_id: r.input_id, on: r.on, note: r.note ?? null, path: inputs.find(i => i.id === r.input_id)?.path ?? null })) } : {}),

@@ -29,7 +29,7 @@ async function fixture() {
   await addProject(config, { id: 'side', title: '読書会' });
   const write = (text: string, base: string | null = null, at = new Date().toISOString(), projectId = 'hub') => setProjectCurrent(config, { projectId, base, text, writtenAt: at, source: 'cli' });
   const summary = async (at: string, project = 'hub') => { await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project, occurredAt: at, text: '## 現在地\n- [確認済み] 試作が動いた\n## 次の一手\n- [確認済み] 説明を書く\n## 未解決\n- 名前が決まっていない' }); await organize(config, new MockLlm()); };
-  const on = (iso: string) => todayIn(config.timezone, new Date(iso));
+  const on = (iso: string) => todayIn(config, new Date(iso));
   return { config, vault, write, summary, on, now: async (id = 'hub') => (await vault.read(`10_projects/${id}/NOW.md`))! };
 }
 const hashOf = async (config: HubConfig, vault: Awaited<ReturnType<typeof fixture>>['vault'], id: string) => (await readProjectCatalog(vault)).find(p => p.id === id)!.hash;

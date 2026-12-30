@@ -10,6 +10,7 @@ import { readInputs } from './capture.js';
 import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { PROJECT_NOT_DOING_CHARS, notDoingLines } from './project-not-doing.js';
 import { splitRetargeter } from './memo-split-carry.js';
+import { learnActionInputs } from './action-inputs.js';
 import type { HubConfig } from './types.js';
 
 /**
@@ -215,6 +216,8 @@ export const withinMergeWindow = (windows: Map<string, MergeWindow[]>, into: str
  *   統合元の項目の記録として読む（根拠の入力が統合元へ戻るため）。統合の前や取り消しの後に統合先で付けた記録は移さない。
  */
 export async function settleItemRecords<T extends { project_id: string; item_key: string; section: ItemSection; input_id: string; text: string; created_at: string }>(vault: Vault, records: T[]): Promise<T[]> {
+  // 本人の行動に付けた記録かを、引き継ぎの規則（item-schedules.tsのeffectiveItemRecords）で見分けられるようにする。
+  await learnActionInputs(vault, records);
   // 話ごとに分けたメモ・分けるのをやめたメモの項目の記録を、今の項目の記録として読む（memo-split-carry.ts）。統合の読み替えより先に行う。
   const split = await splitRetargeter(vault, records);
   if (split) records = records.map(split);
@@ -358,7 +361,7 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
     // 答え合わせの日は、同じ受付IDで先に書いた記録がなければ確かめる（書いた後の停止からの再送は、日が過ぎても同じ記録を使う）。
     // 先に書いた記録があっても、停止の後に項目が動いていて新しい解決の記録IDで書き直すなら、日を確かめ直す。
     const checkedId = check ? await check.writtenDecisionCheckResolution(vault, r.source, r.sourceEventId) : undefined;
-    if (check && (checkedId === undefined || superseded(checkedId))) check.assertDecisionCheckTarget({ projectId: r.projectId, action: r.action, item, checkOn: r.checkOn!, timezone: config.timezone, ...(r.now ? { now: r.now } : {}), unassigned });
+    if (check && (checkedId === undefined || superseded(checkedId))) check.assertDecisionCheckTarget({ projectId: r.projectId, action: r.action, item, checkOn: r.checkOn!, rule: config, ...(r.now ? { now: r.now } : {}), unassigned });
     else if (check && item.section !== 'open') throw new check.DecisionCheckError({ code: 'decision-check-refused', cause: 'target' });
     if (decide && decision) {
       // 決めた記録を先に書き、そこに解決の記録IDを残す（解決の記録を書く前に停止しても、同じ受付IDの再送で同じIDの解決の記録を書く）。

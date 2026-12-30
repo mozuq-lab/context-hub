@@ -15,12 +15,12 @@ import { MILESTONES_MAX, MILESTONE_NOTE_CHARS, MILESTONE_TITLE_CHARS, latestMile
 import { METRICS_MAX, METRIC_NAME_CHARS, METRIC_NOTE_CHARS, METRIC_UNIT_CHARS, latestMetrics, metricSeries, metricSummaryLabel, projectMetricSummaries, readMetricValues, readProjectMetrics, setMetricValue, setProjectMetrics, type MetricDraft } from '../project-metrics.js';
 import { CONCERNS_MAX, CONCERN_PREP_CHARS, CONCERN_SIGN_CHARS, CONCERN_TEXT_CHARS, concernDue, concernQuiet, concernWeights, latestConcerns, readProjectConcerns, setProjectConcerns, type ConcernClose, type ConcernDraft, type ConcernWeight } from '../project-concerns.js';
 import { readNowItems } from '../item-resolutions.js';
-import { todayIn } from '../item-schedules.js';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
 import { PROJECT_NOT_DOING_CHARS, PROJECT_NOT_DOING_MAX } from '../project-not-doing.js';
 import { PROJECT_CURRENT_LINES, PROJECT_CURRENT_LINE_CHARS, effectiveProjectCurrent, readProjectCurrents, setProjectCurrent, splitProjectCurrent } from '../project-current.js';
 import { cliEventId, collect, dateOrMonthsArg, outcomeArg, output, type LoadConfig, type RegisterCommand } from '../cli-shared.js';
+import { todayIn } from '../day-rule.js';
 
 /** project: 人によるプロジェクト管理（作成・状態・領域・節目・数字・懸念・定義の編集・統合・候補の採否）。 */
 export const registerProject: RegisterCommand = (program, config) => {
@@ -82,7 +82,7 @@ function statusCommand(project: Command, config: LoadConfig): void {
     .action(async (id, opts) => {
       const c = await config();
       // 同じ確認内容の再実行は、記録後・定義書込前の停止からの回復として扱う（ひとことが違えば別の依頼として断る）。
-      const result = await setProjectStatus(c, { projectId: id, status: opts.set, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${opts.set}`, ...(opts.note !== undefined ? { note: opts.note } : {}), ...(opts.resumeOn !== undefined ? { resumeOn: dateOrMonthsArg('再開を考える日', opts.resumeOn, todayIn(c.timezone)) } : {}) });
+      const result = await setProjectStatus(c, { projectId: id, status: opts.set, expectedHash: opts.hash, source: 'cli', sourceEventId: `cli:${id}:${opts.hash}:${opts.set}`, ...(opts.note !== undefined ? { note: opts.note } : {}), ...(opts.resumeOn !== undefined ? { resumeOn: dateOrMonthsArg('再開を考える日', opts.resumeOn, todayIn(c)) } : {}) });
       await rebuildDashboard(c);
       output(result);
     });
@@ -125,7 +125,7 @@ function milestoneCommand(project: Command, config: LoadConfig): void {
       const actions = ['add', 'pass', 'unpass', 'rename', 'retarget', 'move', 'remove'].filter(k => opts[k] !== undefined);
       if (actions.length > 1) throw new Error('節目の変更は1つずつ指定してください');
       const records = (await readProjectMilestones(vault)).records, latest = latestMilestones(records, id), current = latest?.milestones ?? [];
-      const today = todayIn(c.timezone);
+      const today = todayIn(c);
       if (!actions.length) {
         const items = (await readNowItems(vault, id))?.items ?? [], summary = milestoneSummary(current, items, today);
         output({ projectId: id, milestonesId: latest?.id ?? null, summary: summary ? milestoneSummaryLabel(summary) : null, milestones: current.map((m, n) => ({ number: n + 1, ...m, items: items.filter(i => i.milestone?.milestone === m.id && !i.resolution).length })) });
@@ -188,14 +188,14 @@ function metricCommand(project: Command, config: LoadConfig): void {
     .option('--note <text>', `値に添えるひとこと（1行${METRIC_NOTE_CHARS}文字以内）`)
     .option('--confirm', '数字を確認した本人による変更（変えるときに必要）')
     .action(async (id, opts) => {
-      const c = await config(), vault = new Vault(c), today = todayIn(c.timezone);
+      const c = await config(), vault = new Vault(c), today = todayIn(c);
       const actions = ['add', 'edit', 'remove', 'record', 'unrecord'].filter(k => opts[k] !== undefined);
       if (actions.length > 1) throw new Error('数字の変更は1つずつ指定してください');
       if (!(await readProjects(c)).some(p => p.id === id)) throw new Error('プロジェクトが見つかりません');
       if (actions[0] === 'add' && opts.name !== undefined) throw new Error('足す数字の名前は--addに指定してください（--nameは--editと一緒に使います）');
       const definitions = (await readProjectMetrics(vault)).records, latest = latestMetrics(definitions, id), current = latest?.metrics ?? [];
       if (!actions.length) {
-        const values = (await readMetricValues(vault)).records, summaries = projectMetricSummaries(definitions, values, id, today, c.timezone);
+        const values = (await readMetricValues(vault)).records, summaries = projectMetricSummaries(definitions, values, id, today, c);
         output({ projectId: id, metricsId: latest?.id ?? null, metrics: summaries.map((s, n) => ({ number: n + 1, ...s.metric, summary: metricSummaryLabel(s), projected_on: s.projectedOn, on_track: s.onTrack, stale: s.stale, values: metricSeries(values, s.metric.id).slice(-12) })) });
         return;
       }
@@ -250,7 +250,7 @@ function concernCommand(project: Command, config: LoadConfig): void {
     .option('--review-on <date>', '見直す日（YYYY-MM-DD。noneで外す）')
     .option('--confirm', '懸念を確認した本人による変更（変えるときに必要）')
     .action(async (id, opts) => {
-      const c = await config(), vault = new Vault(c), today = todayIn(c.timezone);
+      const c = await config(), vault = new Vault(c), today = todayIn(c);
       const actions = ['add', 'edit', 'remove', 'review', 'occurred', 'cleared'].filter(k => opts[k] !== undefined);
       if (actions.length > 1) throw new Error('懸念の変更は1つずつ指定してください');
       if (!(await readProjects(c)).some(p => p.id === id)) throw new Error('プロジェクトが見つかりません');

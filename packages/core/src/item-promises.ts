@@ -2,18 +2,20 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, takenOverRecordIds, todayIn } from './item-schedules.js';
+import { isActionInput } from './action-inputs.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, takenOverRecordIds } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import { waitWhoSchema, waitingDays } from './item-waits.js';
 // people.tsはviews.tsを通してこのファイルを読み込むため、人のIDの形はここで書く（読み込みの順で未定義にならないように）。
 import { PersonDefinitionError, inspectPeople } from './people.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目に本人が付けた「頼まれたこと」の印（人から頼まれて、自分が返すもの。資料を送る・レビューする・確認して返事するなど）。
  * 連絡待ち（自分が頼んで相手の返事を待つ）とは向きが逆の印。返すと言った日は項目の期日をそのまま使い、ここには持たない。
  * 相手は本人が登録した人（person。40_people/<id>/person.md）を優先し、登録していない相手は連絡待ちの相手と同じ形の短い文字列（who）で書く。どちらか一方だけ。
- * sinceは頼まれた日（設定のタイムゾーンでの暦日）。AIは付けず本人の指定だけを記録する。原文・整理結果・解決報告は変えない。
+ * sinceは頼まれた日（設定の1日の区切りで数えた日）。AIは付けず本人の指定だけを記録する。原文・整理結果・解決報告は変えない。
  * 相手は人の画面（SUMMARY.md）・項目一覧（now-items）・HOME・アプリにだけ示し、NOW.md（別AI向けのcontext・bundleの元）と整理用のモデルへ渡す資料には載せない。
  */
 /** 頼まれてから、この日数がたっても期日のないものを週次レビューに出す。 */
@@ -80,6 +82,7 @@ export const promiseUndated = (promise: Pick<NowItemPromise, 'since'>, due: stri
 /**
  * 片付いた項目について、片付けた時点で効いていた最後の「頼まれたこと」。人の画面に「返した」として残すのに使う。
  * 印は作業要約が届いてキーが変わっても同じ欄・同じ本文で引き継ぐため、キーか本文（本人が追加した行動は同じ入力）で探す。
+ * 本人の行動に付けた印は、本文が同じでもほかの項目の印として数えない。
  * 片付けた記録より後に書いた記録（未解決へ戻した後に付け直したもの）は数えない。
  */
 export function promiseBeforeResolution(records: ItemPromiseRecord[], item: { projectId: string; itemKey: string; section: ItemSection; text: string; inputId?: string }, resolvedAt: string, resolutions: readonly Pick<ItemResolution, 'project_id' | 'item_key' | 'action' | 'created_at'>[] = [], listedKeys: ReadonlySet<string> = new Set()): NowItemPromise | undefined {
@@ -88,7 +91,7 @@ export function promiseBeforeResolution(records: ItemPromiseRecord[], item: { pr
   const listedElsewhere = (r: ItemPromiseRecord) => r.item_key !== item.itemKey && listedKeys.has(r.item_key);
   // 本文で見つけた別のキーの記録のうち、その項目自身がその後に片付いたもの（同じ本文の別の項目の印）は数えない。
   const closedItself = (r: ItemPromiseRecord) => resolutions.some(x => x.project_id === item.projectId && x.item_key === r.item_key && x.action !== 'reopen' && Date.parse(x.created_at) >= Date.parse(r.created_at) && Date.parse(x.created_at) <= at);
-  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.item_key !== item.itemKey && r.section === item.section && (r.text === item.text || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r) && !listedElsewhere(r)))).at(-1);
+  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.item_key !== item.itemKey && r.section === item.section && ((r.text === item.text && !isActionInput(r.input_id)) || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r) && !listedElsewhere(r)))).at(-1);
   // 行動へ引き取った記録は、行動の側へ引き継いだので、元の項目では外したものとして扱う（effectiveItemRecordsと同じ）。
   if (latest && takenOverRecordIds(records).has(latest.id)) return undefined;
   return latest?.promise ? { id: latest.id, ...listed(latest.promise) } : undefined;
@@ -109,7 +112,7 @@ const samePromise = (a: ItemPromise | null, b: ItemPromise | null) => a === null
  */
 export async function setItemPromise(config: HubConfig, request: ItemPromiseRequest): Promise<ItemPromiseResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.promise && r.promise.since > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('頼まれた日に先の日付は付けられません');
+  if (r.promise && r.promise.since > addDays(todayIn(config, r.now), 1)) throw new Error('頼まれた日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);
     if (r.sourceEventId) {

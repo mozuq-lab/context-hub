@@ -132,7 +132,7 @@ test('HOMEと週次レビューは、領域を付けたときだけ領域ごと�
     { area: null, active: 1, paused: 0, done: 0, last_evidence: null, no_active: false, quiet: true },
   ]);
   expect(review.projects.find(p => p.project_id === 'report')!.area).toBe('仕事');
-  const lines = weeklyReviewDigestLines(review, clock, config.timezone).join('\n');
+  const lines = weeklyReviewDigestLines(review, clock, config).join('\n');
   expect(lines).toContain('8. 領域を見渡す: 4件（進行中のプロジェクトがない領域 1件・30日以上動いていない領域 2件');
   expect(lines).toContain('   - 趣味: 進行中 0件・休止 1件・完了 0件（進行中なし）');
   expect(orderAreas(['b', undefined, 'a', 'c'], ['c'])).toEqual(['c', 'a', 'b', undefined]);

@@ -5,6 +5,7 @@ import { PROMPT_DATA_MARKER } from './llm.js';
 import { insightAnswerQuestion, insightItemKeySchema, insightItemRef, insightRunIdSchema } from './insight-feedback.js';
 import type { EffectiveInput } from './effective-inputs.js';
 import type { HubConfig, Project } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * 週次の統合でモデルへ渡す内容の組み立てと、応答の検証。
@@ -70,7 +71,6 @@ export interface SynthesisBrief {
   previous: { section: SynthesisSection; text: string; refs: string[]; reaction?: 'useful' | 'off-target'; answered?: true }[];
 }
 
-const localDate = (iso: string, timeZone: string): string => new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 const oneLine = (text: string): string => text.trim().replace(/\s+/g, ' ');
 const clip = (text: string, limit: number): string => { const chars = [...text]; return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : text; };
 
@@ -104,7 +104,7 @@ export function synthesisCandidates(config: HubConfig, units: EffectiveInput[], 
     const recorded = asked !== undefined && run.success && key.success ? itemTexts.get(insightItemRef(run.data, key.data)) : undefined;
     const question = asked === undefined ? '' : clip(oneLine(hide(stripControls(recorded ?? asked))), SYNTHESIS_TEXT_CHARS);
     candidates.push({
-      inputId: root.id, latestId: chain.latest.id, path: root.path, occurredAt: root.occurred_at, date: localDate(root.occurred_at, config.timezone),
+      inputId: root.id, latestId: chain.latest.id, path: root.path, occurredAt: root.occurred_at, date: localDate(root.occurred_at, config),
       // 訂正が前回の成功より前に届いていても、整理が後に済んだ（前回は整理を待つため外した）メモは、新しいメモとして扱う。
       isNew: after !== undefined && ([root, ...chain.revisions].some(i => Date.parse(i.received_at) > after)
         || (chain.revisions.length > 0 && receipt !== undefined && Date.parse(receipt.organized_at) > after)),
@@ -139,7 +139,7 @@ export function planSynthesis(candidates: SynthesisCandidate[], firstRun: boolea
 /** 依頼の材料を作る。プロンプトが目安の上限を超える間は、1行で渡す件数、次に全文で渡す件数を半分ずつ減らす。 */
 export function buildSynthesisBrief(config: HubConfig, units: EffectiveInput[], projects: Project[], options: { now: Date; since?: string; previous: SynthesisPreviousItem[]; itemTexts?: ReadonlyMap<string, string> }): SynthesisBrief {
   const candidates = synthesisCandidates(config, units, projects, options.since, options.itemTexts);
-  const today = localDate(options.now.toISOString(), config.timezone);
+  const today = localDate(options.now.toISOString(), config);
   const listedProjects = projects.filter(p => p.merged_into === undefined).slice(0, PROJECTS_MAX).map(p => ({ title: p.title, status: lifecycleOf(p) }));
   let { maxFocusMemos, maxContextMemos } = config.synthesis;
   for (;;) {

@@ -101,7 +101,7 @@ test('同じ受付IDの再送は同じ結果を返し、決めたこと・理由
 
 test('答え合わせの日も一緒に付けられ、HOMEと経緯に書いた決めたことを示す', async () => {
   const { config, vault, open } = await fixture();
-  const today = todayIn(config.timezone), checkOn = addDays(today, 30);
+  const today = todayIn(config), checkOn = addDays(today, 30);
   const { resolutionId } = await decide(config, open.key, '知り合いにだけ渡す', { checkOn });
   const { due } = await readDueDecisionChecks(config, vault, new Date(`${checkOn}T12:00:00+09:00`));
   expect(due).toMatchObject([{ resolution: resolutionId, chosen: '知り合いにだけ渡す' }]);
@@ -113,7 +113,7 @@ test('答え合わせの日も一緒に付けられ、HOMEと経緯に書いた�
 
 test('答え合わせの日の記録を書いた後に止まっても、同じ受付IDの再送で同じIDの解決の記録に決めたことを残す', async () => {
   const { config, vault, open } = await fixture();
-  const checkOn = addDays(todayIn(config.timezone), 30), send = () => decide(config, open.key, '知り合いにだけ渡す', { reason: '感想を先に聞きたい', checkOn, sourceEventId: 'REQ-9' });
+  const checkOn = addDays(todayIn(config), 30), send = () => decide(config, open.key, '知り合いにだけ渡す', { reason: '感想を先に聞きたい', checkOn, sourceEventId: 'REQ-9' });
   const first = await send();
   // 解決の記録を書く前に止まった状態を作る。
   await vault.withLock(() => vault.remove(`90_system/item-resolutions/${first.resolutionId}.json`));
@@ -121,7 +121,7 @@ test('答え合わせの日の記録を書いた後に止まっても、同じ�
   expect((await readItemResolutions(vault)).find(r => r.id === first.resolutionId)!.decided).toEqual({ text: '知り合いにだけ渡す', reason: '感想を先に聞きたい' });
   expect((await readDecisionChecks(vault)).records).toHaveLength(1);
   // 月と年のふりかえりにも、決めたことと理由が載る。
-  const month = await periodView(config, todayIn(config.timezone).slice(0, 7));
+  const month = await periodView(config, todayIn(config).slice(0, 7));
   expect(month.decisions).toMatchObject([{ chosen: '知り合いにだけ渡す', reason: '感想を先に聞きたい' }]);
 });
 
@@ -131,7 +131,7 @@ test('似た未解決が出たら書いた決めたことを示し、書いて�
   await report(config, '配布方法がまだ決まっていない');
   const again = await item('配布方法がまだ決まっていない'), { repeats } = await readProjectDecisions(config, vault, 'hub');
   expect(repeats).toMatchObject([{ item_key: again.key, state: 'new' }]);
-  expect(repeatText(repeats[0]!, todayIn(config.timezone), true)).toContain('前に決めています: 「知り合いにだけ渡す」');
+  expect(repeatText(repeats[0]!, todayIn(config), true)).toContain('前に決めています: 「知り合いにだけ渡す」');
   await setDecisionMark(config, { projectId: 'hub', resolutionId, itemKey: again.key, action: 'revisit', source: 'cli' });
   await decide(config, again.key, '誰にでも渡す');
   await expect(setDecisionMark(config, { projectId: 'hub', resolutionId, itemKey: again.key, action: 'keep', source: 'cli' })).rejects.toThrow('既に解決済み');

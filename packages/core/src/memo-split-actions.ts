@@ -17,6 +17,7 @@ import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks, type Ref
 import { findSecrets, redactText, secretSettings } from './secrets.js';
 import { associatedProjects, readReceipts, rebuildNowLocked } from './views.js';
 import type { HubConfig, Input } from './types.js';
+import { calendarDate } from './day-rule.js';
 
 export const memoSplitRefusalCauses = ['missing', 'kind', 'changed', 'reference', 'part', 'already', 'range', 'secret', 'not-split'] as const;
 export type MemoSplitReason = { code: 'memo-split-refused'; cause: typeof memoSplitRefusalCauses[number] };
@@ -137,7 +138,7 @@ async function writePartLocked(config: HubConfig, vault: Vault, chain: Correctio
     ...(root.happened_on !== undefined ? { happened_on: root.happened_on, recorded_at: root.recorded_at } : {}),
     split_from: splitFromSchema.parse({ input_id: root.id, text_input_id: latest.id, start: part.start, end: part.end }),
   });
-  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(meta.occurred_at)), path = `00_inbox/${date}_${meta.id}.md`;
+  const date = calendarDate(meta.occurred_at, config.timezone), path = `00_inbox/${date}_${meta.id}.md`;
   if (!await vault.create(path, markdown(meta, text))) throw new Error('入力IDが競合しました。再送してください');
   if (!await vault.create(marker, `${meta.id}\n`)) throw new Error('イベント記録が競合しました。再送してください');
   return { ...meta, text, path } as Input;

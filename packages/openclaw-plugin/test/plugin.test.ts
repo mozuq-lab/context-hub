@@ -13,7 +13,7 @@ const channelId = '100000000000000004';
 const guildId = '100000000000000002';
 const senderId = '100000000000000001';
 const config: HubConfig = {
-  schema_version: 1, policy:{projectRoots:[]}, vaultPath: '/fixture/vault', statePath: '/fixture/state', timezone: 'Asia/Tokyo',
+  schema_version: 1, policy:{projectRoots:[]}, vaultPath: '/fixture/vault', statePath: '/fixture/state', timezone: 'Asia/Tokyo', dayStartHour: 4,
   capture: { maxInputChars: 8000, allowedSenderIds: [senderId] },
   organize: { maxItemsPerRun: 20, maxAttempts: 3, timeoutSec: 60, projectThreshold: 0.7, llm: { provider: 'mock', model: null, maxOutputChars: 4000, executable: '/unused' } },
   retrieve: { contextMaxChars: 6000, discordMaxChars: 1900, staleDays: 14, digestDays: 7 }, logging: { dir: '/fixture/logs', retentionDays: 14 },

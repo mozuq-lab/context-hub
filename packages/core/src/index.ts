@@ -114,6 +114,8 @@ export * from './insight-feedback.js';
 export * from './people.js';
 export * from './tags.js';
 export * from './happened.js';
+export * from './day-rule.js';
+export * from './day-start.js';
 export * from './calendar.js';
 export * from './policy-reviews.js';
 export * from './error-message.js';

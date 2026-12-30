@@ -32,7 +32,8 @@ const RULES = {
   'memo-research-marker': 'メモの最初の調べものの印（memoResearchMarker）。印の終わりの位置（UTF-16）。印がなければnull',
   'memo-research-subject': '依頼の文に、頼みの印・指示語・つなぎの語・伏せ字を除いて調べる中身が残るか（memoResearchHasSubject）',
   'memo-research-question': '印を付けたメモから作る依頼の文（memoResearchQuestion）。印の後の本文（前後の空白を除き、500文字まで。絵文字を割らない）。印がなければメモ全体',
-  'today-in': '設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
+  'today-in': '区切りが0時のときの、設定のタイムゾーン（Asia/Tokyo）での今日（todayIn）',
+  'day-of': '日時がどの日のことか（localDate・todayIn）。日付は日本時間のday_start時に変わり、その時刻より前は前の日に数える',
   'not-doing-lines': 'project.mdのやらないこと（not_doing）の読み方（notDoingLines）。文字列は改行で分け、文字列の一覧はそのまま。制御文字を空白にし、前後の空白・行頭の箇条書きの印・空の行・NFKCと小文字で同じ行を除く',
   'not-doing-normalize': '送るやらないことの正規化（normalizeNotDoing）。5件・1件100文字（コードポイント）を超えればnull（断る）',
   'not-doing-line': '「やらないと決めたこと」として外すときに添える行（notDoingLineSchema）として受け付けるか',
@@ -183,7 +184,10 @@ export function buildRuleCases(core) {
   for (const [name, text] of [['colon', '調べて: 小さなUPSの選び方'], ['paragraphs', '調べて:\n\nUPSの選び方\n\n予算は1万円'], ['trim', '#調べて   UPSの選び方   '], ['no-marker', '  UPSの選び方  '], ['long', `調べて: ${'あ'.repeat(800)}`], ['emoji-cut', `調べて: ${'あ'.repeat(499)}${'🎯'.repeat(10)}`], ['crlf', '調べて\r\nUPSの選び方\r\n'], ['nel-kept', '調べて: UPS\u0085'], ['twice', '調べて: 調べて: UPS'], ['double-colon', '調べて:: UPS']])
     add('memo-research-question', name, { text }, core.memoResearchQuestion(text));
   for (const now of ['2026-12-16T14:59:59Z', '2026-12-16T15:00:00Z', '2026-12-31T15:00:00Z', '2028-02-28T16:00:00Z'])
-    add('today-in', now, { now }, core.todayIn('Asia/Tokyo', new Date(now)));
+    add('today-in', now, { now }, core.todayIn({ timezone: 'Asia/Tokyo', dayStartHour: 0 }, new Date(now)));
+  // 1日の区切り（0〜6時）。区切りの直前と直後、0時すぎ、月・年・うるう日の境目。
+  for (const day_start of [0, 4, 6]) for (const at of ['2026-12-29T14:59:59.999Z', '2026-12-29T15:00:00.000Z', '2026-12-29T18:59:59.999Z', '2026-12-29T19:00:00.000Z', '2026-12-29T20:59:59.999Z', '2026-12-29T21:00:00.000Z', '2026-12-31T16:30:00.000Z', '2027-02-28T17:00:00.000Z', '2028-02-28T18:00:00.000Z', '2028-02-29T18:00:00.000Z'])
+    add('day-of', `${day_start}-${at}`, { at, day_start }, core.localDate(at, { timezone: 'Asia/Tokyo', dayStartHour: day_start }));
   return { schema_version: 1, note: '本体とFlutterクライアントで二重に持つ規則の試験データ。本体（TypeScript）の関数が返した答えをexpectedに書き、アプリ（Dart）が同じ答えになることを確かめる。scripts/export-rule-cases.mjsで作る。', rules: RULES, cases };
 }
 

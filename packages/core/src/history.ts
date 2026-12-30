@@ -27,6 +27,7 @@ import { knowledgePaths } from './knowledge-scope.js';
 import { retirementPath, retirementSchema } from './knowledge-retirement.js';
 import { readPolicyReviews, type PolicyReview } from './policy-reviews.js';
 import type { HubConfig, Input, Project, Receipt } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * プロジェクトの経緯（10_projects/<id>/HISTORY.md）。モデルを使わず、根拠と処理記録だけから月ごとの出来事を組み立てる。
@@ -112,8 +113,8 @@ const kindLabels: Record<string, string> = { knowledge: '知識', decision: '方
 /** 経緯の本文。日時は設定のタイムゾーンで表示し、「何日前」のような生成時点に依存する表現は使わない。 */
 async function buildHistoryText(sources: HistorySources, vault: Vault, project: Project): Promise<string> {
   const { config } = sources, tz = config.timezone, id = project.id;
-  const month = (iso: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz, year: 'numeric', month: '2-digit' }).format(new Date(iso)).slice(0, 7);
-  const day = (iso: string) => dateLabel(iso, tz).slice(0, 10);
+  const month = (iso: string) => localDate(iso, config).slice(0, 7);
+  const day = (iso: string) => localDate(iso, config);
   const ref = (input: Input) => `[${input.id}](../../${input.path})`;
   const mine = sources.units.filter(u => {
     const root = u.chain.root;

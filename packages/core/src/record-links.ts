@@ -3,6 +3,7 @@ import { Vault } from './storage.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { readIdeas } from './idea-links.js';
 import { inspectPeople } from './people.js';
+import { localDate } from './day-rule.js';
 import { mergeTargets, readProjects } from './projects.js';
 import { visibleText } from './tags.js';
 import { readMemoSplitState } from './memo-splits.js';
@@ -157,7 +158,7 @@ export async function linksReport(config: HubConfig, target: string | undefined,
   const ideas = (await readIdeas(vault)).map(i => i.id), people = (await inspectPeople(vault)).people;
   const targets = linkTargets(units, ideas, projects, people), list = buildRecordLinks(units, targets);
   const byRoot = new Map(units.map(u => [u.chain.root.id, u]));
-  const title = (id: string) => { const u = byRoot.get(id); if (!u) return id; const line = u.chain.latest.text.split(/\r?\n/).map(l => l.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+)/, '').trim()).find(Boolean) ?? '（本文なし）'; return `${id}（${u.chain.root.occurred_at.slice(0, 10)}・${Array.from(line).length > 60 ? `${Array.from(line).slice(0, 59).join('')}…` : line}）`; };
+  const title = (id: string) => { const u = byRoot.get(id); if (!u) return id; const line = u.chain.latest.text.split(/\r?\n/).map(l => l.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+)/, '').trim()).find(Boolean) ?? '（本文なし）'; return `${id}（${localDate(u.chain.root.occurred_at, config)}・${Array.from(line).length > 60 ? `${Array.from(line).slice(0, 59).join('')}…` : line}）`; };
   const names = new Map<string, string>([...projects.map(p => [`project\n${p.id}`, p.title] as const), ...people.map(p => [`person\n${p.id}`, p.name] as const)]);
   const label = (kind: LinkKind, id: string) => kind === 'input' ? `記録 ${title(id)}` : `${kindLabels[kind]} ${names.has(`${kind}\n${id}`) ? `${names.get(`${kind}\n${id}`)}（${id}）` : id}`;
   if (options.unresolved) {

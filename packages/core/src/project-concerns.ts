@@ -3,16 +3,16 @@ import { ulid } from 'ulid';
 import { isDeepStrictEqual } from 'node:util';
 import { Vault } from './storage.js';
 import { ProjectChangeError, assertNotMerged, projectIdSchema, readProjects } from './projects.js';
-import { localDate } from './happened.js';
 import { scheduleDateSchema } from './item-schedules.js';
 import type { HubConfig } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * プロジェクトの懸念（まだ起きていないが、起きたら困ること）。本人がプロジェクトに5件まで置き、決めた日に見直す。
  * 記録（90_system/project-concerns/PCN-*.json）は、そのときの見張っている懸念の並びの全体を1件に書く。プロジェクトごとに最後の記録が効く（節目・数字と同じ）。
  * 懸念のID（CN-*）は、書き直し・並べ替え・見直しで変わらない。見直しで「起きた」「もう心配ない」を選んだ懸念は並びから外し、
  * その記録のclosedに残す（経緯に載せるため）。何も選ばずに外した懸念は、置いたのが誤りだったとしてclosedに残さない。
- * 日付（置いた日・見直した日・閉じた日）は、本人が操作した日時（依頼のoccurred_at）の設定のタイムゾーンでの暦日。
+ * 日付（置いた日・見直した日・閉じた日）は、本人が操作した日時（依頼のoccurred_at）の設定の1日の区切りで数えた日。
  * AIは懸念を作らない・閉じない。懸念はNOW.mdにも整理用のモデルにも渡さない（節目・数字と同じ）。
  */
 export const CONCERNS_MAX = 5;
@@ -122,7 +122,7 @@ const textKey = (text: string) => text.normalize('NFKC').trim().toLowerCase();
 export async function setProjectConcerns(config: HubConfig, request: ProjectConcernsRequest): Promise<ProjectConcernsResult> {
   const r = requestSchema.parse(request), vault = new Vault(config), closes = r.closed ?? [];
   // 端末の時計が進んでいても、先の日付を置いた日・見直した日にしない。
-  const on = localDate(new Date(Math.min(Date.parse(r.decidedAt), Date.now())), config.timezone);
+  const on = localDate(new Date(Math.min(Date.parse(r.decidedAt), Date.now())), config);
   return vault.withLock(async () => {
     const projects = await readProjects(config);
     if (!projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');

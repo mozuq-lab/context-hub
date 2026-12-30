@@ -1,10 +1,10 @@
 import { dayInputs, type DayViewInput } from './day-view.js';
 import { readEffectiveInputs, readUnlinkedInputs, type EffectiveInput } from './effective-inputs.js';
 import { calendarDateSchema } from './happened.js';
-import { todayIn } from './item-schedules.js';
 import { readProjects } from './projects.js';
 import { redactText, secretSettings } from './secrets.js';
 import type { HubConfig, Project } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * 前の今ごろ。今日からちょうど1か月前・3か月前・半年前・1年前の日に書いたメモ・作業要約を、各日{@link LOOKING_BACK_PER_DAY}件まで出す。
@@ -62,7 +62,7 @@ export function lookingBackFrom(days: ReadonlyMap<string, readonly DayViewInput[
 
 /** HOMEと`ctx day looking-back`の前の今ごろ。todayを渡すとその日から数える。effective・projectsを渡すと読み直さない。本文は設定の伏せ字の規則で伏せる。 */
 export async function lookingBack(config: HubConfig, options: { now?: Date; today?: string; effective?: readonly EffectiveInput[]; projects?: Project[] } = {}): Promise<LookingBack> {
-  const today = options.today ?? todayIn(config.timezone, options.now), projects = options.projects ?? await readProjects(config);
+  const today = options.today ?? todayIn(config, options.now), projects = options.projects ?? await readProjects(config);
   const settings = secretSettings(config), hide = (text: string) => redactText(text, settings).text;
   // 関連付けは処理記録の照合が要るので、読めないときは本人の指定だけで示す（日付から振り返ると同じ）。
   const effective = options.effective ?? await readEffectiveInputs(config).catch(() => readUnlinkedInputs(config));

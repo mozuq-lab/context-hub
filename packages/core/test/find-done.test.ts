@@ -90,7 +90,7 @@ test('定例は今回を完了した回では出さず、定例そのものを�
   expect(ids(await find(config, 'バックアップ', { kinds: ['done'] }))).toEqual([ended.resolutionId]);
   // 期間は片付けた日時で判断する（根拠のメモは10-30）。
   // findは期間のYYYY-MM-DDを日本時間（+09:00）で読むので、「今日」も設定のタイムゾーン（日本時間）で数える（UTCの日付だと日本時間の0〜9時に1日ずれる）。
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   expect(ids(await find(config, 'バックアップ', { kinds: ['done'], until: '2026-11-30' }))).toEqual([]);
   expect(ids(await find(config, 'バックアップ', { kinds: ['done'], since: '2026-12-01', until: today }))).toEqual([ended.resolutionId]);
 

@@ -2,9 +2,9 @@ import { Option } from 'commander';
 import { rebuildDashboard } from '../dashboard.js';
 import { GOALS_MAX, GOAL_DONE_WHEN_CHARS, GOAL_NOTE_CHARS, GOAL_SPAN_DAYS_MAX, GOAL_TITLE_CHARS, goalActivity, goalOutcomes, goalSummaries, goalSummaryLabel, latestGoals, readGoals, setGoals, unlinkedProjects, type GoalClose, type GoalDraft, type GoalOutcome } from '../goals.js';
 import { readProjects } from '../projects.js';
-import { todayIn } from '../item-schedules.js';
 import { Vault } from '../storage.js';
 import { collect, output, type RegisterCommand } from '../cli-shared.js';
+import { todayIn } from '../day-rule.js';
 
 /** goal: 期間のある目標（複数のプロジェクトを束ねる上位の意図）を見る・本人が置く・閉じる。 */
 export const registerGoal: RegisterCommand = (program, config) => {
@@ -29,8 +29,8 @@ export const registerGoal: RegisterCommand = (program, config) => {
       if (actions.length > 1) throw new Error('目標の変更は1つずつ指定してください');
       const latest = latestGoals((await readGoals(vault)).records), current = latest?.goals ?? [];
       if (!actions.length) {
-        const clock = new Date(), summaries = goalSummaries(current, projects, await goalActivity(vault, current, projects), clock, c.timezone);
-        output({ goalsId: latest?.id ?? null, today: todayIn(c.timezone, clock), goals: summaries.map((s, n) => ({ number: n + 1, ...s.goal, phase: s.phase, days_left: s.daysLeft, summary: goalSummaryLabel(s), projects: s.projects, quiet: s.quiet })), unlinked: unlinkedProjects(current, projects).map(p => p.id) });
+        const clock = new Date(), summaries = goalSummaries(current, projects, await goalActivity(vault, current, projects), clock, c);
+        output({ goalsId: latest?.id ?? null, today: todayIn(c, clock), goals: summaries.map((s, n) => ({ number: n + 1, ...s.goal, phase: s.phase, days_left: s.daysLeft, summary: goalSummaryLabel(s), projects: s.projects, quiet: s.quiet })), unlinked: unlinkedProjects(current, projects).map(p => p.id) });
         return;
       }
       if (!opts.confirm) throw new Error('目標を変えるときは--confirmを指定してください');
@@ -53,7 +53,7 @@ export const registerGoal: RegisterCommand = (program, config) => {
       };
       if (action === 'add') {
         if (opts.end === undefined || !ids.length) throw new Error('足す目標には--endと--projectが必要です');
-        const d: GoalDraft = { title: String(opts.add).normalize('NFC'), start: todayIn(c.timezone), end: String(opts.end), projectIds: [...new Set(ids)] };
+        const d: GoalDraft = { title: String(opts.add).normalize('NFC'), start: todayIn(c), end: String(opts.end), projectIds: [...new Set(ids)] };
         apply(d); drafts.push(d);
       } else {
         const target = pick(String(opts[action])), d = drafts[current.indexOf(target)]!;

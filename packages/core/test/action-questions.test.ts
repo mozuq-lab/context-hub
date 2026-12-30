@@ -63,10 +63,10 @@ test('受付ファイルで足した問いは、モデルを呼ばずに未解�
 test('問いに選択肢を並べて決めると、理由と一緒に解決になり、答え合わせまで進める', async () => {
   const { config, vault, items } = await fixture();
   const { inputId } = await ask(config), key = itemKey('hub', 'open', inputId, QUESTION);
-  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: addDays(todayIn(config.timezone), 5), reviewAfter: null, source: 'cli' });
+  await setItemSchedule(config, { projectId: 'hub', itemKey: key, due: addDays(todayIn(config), 5), reviewAfter: null, source: 'cli' });
   await setItemOptions(config, { projectId: 'hub', itemKey: key, options: choices, source: 'cli' });
-  expect((await items())[0]).toMatchObject({ options: { list: choices }, schedule: { due: addDays(todayIn(config.timezone), 5) } });
-  const checkOn = addDays(todayIn(config.timezone), 30);
+  expect((await items())[0]).toMatchObject({ options: { list: choices }, schedule: { due: addDays(todayIn(config), 5) } });
+  const checkOn = addDays(todayIn(config), 30);
   const { resolutionId } = await setItemResolution(config, { projectId: 'hub', itemKey: key, action: 'resolve', decision: { chosen: '直接渡す', reason: 'すぐ渡せる' }, checkOn, source: 'cli' });
   expect((await items())[0]!.resolution).toMatchObject({ id: resolutionId });
   expect(decisionsByResolution((await readItemOptions(vault)).records, []).get(resolutionId)).toMatchObject({ chosen: { label: '直接渡す' }, reason: 'すぐ渡せる' });

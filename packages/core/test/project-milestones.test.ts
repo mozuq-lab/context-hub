@@ -143,14 +143,14 @@ test('片付いた項目は残りから外し、すべて片付いたら越え�
   const now = new Date('2026-12-05T00:00:00Z');
   let list = await vault.withLock(() => rebuildWeeklyReviewLocked(config, vault, now));
   expect(list.projects[0]!.milestone).toEqual({ title: 'β版を配る', position: 1, total: 2, target: '2026-12-01', days_left: -4, remaining: 1, ready: false });
-  expect(weeklyReviewDigestLines(list, now, config.timezone).join('\n')).toContain('目標日を過ぎた [集約ツール](10_projects/hub/NOW.md)の「β版を配る」（4日過ぎ・残り1件）');
+  expect(weeklyReviewDigestLines(list, now, config).join('\n')).toContain('目標日を過ぎた [集約ツール](10_projects/hub/NOW.md)の「β版を配る」（4日過ぎ・残り1件）');
   await setItemResolution(config, { projectId: 'hub', itemKey: find('利用者に見せる').key, action: 'resolve', source: 'cli' });
   const items = (await readNowItems(vault, 'hub'))!.items;
   const done = milestoneSummary((await latest(vault))!.milestones, items, '2026-12-05')!;
   expect(done).toMatchObject({ remaining: 0, ready: true });
   expect(milestoneSummaryLabel(done)).toBe('節目 1/2: β版を配る・項目はすべて片付きました（越えたら報告してください）・目標日を4日過ぎています');
   list = await vault.withLock(() => rebuildWeeklyReviewLocked(config, vault, now));
-  expect(weeklyReviewDigestLines(list, now, config.timezone).join('\n')).toContain('項目がすべて片付いた [集約ツール](10_projects/hub/NOW.md)の「β版を配る」');
+  expect(weeklyReviewDigestLines(list, now, config).join('\n')).toContain('項目がすべて片付いた [集約ツール](10_projects/hub/NOW.md)の「β版を配る」');
 });
 
 test('同じプロジェクトの行動に引き取ると節目を引き継ぎ、別の置き場へ移すと節目なしになる', async () => {

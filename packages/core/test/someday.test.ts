@@ -143,7 +143,7 @@ test('休止中のプロジェクトと、置いたアイデアが並び、そ�
 
   const hash = (await readProjectCatalog(vault)).find(p => p.id === 'old')!.hash;
   await setProjectStatus(config, { projectId: 'old', status: 'paused', expectedHash: hash, source: 'cli' });
-  const today = todayIn(config.timezone);
+  const today = todayIn(config);
   await setSomedayReview(config, { target: 'idea', targetId: idea, action: 'add', on: '2026-11-05', source: 'cli', now: clock });
   let entries = (await list(vault)).entries;
   // 置いた日の古い順。休止した日は状態の記録から読む。

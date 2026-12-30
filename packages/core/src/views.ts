@@ -1,3 +1,4 @@
+import { recordNowDayStartLocked } from './day-start.js';
 import { nowText } from './markdown-text.js';
 import { z } from 'zod';
 import { ulid } from 'ulid';
@@ -11,7 +12,7 @@ import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
 import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, readItemResolutions, readNowItems, type ItemSection, type NowItem } from './item-resolutions.js';
-import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, todayIn, type ItemOccurrence } from './item-schedules.js';
+import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, type ItemOccurrence } from './item-schedules.js';
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
 import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
@@ -38,6 +39,7 @@ import { appliedReread, readExclusionOverlays } from './item-rereads.js';
 import { actionLabel, actionName, actionSection, actionSource, movedActionIds, sourceRef, type ActionSection } from './actions.js';
 import { convertedAliases, hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, Project, Receipt } from './types.js';
+import { todayIn } from './day-rule.js';
 
 const inputIdSchema = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const receiptSchema = z.object({
@@ -201,7 +203,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   // 本人が書いた現在地（統合元で書いたものも続けて読む）。作業要約の現在地と、新しいほうを上に並べる。読めない記録はHOMEとdoctorで示し、ここでは載せない。
   let written: ProjectCurrentRecord | undefined;
   try { written = effectiveProjectCurrent((await readProjectCurrents(vault)).records, projects, projectId); } catch { /* 上のとおり。 */ }
-  const own = written ? projectCurrentRows(written, config.timezone) : [];
+  const own = written ? projectCurrentRows(written, config) : [];
   const current = written && latest && Date.parse(latest.input.occurred_at) > Date.parse(written.written_at) ? [...reported, ...own] : [...own, ...reported];
   // 本人が追加した行動を先に、作業要約の次の一手を後に並べる。
   // 本人が足した問い（決めたいこと）は、同じく未解決の先頭に並べる。
@@ -280,7 +282,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const somedays = effectiveSomedays((await readItemSomedays(vault)).records, projectId, [...items.values()], resolved);
   const steps = effectiveSteps((await readItemSteps(vault)).records, projectId, [...items.values()], resolved);
   const blockRecords = (await readItemBlocks(vault)).records, blocks = effectiveBlocks(blockRecords, projectId, [...items.values()], resolved);
-  const progress = effectiveProgress((await readItemProgress(vault)).records, projectId, [...items.values()], resolved, config.timezone);
+  const progress = effectiveProgress((await readItemProgress(vault)).records, projectId, [...items.values()], resolved, config);
   // 定例の続き具合は日付を付けた後に、今の繰り返しで数える（読めない記録はHOMEとdoctorで示し、ここでは付けない）。
   let roundRecords: { occurrences: ItemOccurrence[]; keeps: ItemRoundKeep[] } = { occurrences: [], keeps: [] };
   try { roundRecords = { occurrences: (await readItemOccurrences(vault)).records, keeps: (await readItemRoundKeeps(vault)).records }; } catch { /* 上のとおり。 */ }
@@ -318,9 +320,9 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     if (g) item.progress = g;
   }
   // 本人が項目について書いたメモ。片付いた項目にも残す（件数・最後の日・メモのIDだけで、本文は項目の詳細で読む）。
-  const notes = effectiveNotes(await readItemNotes(vault, inputs), projectId, [...items.values()], resolved, inputs, config.timezone);
+  const notes = effectiveNotes(await readItemNotes(vault, inputs), projectId, [...items.values()], resolved, inputs, config);
   for (const [key, n] of notes) items.get(key)!.notes = n;
-  attachRounds(projectId, [...items.values()], roundRecords.occurrences, roundRecords.keeps, config.timezone, convertedKeys);
+  attachRounds(projectId, [...items.values()], roundRecords.occurrences, roundRecords.keeps, config, convertedKeys);
   // 同じメモの同じ文面が「提案」と「未解決」の両方にあるときは、1行にまとめる（mergeProposalCopies）。
   // ほかの項目の「先に済ませること」に指されている行も、本人が扱った行として外さない（外すと先の項目が見当たらず、待っている項目が動けるように見えるため）。
   const blockTargets = blockTargetKeys(blockRecords);
@@ -391,7 +393,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   for (const unit of units) {
     const { chain, receipt } = unit, root = chain.root;
     if (!root.worked_items?.length || root.project === undefined || !owners.includes(root.project)) continue;
-    const on = todayIn(config.timezone, new Date(root.occurred_at));
+    const on = todayIn(config, new Date(root.occurred_at));
     for (const w of root.worked_items) {
       const item = items.get(w.key) ?? items.get(alias.get(w.key) ?? '');
       if (!item || item.resolution || item.input_id === root.id) continue;
@@ -418,6 +420,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const auto = `\n${definitionSections(projects.find(p => p.id === projectId))}# 現在地\n${current.join('\n') || fallback}\n\n# 次の一手\n${next.join('\n') || ((latest || actions.some(u => actionSection(u.chain.root) === 'next')) && [...items.values()].some(i => i.section === 'next') ? `- 残っている次の一手はありません（${closedNote('next', '完了報告済み')}）` : fallback)}\n\n## 提案\n${[...new Set(proposalRows)].join('\n') || '- 提案はありません'}\n\n# 未解決\n${[...new Set(open)].join('\n') || ([...items.values()].some(i => i.section === 'open') ? `- 残っている未解決はありません（${closedNote('open', '解決報告済み')}）` : '- 不明（未解決事項の確認が必要です）')}\n${hintRows.length ? `\n# 片付いたかも（AI推定・本人の確認待ち）\nメモの記述から、片付いた可能性がある項目です。AIの推定で、まだ完了・解決にはしていません。アプリで確認するか、\`ctx item list\`でキーを確かめて\`ctx item resolve\`（違う場合は\`ctx item dismiss-hint\`）を使ってください。\n${hintRows.join('\n')}\n` : ''}${done.length ? `\n# 解決済み・完了（本人報告）\n${done.join('\n')}\n` : ''}${excluded.length ? `\n# 誤りとして外した項目（本人報告）\nAIの読み違いなどとして、本人が外した項目です。完了・解決ではありません。理由と一言は、次からの整理でAIへ渡します。戻すときはアプリか\`ctx item reopen\`を使ってください。\n${excluded.join('\n')}\n` : ''}${declinedList.length ? `\n# やらないと断った候補（本人）\nAIの候補のうち、本人が「やらない」と断ったものです。同じ内容を、もう一度提案しないでください。戻すときはアプリか\`ctx item restore-candidate\`を使ってください。\n${declinedSectionRows(declinedList, plain, at => dateLabel(at, config.timezone)).join('\n')}\n` : ''}${folded.entries.length ? `\n# まとめた似た行（自動）\nほぼ同じ内容の行を、→の先の行へまとめました。欄には→の先の行だけを載せています。分けるときはアプリか\`ctx item unfold\`を使ってください。\n${foldSectionRows(folded.entries, plain).join('\n')}\n` : ''}`;
   // 項目一覧はNOWの手動編集と無関係に、常に最新の整理結果から書き直す。
   await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(written ? { current: { id: written.id, lines: written.lines, written_at: written.written_at } } : {}), ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(declinedList.length ? { declined: listedDeclines(declinedList) } : {}), ...(listedProposals.length ? { proposals: listedProposals } : {}) }, null, 2) + '\n');
+  await recordNowDayStartLocked(vault, projectId, config.dayStartHour, generatedAt);
   // NOWは書く直前に読み、手編集の有無を判定する（読んでから書くまでの間に同期で届いた手編集を上書きしにくくする）。
   const relative = `10_projects/${projectId}/NOW.md`; const existing = await vault.read(relative);
   let before = `${manualPlaceholder}\n\n`; let after = '\n'; let oldMeta: Record<string, unknown> = {}; let conflict = false;

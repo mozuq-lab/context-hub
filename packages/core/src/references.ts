@@ -10,6 +10,7 @@ import { EXCERPTS_PER_PROJECT, excerptEntries, excerptLine, readRecordExcerpts, 
 import { readInputs } from './capture.js';
 import { readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, Project } from './types.js';
+import { localDate } from './day-rule.js';
 
 /**
  * プロジェクトの資料棚（10_projects/<id>/REFERENCES.md）。本人が資料にしたメモと、整理でAIが「参考資料（reference）」に分類したメモを、
@@ -149,8 +150,8 @@ export function buildReferencesText(config: HubConfig, project: Project, all: Re
   const mine = all.filter(e => e.projects.includes(id)).map(e => ({ ...e, owned: e.input.project === id }));
   const quotes = mergedInto ? [] : excerpts.filter(e => e.projectId === id);
   const shown = mine.slice(0, REFERENCES_PER_PROJECT), seen = new Set<string>();
-  const month = (iso: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz, year: 'numeric', month: '2-digit' }).format(new Date(iso)).slice(0, 7);
-  const day = (iso: string) => dateLabel(iso, tz).slice(0, 10);
+  const month = (iso: string) => localDate(iso, config).slice(0, 7);
+  const day = (iso: string) => localDate(iso, config);
   const lines = [
     `# ${plain(project.title)}の資料`, '',
     `資料 ${mine.length}件 / URL ${new Set(mine.flatMap(e => e.urls)).size}件${mine.some(e => e.file) ? ` / ファイル ${mine.filter(e => e.file).length}件` : ''}${quotes.length ? ` / 抜き書き ${quotes.length}件` : ''}`, '',
@@ -183,7 +184,7 @@ export function buildReferencesText(config: HubConfig, project: Project, all: Re
 export function unassignedReferenceSection(config: HubConfig, units: EffectiveInput[], marks: ReadonlyMap<string, ReferenceMark> = new Map(), failedIds: ReadonlySet<string> = new Set()): string {
   const loose = referenceEntries(config, units, marks, failedIds).filter(e => !e.projects.length);
   if (!loose.length) return '';
-  const seen = new Set<string>(), rows = loose.slice(0, UNASSIGNED_ROWS).flatMap(e => entryLines({ ...e, owned: true }, dateLabel(e.input.occurred_at, config.timezone).slice(0, 10), '', seen));
+  const seen = new Set<string>(), rows = loose.slice(0, UNASSIGNED_ROWS).flatMap(e => entryLines({ ...e, owned: true }, localDate(e.input.occurred_at, config), '', seen));
   return `\n\n## プロジェクト未定の資料（${loose.length}件）\n本人が資料にしたメモと、AIが「参考資料」に分類したメモのうち、どのプロジェクトにも結び付いていないものです。プロジェクトに結び付いた資料は、各プロジェクトのREFERENCES.md（資料）に載ります。${loose.length > UNASSIGNED_ROWS ? `新しい${UNASSIGNED_ROWS}件を載せます。` : ''}\n${rows.join('\n')}`;
 }
 

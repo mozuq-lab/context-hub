@@ -1,10 +1,10 @@
 import { aboutItemSchema, type AboutItem } from './about-item.js';
 import { actionSource, sourceRef } from './actions.js';
 import { UNASSIGNED_SCOPE, itemKey, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
-import { todayIn } from './item-schedules.js';
 import { mergedSources, resolveProject } from './projects.js';
 import type { Vault } from './storage.js';
 import type { Input, Project } from './types.js';
+import { type DayRule, todayIn } from './day-rule.js';
 
 /**
  * 項目についてのメモ（about-item.ts）を、今の項目へ対応付ける。
@@ -32,7 +32,7 @@ type NoteTarget = Pick<NowItem, 'key' | 'section' | 'text' | 'input_id' | 'actio
  *    メモの後に、同じ本文の項目を片付けた・行動に引き取ったことがあれば、そのうち最初の項目のメモとし（一覧になければどこにも載せない）、
  *    その後に新しく出た項目へは引き継がない。なければ、片付いていない項目（根拠の新しいもの）に付ける。
  */
-export function effectiveNotes(notes: readonly ItemNote[], projectId: string, items: readonly NoteTarget[], resolved: ReadonlyMap<string, ItemResolution>, inputs: readonly Pick<Input, 'id' | 'kind' | 'meta' | 'occurred_at' | 'received_at'>[], timezone: string): Map<string, NowItemNotes> {
+export function effectiveNotes(notes: readonly ItemNote[], projectId: string, items: readonly NoteTarget[], resolved: ReadonlyMap<string, ItemResolution>, inputs: readonly Pick<Input, 'id' | 'kind' | 'meta' | 'occurred_at' | 'received_at'>[], rule: DayRule): Map<string, NowItemNotes> {
   const result = new Map<string, NowItemNotes>();
   if (!notes.length) return result;
   const roots = new Map(inputs.map(i => [i.id, i])), byKey = new Map(items.map(i => [i.key, i]));
@@ -70,7 +70,7 @@ export function effectiveNotes(notes: readonly ItemNote[], projectId: string, it
   for (const n of notes) { const key = locate(n); if (key === undefined) continue; const list = found.get(key); if (list) list.push(n); else found.set(key, [n]); }
   for (const [key, list] of found) {
     list.sort((a, b) => Date.parse(b.note.occurred_at) - Date.parse(a.note.occurred_at) || b.note.id.localeCompare(a.note.id));
-    result.set(key, { count: list.length, on: todayIn(timezone, new Date(list[0]!.note.occurred_at)), input_ids: list.slice(0, ITEM_NOTES_LISTED).map(n => n.note.id) });
+    result.set(key, { count: list.length, on: todayIn(rule, new Date(list[0]!.note.occurred_at)), input_ids: list.slice(0, ITEM_NOTES_LISTED).map(n => n.note.id) });
   }
   return result;
 }

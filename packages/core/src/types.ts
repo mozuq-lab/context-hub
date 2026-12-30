@@ -3,6 +3,8 @@ export interface HubConfig {
   vaultPath: string;
   statePath: string;
   timezone: string;
+  /** 1日の区切りの時刻（0〜6時。既定4）。この時刻までは前の日の続きとして扱う。アプリの設定（client-preferencesのday）があれば、読み込みのときにその値で置き換える（day-start.ts）。 */
+  dayStartHour: number;
   policy: { projectRoots: {path:string;projectId:string}[]; /** 採用した方針（判断・好み）を、採用か前回「まだ有効」と確かめてからこの日数でHOMEの見直しに出す。0で出さない。既定90。 */ reviewDays?: number };
   capture: { maxInputChars: number; allowedSenderIds: string[]; /** 出来事の日付として受け付ける、記録した日からの日数の上限（既定365）。 */ maxBackdateDays?: number; /** メモに添えられるファイルの大きさの上限（バイト。既定25MiB、最大200MiB）。 */ maxFileBytes?: number };
   organize: {

@@ -6,6 +6,8 @@ import { resolve, join, relative, isAbsolute } from 'node:path';
 import { z, ZodError } from 'zod';
 import { issuePaths } from './error-message.js';
 import { dartPatternProblem } from './secrets.js';
+import { DAY_START_DEFAULT, DAY_START_MAX } from './day-rule.js';
+import { applyDayStart } from './day-start.js';
 import type { HubConfig } from './types.js';
 import { MAX_FILE_BYTES_LIMIT } from './attachments.js';
 import { INTAKE_ARCHIVE_MIN_DAYS } from './intake/archive-days.js';
@@ -21,7 +23,7 @@ const defaultSynthesis = (): HubConfig['synthesis'] => ({ enabled: false, interv
 export const defaultAsk = (): HubConfig['ask'] => ({ enabled: true, maxSources: 20, timeoutSec: 90, maxPerCycle: 3, dailyLimit: 30 });
 export function defaultConfig(vaultPath: string, statePath = join(homedir(), 'Library/Application Support/context-hub')): HubConfig {
   return {
-    schema_version: 1, vaultPath: expandPath(vaultPath), statePath: expandPath(statePath), timezone: 'Asia/Tokyo',
+    schema_version: 1, vaultPath: expandPath(vaultPath), statePath: expandPath(statePath), timezone: 'Asia/Tokyo', dayStartHour: DAY_START_DEFAULT,
     policy: {projectRoots:[]},
     capture: { maxInputChars: 8000, allowedSenderIds: [] },
     organize: { maxItemsPerRun: 20, maxAttempts: 3, timeoutSec: 60, projectThreshold: 0.7,
@@ -40,6 +42,8 @@ export function defaultConfig(vaultPath: string, statePath = join(homedir(), 'Li
 const positive = z.number().int().min(1).max(1_000_000);
 const configSchema = z.object({
   schema_version: z.literal(1), vaultPath: z.string().min(1), statePath: z.string().min(1), timezone: z.literal('Asia/Tokyo'),
+  // 1日の区切りの時刻。アプリの設定で決めた値があれば、そちらを使う（day-start.ts）。
+  dayStartHour: z.number().int().min(0).max(DAY_START_MAX).default(DAY_START_DEFAULT),
   policy: z.object({projectRoots:z.array(z.object({path:z.string().refine(isAbsolute,'絶対パスが必要です'),projectId:projectIdSchema}).strict()).max(1000),reviewDays:z.number().int().min(0).max(3650).optional()}).strict(),
   capture: z.object({ maxInputChars: positive.max(100_000), allowedSenderIds: z.array(z.string()), maxBackdateDays: positive.max(3650).optional(), maxFileBytes: z.number().int().min(1).max(MAX_FILE_BYTES_LIMIT).optional() }).strict(),
   organize: z.object({ maxItemsPerRun: positive.max(1000), maxAttempts: positive.max(10), timeoutSec: positive.max(600), projectThreshold: z.number().min(0).max(1),
@@ -146,5 +150,7 @@ export async function loadConfig(path?: string, overrides: ConfigOverrides = {})
     dueLoad: { ...DEFAULT_DUE_LOAD, ...raw.dueLoad, ...overrides.dueLoad },
   };
   // 値は秘密を含みうるので出さず、誤りのあるキーの場所だけを示す。
-  try { return validateConfig(c); } catch (error) { throw new Error(error instanceof ZodError ? `設定のキー・型・値を確認してください: ${issuePaths(error).join('、')}${patternReasons(error)}` : error instanceof Error && (error.message.startsWith('ローカル状態') || error.message.startsWith('バックアップの秘密鍵')) ? error.message : '設定のキー・型・値、またはVaultと状態ディレクトリの分離を確認してください'); }
+  let config: HubConfig;
+  try { config = validateConfig(c); } catch (error) { throw new Error(error instanceof ZodError ? `設定のキー・型・値を確認してください: ${issuePaths(error).join('、')}${patternReasons(error)}` : error instanceof Error && (error.message.startsWith('ローカル状態') || error.message.startsWith('バックアップの秘密鍵')) ? error.message : '設定のキー・型・値、またはVaultと状態ディレクトリの分離を確認してください'); }
+  return applyDayStart(config);
 }

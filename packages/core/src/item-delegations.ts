@@ -2,16 +2,17 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import { SomedayError } from './item-somedays.js';
 import { waitingDays } from './item-waits.js';
 import type { NowItemQuestion } from './item-question-fields.js';
 import type { HubConfig } from './types.js';
+import { todayIn } from './day-rule.js';
 
 /**
  * NOWの「次の一手」「未解決」の項目に本人が付けた「AIに任せる」の印（調査・下書き・コード修正など、AIエージェントに頼める作業）。
  * 期日・連絡待ちと同じく、AIは付けず本人の指定だけを記録する。原文・整理結果・解決報告は変えない。
- * sinceは任せた日（設定のタイムゾーンでの暦日）、toは任せる相手のAI（任意。codex・Claude Codeなど）、noteは頼むときのひとこと（任意）。
+ * sinceは任せた日（設定の1日の区切りで数えた日）、toは任せる相手のAI（任意。codex・Claude Codeなど）、noteは頼むときのひとこと（任意）。
  * 印を付けた項目は、MCPの読み取り専用のツール（contexthub_delegated）でエージェントが受け取れる。自動で作業を始める仕組みではない。
  * ひとことは本人がエージェントへ書いたもので、NOW.md（別AI向けのcontext・bundleの元）と整理用のモデルへ渡す資料には載せない。
  * NOWには印と任せた日だけを示し、相手とひとことは項目一覧（now-items）・HOME・MCPのcontexthub_delegated・アプリにだけ示す。
@@ -103,7 +104,7 @@ const sameDelegation = (a: ItemDelegation | null, b: ItemDelegation | null) => a
  */
 export async function setItemDelegation(config: HubConfig, request: ItemDelegationRequest): Promise<ItemDelegationResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.delegation && r.delegation.since > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('任せた日に先の日付は付けられません');
+  if (r.delegation && r.delegation.since > addDays(todayIn(config, r.now), 1)) throw new Error('任せた日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);
     if (r.sourceEventId) {

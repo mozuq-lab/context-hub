@@ -135,7 +135,7 @@ export const metricValue = defineOperation({
 });
 
 // プロジェクトの懸念。concernsは変更後の見張っている並びの全体（空はすべて外す）。idは今ある懸念で、省くと新しい懸念。reviewedは「まだある」と見直したこと。
-// closedは見直しで閉じる懸念（起きた・もう心配ない）で、concernsには含めない。置いた日・見直した日・閉じた日はoccurred_atの暦日。
+// closedは見直しで閉じる懸念（起きた・もう心配ない）で、concernsには含めない。置いた日・見直した日・閉じた日はoccurred_atの日（1日の区切りで数える）。
 // baseは本人が確かめた時点の懸念の記録のID（記録がなければnull）で、今の記録と違えば受け付けない（別の端末の変更を上書きしないため）。
 export const projectConcerns = defineOperation({
   operation: 'project-concerns',
@@ -156,7 +156,7 @@ export const projectConcerns = defineOperation({
 });
 
 // 期間のある目標。goalsは変更後の目標の並びの全体（空はすべて外す）。idは今ある目標で、省くと新しい目標。project_idsは結ぶプロジェクト（新しく結べるのは進行中のものだけ）。
-// closedは閉じる目標（達成・やめる。ひとことは任意）で、goalsには含めない。置いた日・閉じた日はoccurred_atの暦日。
+// closedは閉じる目標（達成・やめる。ひとことは任意）で、goalsには含めない。置いた日・閉じた日はoccurred_atの日（1日の区切りで数える）。
 // baseは本人が確かめた時点の目標の記録のID（記録がなければnull）で、今の記録と違えば受け付けない（別の端末の変更を上書きしないため）。
 export const goals = defineOperation({
   operation: 'goals',

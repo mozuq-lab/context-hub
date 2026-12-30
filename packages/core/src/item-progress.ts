@@ -2,11 +2,13 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemResolution, type ItemSection, type NowItem } from './item-resolutions.js';
-import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema, todayIn } from './item-schedules.js';
+import { isActionInput } from './action-inputs.js';
+import { addDays, assertRecordTarget, effectiveItemRecords, itemRecordScope, lastItemRecord, scheduleDateSchema } from './item-schedules.js';
 import { blockSettled, prerequisiteLists, prerequisiteState } from './item-blocks.js';
 import { waitingDays } from './item-waits.js';
 import { readProjects } from './projects.js';
 import type { HubConfig } from './types.js';
+import { type DayRule, todayIn } from './day-rule.js';
 
 /**
  * 次の一手に本人が付けた「取りかかり中」の印（始めた日と、どこまで進んだかのひとこと）。
@@ -20,7 +22,7 @@ export const PROGRESS_NOTE_CHARS = 80;
 /** どこまで進んだかのひとこと。1行で、制御文字を含めず、前後に空白を付けない。 */
 export const progressNoteSchema = z.string().min(1, 'ひとことが空です').max(PROGRESS_NOTE_CHARS, `ひとことは${PROGRESS_NOTE_CHARS}文字以内にしてください`)
   .regex(/^[^\p{Cc}\u2028\u2029]+$/u, 'ひとことは1行で書いてください').refine(v => v.trim() === v, 'ひとことの前後に空白は付けられません');
-/** 印の全体。sinceは始めた日（設定のタイムゾーンでの暦日）、noteはどこまで進んだか（任意）。 */
+/** 印の全体。sinceは始めた日（設定の1日の区切りで数えた日）、noteはどこまで進んだか（任意）。 */
 export const itemProgressSchema = z.object({ since: scheduleDateSchema, note: progressNoteSchema.optional() }).strict();
 export type ItemProgress = z.infer<typeof itemProgressSchema>;
 
@@ -44,7 +46,7 @@ export const progressPath = (id: string) => `${progressDir}/${id}.json`;
 export const progressCleared = (r: Pick<ItemProgressRecord, 'progress'>) => r.progress === null;
 const sameProgress = (a: ItemProgress | null, b: ItemProgress | null) => a === null ? b === null : b !== null && a.since === b.since && a.note === b.note;
 
-/** 項目一覧（now-items）に載せる取りかかり中の印。idは効いている記録、updatedはその記録を書いた日（設定のタイムゾーンでの暦日）。 */
+/** 項目一覧（now-items）に載せる取りかかり中の印。idは効いている記録、updatedはその記録を書いた日（設定の1日の区切りで数えた日）。 */
 export interface NowItemProgress { id: string; since: string; updated: string; note?: string }
 
 /**
@@ -69,13 +71,13 @@ export async function readItemProgress(vault: Vault, options: { raw?: boolean } 
  * 今のNOW項目に効く取りかかり中の印。引き継ぎの規則は期日と同じ（作業要約が届いて根拠が変わっても、同じ欄・同じ本文なら引き継ぐ）。
  * 引き継ぎ先のない印は、連絡待ちと同じく付け直しを求めず、そのまま使わない。
  */
-export function effectiveProgress(records: ItemProgressRecord[], projectId: string, items: Parameters<typeof effectiveItemRecords>[2], resolvedKeys: { has(key: string): boolean }, timezone: string): Map<string, NowItemProgress> {
+export function effectiveProgress(records: ItemProgressRecord[], projectId: string, items: Parameters<typeof effectiveItemRecords>[2], resolvedKeys: { has(key: string): boolean }, rule: DayRule): Map<string, NowItemProgress> {
   const { byKey } = effectiveItemRecords(records, projectId, items, resolvedKeys, progressCleared);
-  return new Map([...byKey].flatMap(([key, r]) => r.progress ? [[key, { id: r.id, since: r.progress.since, updated: updatedOn(r, timezone), ...(r.progress.note !== undefined ? { note: r.progress.note } : {}) }] as const] : []));
+  return new Map([...byKey].flatMap(([key, r]) => r.progress ? [[key, { id: r.id, since: r.progress.since, updated: updatedOn(r, rule), ...(r.progress.note !== undefined ? { note: r.progress.note } : {}) }] as const] : []));
 }
 /** 記録を書いた日。始めた日より前にはしない（始めた日を後から前へ直したときも、更新は始めた日以降として数える）。 */
-function updatedOn(record: Pick<ItemProgressRecord, 'created_at' | 'progress'>, timezone: string): string {
-  const on = todayIn(timezone, new Date(record.created_at)), since = record.progress?.since;
+function updatedOn(record: Pick<ItemProgressRecord, 'created_at' | 'progress'>, rule: DayRule): string {
+  const on = todayIn(rule, new Date(record.created_at)), since = record.progress?.since;
   return since && since > on ? since : on;
 }
 
@@ -143,7 +145,7 @@ async function blockedItem(config: HubConfig, vault: Vault, item: NowItem): Prom
  */
 export async function setItemProgress(config: HubConfig, request: ItemProgressRequest): Promise<ItemProgressResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  if (r.progress && r.progress.since > addDays(todayIn(config.timezone, r.now), 1)) throw new Error('始めた日に先の日付は付けられません');
+  if (r.progress && r.progress.since > addDays(todayIn(config, r.now), 1)) throw new Error('始めた日に先の日付は付けられません');
   return vault.withLock(async () => {
     const { unassigned, rebuild, assertOpen } = await itemRecordScope(config, vault, r.projectId);
     if (r.sourceEventId) {
@@ -197,14 +199,14 @@ export async function setItemProgress(config: HubConfig, request: ItemProgressRe
 /**
  * 片付いた項目について、片付けた時点で効いていた最後の印。ふりかえりで「始めてから何日で済んだか」を示すのに使う。
  * 印は作業要約が届いてキーが変わっても同じ欄・同じ本文で引き継ぐため、キーか本文で探す。本人が追加した行動（inputIdを渡す）は、
- * 文面を直してキーが変わっても同じ行動なので、同じ入力の記録も探す。
+ * 文面を直してキーが変わっても同じ行動なので、同じ入力の記録も探す。本人の行動に付けた印は、本文が同じでもほかの項目の印として数えない。
  * 片付けた記録より後に書いた記録（未解決へ戻した後に付け直したもの）は数えない。本文で見つけた別のキーの記録のうち、
  * その項目自身がその後に片付いたもの（同じ本文の別の項目の印）も数えない。
  */
 export function progressBeforeResolution(records: ItemProgressRecord[], item: { projectId: string; itemKey: string; section: ItemSection; text: string; inputId?: string }, resolvedAt: string, resolutions: readonly Pick<ItemResolution, 'project_id' | 'item_key' | 'action' | 'created_at'>[] = []): ItemProgress | undefined {
   const at = Date.parse(resolvedAt);
   const closedItself = (r: ItemProgressRecord) => resolutions.some(x => x.project_id === item.projectId && x.item_key === r.item_key && x.action !== 'reopen' && Date.parse(x.created_at) >= Date.parse(r.created_at) && Date.parse(x.created_at) <= at);
-  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.section === item.section && (r.text === item.text || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r)))).at(-1);
+  const latest = records.filter(r => r.project_id === item.projectId && Date.parse(r.created_at) <= at && (r.item_key === item.itemKey || (r.section === item.section && ((r.text === item.text && !isActionInput(r.input_id)) || (item.inputId !== undefined && r.input_id === item.inputId)) && !closedItself(r)))).at(-1);
   return latest?.progress ?? undefined;
 }
 

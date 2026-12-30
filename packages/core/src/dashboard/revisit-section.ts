@@ -14,7 +14,7 @@ export async function revisitSection(config: HubConfig, vault: Vault, errors: st
   for (const path of read.problems) errors.push(`- [読み返しの予約の記録が不正です](${path})`);
   if (!read.records.length) return '';
   // 話ごとに分けている元のメモも、原文は残っているので予約の日に読み返せる（有効な解釈の一覧には出ないので、原文から探す）。
-  const { due, missing } = dueRevisits(read.records, await readInputs(config), config.timezone, clock);
+  const { due, missing } = dueRevisits(read.records, await readInputs(config), config, clock);
   if (!due.length && !missing) return '';
   const rows = due.slice(0, REVISIT_HOME_LIMIT).map(r => {
     const late = r.overdueDays >= REVISIT_OVERDUE_DAYS ? `・${r.overdueDays}日過ぎています` : r.overdueDays > 0 ? `・${r.overdueDays}日前の予約日` : '';

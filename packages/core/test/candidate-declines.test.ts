@@ -413,7 +413,7 @@ test('「いつかやる」の未解決を断っても、増えた数に足し�
   await memo(config, '話', '2026-11-02T00:00:00Z', result(open('色を決める', '名前を決める')), { project: 'hub' });
   const colour = await target('色を決める');
   const now = new Date(), week = 7 * 86_400_000;
-  await setItemSomeday(config, { projectId: 'hub', itemKey: colour.item_key, someday: { since: todayIn(config.timezone) }, source: 'cli' });
+  await setItemSomeday(config, { projectId: 'hub', itemKey: colour.item_key, someday: { since: todayIn(config) }, source: 'cli' });
   const { rebuildItemFlowLocked } = await import('../src/item-flow.js');
   await vault.withLock(() => rebuildItemFlowLocked(config, vault, new Date(now.getTime() - week)));
   const flow = async () => (await buildItemFlow(config, vault, now)).scopes.find(s => s.scope === 'hub')!.weeks.at(-1)!;
