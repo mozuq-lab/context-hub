@@ -25,6 +25,7 @@ import { shortMemoText } from './short-memo.js';
 import { evidenceText, writeIdeaLocked } from './idea-files.js';
 import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import { evidenceBound } from './happened.js';
+import { modelRelations, saveItemRelationsLocked, type MemoRelation } from './item-relations.js';
 import { modelTitles, saveItemTitlesLocked, type ItemTitle } from './item-titles.js';
 import { readOrganizeSkipState } from './organize-skips.js';
 import { autoRetryDue, pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
@@ -48,7 +49,7 @@ async function complete(config: HubConfig, llm: LlmClient, prompt: string): Prom
 /** 本人の「誤りとして外す」記録からモデルへ渡す資料。wrongProjectsは、この入力について本人が「別のプロジェクトの話」としたプロジェクト。 */
 interface ExclusionContext { items: ExcludedItemRef[]; wrongProjects: Set<string> }
 const noExclusions: ExclusionContext = { items: [], wrongProjects: new Set() };
-async function classify(config: HubConfig, llm: LlmClient, input: Input, projects: Project[], chain: CorrectionChain, policyText: string, openItems: OpenItemRef[], excluded: ExclusionContext = noExclusions, previous?: PreviousMemoRef, pendingProposals: PendingProposalRef[] = []): Promise<{ result: OrganizeResult; titles: ItemTitle[]; model?: string }> {
+async function classify(config: HubConfig, llm: LlmClient, input: Input, projects: Project[], chain: CorrectionChain, policyText: string, openItems: OpenItemRef[], excluded: ExclusionContext = noExclusions, previous?: PreviousMemoRef, pendingProposals: PendingProposalRef[] = []): Promise<{ result: OrganizeResult; titles: ItemTitle[]; relations: MemoRelation[]; model?: string }> {
   if (input.text.length > config.capture.maxInputChars) throw new InvalidOrganizeOutput();
   // 休止・完了のプロジェクトは帰属候補として提示しない。人が明示したプロジェクトは残す。
   // 方針の本文などから休止中のIDが返っても整理全体を失敗にしないよう、検証は全プロジェクトに対して行う。
@@ -61,7 +62,7 @@ async function classify(config: HubConfig, llm: LlmClient, input: Input, project
   const grounding: CorrectionChain = settings.enabled ? { ...chain, root: hide(chain.root), revisions: chain.revisions.map(hide), latest: hide(chain.latest) } : chain;
   // 項目についてのメモは、選んだ項目の文を前提として渡す（短い1行なので、ほかの補助を外して整理し直すときも残す）。
   const about = aboutItemFor(config, chain);
-  // 一覧用の見出しは、プロンプトか出力が上限を超えるときに最初に外す補助（形の不正での2回目も、出力を短くするため頼まない）。
+  // 一覧用の見出しとメモが触れている項目は、プロンプトか出力が上限を超えるときに最初に外す補助（形の不正での2回目も、出力を短くするため頼まない）。
   let wantTitles = true;
   for (let attempt = 0; attempt < 2; attempt++) {
     let completion: LlmCompletion;
@@ -100,7 +101,10 @@ async function classify(config: HubConfig, llm: LlmClient, input: Input, project
       if (result.category === 'idea') result.knowledge_candidate = null;
       // 一覧用の見出し。モデルが見たのは伏せ字の本文だが、見出しにも念のため同じ伏せ字を掛ける。
       const titles = modelTitles(completion.text, result).map(t => ({ ...t, title: settings.enabled ? redactText(t.title, settings).text : t.title }));
-      return { result, titles, ...(typeof completion.model === 'string' && completion.model ? { model: completion.model } : {}) };
+      // メモが触れている項目。本人が選んだ項目（項目についてのメモ）は、もう確かなつながりがあるので除く。
+      const aboutItem = chain.root.about_item, taken = new Set([...(result.resolution_hints ?? []).map(h => h.item_key), ...openItems.filter(i => aboutItem && (i.key === aboutItem.item_key || (i.section === aboutItem.section && i.source?.text === aboutItem.text))).map(i => i.key)]);
+      const relations = chain.root.kind === 'memo' ? modelRelations(completion.text, openItems, settings.enabled ? hide(input).text : input.text, taken) : [];
+      return { result, titles, relations, ...(typeof completion.model === 'string' && completion.model ? { model: completion.model } : {}) };
     }
     catch (error) { if (!(error instanceof InvalidOrganizeOutput) || attempt === 1) throw error; wantTitles = false; }
   }
@@ -180,7 +184,7 @@ async function openItemsFor(vault: Vault, chain: CorrectionChain, projects: Proj
   // 項目についてのメモでは、選んだ項目を先頭に置く（項目が多いプロジェクトでも、そのメモで片付いたかを必ず確かめられるように）。
   const about = chain.root.about_item, first = about && (ordered.find(i => i.key === about.item_key) ?? ordered.find(i => i.section === about.section && i.text === about.text));
   return (first ? [first, ...ordered.filter(i => i !== first)] : ordered).slice(0, OPEN_ITEMS_MAX)
-    .map((i, index) => ({ ref: `i${index + 1}`, key: i.key, section: i.section, text: sliceUnits(`${i.label}${i.text}`, 0, OPEN_ITEM_CHARS) }));
+    .map((i, index) => ({ ref: `i${index + 1}`, key: i.key, section: i.section, text: sliceUnits(`${i.label}${i.text}`, 0, OPEN_ITEM_CHARS), source: { input_id: i.input_id, text: i.text } }));
 }
 async function readJournal(vault: Vault, inputId: string): Promise<Receipt | undefined> {
   const raw = await vault.read(`90_system/receipts/pending/${inputId}.json`);
@@ -322,11 +326,11 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
       });
       if (!plan) { outcome.skipped++; continue; }
       const { input, receipt } = plan;
-      let titles: ItemTitle[] = [];
+      let titles: ItemTitle[] = [], relations: MemoRelation[] = [];
       // writerロックの外でモデルを呼ぶ。実行側が報告したモデル名を記録し、報告がなければ設定値、それもなければ未検証の継承を明示する。
       if (!plan.resumed) {
         try {
-          const classified = await classify(config, llm, input, plan.projects, plan.chain, plan.policyText, plan.openItems, plan.excluded, plan.previous, plan.pendingProposals); receipt.result = classified.result; titles = classified.titles; if (classified.model) receipt.llm.model = classified.model;
+          const classified = await classify(config, llm, input, plan.projects, plan.chain, plan.policyText, plan.openItems, plan.excluded, plan.previous, plan.pendingProposals); receipt.result = classified.result; titles = classified.titles; relations = classified.relations; if (classified.model) receipt.llm.model = classified.model;
         }
         catch (error) { receipt.status = 'failed'; receipt.error = error instanceof InvalidOrganizeOutput ? 'invalid-output' : error instanceof LlmTimeout || isInferTimeout(error) ? 'timeout' : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error'; }
       }
@@ -350,6 +354,8 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         }
         // 一覧用の見出しは補助なので処理記録に入れず、結果を確定する前に別に書く（ここで止まっても、次の整理で同じ本文の見出しを置き換えるだけ）。
         await saveItemTitlesLocked(vault, titles);
+        const owner = resolveProject(projects, chain.root.project);
+        if (!plan.resumed && owner) await saveItemRelationsLocked(vault, { memoId: chain.root.id, readId: input.id, projectId: owner }, relations, receipt.organized_at);
         // モデル出力の検証後、派生ファイルより先に同じ結果・試行回数・生成日時を耐久化する。
         if (!plan.resumed && !await vault.create(`90_system/receipts/pending/${input.id}.json`, `${JSON.stringify(receipt, null, 2)}\n`)) throw new Error(`処理journalが競合しました: ${input.id}`);
         const result = receipt.result;

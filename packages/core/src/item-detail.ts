@@ -352,6 +352,7 @@ export function itemSummary(i: NowItem, personal = true) {
     ...(i.worked ? { worked: { on: i.worked.on, state: i.worked.state, tool: i.worked.tool ?? null, input_id: i.worked.input_id } } : {}),
     // 本人がこの項目について書いたメモは、あるときだけ件数と最後の日を載せる（中身は項目の詳細で示す）。
     ...(i.notes ? { notes: { count: i.notes.count, on: i.notes.on } } : {}),
+    ...(i.related?.length ? { ai_related_memos: i.related.map(r => ({ input_id: r.input_id, quote: r.quote })) } : {}),
     ...(i.hints?.length ? { maybe_done: i.hints.map(h => ({ input_id: h.input_id, quote: h.quote })) } : {}),
     ...(i.action ? { added_by_person: true, ...(i.action.from ? { from: i.action.from } : {}) } : {}),
   };

@@ -213,6 +213,9 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "item_titles": {
     "max_chars": 30
   },
+  "item_related": {
+    "max_per_item": 10
+  },
   "organize_auto_retry": {
     "enabled": true,
     "after_hours": 3

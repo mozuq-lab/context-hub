@@ -91,6 +91,7 @@ POLICY.md                      共通の有効方針（派生集約）
 90_system/wait-replies.json 連絡待ちの「返事が来たかも」（派生。アプリが読む。抜き書きは伏せ字を通す）
 90_system/wait-reply-dismissals/ 本人が「違う」とした、連絡待ちの項目と根拠のメモの組
 90_system/item-titles.json      AIが拾った長い行に付けた一覧用の短い見出し（本文のハッシュと見出しの組。新しい3000件）
+90_system/item-relations.json   メモが触れている次の一手・未解決（AIの推定。根拠の引用付き。新しい1000件）
 90_system/current-drafts.json   メモからAIがまとめた現在地の下書き（プロジェクトごとの最後の1件。未確認）と、最後にモデルを呼んだ時刻
 90_system/run-status.json       本体の動作状況（派生。アプリが読む。最後に終わった時刻・失敗・本体の版）
 90_system/answers/             記録に聞くの問いと答え（30日で片付ける）

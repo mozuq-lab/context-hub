@@ -236,7 +236,7 @@ export async function undoableAnswers(config: HubConfig, limit: number): Promise
   }
   const texts = new Map<string, string>();
   for (const p of ['_unassigned', ...(await readProjects(config)).map(p => p.id)]) for (const i of (await readNowItems(vault, p).catch(() => undefined))?.items ?? []) texts.set(i.key, i.text);
-  for (const d of await readHintDismissals(vault)) add(d.id, d.created_at, `「片付いたかも」を見送り: ${texts.get(d.item_key) ?? '（今の一覧にない項目）'}`);
+  for (const d of await readHintDismissals(vault)) add(d.id, d.created_at, `「片付いたかも」・関係しそうなメモを見送り: ${texts.get(d.item_key) ?? '（今の一覧にない項目）'}`);
   for (const d of (await readWaitReplyDismissals(vault)).records) add(d.id, d.created_at, `「返事が来たかも」を見送り: ${texts.get(d.item_key) ?? '（今の一覧にない項目）'}`);
   for (const o of (await readItemOccurrences(vault)).records) add(o.id, o.created_at, `定例の${o.due}の回を${o.action === 'done' ? '完了' : '見送り'}: ${o.text}`);
   for (const c of (await readDecisionChecks(vault)).records) if (c.outcome !== null) add(c.id, c.created_at, `答え合わせ「${decisionCheckOutcomeLabels[c.outcome]}」: ${c.text}`);
