@@ -14,7 +14,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" ask "配布方法
 node packages/core/dist/cli.js --config "<設定ファイル>" ask "配布方法" --dry-run   # 渡す記録だけを表示（モデルは呼ばない）
 ```
 
-[Mac・Androidアプリ](https://github.com/mozuq-lab/context-hub-flutter-client)では、メニューの「記録に聞く」から問いを送ります。アプリは問いを受付ファイル（`operation: ask`、本文が問い、`project`は任意）としてInputへ保存し、本体は受付で「答え待ち」として`90_system/answers/ASK-*.json`に記録します。答えは次の`cycle`で作り、同期でアプリへ戻ります。受付ではモデルを呼びません。
+[Mac・Androidアプリ](https://github.com/mozuq-lab/context-hub-flutter-client)では、メニューの「記録に聞く」から問いを送ります。アプリは問いを受付ファイル（`operation: ask`、本文が問い、`project`は任意）としてInputへ保存し、本体は受付で「答え待ち」として`90_system/answers/ASK-*.json`に記録します。答えは次の`cycle`で作り、同期でアプリへ戻ります。[受付の見張り](setup.md#保存したらすぐ受け取る任意)を`--answer`付きで動かしていれば、`cycle`を待たずに、受け付けた後に続けて答えます。受付ではモデルを呼びません。
 
 ## 答えの作り方
 
@@ -29,7 +29,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" ask "配布方法
 
 ## 呼び出しの上限
 
-アプリからの問いは、`cycle`が1回に`ask.maxPerCycle`件（既定3件）まで答えます。直近24時間に試した回数が`ask.dailyLimit`（既定30回）に達したら、答え待ちのまま次の機会に回します。試す前に回数を記録し、途中で止められた（再起動など）問いは3回で失敗として閉じます。答えた記録は30日で片付けます（問いの受付ファイルと受領記録は残ります）。
+アプリからの問いは、`cycle`が1回に`ask.maxPerCycle`件（既定3件）まで答えます（受付の見張りは1件ずつ、答え待ちがなくなるまで続けて答えます）。直近24時間に試した回数が`ask.dailyLimit`（既定30回）に達したら、答え待ちのまま次の機会に回します。試す前に回数を記録し、途中で止められた（再起動など）問いは3回で失敗として閉じます。答えた記録は30日で片付けます（問いの受付ファイルと受領記録は残ります）。
 
 答えの出力の上限は12000文字です（プロンプトが認める最大の答え（8文、各文に引用3件）が収まる大きさ。整理の上限`organize.llm.maxOutputChars`のほうが大きければ、そちらを使います）。
 

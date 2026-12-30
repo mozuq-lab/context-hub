@@ -2,6 +2,8 @@ import type { HubConfig, LlmClient, LlmCompletion, LlmOptions } from './types.js
 import { spawn } from 'node:child_process';
 
 function failure(kind: string): Error { return new Error(`infer:${kind}`); }
+/** モデルを呼ぶコマンドを起動できなかったときのエラーか（モデルには何も渡っていない）。 */
+export const isInferUnavailable = (error: unknown): boolean => error instanceof Error && error.message === 'infer:spawn';
 /** OpenClawの呼び出しが時間切れで止まったときのエラーか（整理・関連付けの記録では「時間切れ」として残す）。 */
 export const isInferTimeout = (error: unknown): boolean => error instanceof Error && error.message === 'infer:timeout';
 
@@ -87,7 +89,8 @@ export class OpenClawInferLlm implements LlmClient {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
-        if (code !== 0) return reject(failure('exit'));
+        // 126・127は、コマンドかその実行に要るもの（Nodeなど）を起動できなかったとき。
+        if (code !== 0) return reject(failure(code === 126 || code === 127 ? 'spawn' : 'exit'));
         try { resolve(extractCompletion(Buffer.concat(chunks).toString('utf8'), maxChars)); }
         catch (error) { reject(error); }
       });

@@ -12,7 +12,13 @@
     <string>__CONFIG_PATH__</string>
     <string>ingest</string>
     <string>--watch</string>
+    <string>--answer</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

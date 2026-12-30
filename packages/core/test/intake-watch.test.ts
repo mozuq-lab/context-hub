@@ -8,9 +8,11 @@ import { readInputs } from '../src/capture.js';
 import { ingest } from '../src/intake.js';
 import { IntakeWatcher, watchIntake, type IntakeWatchRun } from '../src/intake/watch.js';
 import { MockLlm } from '../src/llm.js';
+import { readAskRecords } from '../src/ask.js';
+import type { AnswerRun } from '../src/intake/watch.js';
 import { runCycle, cycleOutcome } from '../src/cycle.js';
 import { LockTimeoutError, Vault, hash, lockPath } from '../src/storage.js';
-import type { HubConfig } from '../src/types.js';
+import type { HubConfig, LlmClient } from '../src/types.js';
 
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
@@ -186,6 +188,66 @@ test('見張りは、設定を読めないなどの失敗では止まらず、�
   expect(problems).toHaveLength(1); expect(runs).toMatchObject([{ accepted: 1, home: 'written' }]);
 });
 
+/** 決まった応答を返し、呼ばれた回数を数えるモデル。holdを渡すと、解けるまで答えない。 */
+class Answerer implements LlmClient {
+  calls = 0; started = gate();
+  constructor(private readonly reply: () => Promise<string> = async () => '{"not_found":true,"sentences":[]}') {}
+  async complete() { this.calls++; this.started.resolve(); return { text: await this.reply(), model: 'test-model' }; }
+}
+async function asking(model: LlmClient, questions = ['水やりはいつ？']) {
+  const { config, vault } = await setup(), runs: AnswerRun[] = [];
+  await packet(config, {}, '庭の水やりは朝にまとめる。'); await ingest(config);
+  const watcher = new IntakeWatcher(async () => config, 20_000, { client: () => model, onRun: run => runs.push(run) });
+  await watcher.tick(0); await watcher.idle();
+  for (const q of questions) await packet(config, { operation: 'ask' }, q);
+  await watcher.tick(3_000);
+  return { config, vault, watcher, runs, statuses: async () => (await readAskRecords(vault)).records.map(r => r.status) };
+}
+
+test('受け付けた問いに、次のcycleを待たずに続けて答える（1回の上限を超えた分も、間を空けて答える）', async () => {
+  const model = new Answerer(), { config, watcher, runs, statuses } = await asking(model, ['水やりはいつ？', '水やりは朝だっけ？']); config.ask.maxPerCycle = 1;
+  expect(await watcher.tick(23_000)).toMatchObject({ accepted: 2, home: 'written' }); await watcher.idle();
+  expect(await statuses()).toEqual(['not-found', 'not-found']); expect(model.calls).toBe(2); expect(runs).toEqual([{ answered: 2, failed: 0 }]);
+  // 答え待ちがなければ、メモを受け付けてもモデルを呼ばない。
+  await packet(config, {}, 'ただのメモ'); await watcher.tick(30_000); await watcher.tick(50_000); await watcher.idle();
+  expect(model.calls).toBe(2); expect(runs).toHaveLength(1);
+});
+
+test('答えている間も受付を続け、重なったcycleは待ってから終わる', async () => {
+  const hold = gate(), model = new Answerer(async () => { await hold.promise; return '{"not_found":true,"sentences":[]}'; }), { config, watcher, statuses } = await asking(model);
+  await watcher.tick(23_000); await model.started.promise;
+  await packet(config, {}, '答えている間のメモ'); await watcher.tick(26_000);
+  expect(await watcher.tick(46_000)).toMatchObject({ accepted: 1, home: 'written' }); expect(await statuses()).toEqual(['pending']);
+  const cycle = runCycle(config, new MockLlm()); setTimeout(hold.resolve, 300);
+  expect(cycleOutcome(await cycle).failed).toBe(false); await watcher.idle();
+  expect(await statuses()).toEqual(['not-found']); expect(model.calls).toBe(1);
+});
+
+test('モデルを呼ぶコマンドを起動できないときは、失敗にせず答え待ちのまま残し、cycleが答える', async () => {
+  const { config, vault, watcher, runs, statuses } = await asking(new Answerer(async () => { throw new Error('infer:spawn'); }));
+  await watcher.tick(23_000); await watcher.idle();
+  expect((await readAskRecords(vault)).records).toMatchObject([{ status: 'pending', attempts: 0, last_attempt_at: null, error: null }]);
+  expect(runs).toEqual([{ answered: 0, failed: 0, problem: expect.stringContaining('起動できません') }]);
+  await runCycle(config, new MockLlm(), {}, { askLlm: new Answerer() }); expect(await statuses()).toEqual(['not-found']);
+});
+
+test('1日の上限に達した問いと、記録に聞くを無効にした間の問いは、答え待ちのまま残す', async () => {
+  const model = new Answerer(), { config, watcher, statuses } = await asking(model, ['水やりはいつ？', '水やりは朝だっけ？']); config.ask.dailyLimit = 1;
+  await watcher.tick(23_000); await watcher.idle();
+  expect(await statuses()).toEqual(['not-found', 'pending']); expect(model.calls).toBe(1);
+  config.ask.dailyLimit = 30; config.ask.enabled = false;
+  await packet(config, {}, 'メモ'); await watcher.tick(30_000); await watcher.tick(50_000); await watcher.idle();
+  expect(model.calls).toBe(1);
+});
+
+test('ほかの処理が整理用ロックを使っていて答えられないときは、60秒後に試し直す', async () => {
+  const model = new Answerer(), { watcher, statuses } = await asking(model), withLock = Vault.prototype.withLock;
+  vi.spyOn(Vault.prototype, 'withLock').mockImplementation(async function (this: Vault, fn, scope) { if (scope === 'organize') throw new LockTimeoutError('organize'); return withLock.call(this, fn, scope) as never; });
+  await watcher.tick(23_000); await watcher.idle(); vi.restoreAllMocks();
+  await watcher.tick(60_000); await watcher.idle(); expect(model.calls).toBe(0);
+  await watcher.tick(83_000); await watcher.idle(); expect(await statuses()).toEqual(['not-found']);
+});
+
 test('ctx ingest --watchは、届いた依頼を受け付けてSIGTERMで終わる', async () => {
   const { config, vault } = await setup(), file = join(roots.at(-1)!, 'config.json'); await writeFile(file, JSON.stringify(config));
   await packet(config, {}, 'CLIの見張り');
@@ -198,7 +260,7 @@ test('ctx ingest --watchは、届いた依頼を受け付けてSIGTERMで終わ�
   expect(await vault.exists('HOME.md')).toBe(true);
 }, 30_000);
 
-test.each([[['--settle', '5']], [['--watch', '--dry-run']], [['--watch', '--limit', '1']]])('組み合わせられないオプションを断る %j', async args => {
+test.each([[['--settle', '5']], [['--answer']], [['--watch', '--dry-run']], [['--watch', '--limit', '1']]])('組み合わせられないオプションを断る %j', async args => {
   const { config } = await setup(), file = join(roots.at(-1)!, 'config.json'); await writeFile(file, JSON.stringify(config));
   const child = spawn(process.execPath, [resolve('packages/core/dist/cli.js'), '--config', file, 'ingest', ...args], { stdio: 'ignore' });
   expect(await new Promise(done => child.on('exit', done))).toBe(1);

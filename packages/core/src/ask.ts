@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
-import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError } from './infer.js';
+import { MAX_PROMPT_ARG_BYTES, PromptTooLargeError, isInferUnavailable } from './infer.js';
 import { logOperation } from './logger.js';
 import { projectIdSchema, readProjects, resolveProject } from './projects.js';
 import { completeRedacted, redactText, secretSettings } from './secrets.js';
@@ -15,7 +15,7 @@ import type { HubConfig, LlmClient } from './types.js';
  * - モデルには、答えの文ごとに根拠の記録とその引用を付けさせる。引用が渡した記録にそのまま含まれない文、
  *   渡していない記録を指す文はコードが落とす。残った文がなければ答えを出さず、根拠の候補だけを返す。
  * - 答えはAI生成・未検証。メモにはしない（本人が残すと決めたときだけ、アプリがメモとして送る）。
- * - アプリからの問いは受付で「答え待ち」として記録し、cycleで答える（受付ではモデルを呼ばない）。
+ * - アプリからの問いは受付で「答え待ち」として記録し、cycleか、受付の見張り（ingest --watch --answer）が受付の後に答える（受付そのものではモデルを呼ばない）。
  */
 export const ASK_QUESTION_CHARS = 500;
 /** 1件の記録から渡す本文の上限。長い作業要約は問いに近い部分を中心に切り出す。 */
@@ -204,6 +204,7 @@ const errorKindOf = (error: unknown): AskErrorKind => error instanceof InvalidAs
 
 export interface AskAnswer {
   status: Exclude<AskStatus, 'pending'>; sentences: AskRecord['sentences']; candidates: AskRecord['candidates']; dropped: number; model: string | null; error: AskErrorKind | null;
+  /** モデルを呼ぶコマンドを起動できなかった（モデルには何も渡していない）。 */ unavailable?: true;
 }
 /**
  * 問いに答える（記録は書かない）。根拠の候補がなければモデルを呼ばない。形式が崩れた応答は1回だけ作り直させる。
@@ -246,7 +247,7 @@ export async function answerQuestion(config: HubConfig, llm: LlmClient, question
       } finally { if (timer) clearTimeout(timer); }
     }
   } catch (failure) {
-    return { status: 'failed', sentences: [], candidates, dropped: 0, model, error: errorKindOf(failure) };
+    return { status: 'failed', sentences: [], candidates, dropped: 0, model, error: errorKindOf(failure), ...(isInferUnavailable(failure) ? { unavailable: true as const } : {}) };
   }
 }
 
@@ -316,14 +317,19 @@ export async function requestAnswer(config: HubConfig, request: AskRequest): Pro
   });
 }
 
-export interface AnswerPendingResult { answered: number; failed: number; waiting: number; limited: boolean; removed: number }
+export interface AnswerPendingResult { answered: number; failed: number; waiting: number; limited: boolean; removed: number; /** モデルを呼ぶコマンドを起動できず、答え待ちのまま残した（keepUnavailableのときだけ）。 */ unavailable?: true }
+export interface AnswerPendingOptions {
+  now?: Date;
+  /** 1回に答える件数（既定はmaxPerCycle）。受付の見張りは、cycleを長く待たせないよう1件ずつ答える。 */ limit?: number;
+  /** モデルを呼ぶコマンドを起動できないとき、失敗として閉じずに答え待ちのまま残す（受付の見張りの環境だけの問題で、cycleなら答えられるため）。 */ keepUnavailable?: boolean;
+}
 /**
- * 答え待ちの問いに答える（cycleから使う）。古い問いから、1回にmaxPerCycle件まで。
+ * 答え待ちの問いに答える（cycleと受付の見張りから使う）。古い問いから、1回にmaxPerCycle件まで。
  * 直近24時間に試した回数がdailyLimitに達していれば、答え待ちのまま次の機会に回す。
  * 試す前に回数を記録し、途中で止められても呼び出しを重ねない（ASK_MAX_ATTEMPTS回で失敗として閉じる）。
  * モデルを待つ間はWriterロックを持たず、整理と同じロックで1つずつ実行する。
  */
-export async function answerPending(config: HubConfig, llm: LlmClient, options: { now?: Date } = {}): Promise<AnswerPendingResult> {
+export async function answerPending(config: HubConfig, llm: LlmClient, options: AnswerPendingOptions = {}): Promise<AnswerPendingResult> {
   const vault = new Vault(config), result: AnswerPendingResult = { answered: 0, failed: 0, waiting: 0, limited: false, removed: 0 };
   // 無効にする前に受け付けた問いは答え待ちのまま残し、有効に戻すと答える（アプリは無効の間そのことを示す）。
   if (!config.ask.enabled) return result;
@@ -353,13 +359,15 @@ export async function answerPending(config: HubConfig, llm: LlmClient, options: 
       if (record.attempts >= ASK_MAX_ATTEMPTS) {
         await write({ ...record, status: 'failed', answered_at: now().toISOString(), error: 'interrupted' }); result.failed++; continue;
       }
-      if (taken >= config.ask.maxPerCycle || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
+      if (result.unavailable || taken >= (options.limit ?? config.ask.maxPerCycle) || budget <= 0) { result.waiting++; if (budget <= 0) result.limited = true; continue; }
       taken++; budget--;
       const started = Date.now(), opened: AskRecord = { ...record, attempts: record.attempts + 1, last_attempt_at: now().toISOString(), error: 'interrupted' };
       await write(opened);
       let answer: AskAnswer;
       try { answer = await answerQuestion(config, llm, record.question, record.project ? { project: record.project } : {}); }
       catch (failure) { answer = { status: 'failed', sentences: [], candidates: [], dropped: 0, model: null, error: failure instanceof AskError && failure.reason.code === 'ask-project-missing' ? 'project-missing' : 'llm-error' }; }
+      // 試した回数にも数えず、受け付けたときのまま残す。
+      if (answer.unavailable && options.keepUnavailable) { await write(record); result.waiting++; result.unavailable = true; continue; }
       const closed = askRecordSchema.safeParse({ ...opened, status: answer.status, answered_at: now().toISOString(), sentences: answer.sentences, candidates: answer.candidates, dropped: Math.min(100, answer.dropped), model: answer.model, error: answer.error });
       await write(closed.success ? closed.data : { ...opened, status: 'failed', answered_at: now().toISOString(), error: 'invalid-output' });
       if (answer.status === 'failed') result.failed++; else result.answered++;

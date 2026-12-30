@@ -17,7 +17,7 @@ import { answerPending,type AnswerPendingResult } from './ask.js';
 import { researchPending,researchSettings,type ResearchPendingResult } from './research.js';
 import type { ResearchAgent } from './research-agent.js';
 import { userFacingError } from './error-message.js';
-import { Vault,waitingForLocks } from './storage.js';
+import { BACKGROUND_LOCK_WAIT_MS,Vault,waitingForLocks } from './storage.js';
 import type { HubConfig,LlmClient } from './types.js';
 export interface CycleResult { intake:IntakeRunResult; organize:OrganizeRunResult; dashboard?:{path:string;conflict?:string}; digest?:{path:string;conflict?:string}; history?:HistoryWrite[]|{error:string}; references?:ReferencesWrite[]|{error:string}; git?:CollectOutcome; /** 似た行の判定（言い換えのまとめ）。モデルを呼んだときだけ入る。 */ dedupe?:DedupeOutcome|{error:string}; /** 週次の統合。設定で有効にしたときだけ入る。 */ synthesis?:SynthesisOutcome|{error:string}; /** 記録に聞くの答え待ちに答えた結果。答え待ちがあったときだけ入る。 */ ask?:AnswerPendingResult|{error:string}; /** 調べてまとめるの調べ待ちを調べた結果。設定で有効にし、調べ待ちがあったときだけ入る。 */ research?:ResearchPendingResult|{error:string}; /** 人ごとの見返し。人を登録しているときだけ入る。 */ people?:PeopleWrite[]|{error:string}; /** メモに書いた #タグ の一覧。書き直した・消したときだけ入る。 */ tags?:TagsWrite|{error:string}; /** 受け付けた古い依頼のまとめ。設定で有効にし、まとめたか止めたときだけ入る。 */ archive?:IntakeArchiveResult|{skipped:string}|{error:string}; dryRun:boolean }
 export interface CycleExtras {
@@ -49,9 +49,12 @@ export function cycleOutcome(result:CycleResult):{empty:boolean;failed:boolean}{
  const dedupeFailed=result.dedupe!==undefined&&('error' in result.dedupe||result.dedupe.status==='failed');
  return{empty,failed:!!result.intake.rejected||!!result.intake.blocked||!!result.organize.failed||synthesisFailed||derivedFailed||dedupeFailed};
 }
-/** 受付の見張り（ingest --watch）などのWriterと重なったときは、相手が動いている間、待ち直す。 */
+/**
+ * 受付の見張り（ingest --watch）などのWriterと重なったときは、相手が動いている間、待ち直す。
+ * 見張りが問いに答えている間は整理用ロックが空かないので、1件の答えに掛かりうる時間（ask.timeoutSec）だけ長く待つ。
+ */
 export async function runCycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions={},extras:CycleExtras={}):Promise<CycleResult>{
- return waitingForLocks(()=>cycle(config,llm,options,extras));
+ return waitingForLocks(()=>cycle(config,llm,options,extras),BACKGROUND_LOCK_WAIT_MS+(config.ask.enabled?config.ask.timeoutSec*1000:0));
 }
 async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extras:CycleExtras):Promise<CycleResult>{
  const intake=await ingest(config,{dryRun:options.dryRun});
