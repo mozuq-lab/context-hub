@@ -14,7 +14,7 @@ export const generated = [
   /^40_people\/(PEOPLE|[^/]+\/SUMMARY)\.md$/,
   /^90_system\/(now-items|now-generated|policies|people)\/[^/]+\.json$/,
   /^90_system\/periods\/\d{4}-\d{2}\.json$/,
-  /^90_system\/(folds\/checked|review\/index|item-flow|intake-features|now-day-starts|unassigned-actions|someday|idea-index|references|item-titles|item-relations|current-drafts|record-links|project-keyword-hints|wait-replies|decisions|mixed-memos|weekly-review|tags|mcp-access|run-status)\.json$/,
+  /^90_system\/(folds\/checked|review\/index|item-flow|intake-features|now-day-starts|unassigned-actions|someday|idea-index|references|item-titles|item-relations|current-drafts|record-links|project-keyword-hints|wait-replies|decisions|mixed-memos|weekly-review|tags|mcp-access|run-status|screen-state)\.json$/,
 ];
 
 /**

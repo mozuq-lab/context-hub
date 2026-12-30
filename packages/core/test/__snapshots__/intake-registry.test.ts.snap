@@ -216,6 +216,10 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "item_related": {
     "max_per_item": 10
   },
+  "screen_state": {
+    "path": "90_system/screen-state.json",
+    "days": 2
+  },
   "organize_auto_retry": {
     "enabled": true,
     "after_hours": 3

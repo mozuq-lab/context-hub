@@ -39,6 +39,7 @@ import { rebuildDecisionsLocked } from './decisions.js';
 import { rebuildMixedMemosLocked } from './memo-split-actions.js';
 import { periodHomeLine,rebuildPeriodsLocked } from './period-review.js';
 import { rebuildRecordLinksLocked } from './record-links.js';
+import { rebuildScreenStateLocked } from './screen-state.js';
 import { lookingBackSection } from './dashboard/looking-back-section.js';
 import { backupSection,policyReviewSection,recordProblems,rereadProblems } from './dashboard/problems.js';
 export { daysSince } from './dashboard/shared.js';
@@ -170,6 +171,8 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   const backupLine=await backupSection(config,vault,errors,clock);
   // 本人が誤りとして外した項目のメモの読み直しに失敗したもの。外した項目は外れたままで、読み直しだけを再試行できる。
   await rereadProblems(config,vault,errors,effective);
+  // アプリの「今日」と「確認」に並べるもの（アプリが読む派生物）。ほかの一覧を作り直した後に計算する。作れなくてもHOMEは作り、「失敗と競合」に示す。
+  try{await rebuildScreenStateLocked(config,vault,clock,{projects,effective,review:review.items,...(draftRecords.problems.length?{}:{drafts:draftRecords.drafts})});}catch(error){errors.push(`- 画面用の状態（90_system/screen-state.json）を作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
   for(const p of gitProblems)errors.push(`- 作業記録の下書き（${plain(p.projectId)} / ${plain(p.repo)}）: ${plain(p.error)}`);
   const text=`# ContextHub\n\n生成時点: ${clock.toISOString()}\n同期された時点の表示です。端末保存・Mac mini受領・整理完了はそれぞれ別の状態です。${reviewLink}${weeklyLine}${periodLine}${peopleLink}${backupLine}\n\n${lead}${projectText}${keywordText?`\n\n${keywordText}`:''}${draftSection}\n\n## 確認待ち（${pending.length}件）\n${reviewRows(pending)}\n\n候補を開いて内容・理由・出典を確認し、QuickAddの承認／却下を実行してください。保留は閉じるだけです。AI候補は未承認です。${policyText}\n\n## 要確認（${attention.length}件）\n${attention.length?'古くなった候補（元のメモの訂正・同じ名前のプロジェクトなど）と、同期・形式を確かめられない候補です。古くなった候補は採用できません。不要なら却下すると判断履歴へ移ります。\n':''}${reviewRows(attention)}\n\n## 有効方針\n[共通方針](POLICY.md)。各プロジェクトのPOLICY.mdに対象方針を掲載します。参考知識は必要時に検索します。\n\n## 判断履歴\n${reviewRows(history)}${ideaText}${unassignedReferenceSection(config,effective,effectiveReferenceMarks(referenceMarks.records),await unreadInputs(config))}${secretRows}\n\n## 受領と整理状況\n${usageNote}${statusSummary}${statuses.join('\n')||'入力はありません。'}\n\n## 失敗と競合\n${errors.join('\n')||'記録された失敗・競合はありません。'}\n\n正式知識は根拠が訂正されても自動変更しません。根拠の訂正履歴と承認内容を確認してください。\n`;
   return writeGeneratedLocked(vault,'HOME.md',generatedMarkdown({schema_version:1,generated_by:{model:'deterministic-writer',prompt_version:1},generated_at:clock.toISOString(),verified:false},text));
