@@ -455,8 +455,8 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
       return true;
     });
     // メモから頼んだ依頼は、頼んだ時刻（メモを書いた時刻と本体が受け取った時刻の遅い方）から少し待ってから調べる（頼んだつもりのない依頼を取り消す間を置く）。
-    // 調べる前にメモを訂正していれば訂正した本文で見分け直し、頼みでなくなっていれば取り消したものとして閉じる。頼みの文が変わったときは、訂正を受け取ってからも同じだけ待つ
-    // （言い方で見分けた依頼だけ。本人が調べると選んだメモ（research: true）は、訂正しても依頼のまま）。
+    // 調べる前にメモを訂正していれば訂正した本文で見分け直し、印を消していれば取り消したものとして閉じる。頼みの文が変わったときは、訂正を受け取ってからも同じだけ待つ
+    // （印の後の本文を依頼にしたものだけ。印のないメモに本人が調べると選んだ（research: true）依頼は、訂正しても依頼のまま）。
     let memoChains: Map<string, { root: { text: string; source: string; tool?: string; meta?: Record<string, string> }; latest: string; latestReceivedAt: string; corrected: boolean }> | undefined;
     const memoNow = async (id: string) => {
       if (!memoChains) {

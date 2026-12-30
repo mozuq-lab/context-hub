@@ -33,7 +33,7 @@ const inputResult = z.object({ inputId: inputIdSchema, path: z.string(), receive
 // attachmentは、メモに添えるファイルの名前・大きさ・SHA-256。端末はファイルをInput/files/<request_id>に置いてから依頼を書く（kind: memoでreference: trueのときだけ）。
 // about_itemは、メモを書くときに選んだ次の一手・未解決の項目キー（項目についてのメモ）。置き場はproject（省くとプロジェクト未定）。
 // 項目が見当たらないときは断らず、結び付けのないふつうのメモとして保存する（本文を失わない）。
-// researchは、メモを調べてまとめるの依頼にもするか（trueは依頼にする・falseはしない・省くと「調べて欲しい」のような頼む言い方で見分ける。メモだけ）。
+// researchは、メモを調べてまとめるの依頼にもするか（trueは依頼にする・falseはしない・省くとメモの最初の印（「調べて:」など）で見分ける。メモだけ）。
 export const capture = defineOperation({
   operation: 'capture',
   request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), firmness: dueFirmnessSchema.optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), worked_items: workedItemsSchema.optional(), about_item: itemKeySchema.optional(), research: z.boolean().optional(), text: z.string() }).strict()

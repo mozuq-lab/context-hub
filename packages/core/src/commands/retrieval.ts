@@ -106,7 +106,7 @@ export const registerResearch: RegisterCommand = (program, config) => {
 
 /** research-cancel: 調べ待ちの依頼（アプリ・メモから頼んだもの）を取り消す。 */
 export const registerResearchCancel: RegisterCommand = (program, config) => {
-  program.command('research-cancel <research-id>').description('調べ待ちの調べものの依頼（アプリや「調べて欲しい」と書いたメモから頼んだもの）を取り消す。調べ始めた・調べ終えた依頼は取り消せない')
+  program.command('research-cancel <research-id>').description('調べ待ちの調べものの依頼（アプリや「調べて:」と書いたメモから頼んだもの）を取り消す。調べ始めた・調べ終えた依頼は取り消せない')
     .action(async (researchId: string) => output(await cancelResearch(await config(), { researchId })));
 };
 

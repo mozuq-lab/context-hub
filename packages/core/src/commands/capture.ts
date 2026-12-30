@@ -43,8 +43,8 @@ export const registerAdd: RegisterCommand = (program, config) => {
     .option('--worked <item>', '作業要約に添える、このセッションで取り組んだ項目（ctx item listのキー）。進めただけならキー、終えたと思うなら「キー:done:本文の引用」。項目ごとに繰り返す（--kind work-summaryと--projectが必要。5件まで）', (value: string, previous: string[] | undefined) => [...(previous ?? []), value])
     .option('--about-item <key>', 'このメモを、次の一手・未解決の1つについてのメモとして残す（ctx item listのキー。プロジェクトの項目は--projectも指定する。--continuesとは一緒に使えない）')
     .option('--attach <path>', 'メモに添えるファイル（PDF・画像など）。Vaultの05_filesに複製し、資料として保存する。本文を省くとファイル名を本文にする')
-    .option('--research', 'このメモを調べてまとめるの依頼にもする（省くと「調べて欲しい」のような頼む言い方で見分ける。本体で有効なときだけ）')
-    .option('--no-research', '「調べて欲しい」と書いても、調べてまとめるの依頼にしない')
+    .option('--research', 'このメモを調べてまとめるの依頼にもする（省くとメモの最初の「調べて:」などの印で見分ける。本体で有効なときだけ）')
+    .option('--no-research', '最初に「調べて:」と書いても、調べてまとめるの依頼にしない')
     .action(async (text, opts) => {
       const c = await config();
       // ファイルを添えるメモは資料として保存する。本文がなければファイル名を本文にする（標準入力は待たない）。

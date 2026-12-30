@@ -61,7 +61,7 @@ const configSchema = z.object({
   // 既定では無効。有効にしたときだけ、アプリや ctx research の依頼でエージェントにWebを調べさせる。許す道具は検索と取得が既定で、ブラウザは書いたときだけ。
   research: z.object({ enabled: z.boolean(), tools: researchToolsSchema, maxRecords: z.number().int().min(0).max(20), timeoutSec: positive.min(60).max(3600), maxPerCycle: positive.max(5), dailyLimit: positive.max(100),
     model: z.string().min(1).max(200).regex(/^[^\s]+$/).optional(), thinking: z.enum(['off', 'minimal', 'low', 'medium', 'high']).optional(),
-    // 省略時は有効。falseにすると、「調べて欲しい」のように頼む言い方で書いたメモを依頼にしない（アプリの画面とctx researchの依頼だけになる）。
+    // 省略時は有効。falseにすると、最初に「調べて:」などの印を付けたメモを依頼にしない（アプリの画面とctx researchの依頼だけになる）。
     fromMemos: z.boolean().optional() }).strict().default(defaultResearch()),
   // 既定で有効。追加の規則は読み込み時に正規表現として組み立てられることを確かめる。
   privacy: z.object({ redactSecrets: z.boolean(), patterns: z.array(z.object({ label: z.string().min(1).max(40).regex(/^[^\]\r\n]+$/), pattern: z.string().min(1).max(500).refine(v => { try { new RegExp(v, 'gu'); return true; } catch { return false; } }, '正規表現が不正です').superRefine((v, ctx) => { const problem = dartPatternProblem(v); if (problem) ctx.addIssue({ code: 'custom', message: problem }); }) }).strict()).max(50) }).strict().default({ redactSecrets: true, patterns: [] }),
