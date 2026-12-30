@@ -19,7 +19,9 @@ export const organizeRetryRecordSchema = z.object({
   schema_version: z.literal(1), id: organizeRetryIdSchema, input_id: inputIdSchema,
   // 依頼した時点の、失敗したreceiptの試行回数。
   attempts: z.number().int().min(1),
-  source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
+  source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(),
+  // 本人が頼んだ日時（「読まなくてよい」の印との前後を比べる）。前の版の記録にはない。
+  decided_at: z.string().datetime({ offset: true }).optional(), created_at: z.string().datetime({ offset: true }),
 }).strict();
 export type OrganizeRetryRecord = z.infer<typeof organizeRetryRecordSchema>;
 const retryDir = '90_system/organize-retries';
@@ -81,9 +83,9 @@ export function organizeRetryMessage(reason: OrganizeRetryReason): string {
   }
 }
 
-export interface OrganizeRetryRequest { inputId: string; attempts: number; source: string; sourceEventId?: string }
+export interface OrganizeRetryRequest { inputId: string; attempts: number; source: string; sourceEventId?: string; /** 本人が頼んだ日時。省けば今。 */ decidedAt?: string }
 export interface OrganizeRetryResult { inputId: string; retryId: string; deduped: boolean }
-const requestSchema = z.object({ inputId: inputIdSchema, attempts: z.number().int().min(1), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional() }).strict();
+const requestSchema = z.object({ inputId: inputIdSchema, attempts: z.number().int().min(1), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), decidedAt: z.string().datetime({ offset: true }).optional() }).strict();
 
 /**
  * 整理に失敗したメモ1件のやり直しを頼む。attemptsは本人が確かめた時点の試行回数で、今のreceiptと違えば受け付けない。
@@ -111,7 +113,7 @@ export async function requestOrganizeRetry(config: HubConfig, request: OrganizeR
     if (chain.latest.id !== r.inputId) throw refuse('superseded');
     if (receipt?.status !== 'failed') throw refuse('not-failed');
     if (receipt.attempts !== r.attempts) throw refuse('changed');
-    const record: OrganizeRetryRecord = { schema_version: 1, id: `ORT-${ulid()}`, input_id: r.inputId, attempts: r.attempts, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
+    const record: OrganizeRetryRecord = { schema_version: 1, id: `ORT-${ulid()}`, input_id: r.inputId, attempts: r.attempts, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), ...(r.decidedAt ? { decided_at: r.decidedAt } : {}), created_at: new Date().toISOString() };
     if (!await vault.create(retryPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('やり直しの記録が競合しました');
     return { inputId: r.inputId, retryId: record.id, deduped: false };
   });

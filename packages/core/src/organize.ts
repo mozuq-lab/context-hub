@@ -268,6 +268,8 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
       // 本人が「読まなくてよい」とした、まだ整理していない・失敗したメモは整理しない。印を外した失敗は、次の1回だけ試す。
       const skips = await readOrganizeSkipState(vault, byId), now = options.now ?? new Date();
       const splits = await readMemoSplitState(vault);
+      // 溜まった失敗の自動のやり直しが、新しいメモの整理を後回しにしないよう、自動のやり直しだけの対象は後ろに並べる。
+      const last = (chain: CorrectionChain) => { const receipt = byId.get(chain.latest.id); return Number(!!receipt && options.retryFailed !== true && !journals.has(chain.latest.id) && !retries.has(chain.latest.id) && !skips.reopened.has(chain.latest.id)); };
       const selected = chains.filter((chain) => {
         // 本人が直接追加した行動はモデルで整理しない（NOWへは保存時に載せる）。
         if (!matchesId(chain) || chain.root.kind === 'action') return false;
@@ -277,7 +279,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         if (journals.has(chain.latest.id)) return true;
         if (skips.skipped.has(chain.latest.id)) return false;
         return !receipt || (receipt.status === 'failed' && ((options.retryFailed === true && receipt.attempts < config.organize.maxAttempts) || retries.has(chain.latest.id) || skips.reopened.has(chain.latest.id) || autoRetryDue(receipt, config.organize.maxAttempts, now)));
-      }).sort((left, right) => Date.parse(left.root.occurred_at) - Date.parse(right.root.occurred_at) || left.latest.id.localeCompare(right.latest.id)).slice(0, budget - recovered);
+      }).sort((left, right) => last(left) - last(right) || Date.parse(left.root.occurred_at) - Date.parse(right.root.occurred_at) || left.latest.id.localeCompare(right.latest.id)).slice(0, budget - recovered);
       const outcome: OrganizeRunResult = { processed: 0, failed: 0, skipped: inputs.length - selected.length, conflicts: [], dryRun: options.dryRun === true, inputIds: selected.map((chain) => chain.latest.id) };
       if(recovered){outcome.recovered=recovered;if(!options.dryRun)outcome.processed=recovered;}
       return { outcome, selected: selected.map(chain => chain.root.id), budget, recovered };

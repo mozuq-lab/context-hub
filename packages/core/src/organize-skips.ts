@@ -13,6 +13,8 @@ import type { HubConfig, Receipt } from './types.js';
  * - 印は訂正ごとの入力IDに付く。後からメモを訂正すれば、訂正した後のメモは読み取る。
  * - 印を外す（unskip）と、次の整理で1回読み取る（失敗していたメモも。organize.maxAttemptsには縛られない）。印を付けた後に本人が
  *   「やり直し」（organize-retries.ts）を頼んだときも、印は外れたものとする。
+ * - 同じメモへの記録は、本人が判断した日時（decided_at）の順で最後のものを有効にする。端末から同期でまとめて届いた依頼は、受付の順が判断の順と限らない。
+ * - 整理済みのメモに届いた訂正へ付けると、訂正前の解釈が残り、訂正は反映されない（「訂正未反映」のまま。週次の統合にも入らない）。
  * - 原文・receiptは書き換えない。
  */
 export const organizeSkipIdSchema = z.string().regex(/^OSK-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -21,7 +23,7 @@ export const organizeSkipRecordSchema = z.object({
   schema_version: z.literal(1), id: organizeSkipIdSchema, action: z.enum(organizeSkipActions), input_id: inputIdSchema,
   // 記録した時点のreceiptの試行回数（まだ整理していなければ0）。印を外した後に1回だけ試すのに使う。
   attempts: z.number().int().min(0),
-  source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(), created_at: z.string().datetime({ offset: true }),
+  source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(200).optional(), decided_at: z.string().datetime({ offset: true }), created_at: z.string().datetime({ offset: true }),
 }).strict();
 export type OrganizeSkipRecord = z.infer<typeof organizeSkipRecordSchema>;
 const skipDir = '90_system/organize-skips';
@@ -40,14 +42,16 @@ export async function readOrganizeSkips(vault: Vault): Promise<{ records: Organi
   }
   return { records: records.sort((a, b) => a.id.localeCompare(b.id)), problems };
 }
-const order = (id: string) => id.slice(id.indexOf('-') + 1);
+/** 本人が判断した日時の順（同じなら記録した順）。 */
+const inOrder = (records: readonly OrganizeSkipRecord[]) => [...records].sort((a, b) => Date.parse(a.decided_at) - Date.parse(b.decided_at) || a.id.localeCompare(b.id));
+type RetryRef = Pick<OrganizeRetryRecord, 'input_id' | 'created_at' | 'decided_at'>;
 /** 印の付いている入力ID（skipped）と、印を外したので次の整理で読み取る失敗した入力ID（reopened）。整理が済んだメモの印は効かない。 */
-export function organizeSkipState(records: readonly OrganizeSkipRecord[], retries: readonly Pick<OrganizeRetryRecord, 'id' | 'input_id'>[], receipts: ReadonlyMap<string, Pick<Receipt, 'status' | 'attempts'>>): { skipped: Set<string>; reopened: Set<string> } {
-  const skipped = new Set<string>(), reopened = new Set<string>(), latest = new Map(records.map(r => [r.input_id, r]));
+export function organizeSkipState(records: readonly OrganizeSkipRecord[], retries: readonly RetryRef[], receipts: ReadonlyMap<string, Pick<Receipt, 'status' | 'attempts'>>): { skipped: Set<string>; reopened: Set<string> } {
+  const skipped = new Set<string>(), reopened = new Set<string>(), latest = new Map(inOrder(records).map(r => [r.input_id, r]));
   for (const [id, r] of latest) {
     const receipt = receipts.get(id);
     if (receipt?.status === 'organized') continue;
-    if (r.action === 'skip') { if (!retries.some(x => x.input_id === id && order(x.id) > order(r.id))) skipped.add(id); }
+    if (r.action === 'skip') { if (!retries.some(x => x.input_id === id && Date.parse(x.decided_at ?? x.created_at) > Date.parse(r.decided_at))) skipped.add(id); }
     else if (receipt && receipt.attempts === r.attempts) reopened.add(id);
   }
   return { skipped, reopened };
@@ -72,9 +76,9 @@ export function organizeSkipMessage(reason: OrganizeSkipReason): string {
   }
 }
 
-export interface OrganizeSkipRequest { inputId: string; action: OrganizeSkipRecord['action']; source: string; sourceEventId?: string }
-export interface OrganizeSkipResult { inputId: string; action: OrganizeSkipRecord['action']; /** 書いた記録。既に同じ状態なら、その状態を決めている記録（なければnull）。 */ skipId: string | null; deduped: boolean }
-const requestSchema = z.object({ inputId: inputIdSchema, action: z.enum(organizeSkipActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional() }).strict();
+export interface OrganizeSkipRequest { inputId: string; action: OrganizeSkipRecord['action']; source: string; sourceEventId?: string; /** 本人が判断した日時。省けば今。 */ decidedAt?: string }
+export interface OrganizeSkipResult { inputId: string; action: OrganizeSkipRecord['action']; /** 書いた記録。既に同じ状態なら、その状態を決めている記録。 */ skipId: string; deduped: boolean }
+const requestSchema = z.object({ inputId: inputIdSchema, action: z.enum(organizeSkipActions), source: z.string().min(1).max(200), sourceEventId: z.string().min(1).max(200).optional(), decidedAt: z.string().datetime({ offset: true }).optional() }).strict();
 
 /** 「読まなくてよい」の印を付ける・外す。既に同じ状態なら（別の端末や二度押し）、記録を増やさずに受け付ける。 */
 export async function setOrganizeSkip(config: HubConfig, request: OrganizeSkipRequest): Promise<OrganizeSkipResult> {
@@ -96,8 +100,11 @@ export async function setOrganizeSkip(config: HubConfig, request: OrganizeSkipRe
     const receipts = new Map((await readReceipts(config)).map(x => [x.input_id, x])), receipt = receipts.get(r.inputId);
     if (receipt?.status === 'organized') throw refuse('organized');
     const { skipped } = organizeSkipState(records, (await readOrganizeRetries(vault)).records, receipts);
-    if (skipped.has(r.inputId) === (r.action === 'skip')) return { inputId: r.inputId, action: r.action, skipId: records.filter(x => x.input_id === r.inputId).at(-1)?.id ?? null, deduped: true };
-    const record: OrganizeSkipRecord = { schema_version: 1, id: `OSK-${ulid()}`, action: r.action, input_id: r.inputId, attempts: receipt?.attempts ?? 0, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString() };
+    // 付いていない印を外す依頼も、先に決めた「付ける」が後から届くことがあるので記録する。
+    const last = inOrder(records.filter(x => x.input_id === r.inputId)).at(-1);
+    if (last?.action === r.action && skipped.has(r.inputId) === (r.action === 'skip')) return { inputId: r.inputId, action: r.action, skipId: last.id, deduped: true };
+    const created = new Date().toISOString();
+    const record: OrganizeSkipRecord = { schema_version: 1, id: `OSK-${ulid()}`, action: r.action, input_id: r.inputId, attempts: receipt?.attempts ?? 0, source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), decided_at: r.decidedAt ?? created, created_at: created };
     if (!await vault.create(skipPath(record.id), JSON.stringify(record, null, 2) + '\n')) throw new Error('「読まなくてよい」の記録が競合しました');
     return { inputId: r.inputId, action: r.action, skipId: record.id, deduped: false };
   });

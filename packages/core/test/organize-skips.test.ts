@@ -4,12 +4,15 @@ import { workflowSetup, packet } from './workflow-fixtures.js';
 import { capture } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
 import { organize } from '../src/organize.js';
+import { addProject } from '../src/projects.js';
+import { readEffectiveInputs } from '../src/effective-inputs.js';
+import { referenceEntries, unreadInputs } from '../src/references.js';
 import { MockLlm } from '../src/llm.js';
 import { ingest, intakeErrorMessage, intakeErrorSchema, intakeFeatures, readIntakeReceipts } from '../src/intake.js';
 import { hash } from '../src/storage.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { doctor } from '../src/doctor.js';
-import { pending } from '../src/retrieve.js';
+import { context, pending } from '../src/retrieve.js';
 import { buildDigest } from '../src/digest.js';
 import { autoRetryDue, requestOrganizeRetry } from '../src/organize-retries.js';
 import { organizeSkipState, readOrganizeSkips, setOrganizeSkip } from '../src/organize-skips.js';
@@ -68,6 +71,9 @@ test('「読まなくてよい」としたメモは、失敗でも整理待ち�
   expect(page).toContain(`[${saved.inputId}](${saved.path}): 読まないメモ（本人が「読まなくてよい」としました）`);
   expect(page).toContain('整理待ち 0件・整理失敗 0件');
   expect(await pending(config)).toContain('見つかりません');
+  // 資料棚でも、読み取り待ち・失敗と示さない。
+  const marks = new Map([saved, waiting].map(x => [x.inputId, { action: 'add' }])) as never;
+  expect(referenceEntries(config, await readEffectiveInputs(config), marks, await unreadInputs(config)).map(e => [e.unorganized, e.failed])).toEqual([[false, false], [false, false]]);
   expect(await buildDigest(config, { now: new Date('2026-11-22T00:00:00Z') })).toMatch(/整理待ち 0 \/ 整理失敗 0 \/ 読まないメモ 2/);
   expect((await doctor(config)).issues.filter(i => i.includes('読まなくてよい'))).toEqual([]);
 });
@@ -134,11 +140,43 @@ test('受付の依頼で印を付け外しでき、断った依頼は理由を�
 
 test('後の記録を正とし、印より後のやり直しの依頼だけが印を外す', () => {
   const id = 'IN-00000000000000000000000001', at = (n: number) => String(n).padStart(26, '0');
-  const mark = (n: number, action: 'skip' | 'unskip', attempts = 1) => ({ schema_version: 1 as const, id: `OSK-${at(n)}`, action, input_id: id, attempts, source: 'cli', created_at: '2026-11-20T00:00:00Z' });
-  const retry = (n: number) => [{ id: `ORT-${at(n)}`, input_id: id }], receipts = new Map([[id, { status: 'failed' as const, attempts: 1 }]]);
+  const when = (n: number) => `2026-11-20T00:00:0${n}Z`;
+  const mark = (n: number, action: 'skip' | 'unskip', decided = n, attempts = 1) => ({ schema_version: 1 as const, id: `OSK-${at(n)}`, action, input_id: id, attempts, source: 'cli', decided_at: when(decided), created_at: when(n) });
+  const retry = (n: number) => [{ input_id: id, created_at: when(n) }], receipts = new Map([[id, { status: 'failed' as const, attempts: 1 }]]);
   expect(organizeSkipState([mark(2, 'skip')], retry(1), receipts).skipped.has(id)).toBe(true);
   expect(organizeSkipState([mark(2, 'skip')], retry(3), receipts).skipped.has(id)).toBe(false);
   expect(organizeSkipState([mark(2, 'skip'), mark(4, 'unskip')], [], receipts).reopened.has(id)).toBe(true);
+  // 先に決めた「付ける」が後から届いても、後で決めた「外す」を正とする。
+  expect(organizeSkipState([mark(4, 'unskip'), mark(5, 'skip', 2)], [], receipts).skipped.has(id)).toBe(false);
   expect(organizeSkipState([mark(4, 'unskip')], [], new Map([[id, { status: 'failed' as const, attempts: 2 }]])).reopened.has(id)).toBe(false);
   expect(organizeSkipState([mark(2, 'skip')], [], new Map([[id, { status: 'organized' as const, attempts: 1 }]])).skipped.has(id)).toBe(false);
+});
+
+test('付ける・外すがまとめて届いたときは、受け付けた順ではなく本人が操作した日時の順で決まる', async () => {
+  const { config, vault, saved } = await setup();
+  const mark = (action: 'skip' | 'unskip', id: string, decidedAt: string) => setOrganizeSkip(config, { inputId: saved.inputId, action, source: 'flutter', sourceEventId: id, decidedAt });
+  expect((await mark('unskip', 'REQ-1', '2026-11-22T00:01:00Z')).deduped).toBe(false);
+  expect((await mark('skip', 'REQ-2', '2026-11-22T00:00:00Z')).deduped).toBe(false);
+  expect((await mark('skip', 'REQ-2', '2026-11-22T00:00:00Z')).deduped).toBe(true);
+  expect((await readOrganizeSkips(vault)).records).toHaveLength(2);
+  expect((await organize(config, new MockLlm())).inputIds).toEqual([saved.inputId]);
+});
+
+test('プロジェクトの文脈では、読まないメモを未整理・失敗に並べない', async () => {
+  const { config } = await setup();
+  await addProject(config, { id: 'hub', title: '集約ツール' });
+  const memo = await capture(config, { source: 'cli', project: 'hub', text: '読まない控え', occurredAt: '2026-11-21T00:00:00Z' });
+  await setOrganizeSkip(config, { inputId: memo.inputId, action: 'skip', source: 'cli' });
+  const text = await context(config, 'hub');
+  expect(text).toContain('## 未整理・失敗\nなし');
+  expect(text).toContain('読まないメモ（本人が「読まなくてよい」としました）');
+});
+
+test('自動のやり直しは、新しいメモと本人が頼んだやり直しの後に回す', async () => {
+  const { config, saved } = await setup();
+  await organize(config, broken());
+  const fresh = await capture(config, { source: 'cli', text: '新しいメモ', occurredAt: '2026-11-21T00:00:00Z' });
+  config.organize.maxItemsPerRun = 1;
+  expect((await organize(config, new MockLlm(), { now: later(4) })).inputIds).toEqual([fresh.inputId]);
+  expect((await organize(config, new MockLlm(), { now: later(4) })).inputIds).toEqual([saved.inputId]);
 });
