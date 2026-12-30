@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
+import { isActionInput } from './action-inputs.js';
 import { assertNotMerged, readProjects } from './projects.js';
 import { ItemTargetError, ItemUnchangedError, UNASSIGNED_SCOPE, itemTargetMessage, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
 import type { HubConfig } from './types.js';
@@ -211,7 +212,8 @@ export function effectiveItemRecords<T extends ItemRecordLike>(records: T[], pro
       if (mine && !isCleared(mine)) byKey.set(item.key, mine);
       continue;
     }
-    const latest = own.has(item.key) ? undefined : detached.filter(r => same(r, item)).at(-1);
+    // 本人の行動は別の項目なので、同じ文面でも、行動に付けた記録（移した・文面を直した・片付けた後に残ったもの）をAIの行へ引き継がない。
+    const latest = own.has(item.key) ? undefined : detached.filter(r => !isActionInput(r.input_id) && same(r, item)).at(-1);
     const direct = active.get(item.key), carried = latest && !isCleared(latest) ? latest : undefined;
     if (direct ?? carried) byKey.set(item.key, (direct ?? carried)!);
   }

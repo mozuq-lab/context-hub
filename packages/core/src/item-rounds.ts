@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { ItemTargetError, activeResolutions, itemScopeSchema, itemSections, readItemResolutions, readNowItems, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
+import { isActionInput } from './action-inputs.js';
 import { OccurrenceError, assertRecordTarget, itemRecordScope, todayIn, type ItemOccurrence } from './item-schedules.js';
 import type { HubConfig } from './types.js';
 
@@ -64,7 +65,7 @@ type RoundItem = Pick<NowItem, 'key' | 'section' | 'text' | 'input_id' | 'action
  * 記録がこの項目のものか。期日の引き継ぎ（effectiveItemRecords）と同じく、同じ欄・同じ本文の記録は作業要約で根拠が変わっても同じ項目とし、
  * 本人が追加した行動は文面を直しても同じ行動とする。行動にした元の行・移した元の行動の記録は、置き場をまたいでも同じ行動のものとする
  * （「やることに確定」と行動の移動は、期日と繰り返しを写すが、回の記録は写さないため）。ほかの今の項目自身のキーの記録と、
- * 行動にした元の行（takenKeys）の記録は、本文が同じでもAIの行のものとしない。
+ * 本人の行動の記録（文面を直す前のもの）・行動にした元の行（takenKeys）の記録は、本文が同じでもAIの行のものとしない。
  */
 function belongs(r: RecordLike, scope: string, item: RoundItem, otherKeys: ReadonlySet<string>, takenKeys: ReadonlySet<string>): boolean {
   if (r.section !== item.section) return false;
@@ -74,7 +75,7 @@ function belongs(r: RecordLike, scope: string, item: RoundItem, otherKeys: Reado
   if (r.item_key === item.key) return true;
   if (otherKeys.has(r.item_key)) return false;
   if (item.action !== undefined) return r.input_id === item.input_id || source;
-  return r.text === item.text && !takenKeys.has(r.item_key);
+  return r.text === item.text && !isActionInput(r.input_id) && !takenKeys.has(r.item_key);
 }
 /** 繰り返しの同一性（間隔と曜日）。毎月の日は期日から決まるので比べない。 */
 const repeatId = (r: { unit: string; every: number; weekdays?: number[] | null | undefined }) => `${r.unit}:${r.every}:${(r.weekdays ?? []).join(',')}`;
