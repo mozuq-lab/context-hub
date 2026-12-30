@@ -200,7 +200,7 @@ export interface GoalSummary {
   /** 期間中で、置いてから{@link GOAL_QUIET_DAYS}日以上たち、進行中の結んだプロジェクトがあり、どれも直近{@link GOAL_QUIET_DAYS}日動いていない。 */ quiet: boolean;
 }
 /**
- * 目標ごとのまとめ（モデルは使わない）。activityはプロジェクトの最後に動いた日時（NOWの最終根拠と定例の完了の新しいほう。なければundefined）。
+ * 目標ごとのまとめ（モデルは使わない）。activityはプロジェクトの最後に動いた日時（NOWの最終根拠・定例の完了・項目の完了・現在地の記入の最も新しいもの。なければundefined）。
  * 休止・完了したプロジェクトは結んだまま、動きの数からは外す。
  */
 export function goalSummaries(goals: readonly Goal[], projects: readonly Project[], activity: ReadonlyMap<string, string | undefined>, clock: Date, rule: DayRule): GoalSummary[] {

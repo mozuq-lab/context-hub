@@ -25,6 +25,9 @@ test('HOMEに進行中のプロジェクトの次の一手を最近動いた順�
  }
  await organize(config,new MockLlm());
  await setProjectStatus(config,{projectId:'rest',status:'paused',expectedHash:hash((await vault.read('10_projects/rest/project.md'))!),source:'cli'});
+ const order=(text:string)=>['別のアプリ](10_projects/side/NOW.md)','集約ツール](10_projects/hub/NOW.md)'].map(t=>text.indexOf(t,text.indexOf('## 次の一手（進行中のプロジェクト）')));
+ await rebuildDashboard(config,{now:new Date('2026-11-03T00:00:00Z')});
+ const[side,hub]=order((await vault.read('HOME.md'))!);expect(side!).toBeLessThan(hub!);
  const first=(await readNowItems(vault,'hub'))!.items[0]!;
  await setItemResolution(config,{projectId:'hub',itemKey:first.key,action:'resolve',source:'cli'});
  await rebuildDashboard(config,{now:new Date('2026-11-03T00:00:00Z')});
@@ -32,7 +35,8 @@ test('HOMEに進行中のプロジェクトの次の一手を最近動いた順�
  // 行動につながる次の一手は、プロジェクトの一覧より前に置く。
  expect(start).toBeGreaterThan(0);expect(start).toBeLessThan(home.indexOf('## プロジェクト一覧'));
  expect(section).toContain('プロジェクトごとに3件まで');
- expect(section.indexOf('[別のアプリ](10_projects/side/NOW.md)')).toBeLessThan(section.indexOf('[集約ツール](10_projects/hub/NOW.md)'));
+ // 項目を完了にしたプロジェクトは、いま動いたものとして先に並ぶ。
+ expect(section.indexOf('[集約ツール](10_projects/hub/NOW.md)')).toBeLessThan(section.indexOf('[別のアプリ](10_projects/side/NOW.md)'));
  expect(section).toContain('  - 設定画面を作る');
  // HTMLコメントの開始は無害化し、以降の行を隠さない。
  expect(section).toContain('  - &lt;!--記法を使う');
@@ -51,11 +55,11 @@ test('HOMEに進行中のプロジェクトの次の一手を最近動いた順�
  expect(broken).toContain('NOW項目の記録を読めないプロジェクト: 別のアプリ');
  // 旧版のNOWで項目一覧がない場合も「次の一手なし」とは書かない。
  const{rm:remove}=await import('node:fs/promises');await remove(`${config.vaultPath}/90_system/now-items/side.json`,{force:true});
- await rebuildDashboard(config,{now:new Date('2026-11-20T00:00:00Z')});
+ await rebuildDashboard(config,{now:new Date(Date.now()+20*86_400_000)});
  const old=(await vault.read('HOME.md'))!;
  expect(old).toContain('NOW項目の記録を読めないプロジェクト: 別のアプリ（cycleを実行するか、失敗と競合を確認してください）');
  expect(old).not.toContain('[NOW項目の記録が不正です]');
- // 最終根拠から14日を超えた進行中のプロジェクトにも載せ、停滞と示す。
+ // 最後に動いて（項目の完了）から14日を超えた進行中のプロジェクトにも載せ、停滞と示す。
  expect(old).toContain('- [集約ツール](10_projects/hub/NOW.md)（停滞）');
 });
 test('進行中のプロジェクトがなければ次の一手の節を出さない',async()=>{

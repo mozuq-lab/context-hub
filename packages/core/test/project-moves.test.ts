@@ -10,7 +10,7 @@ import { rebuildDashboard } from '../src/dashboard.js';
 import { parseMarkdown } from '../src/storage.js';
 import { readItemResolutions, readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { readProjectCurrents, setProjectCurrent } from '../src/project-current.js';
-import { nowActivityOutdated, projectActivity, rebuildNow } from '../src/views.js';
+import { nowActivitiesOutdated, projectActivity, rebuildNow } from '../src/views.js';
 import { buildWeeklyReview, weeklyReviewDigestLines } from '../src/weekly-review.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -46,7 +46,7 @@ test('次の一手を完了にすると動いたものとして数え、未解�
   expect(text).toMatch(/最終根拠: .+（30日前） \/ 項目の完了: .+（0日前）/);
   // 14日を過ぎれば、完了した日から数えて停滞に戻る。
   const later = new Date(clock.getTime() + 20 * DAY);
-  expect(weeklyReviewDigestLines(await buildWeeklyReview(config, vault, later), later, config.timezone).join('\n')).toMatch(/（項目の完了から(19|20)日）/);
+  expect(weeklyReviewDigestLines(await buildWeeklyReview(config, vault, later), later, config).join('\n')).toMatch(/（項目の完了から(19|20)日）/);
   await setItemResolution(config, { projectId: 'hub', itemKey: key('請求書を出す'), action: 'reopen', source: 'cli' });
   expect(await meta()).not.toHaveProperty('last_moved_at');
   expect((await row()).stale).toBe(true);
@@ -69,7 +69,7 @@ test('前の版で作ったNOWは、cycleで1回だけ作り直して欄を足�
   await setItemResolution(config, { projectId: 'hub', itemKey: key('請求書を出す'), action: 'resolve', source: 'cli' });
   await vault.write(path, (await vault.read(path))!.replace(/^last_moved_(at|by): .*\n/gm, ''));
   expect(await meta()).not.toHaveProperty('last_moved_at');
-  expect(await nowActivityOutdated(vault, await readProjects(config), 'hub')).toBe(true);
+  expect([...await nowActivitiesOutdated(vault, await readProjects(config))]).toEqual(['hub']);
   await runCycle(config, new MockLlm());
   expect((await meta()).last_moved_by).toBe('done');
   const settled = await vault.read(path);
@@ -78,5 +78,5 @@ test('前の版で作ったNOWは、cycleで1回だけ作り直して欄を足�
   await capture(config, { source: 'cli', project: 'hub', text: '次の段取りを考えた', occurredAt: new Date(Date.now() + 60_000).toISOString() });
   await organize(config, new MockLlm()); await rebuildNow(config, 'hub');
   expect(await meta()).not.toHaveProperty('last_moved_at');
-  expect(await nowActivityOutdated(vault, await readProjects(config), 'hub')).toBe(false);
+  expect([...await nowActivitiesOutdated(vault, await readProjects(config))]).toEqual([]);
 });
