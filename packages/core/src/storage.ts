@@ -286,8 +286,13 @@ export class Vault {
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.size > maxBytes) throw new Error('受付ファイルの容量または種類が不正です');
-      const buffer = Buffer.alloc(maxBytes + 1); let size = 0;
-      while (size < buffer.length) {
+      // 小さなファイルのたびに上限の大きさを確保しない。読む間に大きくなったら、上限を超えたと分かるところまで広げる。
+      let buffer = Buffer.alloc(info.size + 1), size = 0;
+      for (;;) {
+        if (size === buffer.length) {
+          if (size > maxBytes) break;
+          buffer = Buffer.concat([buffer], Math.min(maxBytes + 1, buffer.length * 2));
+        }
         const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null);
         if (!bytesRead) break;
         size += bytesRead;

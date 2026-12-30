@@ -118,6 +118,33 @@ node packages/core/dist/cli.js --config "<設定ファイル>" ingest --watch
 
 常駐させる例は`examples/launchd/com.context-hub.intake-watch.plist`です。`__NODE_BIN__`・`__REPO_PATH__`・`__CONFIG_PATH__`・`__HOME__`を絶対パスへ、`__PATH__`を`node`と`openclaw`のあるフォルダーを含むPATH（例: `/opt/homebrew/bin:/usr/bin:/bin`。launchdは端末のPATHを引き継ぎません）へ置き換え、問いに答えさせないなら`--answer`の行を消し、`plutil -lint`で確かめてから登録します。更新ツールを使っている場合は、[運用設定の`launchd.intakeWatchPlist`](deployment.md#1-一度だけ設定する)にもこのplistを書きます（書かないと、更新中も見張りが動き続けます）。
 
+### ファイル同期を使えない端末から読み書きする窓口（任意・試作）
+
+iPadのように、Syncthingなどのファイル同期を動かし続けられない端末のために、アプリがHTTPで読み書きする窓口を足せます。
+アプリは読んだ記録を端末に写して持ち、圏外で書いたメモは端末に預かって、つながったときに送ります。
+
+```sh
+node packages/core/dist/cli.js --config "<設定ファイル>" app-server token
+node packages/core/dist/cli.js --config "<設定ファイル>" app-server run
+```
+
+- `app-server token`は、アプリに入れる合鍵を作って1回だけ表示します。Mac miniにはSHA-256だけを状態ディレクトリの`app-server.json`に残します。もう一度実行すると新しい合鍵になり、前の合鍵はすぐ使えなくなります（端末をなくしたときも、これで止められます）。Vaultの場所を変えると窓口は断るようになるので、合鍵を作り直してつなぎ直します。つなぎ直すと別のVaultとして扱うので、場所を変える前に、端末に送っていないものが残っていないことを確かめてください。
+- `app-server run`は、このMacの中（`127.0.0.1:8787`。`--port`で変えられます）だけで待ち受けます。ほかの端末からは、[Tailscale Serve](https://tailscale.com/kb/1312/serve)のような、自分の端末だけが通れる暗号化された経路を通します。**Tailscale Funnelやルーターのポート開放で、インターネットへ公開しないでください。**
+
+```sh
+tailscale serve --bg 8787
+tailscale serve status
+```
+
+- `tailscale serve status`に出る`https://<Macの名前>.<tailnetの名前>.ts.net`を、アプリの「Mac miniにつなぐ」に合鍵と一緒に入れます。端末にもTailscaleを入れ、同じtailnetに入れておきます。
+- 窓口でできるのは、アプリが読む記録（`05_files`などを除く`.md`・`.json`）を読む、依頼を`Input/`に1件置く、まだ受け付けていない依頼を取り下げる、の3つだけです。原文・生成物は書きません。モデルも呼びません。
+- 置いた依頼は、同期で届いた依頼と同じく`ingest`・`cycle`が受け付けます。早く受け取らせるには、上の見張り（`ingest --watch`）を併せて動かします。
+- 端末には記録の写しが残ります。合鍵を持つ端末は、アプリが読む記録をすべて読めます。合鍵は端末1台分だけで、端末ごとには分けられません。
+- 試作のため、添えたファイル（`05_files`）の読み書きにはまだ対応していません。
+- 受け付けた要求の内容は記録に残しません。失敗した理由だけを1行のJSONで標準出力へ書きます（同じ失敗は1時間に1回だけ）。
+
+常駐させる例は`examples/launchd/com.context-hub.app-server.plist`です。置き換える場所と確かめ方は、上の見張りの例と同じです。更新ツールはまだこの窓口を止めたり動かし直したりしません。本体を更新した後は、`launchctl kickstart -k gui/$(id -u)/com.context-hub.app-server`で動かし直してください（それまでは前の版のまま動きます）。
+
 ### launchdの例
 
 launchdの例は`examples/launchd/`にあります。`__HOME__`、`__REPO_PATH__`、`__SYNCTHING_BIN__`、`__SYNCTHING_PROFILE_PATH__`を実際の絶対パスへ置換し、既存プロファイルや端末IDを確認してから使用します。バックアップ用の`__VAULT_PATH__`と`__BACKUP_DIR__`は、手動バックアップで確認した同じVault・保存先にします。EnvironmentVariablesの保持日数も確認します。バックアップを暗号化する場合は、`CTX_BACKUP_AGE_RECIPIENTS`と`CTX_BACKUP_AGE`を追加します（[バックアップを暗号化する](operations.md#バックアップを暗号化する任意)）。バックアップを定期的に確かめる`com.context-hub.backup-verify.plist`は、`__NODE_BIN__`（Node.js 24の絶対パス）と`__CONFIG_PATH__`（設定ファイルの絶対パス）も置換し、設定の`backup.dir`を同じ保存先にします。未展開のテンプレートをそのまま登録しないでください。

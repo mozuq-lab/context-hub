@@ -58,6 +58,7 @@ Commands:
                                        --retry-failedと違い、選んだ1件だけを対象にし、organize.maxAttemptsには縛られない
   skip-organize [options] <input-id>   整理（AIの読み取り）に失敗したか、まだ整理していないメモ1件に「読まなくてよい」の印を付ける（メモは残り、検索や記録に聞くではこれまでどおり使う）
   ingest [options]                     同期受付ファイルを正式保存
+  app-server                           ファイル同期を使えない端末（iPadなど）のアプリが、記録を読み、依頼を送る窓口（試作）
   intake                               受け付けた依頼の手入れ（アプリの読取の上限に近づかないよう、古い依頼をまとめる）
   digest [options]                     直近の期間のふりかえりREVIEW.mdを生成
   dashboard                            プロジェクト一覧と処理状況のHOMEを生成
@@ -107,6 +108,34 @@ Options:
   --research                このメモを調べてまとめるの依頼にもする（省くとメモの最初の「調べて:」などの印で見分ける。本体で有効なときだけ）
   --no-research             最初に「調べて:」と書いても、調べてまとめるの依頼にしない
   -h, --help                display help for command
+",
+  "ctx app-server": "Usage: ctx app-server [options] [command]
+
+ファイル同期を使えない端末（iPadなど）のアプリが、記録を読み、依頼を送る窓口（試作）
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  token           アプリに入れる合鍵を新しく作って1回だけ表示する。前の合鍵は使えなくなる
+  run [options]   窓口を動かし続ける。このMacの中（127.0.0.1）だけで待ち受けるので、ほかの端末からはTailscale
+                  Serveなどを通す
+  help [command]  display help for command
+",
+  "ctx app-server run": "Usage: ctx app-server run [options]
+
+窓口を動かし続ける。このMacの中（127.0.0.1）だけで待ち受けるので、ほかの端末からはTailscale Serveなどを通す
+
+Options:
+  --port <番号>  待ち受けるポート（既定8787）
+  -h, --help   display help for command
+",
+  "ctx app-server token": "Usage: ctx app-server token [options]
+
+アプリに入れる合鍵を新しく作って1回だけ表示する。前の合鍵は使えなくなる
+
+Options:
+  -h, --help  display help for command
 ",
   "ctx approve": "Usage: ctx approve [options] <id>
 

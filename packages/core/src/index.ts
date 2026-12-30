@@ -19,6 +19,7 @@ export * from './project-proposals.js';
 export * from './project-proposal-groups.js';
 export * from './associations.js';
 export * from './intake.js';
+export * from './app-server.js';
 export * from './dashboard.js';
 export * from './cycle.js';
 export * from './run-status.js';
