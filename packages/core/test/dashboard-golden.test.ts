@@ -34,6 +34,8 @@ function normalize(text: string): string {
     .replace(/(?<![A-Z])[A-Z]+-[0-9A-HJKMNP-TV-Z]{26}(?![0-9A-Z])/g, '<ID>')
     .replace(/\bREQ-[0-9a-f]{32}\b/g, '<REQ>')
     .replace(/\b[0-9a-f]{64}\b/g, '<HASH>')
+    // 項目を片付けた日時は実際の時計で付く。
+    .replace(/(項目の完了: )\d{4}-\d{2}-\d{2} \d{2}:\d{2}（\d+日前）/g, '$1<TIME>')
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, '<TIME>');
 }
 

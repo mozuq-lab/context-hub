@@ -10,7 +10,7 @@ import { rebuildPeople,type PeopleWrite } from './people.js';
 import { rebuildTags,type TagsWrite } from './tags.js';
 import { nowItemsPath } from './item-resolutions.js';
 import { readProjects,inspectProjects } from './projects.js';
-import { nowOccurrenceOutdated,nowOutcomeOutdated,projectCurrentsOutdated,rebuildNow } from './views.js';
+import { nowActivityOutdated,nowOutcomeOutdated,projectCurrentsOutdated,rebuildNow } from './views.js';
 import { runSynthesis,type SynthesisOutcome } from './synthesis.js';
 import { applyFoldsOnce,runItemDedupe,type DedupeOutcome } from './item-dedupe.js';
 import { answerPending,type AnswerPendingResult } from './ask.js';
@@ -90,10 +90,10 @@ async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extr
  if(options.dryRun)return{intake,organize:organized,dryRun:true};
  // 旧版で生成したNOWには項目一覧がないため、一覧のないプロジェクトだけNOWを作り直す。
  const vault=new Vault(config);
- // 望む結果を手で書き換えたプロジェクトと、定例の回を最後に完了した日時がNOWと合わないプロジェクト（その欄を書く前の版のNOW）も作り直す（モデルは呼ばない）。
+ // 望む結果を手で書き換えたプロジェクトと、定例の回・項目を最後に完了した日時や現在地を書いた日時がNOWと合わないプロジェクト（その欄を書く前の版のNOW）も作り直す（モデルは呼ばない）。
  const nowProjects=await readProjects(config),currentsOutdated=await projectCurrentsOutdated(vault,nowProjects);
  for(const project of nowProjects)if(currentsOutdated.has(project.id))await rebuildNow(config,project.id);
- else if(await vault.read(`10_projects/${project.id}/NOW.md`)!==undefined&&(await vault.read(nowItemsPath(project.id))===undefined||await nowOutcomeOutdated(vault,project)||await nowOccurrenceOutdated(vault,project.id)))await rebuildNow(config,project.id);
+ else if(await vault.read(`10_projects/${project.id}/NOW.md`)!==undefined&&(await vault.read(nowItemsPath(project.id))===undefined||await nowOutcomeOutdated(vault,project)||await nowActivityOutdated(vault,nowProjects,project.id)))await rebuildNow(config,project.id);
  // ほぼ同じ行のまとめ。まとめを知らない版で作ったNOWを1回だけ作り直し（同じ文面のまとめ）、新しい行があれば言い換えをモデルに判定させる。
  // 一覧の作り直しの後・HOMEの生成の前に行う。失敗してもcycleは止めない（見せた記録を残さず、次の回にもう一度渡す）。
  let dedupe:CycleResult['dedupe'];

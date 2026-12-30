@@ -197,7 +197,7 @@ test('定例の回を完了しているプロジェクトは、新しいメモ�
   const meta = async () => parseMarkdown((await vault.read('10_projects/hub/NOW.md'))!).meta;
   const stale = async () => (await buildWeeklyReview(config, vault, clock)).projects.find(p => p.project_id === 'hub')!.stale;
   await rebuildDashboard(config, { now: clock });
-  expect(await home(vault)).toContain('## 停滞しているプロジェクト（1件）\n最終根拠から14日を超えて新しい入力がなく、その間に定例の完了もない進行中のプロジェクトです。');
+  expect(await home(vault)).toContain('## 停滞しているプロジェクト（1件）\n最終根拠から14日を超えて新しい入力がなく、その間に項目の完了・定例の完了・現在地の記入もない進行中のプロジェクトです。');
   expect(await stale()).toBe(true);
   // 定例を使っていないプロジェクトのNOWには、欄を足さない。
   expect(await meta()).not.toHaveProperty('last_occurrence_at');

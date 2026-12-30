@@ -448,8 +448,11 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   // 定例の回を最後に完了した日時。メモを書かずに定例をこなしているプロジェクトを、HOME・週次レビュー・アプリが「停滞」としないために載せる。
   // 完了した回のないプロジェクトには載せない（定例を使っていないプロジェクトのNOWを書き換えない）。見送りは数えない。統合元の回は、読み替えで統合先のものとして数える。
   const lastOccurrence = await lastOccurrenceAt(vault, projectId);
-  const { last_occurrence_at: _previousOccurrence, ...keptMeta } = oldMeta;
-  const meta = { ...keptMeta, schema_version: 1, project: projectId, generated_by: { model: 'deterministic-writer', prompt_version: 1 }, generated_at: generatedAt, last_evidence_at: [...evidence.map(e => e.input.occurred_at), ...actions.map(u => u.chain.root.occurred_at)].sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null, input_ids: [...evidence.map(({ input }) => input.id), ...actions.map(u => u.chain.root.id)], verified: false, generated_hash: `sha256:${hash(auto)}`, ...(lastOccurrence ? { last_occurrence_at: lastOccurrence } : {}) };
+  const { last_occurrence_at: _previousOccurrence, last_moved_at: _previousMoved, last_moved_by: _previousMovedBy, ...keptMeta } = oldMeta;
+  const lastEvidence = [...evidence.map(e => e.input.occurred_at), ...actions.map(u => u.chain.root.occurred_at)].sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null;
+  // 項目を片付けた・現在地を書いた日時が、最終根拠と定例の完了より新しいときだけ載せる（ほかのプロジェクトのNOWを書き換えない）。
+  const personMove = newerMove(await lastPersonMove(vault, projects, projectId), lastEvidence, lastOccurrence);
+  const meta = { ...keptMeta, schema_version: 1, project: projectId, generated_by: { model: 'deterministic-writer', prompt_version: 1 }, generated_at: generatedAt, last_evidence_at: lastEvidence, input_ids: [...evidence.map(({ input }) => input.id), ...actions.map(u => u.chain.root.id)], verified: false, generated_hash: `sha256:${hash(auto)}`, ...(lastOccurrence ? { last_occurrence_at: lastOccurrence } : {}), ...(personMove ? { last_moved_at: personMove.at, last_moved_by: personMove.by } : {}) };
   const content = markdown(meta, `${before}${autoStart}${auto}${autoEnd}${after}`);
   if (conflict) return { path: relative, conflict: await stashConflictLocked(vault, `NOW.${projectId}`, content) };
   await vault.write(relative, content);
@@ -511,32 +514,50 @@ export async function projectCurrentsOutdated(vault: Vault, projects: Project[])
 async function lastOccurrenceAt(vault: Vault, projectId: string): Promise<string | undefined> {
   return (await readItemOccurrences(vault)).records.filter(o => o.action === 'done' && o.project_id === projectId).map(o => o.created_at).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
 }
+/** メモ・行動の追加・定例のほかに、本人がプロジェクトを動かした日時。done: 項目を完了・解決にした / current: 現在地を書いた。 */
+export interface PersonMove { at: string; by: 'done' | 'current' }
 /**
- * NOWのlast_occurrence_atが、定例の回の記録と合っていないか。この欄を書く前の版で作ったNOW（更新前に回を完了したプロジェクト）を
+ * 項目の完了・解決か、現在地の記入の新しいほう。取り消した完了（未解決に戻した）・誤りとして外した項目・下げた現在地は数えない。
+ * 統合元の記録は統合先のものとして読み替える。読めない記録はHOMEとdoctorで示し、ここでは数えない。
+ */
+async function lastPersonMove(vault: Vault, projects: Project[], projectId: string): Promise<PersonMove | undefined> {
+  const moves: PersonMove[] = [];
+  try { for (const r of activeResolutions(await readItemResolutions(vault), projectId).values()) if (r.action === 'resolve') moves.push({ at: r.created_at, by: 'done' }); } catch { /* 上のとおり。 */ }
+  try { const current = effectiveProjectCurrent((await readProjectCurrents(vault)).records, projects, projectId); if (current) moves.push({ at: current.written_at, by: 'current' }); } catch { /* 上のとおり。 */ }
+  return moves.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
+}
+const newerMove = (move: PersonMove | undefined, ...others: (string | null | undefined)[]): PersonMove | undefined => move && others.every(at => !at || Date.parse(move.at) > Date.parse(at)) ? move : undefined;
+/**
+ * NOWのlast_occurrence_at・last_moved_atが、定例の回・項目の完了・現在地の記録と合っていないか。この欄を書く前の版で作ったNOW（更新前に回を完了したプロジェクト）を
  * cycleで作り直し、次の回を完了するまで「停滞」と出続けないようにする。統合・取り消しで読み替えが変わったときも合わせる。
  * 自動領域が手で変えられたNOWは対象にしない（{@link nowOutcomeOutdated}と同じ）。
  */
-export async function nowOccurrenceOutdated(vault: Vault, projectId: string): Promise<boolean> {
+export async function nowActivityOutdated(vault: Vault, projects: Project[], projectId: string): Promise<boolean> {
   const raw = await vault.read(`10_projects/${projectId}/NOW.md`); if (raw === undefined) return false;
   try {
     const parsed = parseMarkdown(raw), region = autoRegion(parsed.text);
     if (!region || parsed.meta.generated_hash !== `sha256:${hash(region.auto)}`) return false;
-    const written = parsed.meta.last_occurrence_at;
-    return (typeof written === 'string' ? written : undefined) !== await lastOccurrenceAt(vault, projectId);
+    const { last_evidence_at: evidence, last_occurrence_at: written, last_moved_at: movedAt } = parsed.meta, occurrence = await lastOccurrenceAt(vault, projectId);
+    const moved = newerMove(await lastPersonMove(vault, projects, projectId), typeof evidence === 'string' ? evidence : undefined, occurrence);
+    return (typeof written === 'string' ? written : undefined) !== occurrence || (typeof movedAt === 'string' ? movedAt : undefined) !== moved?.at;
   } catch { return false; }
 }
 /**
- * プロジェクトが最後に動いた日時（NOW.mdから読む）。evidenceは最終根拠、occurrenceは定例の回を最後に完了した日時、latestは新しいほう。
- * 「停滞」と「最近動いた順」はlatestで判断する（メモを書かずに定例をこなしているプロジェクトを止まっているとしない）。未生成・解析不能なら空。
+ * プロジェクトが最後に動いた日時（NOW.mdから読む）。evidenceは最終根拠、occurrenceは定例の回を最後に完了した日時、movedは項目の完了・現在地の記入の日時（evidence・occurrenceより新しいときだけ）、latestは最も新しいもの。
+ * 「停滞」と「最近動いた順」はlatestで判断する（メモを書かずに項目や定例を片付けているプロジェクトを止まっているとしない）。未生成・解析不能なら空。
  */
-export async function projectActivity(vault: Vault, projectId: string): Promise<{ evidence?: string; occurrence?: string; latest?: string }> {
+export async function projectActivity(vault: Vault, projectId: string): Promise<{ evidence?: string; occurrence?: string; moved?: PersonMove; latest?: string }> {
   const raw = await vault.read(`10_projects/${projectId}/NOW.md`); if (raw === undefined) return {};
   try {
     const meta = parseMarkdown(raw).meta, time = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined;
-    const evidence = time(meta.last_evidence_at), occurrence = time(meta.last_occurrence_at), latest = evidence && occurrence ? (Date.parse(occurrence) > Date.parse(evidence) ? occurrence : evidence) : evidence ?? occurrence;
-    return { ...(evidence ? { evidence } : {}), ...(occurrence ? { occurrence } : {}), ...(latest ? { latest } : {}) };
+    const evidence = time(meta.last_evidence_at), occurrence = time(meta.last_occurrence_at), movedAt = time(meta.last_moved_at);
+    const moved = movedAt && (meta.last_moved_by === 'done' || meta.last_moved_by === 'current') ? { at: movedAt, by: meta.last_moved_by } as PersonMove : undefined;
+    const latest = [evidence, occurrence, moved?.at].filter((x): x is string => x !== undefined).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+    return { ...(evidence ? { evidence } : {}), ...(occurrence ? { occurrence } : {}), ...(moved ? { moved } : {}), ...(latest ? { latest } : {}) };
   } catch { return {}; }
 }
+/** 停滞の表示に添える、最後に動いたきっかけの名前。 */
+export const personMoveLabels: Record<PersonMove['by'], string> = { done: '項目の完了', current: '現在地の記入' };
 /** NOW.mdの最終根拠日時。未生成・解析不能なら未定（HOME・ふりかえり・作業記録の下書きで共通）。 */
 export async function lastEvidenceAt(vault: Vault, projectId: string): Promise<string | undefined> { return (await projectActivity(vault, projectId)).evidence; }
 
