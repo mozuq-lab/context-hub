@@ -10240,6 +10240,139 @@
     },
     {
       "rule": "memo-research-match",
+      "name": "to-other",
+      "input": {
+        "text": "妻にUPSの選び方を調べてほしい"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "to-other-san",
+      "input": {
+        "text": "田中さんにUPSの選び方を調べてもらいたい"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "speaker",
+      "input": {
+        "text": "田中さん: UPSの選び方を調べてください"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "quote-line",
+      "input": {
+        "text": "メールの返事。\n> 見積もりの相場を調べて欲しい"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "to-ai",
+      "input": {
+        "text": "Claudeさんに UPSの選び方を調べてほしい"
+      },
+      "expected": {
+        "index": 18,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "from-other",
+      "input": {
+        "text": "妻に勧められたUPSを調べて欲しい"
+      },
+      "expected": {
+        "index": 11,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "other-then-own",
+      "input": {
+        "text": "田中さんに返事するので、UPSを調べて欲しい"
+      },
+      "expected": {
+        "index": 16,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "label",
+      "input": {
+        "text": "メモ: UPSの選び方を調べてください"
+      },
+      "expected": {
+        "index": 12,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "modifier",
+      "input": {
+        "text": "家族に合う保険を調べて欲しい"
+      },
+      "expected": {
+        "index": 8,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "modifier-before",
+      "input": {
+        "text": "業者に頼む前に雨漏りの直し方を調べて欲しい"
+      },
+      "expected": {
+        "index": 15,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "to-ai-inside",
+      "input": {
+        "text": "UPSの選び方をClaudeさんに調べてほしい"
+      },
+      "expected": {
+        "index": 17,
+        "length": 6
+      }
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "vocative",
+      "input": {
+        "text": "部長、UPSの選び方を調べてください"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "mention",
+      "input": {
+        "text": "@tanaka UPSの選び方を調べてください"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
+      "name": "salutation",
+      "input": {
+        "text": "田中さんへ\nUPSの選び方を調べてください"
+      },
+      "expected": null
+    },
+    {
+      "rule": "memo-research-match",
       "name": "reported-then-own",
       "input": {
         "text": "調べてほしいと言われた件。UPSの選び方を調べて欲しい"
@@ -10945,6 +11078,54 @@
         }
       },
       "expected": "それはさておき、UPSの寿命を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-dismiss",
+      "input": {
+        "text": "通院した。\n\nその件とは別に、UPSの寿命を調べて欲しい",
+        "match": {
+          "index": 22,
+          "length": 6
+        }
+      },
+      "expected": "その件とは別に、UPSの寿命を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-guchi",
+      "input": {
+        "text": "通院した。\n\n以上は愚痴です。UPSの寿命を調べて欲しい",
+        "match": {
+          "index": 22,
+          "length": 6
+        }
+      },
+      "expected": "以上は愚痴です。UPSの寿命を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "not-pointer-guchi-comma",
+      "input": {
+        "text": "通院した。\n\n以上、愚痴でした。UPSの寿命を調べて欲しい",
+        "match": {
+          "index": 23,
+          "length": 6
+        }
+      },
+      "expected": "以上、愚痴でした。UPSの寿命を調べて欲しい"
+    },
+    {
+      "rule": "memo-research-question",
+      "name": "pointer-mou-sukoshi",
+      "input": {
+        "text": "記事 https://example.com/a\n\nこの件はもう少し詳しく調べて欲しい",
+        "match": {
+          "index": 37,
+          "length": 6
+        }
+      },
+      "expected": "記事 https://example.com/a\n\nこの件はもう少し詳しく調べて欲しい"
     },
     {
       "rule": "memo-research-question",

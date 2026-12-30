@@ -403,7 +403,9 @@ export async function requestResearchLocked(config: HubConfig, vault: Vault, req
   if (request.sourceEventId) {
     const previous = records.find(r => r.source === request.source && r.source_event_id === request.sourceEventId);
     if (previous) {
-      if (previous.question !== request.question || previous.project !== (request.project ?? null) || previous.use_records !== useRecords) throw new Error('同じ受付IDで別の依頼が記録されています');
+      // 問いは伏せ字にしてから比べる（メモから頼んだ依頼は伏せ字にした文を記録する。伏せ字の設定を変えた後や、伏せ字にする前の記録とも比べられるように）。
+      const secrets = secretSettings(config), hide = (text: string) => secrets.enabled ? redactText(text, secrets).text : text;
+      if (hide(previous.question) !== hide(request.question) || previous.project !== (request.project ?? null) || previous.use_records !== useRecords) throw new Error('同じ受付IDで別の依頼が記録されています');
       return { researchId: previous.id, deduped: true };
     }
   }
@@ -474,7 +476,8 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
         const memo = await memoNow(fromMemo);
         if (memo?.corrected) {
           const { memoResearchRequest } = await import('./research-memo.js');
-          if (memoResearchRequest(config, memo.root) === record.question) {
+          const secrets = secretSettings(config), hide = (text: string) => secrets.enabled ? redactText(text, secrets).text : text;
+          if (memoResearchRequest(config, memo.root) === hide(record.question)) {
             const question = memoResearchRequest(config, { ...memo.root, text: memo.latest });
             if (question === undefined) { await close('cancelled'); continue; }
             if (question !== record.question) {

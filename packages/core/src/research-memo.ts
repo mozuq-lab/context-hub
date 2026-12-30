@@ -1,4 +1,5 @@
 import { RESEARCH_QUESTION_CHARS, requestResearchLocked, researchSettings } from './research.js';
+import { redactText, secretSettings } from './secrets.js';
 import type { Vault } from './storage.js';
 import type { HubConfig } from './types.js';
 
@@ -50,6 +51,32 @@ function quoted(text: string, index: number): boolean {
   const open = (o: string, c: string) => before.split(o).length - before.split(c).length > 0;
   return open('「', '」') || open('『', '』') || open('“', '”') || ((before.match(/"/g)?.length ?? 0) % 2 === 1);
 }
+/** 人を表す語（家族・仕事の相手・「〜さん」など）。AIの名前（「Claudeさん」）は後で外す。 */
+const PERSON = String.raw`(?:妻|夫|嫁|旦那|母|父|親|息子|娘|子供|子ども|兄|弟|姉|妹|家族|上司|部下|同僚|先輩|後輩|友達|友人|彼氏|彼女|担当者?|業者|[^\s:：、。,「」]{0,12}?(?:さん|くん|君|ちゃん|様|さま|氏|先生|部長|課長|社長|係長|主任))`;
+/** AIの名前（呼び方を付けたものも）で終わるか。「ねえClaudeさん」「UPSの選び方をClaudeさん」のように前に語が付いても、AIへの頼みとみなす。 */
+const AI_NAME = /(?:Claude|クロード|AI|ＡＩ|ChatGPT|Codex|Gemini|Copilot|OpenClaw|エージェント|アシスタント)(?:さん|くん|君|ちゃん|様|さま)?$/i;
+/** 行の頭の「田中さん: 」（人の発言を写したもの）と、呼びかけ「田中さん、」「部長、」「@tanaka 」。 */
+const SPEAKER = new RegExp(String.raw`^\s*(${PERSON})\s*[:：、,]`, 'u');
+const MENTION = /^\s*[@＠]([\w.-]+)/u;
+/** メモの最初の行が宛名だけ（「田中さんへ」「田中様」）か。 */
+const SALUTATION = new RegExp(String.raw`^\s*(${PERSON})\s*(?:へ)?\s*$`, 'u');
+/** 頼みの前の「妻に」「田中さんへ」（人に頼むこと）。「妻に勧められた」「上司に聞いた」のように人から受けたことを書いたものは外す。 */
+const ADDRESSEE = new RegExp(String.raw`(${PERSON})(?:に|へ)(?![つ関の])(?!(?:勧|薦|すすめ|聞|きい|訊|言われ|いわれ|教わ|おそわ|もらっ|貰っ|頼まれ|たのまれ))`, 'gu');
+/** 「人に」の後に述語が続き、人を修飾しているだけのもの（「家族に合う保険」「母に贈る花」「業者に頼む前に」「上司に報告するため」）。 */
+const MODIFIER = /[るうくすつぬむぶぐたいだ](?=[\p{Script=Han}\p{Script=Katakana}A-Za-z0-9Ａ-Ｚａ-ｚ０-９])|(?:ので|ため|前に|まえに|ように|までに|から)/u;
+const isAi = (name: string) => AI_NAME.test(name.trim());
+/** 頼みが本人からAIへの頼みでないか。引用の行（「> 」）、人の発言を写した行・人への呼びかけ（「田中さん: 」「部長、」「@tanaka」）、宛名で始まるメモ、人に頼む文（「妻に〜調べてほしい」）。 */
+function addressedToOthers(text: string, index: number): boolean {
+  const lineStart = text.lastIndexOf('\n', index - 1) + 1, line = text.slice(lineStart, index);
+  if (/^\s*[>＞]/.test(line)) return true;
+  const speaker = SPEAKER.exec(line) ?? MENTION.exec(line);
+  if (speaker && !isAi(speaker[1]!)) return true;
+  const firstLine = SALUTATION.exec(text.slice(0, Math.max(text.indexOf('\n'), 0)));
+  if (firstLine && !isAi(firstLine[1]!)) return true;
+  // 頼みと同じ文の、同じまとまり（「〜ので、」「〜けど、」の後）だけを見る（「田中さんに返事するので、UPSを調べて」は本人の頼み）。
+  const sentence = line.slice(Math.max(line.search(/[^。．.!！?？]*$/), 0)).replace(/^.*(?:ので|から|ため|けど|けれど|が|前に|ように)[、,]/u, '');
+  return [...sentence.matchAll(ADDRESSEE)].some(m => !isAi(m[1]!) && !MODIFIER.test(sentence.slice(m.index + m[0].length)));
+}
 /** メモの最初に書いた「調べて:」「調べて」＋改行・「【調べて】」「#調べて」。 */
 const HEAD = /^\s*(?:(?:調べて|しらべて)[ \t]*(?:[:：]|\r?\n)|【(?:調べて|しらべて)】|[#＃](?:調べて|しらべて)(?=[\s:：]))/;
 /** 最後の行の終わりの「〜を調べて」「〜調べてまとめて」。箇条書きの行と、時を書いた行（「あとで調べて」「明日続きを調べて」のような自分用の覚え書き）は外す。 */
@@ -64,12 +91,12 @@ export function memoResearchMatch(text: string): { index: number; length: number
   const pattern = new RegExp(REQUEST_SOURCE, 'g');
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const after = match.index + match[0].length;
-    if (!quoted(text, match.index) && !NOT_REQUEST.test(text.slice(after, after + 32))) return { index: match.index, length: match[0].length };
+    if (!quoted(text, match.index) && !addressedToOthers(text, match.index) && !NOT_REQUEST.test(text.slice(after, after + 32))) return { index: match.index, length: match[0].length };
   }
   const trimmed = text.replace(/\s+$/, ''), lastStart = trimmed.lastIndexOf('\n') + 1, last = trimmed.slice(lastStart);
   if (BULLET.test(last) || SELF_NOTE.test(last)) return undefined;
   const tail = TAIL.exec(last);
-  return tail && !quoted(text, lastStart + tail.index) ? { index: lastStart + tail.index, length: tail[0].trimEnd().length } : undefined;
+  return tail && !quoted(text, lastStart + tail.index) && !addressedToOthers(text, lastStart + tail.index) ? { index: lastStart + tail.index, length: tail[0].trimEnd().length } : undefined;
 }
 
 /** 頼みの言い方・指示語・つなぎの語を除いて、調べる中身が残るか（「これ調べて」だけのメモは依頼にしない）。 */
@@ -89,6 +116,8 @@ const POINTED = '(?:記事|ページ|リンク|URL|ＵＲＬ|サイト|動画|�
  * 「それはさておき」は指す語ではない）。見落とすと頼みの段落だけを渡し、取り違えると無関係な段落まで渡すので、迷う形は数えない。
  */
 const POINTER = new RegExp(`^[\\s　]*(?:(?:これ|それ|あれ)ら?(?:について|に関して|に関する|に書いて|って|本当|ホント|の(?!よう)|を(?!機に)|$)|(?:この|その|あの|こちらの|そちらの|上の|下の|前の|先の|先ほどの|先程の|さっきの|直前の|前述の|上述の|上記の?|下記の?|以下の|以上の)\\s*${POINTED}|(?:上記|下記|以下|以上)(?:を|が|は|について|、|\\s|$))`, 'iu');
+/** 指す語の後の、指した先を外す言い方（「その件とは別に」「以上は愚痴です」「あの話はもういいので」「それはさておき」）。 */
+const DISMISS = /^[\s　]*\S{1,10}?(?:(?:とは|は)別(?:件|として|に[、,])|(?:は|、|,)\s*(?:愚痴|余談|独り言|ひとりごと|冗談)|とは関係な|とは無関係|は関係な|はもう(?:いい|大丈夫|解決|済)|は(?:解決|済ん|無視|終わり|おしまい)|はさておき|はともかく|は置いと|はおいと|は置いておいて|はいいので|はいいから|は気にしな|は忘れて(?!な))/u;
 /** 指す語が後の段落を指すか（「以下の」「下記の」「下の」）。 */
 const POINTS_BELOW = /^[\s　]*(?:以下|下記|下の)/u;
 const highSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff, lowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
@@ -116,7 +145,7 @@ export function memoResearchQuestion(text: string, match: { index: number; lengt
     if (body.length > RESEARCH_QUESTION_CHARS) return window(paragraph.index, paragraph.index + paragraph[0].length);
     // 頼みの段落にURLがあるときと、頼みの後に同じ段落の行が続くとき（「この記事を調べて」の次の行にURL、「以下の条件で」の次の行に箇条書き）は、
     // 指した先は段落の中にある。
-    const below = POINTS_BELOW.test(body), pointer = POINTER.test(body) && !body.includes('\n') && !/https?:\/\//i.test(body), subject = memoResearchHasSubject(body);
+    const below = POINTS_BELOW.test(body), pointer = POINTER.test(body) && !DISMISS.test(body) && !body.includes('\n') && !/https?:\/\//i.test(body), subject = memoResearchHasSubject(body);
     if (subject && !pointer) return body;
     // 段落に調べる中身がないときと、「これについて」「上の記事を」のようにほかの段落を指して頼んだときは、指した先もいるので、
     // すぐ前の段落（「以下の」「下記の」「下の」なら、すぐ後の段落）を足す。メモのほかの段落は渡さない。指す向きがある頼みは、その向きに段落がなければ
@@ -142,8 +171,10 @@ export interface MemoResearchInput {
   /** 出典。Vault向けの指示でAIが使う既定の出典（mac-agent）は、AIが書いたメモとみなす。 */ source?: string;
 }
 /** メモを調べものの依頼にするか。依頼にする文を返す。 */
-export function memoResearchRequest(config: Pick<HubConfig, 'research'>, memo: Omit<MemoResearchInput, 'inputId' | 'occurredAt' | 'project'>): string | undefined {
+export function memoResearchRequest(config: Pick<HubConfig, 'research' | 'privacy'>, given: Omit<MemoResearchInput, 'inputId' | 'occurredAt' | 'project'>): string | undefined {
   const settings = researchSettings(config);
+  // 秘密情報らしい文字列は、段落を選んで500文字に切る前に、メモ全体で伏せる（切れ目が秘密の値に当たっても、残りが平文で渡らないように）。
+  const secrets = secretSettings(config), memo = secrets.enabled ? { ...given, text: redactText(given.text, secrets).text } : given;
   if (!settings.enabled || settings.fromMemos === false || memo.research === false) return undefined;
   if (memo.reference === true || memo.meta?.research_id !== undefined || memo.meta?.capture_mode === 'guided') return undefined;
   if (memo.research === true) {
@@ -157,7 +188,8 @@ export function memoResearchRequest(config: Pick<HubConfig, 'research'>, memo: O
   const match = memoResearchMatch(memo.text);
   if (!match) return undefined;
   const question = memoResearchQuestion(memo.text, match);
-  return memoResearchHasSubject(question) ? question : undefined;
+  // 伏せ字（[伏せ字:APIキー]）は調べる中身に数えない。
+  return memoResearchHasSubject(question.replace(/\[伏せ字:[^\]]*\]/g, '')) ? question : undefined;
 }
 /** Writerロックを持つ呼び出し元（メモの保存）から使う。頼みのメモなら調べ待ちの依頼を記録し、その依頼IDを返す。 */
 export async function requestMemoResearchLocked(config: HubConfig, vault: Vault, memo: MemoResearchInput): Promise<string | undefined> {
