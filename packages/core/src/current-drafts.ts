@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { EffectiveInput } from './effective-inputs.js';
 import { PROMPT_DATA_MARKER } from './llm.js';
-import { localDate } from './happened.js';
+import { type DayRule, localDate } from './day-rule.js';
 import { nowText } from './markdown-text.js';
 import { mergedSources, projectIdSchema, readProjects } from './projects.js';
 import { lifecycleOf } from './project-status.js';
@@ -42,7 +42,7 @@ const draftSchema = z.object({
 export type CurrentDraft = z.infer<typeof draftSchema>;
 const stateSchema = z.object({
   schema_version: z.literal(1),
-  /** 最後にモデルを呼んだ回。runningのまま残っていれば、途中で止められた回。 */ attempt: z.object({ at, status: z.enum(['running', 'done', 'failed']) }).strict(),
+  /** 最後にモデルを呼んだ回。runningのまま残っていれば、途中で止められた回。resumedは、止められた回をやり直した回（やり直しは1回だけ）。 */ attempt: z.object({ at, status: z.enum(['running', 'done', 'failed']), resumed: z.literal(true).optional() }).strict(),
   /** プロジェクトごとの最後の下書き。 */ drafts: z.array(draftSchema),
   /** 下書きを書いた後、まだNOWを作り直していないプロジェクト（途中で止まったら次の回に作り直す）。 */ rebuild: z.array(projectIdSchema).optional(),
 }).strict();
@@ -58,9 +58,11 @@ const writeState = (vault: Vault, state: CurrentDraftState) => vault.write(curre
 /** 次にモデルを呼べる時刻。 */
 /** 間隔が空いたか。時計が進んでいたときの記録（先の日時）では待たない。 */
 const due = (state: CurrentDraftState | undefined, intervalDays: number, now: Date) => !state || nextCurrentDraftAt(state, intervalDays).getTime() <= now.getTime() || Date.parse(state.attempt.at) > now.getTime() + DAY;
-/** HOMEに示す、作れなかった回の日時と次に試す日時。途中で止められた回は、呼び出しが終わっているはずの時間を過ぎてから示す。次に試せる日を過ぎたら（渡すメモがなく試していないとき）示さない。 */
+/** 途中で止められ、まだやり直していない回か。整理のロックを取ってから確かめる（呼び出し中の回も同じ印なので）。 */
+const interrupted = (state: CurrentDraftState | undefined): boolean => state?.attempt.status === 'running' && !state.attempt.resumed;
+/** HOMEに示す、作れなかった回の日時と次に試す日時。途中で止められた回は次のcycleで1回やり直すので、やり直しも止められたときに、呼び出しが終わっているはずの時間を過ぎてから示す。次に試せる日を過ぎたら（渡すメモがなく試していないとき）示さない。 */
 export function failedCurrentDraft(state: CurrentDraftState | undefined, settings: CurrentDraftSettings, now = new Date()): { at: string; nextAt: string } | undefined {
-  if (!state || !settings.enabled || state.attempt.status === 'done' || due(state, settings.intervalDays, now)) return undefined;
+  if (!state || !settings.enabled || state.attempt.status === 'done' || interrupted(state) || due(state, settings.intervalDays, now)) return undefined;
   if (state.attempt.status === 'running' && now.getTime() - Date.parse(state.attempt.at) < settings.timeoutSec * 1000 + 5 * 60_000) return undefined;
   return { at: state.attempt.at, nextAt: nextCurrentDraftAt(state, settings.intervalDays).toISOString() };
 }
@@ -85,8 +87,8 @@ export function shownCurrentDraft(state: CurrentDraftState | undefined, projects
   return lines.length ? { created_at: draft.created_at, lines } : undefined;
 }
 /** NOWに載せる欄（出す下書きがなければ空）。refはもとのメモへのリンク。 */
-export function currentDraftSection(draft: ShownCurrentDraft | undefined, timezone: string, ref: (inputId: string) => string): string {
-  return draft ? `# 現在地の下書き（AIのまとめ・未確認）\n${localDate(draft.created_at, timezone)}に、メモからAIがまとめたもの。本人が書いた現在地ではありません。\n${draft.lines.map(l => `- ${nowText(l.text)} ← ${l.input_ids.map(ref).join('、')}`).join('\n')}\n\n` : '';
+export function currentDraftSection(draft: ShownCurrentDraft | undefined, rule: DayRule, ref: (inputId: string) => string): string {
+  return draft ? `# 現在地の下書き（AIのまとめ・未確認）\n${localDate(draft.created_at, rule)}に、メモからAIがまとめたもの。本人が書いた現在地ではありません。\n${draft.lines.map(l => `- ${nowText(l.text)} ← ${l.input_ids.map(ref).join('、')}`).join('\n')}\n\n` : '';
 }
 
 interface DraftMemo { inputId: string; latestId: string; date: string; text: string }
@@ -112,7 +114,7 @@ export async function selectDraftTargets(config: HubConfig, units: readonly Effe
     found.push({ project, last, basis, until: chosen.at(-1)!.chain.root.occurred_at, memos: chosen.map(({ chain, receipt }) => {
       // 訂正のあるメモと長いメモは、整理の要約で渡す。伏せ字は、切り詰める前に掛ける。
       const original = hide(chain.root.text.trim()), text = chain.revisions.length || [...original].length > CURRENT_DRAFT_MEMO_CHARS ? hide(receipt!.result!.summary) : original;
-      return { inputId: chain.root.id, latestId: chain.latest.id, date: localDate(chain.root.occurred_at, config.timezone), text: [...text].slice(0, CURRENT_DRAFT_MEMO_CHARS).join('') };
+      return { inputId: chain.root.id, latestId: chain.latest.id, date: localDate(chain.root.occurred_at, config), text: [...text].slice(0, CURRENT_DRAFT_MEMO_CHARS).join('') };
     }) });
   }
   return found.sort((a, b) => (a.last === b.last ? 0 : a.last - b.last) || Date.parse(b.until) - Date.parse(a.until) || a.project.id.localeCompare(b.project.id)).slice(0, CURRENT_DRAFT_PROJECTS).map(({ last: _last, ...target }) => target);
@@ -175,22 +177,23 @@ export async function runCurrentDrafts(config: HubConfig, llm: LlmClient, option
     }
     return none;
   }
-  if (!due(before, settings.intervalDays, now)) return none;
+  if (!interrupted(before) && !due(before, settings.intervalDays, now)) return none;
+  // 呼び出しの間は整理のロックを持つ。取れたのに「呼び出し中」のままの記録は、途中で止められた回と分かる。
+  return vault.withLock(() => draftLocked(config, vault, llm, settings, now), 'organize');
+}
+/** 整理のロックを持って、下書きを作る。 */
+async function draftLocked(config: HubConfig, vault: Vault, llm: LlmClient, settings: CurrentDraftSettings, now: Date): Promise<CurrentDraftOutcome> {
+  const none: CurrentDraftOutcome = { ran: false, projects: 0, drafted: 0 }, before = (await readCurrentDrafts(vault)).state, resumed = interrupted(before);
+  if (!resumed && !due(before, settings.intervalDays, now)) return none;
   const { readEffectiveInputs } = await import('./effective-inputs.js');
   const projects = await readProjects(config), currents = (await readProjectCurrents(vault)).records;
   let targets = await selectDraftTargets(config, await readEffectiveInputs(config), projects, currents, before);
   if (!targets.length) return none;
-  const today = localDate(now.toISOString(), config.timezone), secrets = secretSettings(config);
+  const today = localDate(now, config), secrets = secretSettings(config);
   const size = () => Buffer.byteLength(redactPrompt(buildCurrentDraftPrompt(targets, today), secrets).text, 'utf8');
   while (targets.length > 1 && size() > PROMPT_BUDGET_BYTES) targets = targets.slice(0, -1);
-  // 呼ぶ前に、この回を使ったことを記録する。途中で止められても、次のcycleで呼び出しを重ねない。
-  const claimed = await vault.withLock(async () => {
-    const latest = (await readCurrentDrafts(vault)).state;
-    if (!due(latest, settings.intervalDays, now)) return false;
-    await writeState(vault, { schema_version: 1, drafts: [], ...latest, attempt: { at: now.toISOString(), status: 'running' } });
-    return true;
-  });
-  if (!claimed) return none;
+  // 呼ぶ前に、この回を使ったことを記録する。途中で止められたら次のcycleで1回だけやり直し、それも止められたら次の間隔まで呼ばない。
+  await vault.withLock(async () => writeState(vault, { schema_version: 1, drafts: [], ...(await readCurrentDrafts(vault)).state, attempt: { at: now.toISOString(), status: 'running', ...(resumed ? { resumed: true as const } : {}) } }));
   const settle = async (status: 'done' | 'failed', drafts: CurrentDraft[]) => {
     await vault.withLock(async () => {
       const latest = (await readCurrentDrafts(vault)).state, ids = new Set(drafts.map(d => d.project_id)), known = new Set(projects.map(p => p.id));

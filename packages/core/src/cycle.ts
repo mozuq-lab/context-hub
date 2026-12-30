@@ -103,7 +103,7 @@ async function cycle(config:HubConfig,llm:LlmClient,options:OrganizeOptions,extr
  try{await applyFoldsOnce(config,extras.now);const done=await runItemDedupe(config,llm,extras.now?{now:extras.now}:{});if(done.ran)dedupe=done;}catch(error){dedupe={error:userFacingError(error)};}
  // メモの増えたプロジェクトの現在地の下書き。モデルを呼ぶのは週に1回まで。失敗してもcycleは止めない（次は間隔の後）。
  let currentDraft:CycleResult['currentDraft'];
- try{const done=await runCurrentDrafts(config,llm,extras.now?{now:extras.now}:{});if(done.ran)currentDraft=done;}catch(error){currentDraft={error:userFacingError(error)};}
+ try{const done=await patient(config,()=>runCurrentDrafts(config,llm,extras.now?{now:extras.now}:{}));if(done.ran)currentDraft=done;}catch(error){currentDraft={error:userFacingError(error)};}
  // 設定で有効にしたときだけ、間隔ごとに週次の統合を実行する。同じcycleのふりかえりとHOMEに出せるよう、整理の後・生成の前に行う。失敗してもcycleは止めない。
  let synthesis:CycleResult['synthesis'];
  if(config.synthesis.enabled)try{synthesis=await patient(config,()=>runSynthesis(config,extras.synthesisLlm??llm,{...(extras.now?{now:extras.now}:{}),retryFailed:options.retryFailed===true}));}catch(error){synthesis={error:userFacingError(error)};}

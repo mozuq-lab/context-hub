@@ -157,11 +157,26 @@ test('失敗した回も1回と数え、前の下書きを残す。cycleは止�
   expect((await runCycle(config, broken)).currentDraft).toBeUndefined();
   expect(broken.prompts).toHaveLength(1);
   // 実行中の回と、次に試せる日を過ぎた失敗は、作れなかったと示さない。
-  const settings = { enabled: true, intervalDays: 7, timeoutSec: 90 }, attempt = (status: 'running' | 'failed') => ({ schema_version: 1 as const, attempt: { at: at(0).toISOString(), status }, drafts: [] });
+  const settings = { enabled: true, intervalDays: 7, timeoutSec: 90 }, attempt = (status: 'running' | 'failed') => ({ schema_version: 1 as const, attempt: { at: at(0).toISOString(), status, ...(status === 'running' ? { resumed: true as const } : {}) }, drafts: [] });
   expect(failedCurrentDraft(attempt('running'), settings, at(0.001))).toBeUndefined();
   expect(failedCurrentDraft(attempt('running'), settings, at(0.1))).toBeDefined();
   expect(failedCurrentDraft(attempt('failed'), settings, at(6))).toEqual({ at: at(0).toISOString(), nextAt: at(7).toISOString() });
   expect(failedCurrentDraft(attempt('failed'), settings, at(7))).toBeUndefined();
+});
+
+test('途中で止められた回は次に1回だけやり直し、それも止められたら次の間隔まで呼ばない', async () => {
+  const { config, vault, memo, read, draft } = await fixture(), llm = new Recorder();
+  await memo('手順を書き始めた'); await memo('手順は半分まで'); await read();
+  const stopped = (resumed: boolean) => vault.write(currentDraftsPath, JSON.stringify({ schema_version: 1, attempt: { at: at(0).toISOString(), status: 'running', ...(resumed ? { resumed: true } : {}) }, drafts: [] }));
+  await stopped(true);
+  expect(await runCurrentDrafts(config, llm, { now: at(0.1) })).toMatchObject({ ran: false });
+  await stopped(false);
+  // 別の処理が呼び出している間（整理のロックを持っている間）は、止められた回と取り違えない。
+  await vault.withLock(() => expect(runCurrentDrafts(config, llm, { now: at(0.1) })).rejects.toThrow(), 'organize');
+  expect(llm.prompts).toHaveLength(0);
+  expect(await runCurrentDrafts(config, llm, { now: at(0.1) })).toMatchObject({ ran: true, status: 'done' });
+  expect((await draft())!.lines).toHaveLength(1);
+  expect(JSON.parse((await vault.read(currentDraftsPath))!).attempt).toEqual({ at: at(0.1).toISOString(), status: 'done' });
 });
 
 test('休止中のプロジェクト・資料のメモ・AIが書いたメモは渡さず、無効にすれば呼ばない', async () => {
