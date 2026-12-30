@@ -56,6 +56,7 @@ Commands:
   research-cancel <research-id>        調べ待ちの調べものの依頼（アプリや「調べて:」と書いたメモから頼んだもの）を取り消す。調べ始めた・調べ終えた依頼は取り消せない
   retry-organize [options] <input-id>  整理（AIの読み取り）に失敗したメモ1件のやり直しを頼み、次の整理（cycle）で1回だけ試す。organize
                                        --retry-failedと違い、選んだ1件だけを対象にし、organize.maxAttemptsには縛られない
+  skip-organize [options] <input-id>   整理（AIの読み取り）に失敗したか、まだ整理していないメモ1件に「読まなくてよい」の印を付ける（メモは残り、検索や記録に聞くではこれまでどおり使う）
   ingest [options]                     同期受付ファイルを正式保存
   intake                               受け付けた依頼の手入れ（アプリの読取の上限に近づかないよう、古い依頼をまとめる）
   digest [options]                     直近の期間のふりかえりREVIEW.mdを生成
@@ -1619,6 +1620,15 @@ Options:
   --note <text>  なぜ読み返すかのひとこと（1行80文字以内）
   --confirm      記録を確かめた本人による操作
   -h, --help     display help for command
+",
+  "ctx skip-organize": "Usage: ctx skip-organize [options] <input-id>
+
+整理（AIの読み取り）に失敗したか、まだ整理していないメモ1件に「読まなくてよい」の印を付ける（メモは残り、検索や記録に聞くではこれまでどおり使う）
+
+Options:
+  --undo      印を外し、次の整理（cycle）で1回読み取る
+  --confirm   メモを確認した本人による操作
+  -h, --help  display help for command
 ",
   "ctx someday": "Usage: ctx someday [options] [command]
 

@@ -13,7 +13,7 @@ import { registerPerson } from './commands/person.js';
 import { registerIdea } from './commands/idea.js';
 import { registerSomeday, registerWeeklyReview, registerFlow, registerDay } from './commands/reviews.js';
 import { registerConflict, registerBackup, registerDoctor } from './commands/maintenance.js';
-import { registerOrganize, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle } from './commands/processing.js';
+import { registerOrganize, registerRetryOrganize, registerSkipOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle } from './commands/processing.js';
 import { registerDecisions } from './commands/decisions.js';
 import { registerMemo } from './commands/memo.js';
 import { registerPeriod } from './commands/periods.js';
@@ -30,7 +30,7 @@ const commands: RegisterCommand[] = [
   registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerMemo, registerItem, registerDecisions,
   registerHistory, registerReferences, registerReference, registerRevisit, registerExcerpt, registerGit, registerPerson, registerIdea,
   registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerPeriod, registerConflict,
-  registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerResearchCancel, registerRetryOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
+  registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerResearchCancel, registerRetryOrganize, registerSkipOrganize, registerIngest, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
   registerRecent, registerPending, registerResume, registerContext, registerBundle,
   registerPolicies, registerPolicy, registerRetire, registerCandidates, registerApprove, registerReject, registerPropose, registerUndo,
   registerBackup, registerDoctor,

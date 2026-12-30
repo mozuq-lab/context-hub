@@ -157,6 +157,14 @@ if (features.answer_undo) {
   await cycle();
 } else skipped.add('answer-undo');
 
+// まだ読み取っていないメモに「読まなくてよい」の印を付ける（受け付けただけで、整理の前に印を付ける）。
+if (features.operations.includes('organize-skip')) {
+  const unread = await put({ project: HUB }, '読み取らなくてよい買い物の控え');
+  await settle(); await core.ingest(config);
+  await put({ operation: 'organize-skip', action: 'skip', input_id: (await receipt(unread)).inputId, confirmed: true });
+  await cycle();
+} else skipped.add('organize-skip');
+
 // 1つの質問には答え、もう1つは答えを待ったままにする。
 const asked = (await items(HUB)).find(i => i.text === '競合を調べる').question;
 if (asked) await mark(HUB, '競合を調べる', { operation: 'item-answer', question_id: asked.ask_id, action: 'answer' }, '税込みで比べる');
