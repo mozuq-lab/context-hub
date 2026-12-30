@@ -30,16 +30,16 @@ export function usableTitle(text: string, raw: unknown): string | undefined {
   return digits(title).every(d => known.has(d)) ? title : undefined;
 }
 
-/** モデルへの指示。整理し直すとき（2回目）は、出力を短くするため頼まない。 */
+/** モデルへの指示。整理し直すとき（2回目）と、プロンプトか出力が上限を超えたときは頼まない。 */
 export const TITLE_RULES = [
   `extracted.next・extracted.openの要素と、statusがconfirmedでないextracted.currentの要素は、textが${ITEM_TITLE_CHARS}文字を超えるときだけ、任意キーtitleに一覧用の見出しを25文字以内で書く。`,
-  `categoryがtaskかquestionでsummaryが${ITEM_TITLE_CHARS}文字を超えるときは、同じ見出しを任意キーsummary_titleに書く。next_action_suggestionsに${ITEM_TITLE_CHARS}文字を超えるものがあるときは、同じ順・同じ件数の配列を任意キーnext_action_titlesに書く（見出しの要らない要素はnull）。`,
+  `categoryがtaskかquestionで、source_textかsummaryが${ITEM_TITLE_CHARS}文字を超えるときは、同じ見出しを任意キーsummary_titleに書く。next_action_suggestionsに${ITEM_TITLE_CHARS}文字を超えるものがあるときは、同じ順・同じ件数の配列を任意キーnext_action_titlesに書く（見出しの要らない要素はnull）。`,
   '見出しは、もとの文を開かなくても何をするか・何を決めるかが分かる短い言い方にする（例: 「〜を決める」「〜へ連絡」）。もとの文にある言葉を使い、期限・数・固有名詞・完了を足したり変えたりしない。',
 ] as const;
 
 /** モデルの出力から、行の本文と見出しの組を取り出す。本文はresult（検証済み）にあるものだけを対象にする。 */
 export function modelTitles(raw: string, result: Pick<OrganizeResult, 'category' | 'summary' | 'next_action_suggestions' | 'extracted'>): ItemTitle[] {
-  let output: { summary_title?: unknown; next_action_suggestions?: unknown; next_action_titles?: unknown; extracted?: Record<string, unknown> };
+  let output: { summary?: unknown; summary_title?: unknown; next_action_suggestions?: unknown; next_action_titles?: unknown; extracted?: Record<string, unknown> };
   try { output = JSON.parse(raw); } catch { return []; }
   const pairs: { text: unknown; title: unknown }[] = [];
   for (const section of ['next', 'open', 'current']) { const items = output.extracted?.[section]; if (Array.isArray(items)) for (const item of items) pairs.push({ text: item?.text, title: item?.title }); }
@@ -50,7 +50,8 @@ export function modelTitles(raw: string, result: Pick<OrganizeResult, 'category'
   const add = (text: unknown, title: unknown) => { if (typeof text !== 'string') return; const line = oneLine(text), usable = usableTitle(line, title); if (usable !== undefined && !found.has(line)) found.set(line, usable); };
   for (const { text, title } of pairs) if (typeof text === 'string' && known.has(oneLine(text))) add(text, title);
   // 要約は、タスク・問いと読んだメモの行の本文になる（短いメモでは本人の言葉に置き換わった後のもの）。
-  if (result.category === 'task' || result.category === 'question') add(result.summary, output.summary_title);
+  // 見出しがなくても、本人の言葉に置き換える前のモデルの要約が短ければ、それを見出しにする。
+  if (result.category === 'task' || result.category === 'question') { add(result.summary, output.summary_title); add(result.summary, output.summary); }
   return [...found].map(([text, title]) => ({ text, title }));
 }
 

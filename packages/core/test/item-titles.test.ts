@@ -81,6 +81,24 @@ test('ためる数に上限があり、壊れたファイルはdoctorが示し�
   expect(intakeFeatures(config).item_titles).toEqual({ max_chars: 30 });
 });
 
+test('見出しを足した出力が上限を超えたら、見出しを頼まずに整理し直す', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const saved = await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });
+  const prompts: string[] = [];
+  const llm = { complete: async (prompt: string) => { prompts.push(prompt); if (prompt.includes('next_action_titles')) throw new Error('infer:output-limit'); return { text: JSON.stringify(base) }; } };
+  expect((await organize(config, llm)).processed).toBe(1);
+  expect(prompts).toHaveLength(2);
+  expect(JSON.parse((await vault.read(`90_system/receipts/${saved.inputId}.json`))!)).toMatchObject({ status: 'organized', attempts: 1 });
+});
+
+test('短いメモのタスクは、本人の言葉の行に、モデルの短い要約を見出しとして付ける', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });
+  await organize(config, new MockLlm([JSON.stringify({ ...base, category: 'task', summary: '配布方法を2つに絞り相談する' })]));
+  await rebuildDashboard(config);
+  expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.items.map(i => [i.text, i.title])).toEqual([[LONG, '配布方法を2つに絞り相談する']]);
+});
+
 test('見出しの指示は1回目だけに入れる', async () => {
   const { config, vault } = await workflowSetup(roots);
   const saved = await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });
