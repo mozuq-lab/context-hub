@@ -1,9 +1,11 @@
 import { z } from 'zod';
-import { itemKey, itemKeySchema, itemSections, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
+import { itemKey, itemKeySchema, itemMergeTargets, itemSections, settleItemRecords, type ItemSection, type NowItem, type NowItems } from './item-resolutions.js';
+import { actionSource } from './actions.js';
 import type { ItemNote } from './item-notes.js';
 import { projectIdSchema } from './projects.js';
 import type { Vault } from './storage.js';
 import type { OpenItemRef } from './llm.js';
+import type { Input } from './types.js';
 
 /**
  * メモが触れている、そのプロジェクトの次の一手・未解決（AIの推定）。整理（AIの読み取り）のときに同じ呼び出しで答えさせる。
@@ -73,23 +75,49 @@ export async function saveItemRelationsLocked(vault: Vault, memo: { memoId: stri
 }
 
 const dismissalOf = (r: ItemRelation | undefined): Pick<ItemRelation, 'dismissal_id'> => r?.dismissal_id ? { dismissal_id: r.dismissal_id } : {};
+type Texts = { keys: Set<string>; texts: Set<string> };
+/** 項目がこれまでに持った（または、まとめた行・引き取った行・直す前の行動が持った）キーと本文。 */
+function formerOf(item: NowItem, folds: NowItems['folds'], byId: ReadonlyMap<string, Input>, corrections: ReadonlyMap<string, Input[]>): Texts {
+  const keys = new Set([item.key]), texts = new Set([item.text]);
+  for (const f of folds ?? []) if (f.into.key === item.key) { keys.add(f.key); texts.add(f.text); }
+  if (!item.action) return { keys, texts };
+  // 行動は、直す前の文面と、引き取った元の行（移した行動ならその元）までたどる。
+  const seen = new Set<string>();
+  for (let root = byId.get(item.input_id); root?.kind === 'action' && !seen.has(root.id);) {
+    seen.add(root.id);
+    for (const queue = [root]; queue.length;) { const at = queue.pop()!; texts.add(at.text).add(at.text.trim()); queue.push(...(corrections.get(at.id) ?? [])); }
+    const from = actionSource(root);
+    if (!from) break;
+    texts.add(from.text); if (from.key) keys.add(from.key);
+    root = byId.get(from.input_id);
+  }
+  return { keys, texts };
+}
 /**
- * 本人が見送ったつながりに印を付ける（Writerロック内。NOWを作り直す前に呼ぶ）。
- * つながりは項目の引き継ぎで別のキーになっていることがあるので、まず項目一覧に出している引用で探す。
- * 一覧に出ていないとき（古い一覧からの依頼で項目のキーが変わっている・見送りの記録だけ残して止まった後の再送）は、依頼のキーがそのつながりの項目のものかで探す。
- * keyは項目・置き場・根拠・本文から決まるので、根拠の入力を当てはめて確かめられる。
+ * 本人が見送ったつながりに印を付ける（Writerロック内。NOWを作り直す前に呼ぶ）。そのつながりを載せている項目一覧のプロジェクトを返す。
+ * 依頼のキーは、今の項目のものとは限らない（古い一覧からの依頼で根拠・代表の行・文面が変わっている、見送りの記録だけ残して止まった後の再送、など）。
+ * キーは置き場・欄・根拠・本文から決まるので、つながりの項目がこれまでに持った本文へ、入力を当てはめて確かめる。
  */
-export async function dismissRelationLocked(vault: Vault, asked: { projectId: string; itemKey: string; memoId: string }, item: Pick<NowItem, 'key' | 'section' | 'text' | 'related'> | undefined, inputIds: readonly string[], dismissalId: string): Promise<void> {
-  const shown = item?.related?.find(r => r.input_id === asked.memoId);
-  let relations: ItemRelation[];
-  // 出ていないつながりのために、「片付いたかも」の見送りまで失敗させない。
-  try { relations = (await loadRelations(vault)).relations; } catch (error) { if (shown) throw error; return; }
-  const own = relations.filter(r => r.memo_id === asked.memoId), sameItem = (r: ItemRelation) => item !== undefined && r.section === item.section && r.text === item.text;
-  const quoted = shown ? own.filter(r => r.quote === shown.quote) : [];
-  const target = quoted.find(r => r.item_key === asked.itemKey) ?? quoted.find(sameItem) ?? (quoted.length === 1 ? quoted[0] : undefined)
-    ?? own.find(r => r.item_key === asked.itemKey) ?? own.find(sameItem) ?? own.find(r => inputIds.some(id => itemKey(asked.projectId, r.section, id, r.text) === asked.itemKey));
-  if (!target || target.dismissal_id === dismissalId) return;
-  await vault.write(itemRelationsPath, JSON.stringify({ schema_version: 1, relations: relations.map(r => r === target ? { ...r, dismissal_id: dismissalId } : r) }) + '\n');
+export async function dismissRelationLocked(vault: Vault, asked: { projectIds: readonly string[]; itemKey: string; memoId: string }, lists: readonly NowItems[], inputs: readonly Input[], dismissalId: string): Promise<string[]> {
+  const { relations } = await loadRelations(vault), own = relations.filter(r => r.memo_id === asked.memoId);
+  if (!own.length) return [];
+  const byId = new Map(inputs.map(i => [i.id, i])), corrections = new Map<string, Input[]>();
+  for (const i of inputs) if (i.corrects_input_id) { const list = corrections.get(i.corrects_input_id); if (list) list.push(i); else corrections.set(i.corrects_input_id, [i]); }
+  const targets = await itemMergeTargets(vault), rows = lists.flatMap(l => l.items.map(item => ({ project: l.project, item, former: formerOf(item, l.folds, byId, corrections) })));
+  const shows = (item: NowItem, r: ItemRelation) => item.related?.some(x => x.input_id === r.memo_id && x.quote === r.quote) ?? false;
+  const dismissed = new Set<ItemRelation>(), projects = new Set<string>();
+  for (const r of own) {
+    const homes = [r.project_id, targets.get(r.project_id)], same = rows.filter(x => homes.includes(x.project) && (x.former.keys.has(r.item_key) || (x.former.texts.has(r.text) && (x.item.section === r.section || x.item.action !== undefined))));
+    // 本文でもキーでもたどれないときは、載せている引用で探す（同じ引用のつながりが2つあれば、どちらか決められないので使わない）。
+    const holders = same.length || own.filter(x => x.quote === r.quote).length > 1 ? same : rows.filter(x => shows(x.item, r));
+    const texts = [...new Set([r.text, ...holders.flatMap(h => [...h.former.texts])])], sections = [...new Set([r.section, ...holders.map(h => h.item.section)])];
+    if (r.item_key !== asked.itemKey && !holders.some(h => h.former.keys.has(asked.itemKey))
+      && !asked.projectIds.some(p => sections.some(section => texts.some(text => inputs.some(i => itemKey(p, section, i.id, text) === asked.itemKey))))) continue;
+    dismissed.add(r);
+    for (const x of rows) if (shows(x.item, r)) projects.add(x.project);
+  }
+  if ([...dismissed].some(r => r.dismissal_id !== dismissalId)) await vault.write(itemRelationsPath, JSON.stringify({ schema_version: 1, relations: relations.map(r => dismissed.has(r) ? { ...r, dismissal_id: dismissalId } : r) }) + '\n');
+  return [...projects];
 }
 
 export interface NowItemRelated { input_id: string; quote: string }

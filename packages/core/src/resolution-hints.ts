@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { readInputs } from './capture.js';
-import { assertNotMerged, projectIdSchema, readProjects } from './projects.js';
-import { itemKeySchema, readNowItems } from './item-resolutions.js';
+import { assertNotMerged, mergedSources, projectIdSchema, readProjects } from './projects.js';
+import { itemKeySchema, readNowItems, type NowItems } from './item-resolutions.js';
 import { dismissRelationLocked } from './item-relations.js';
 import { withoutUndone } from './answer-undos.js';
 import type { HubConfig } from './types.js';
@@ -56,9 +56,15 @@ export async function dismissResolutionHint(config: HubConfig, request: HintDism
     if (!projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');
     const records = await readHintDismissals(vault, { raw: true });
     const rebuild = async (dismissalId: string) => {
-      const inputs = await readInputs(config), item = (await readNowItems(vault, r.projectId).catch(() => undefined))?.items.find(i => i.key === r.itemKey);
-      await dismissRelationLocked(vault, { projectId: r.projectId, itemKey: r.itemKey, memoId: r.inputId }, item, inputs.map(i => i.id), dismissalId);
-      await rebuildNowLocked(vault, config, r.projectId, inputs, await readReceipts(config));
+      const inputs = await readInputs(config), receipts = await readReceipts(config), lists: NowItems[] = [];
+      for (const p of projects) { const list = await readNowItems(vault, p.id).catch(() => undefined); if (list) lists.push(list); }
+      const shown = lists.some(l => l.project === r.projectId && l.items.some(i => i.key === r.itemKey && i.related?.some(x => x.input_id === r.inputId)));
+      let showing: string[] = [], failure: unknown;
+      try { showing = await dismissRelationLocked(vault, { projectIds: [r.projectId, ...mergedSources(projects, r.projectId)], itemKey: r.itemKey, memoId: r.inputId }, lists, inputs, dismissalId); } catch (error) { failure = error; }
+      for (const id of new Set([r.projectId, ...showing])) await rebuildNowLocked(vault, config, id, inputs, receipts);
+      // つながりのファイルを読み書きできなかったら、もう一度試してもらう。今の一覧からは下げたので、次も読み書きできなければ印なしで受け付ける。
+      // 出ていないつながりのために、「片付いたかも」の見送りまで失敗させない。
+      if (failure !== undefined && shown) throw failure;
     };
     const result = (id: string, deduped: boolean): HintDismissResult => ({ projectId: r.projectId, itemKey: r.itemKey, hintInputId: r.inputId, dismissalId: id, deduped });
     if (r.sourceEventId) {

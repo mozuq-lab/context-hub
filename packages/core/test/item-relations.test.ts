@@ -198,3 +198,63 @@ test('一時的に読めないだけのときは、ためた見出しとつな�
   try { await memo(`関連: 利用者に見せる\n${text}ので、${text}`, 4); } finally { spy.mockRestore(); }
   expect(await vault.read(itemRelationsPath)).toBe(relations); expect(await vault.read(itemTitlesPath)).toBe(titles);
 });
+
+test('まとめた行の代表が変わった後・行動の文面を直した後も、前のキーで見送れる', async () => {
+  const { config, vault, memo, item } = await fixture(), both = summary.replace('- [確認済み] 名前を決める', '- [確認済み] 名前を決める\n- [確認済み] 名前を決める。');
+  const again = async (day: number) => { await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: at(day), receivedAt: at(day), text: both }); await organize(config, new MockLlm()); };
+  const holder = async (memoId: string) => (await readNowItems(vault, 'hub'))!.items.find(i => i.related?.some(r => r.input_id === memoId));
+  const folded = await memo('関連: 名前を決める', 2); await again(5);
+  const row = (await readNowItems(vault, 'hub'))!, into = row.folds![0]!.into;
+  expect((await holder(folded))!.key).toBe(into.key);
+  // どちらの行が代表でも、もう片方の文面・前の根拠のキーで見送れる。
+  await again(6);
+  for (const text of ['名前を決める', '名前を決める。']) {
+    const old = [...row.items, ...row.folds!].find(i => i.text === text)!;
+    const { dismissalId } = await dismissResolutionHint(config, { projectId: 'hub', itemKey: old.key, inputId: folded, source: 'cli' });
+    expect(await holder(folded)).toBeUndefined();
+    await undoAnswer(config, { answerId: dismissalId, source: 'cli' }); expect(await holder(folded)).toBeDefined();
+  }
+
+  const linked = await memo('関連: 利用者に見せる', 7), from = (await item('利用者に見せる'))!;
+  const action = await capture(config, { source: 'cli', kind: 'action', text: '利用者3人に見せる', project: 'hub', occurredAt: at(8), meta: { action_from_input: from.input_id, action_from_text: from.text, action_from_key: from.key } });
+  const old = (await item('利用者3人に見せる'))!; expect(old.related).toHaveLength(1);
+  await correctInput(config, action.inputId, { text: '利用者5人に見せる', source: 'cli', occurredAt: at(9) });
+  expect((await item('利用者5人に見せる'))!.key).not.toBe(old.key);
+  await dismissResolutionHint(config, { projectId: 'hub', itemKey: old.key, inputId: linked, source: 'cli' });
+  expect((await item('利用者5人に見せる'))!.related).toBeUndefined();
+});
+
+test('文面を変えて引き取った行動のつながりも、止まった後の再送で見送ったままになる。同じメモの別の項目は消さない', async () => {
+  const { config, vault, memo, item } = await fixture(), { rebuildNow } = await import('../src/views.js');
+  const linked = await memo('関連: 名前を決める\n関連: 利用者に見せる', 2), from = (await item('名前を決める'))!;
+  const action = await capture(config, { source: 'cli', kind: 'action', text: '名前を三案に絞る', project: 'hub', occurredAt: at(3), meta: { action_from_input: from.input_id, action_from_text: from.text, action_from_key: from.key } });
+  const before = (await vault.read(itemRelationsPath))!, request = { projectId: 'hub', itemKey: (await item('名前を三案に絞る'))!.key, inputId: linked, source: 'cli', sourceEventId: 'd-1' };
+  await dismissResolutionHint(config, request);
+  await vault.write(itemRelationsPath, before); await rebuildNow(config, 'hub'); await dismissResolutionHint(config, request);
+  await correctInput(config, action.inputId, { text: '名前を二案に絞る', source: 'cli', occurredAt: at(4) });
+  expect((await item('名前を二案に絞る'))!.related).toBeUndefined();
+  expect((await item('利用者に見せる'))!.related).toHaveLength(1);
+});
+
+test('つながりのファイルを開けない間の見送りは、やり直してもらい、次は受け付ける', async () => {
+  const { config, vault, memo, item } = await fixture(), linked = await memo('関連: 名前を決める', 2);
+  const request = { projectId: 'hub', itemKey: (await item('名前を決める'))!.key, inputId: linked, source: 'cli', sourceEventId: 'd-1' };
+  await rm(join(config.vaultPath, itemRelationsPath)); await mkdir(join(config.vaultPath, itemRelationsPath));
+  await expect(dismissResolutionHint(config, request)).rejects.toThrow();
+  expect((await item('名前を決める'))!.related).toBeUndefined();
+  expect(await dismissResolutionHint(config, request)).toMatchObject({ deduped: true });
+  expect((await readItemRelations(vault)).readable).toBe(false);
+});
+
+test('統合を取り消した後に、統合先だったときのキーで見送っても、元のプロジェクトの一覧からすぐに下がる', async () => {
+  const { config, vault, memo, item } = await fixture();
+  await addProject(config, { id: 'big', title: '大きい計画' });
+  const linked = await memo('関連: 名前を決める', 2);
+  const request = async () => { const catalog = await readProjectCatalog(vault), hashOf = (id: string) => catalog.find(p => p.id === id)!.hash; return { fromId: 'hub', intoId: 'big', fromHash: hashOf('hub'), intoHash: hashOf('big'), source: 'cli' }; };
+  await mergeProjects(config, await request());
+  const { key } = (await item('名前を決める', 'big'))!;
+  await unmergeProject(config, await request());
+  expect((await item('名前を決める'))!.related).toHaveLength(1);
+  await dismissResolutionHint(config, { projectId: 'big', itemKey: key, inputId: linked, source: 'cli' });
+  expect((await item('名前を決める'))!.related).toBeUndefined();
+});
