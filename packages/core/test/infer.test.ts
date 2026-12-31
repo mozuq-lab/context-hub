@@ -59,7 +59,7 @@ describe('OpenClaw推論の子プロセス境界', () => {
     [`process.stderr.write('本文と秘密'); process.exit(3);`, 'exit'],
     [`console.log(JSON.stringify({ok:true,capability:'model.run',outputs:[{text:'秘密'.repeat(5000)}]}));`, 'output-limit'],
     [`process.stdout.write('秘密'.repeat(500000));`, 'output-limit'],
-    [`process.stderr.write('秘密'.repeat(500000));`, 'output-limit']
+    [`process.stderr.write('秘密'.repeat(500000));`, 'stderr-limit']
   ])('失敗の本文やstderrをエラーへ混ぜない (%s)', async (code, kind) => {
     const client = await fixture(code);
     await expect(client.complete('原文', opts)).rejects.toThrow(`infer:${kind}`);

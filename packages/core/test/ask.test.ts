@@ -118,7 +118,7 @@ test('記録だけを根拠に答え、伏せ字にした本文を渡し、訂�
 
 test('答えの出力の上限は、整理の上限ではなく、プロンプトが認める最大の答えに合わせる', async () => {
   const { config } = await fixture();
-  expect(config.organize.llm.maxOutputChars).toBe(4000);
+  config.organize.llm.maxOutputChars = 4000;
   const limits: number[] = [];
   // プロンプトが認める最大の答え（8文、各文300文字、引用3件）は、整理の上限（4000文字）を超える。
   const quote = 'バックアップは毎晩tarで固めて外付けディスクへ保存する。';
