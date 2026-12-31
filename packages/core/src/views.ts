@@ -375,7 +375,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   for (const item of items.values()) for (const other of [...sources, ...new Set(formerInto.map(w => w.into))]) alias.set(itemKey(other, item.section, item.input_id, item.text), item.key);
   // まとめた行を指す「片付いたかも」・作業の名指しは、代表の行のものとして読む。
   for (const [key, lead] of folded.into) if (items.has(lead)) alias.set(key, lead);
-  const dismissals = await readHintDismissals(vault), dismissalIds = new Set(dismissals.map(d => d.id));
+  const dismissals = await readHintDismissals(vault), dismissalIds = new Set(dismissals.map(d => d.id)), dismissedPairs = new Set(dismissals.map(d => `${d.item_key}\n${d.input_id}`));
   const dismissed = new Set(dismissals.filter(d => d.project_id === projectId || sources.includes(d.project_id) || formerInto.some(w => w.into === d.project_id && withinMergeWindow(windows, w.into, w.from, d.created_at))).map(d => dismissalKey(projectId, alias.get(d.item_key) ?? d.item_key, d.input_id)));
   const reopenedAt = new Map<string, number>();
   for (const r of resolutionRecords) if (r.project_id === projectId && r.action === 'reopen') reopenedAt.set(r.item_key, Math.max(reopenedAt.get(r.item_key) ?? 0, Date.parse(r.created_at)));
@@ -425,7 +425,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     const item = items.get(key) ?? items.get(folded.into.get(key) ?? '');
     if (!item) continue;
     const list = relatedTo.get(item) ?? relatedTo.set(item, []).get(item)!;
-    for (const r of input_ids.map(relations.relationOf)) if (r.memo_id !== item.input_id && !(r.project_id === projectId && memoOwner.get(r.memo_id) !== projectId) && !(r.dismissal_id && dismissalIds.has(r.dismissal_id)) && !item.hints?.some(h => h.input_id === r.memo_id) && !dismissed.has(dismissalKey(projectId, item.key, r.memo_id)) && !list.some(x => x.input_id === r.memo_id)) list.push({ input_id: r.memo_id, quote: r.quote });
+    for (const r of input_ids.map(relations.relationOf)) if (r.memo_id !== item.input_id && !(r.project_id === projectId && memoOwner.get(r.memo_id) !== projectId) && !(r.dismissal_id && dismissalIds.has(r.dismissal_id)) && !dismissedPairs.has(`${r.item_key}\n${r.memo_id}`) && !item.hints?.some(h => h.input_id === r.memo_id) && !dismissed.has(dismissalKey(projectId, item.key, r.memo_id)) && !list.some(x => x.input_id === r.memo_id)) list.push({ input_id: r.memo_id, quote: r.quote });
   }
   for (const [item, list] of relatedTo) if (list.length) item.related = list.sort((a, b) => Date.parse(occurredAt.get(b.input_id) ?? '') - Date.parse(occurredAt.get(a.input_id) ?? '') || b.input_id.localeCompare(a.input_id)).slice(0, ITEM_RELATIONS_LISTED);
   hinted.sort((a, b) => Date.parse(b.input.occurred_at) - Date.parse(a.input.occurred_at) || a.input.id.localeCompare(b.input.id));

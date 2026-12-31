@@ -35,6 +35,8 @@ export interface OrganizeOptions { limit?: number; dryRun?: boolean; retryFailed
 export interface OrganizeRunResult { processed: number; failed: number; skipped: number; conflicts: string[]; dryRun: boolean; inputIds: string[]; recovered?:number; reassociated?:number; /** 本人が誤りとして外した項目の入力を読み直した件数。 */ reread?:number }
 const optionsSchema = z.object({ limit: z.number().int().min(1).optional(), dryRun: z.boolean().optional(), retryFailed: z.boolean().optional(), id: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/).optional(), now: z.date().optional() }).strict();
 class LlmTimeout extends Error {}
+/** 補助のファイル（見出し・つながり）を書く。書けなくても整理は続ける（処理の記録より先に書くので、止めると毎回同じメモでモデルを呼び直す）。読めないことはdoctorで示す。 */
+const optional = async (write: () => Promise<void>): Promise<void> => { try { await write(); } catch { /* 上のとおり。 */ } };
 /** 整理に失敗した理由の種類（receiptと読み直しの記録の`error`）。返答が長すぎた失敗は、設定で直せるので、ほかのモデルの失敗と分ける。 */
 const organizeErrorKind = (error: unknown): string => error instanceof InvalidOrganizeOutput ? 'invalid-output'
   : error instanceof LlmTimeout || isInferTimeout(error) ? 'timeout'
@@ -358,9 +360,9 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
           await vault.write(`90_system/receipts/${input.id}.json`, `${JSON.stringify(receipt, null, 2)}\n`); remember(receipt); await rebuildAffected(state,outcome,chain,[...byId.values()],receipt.organized_at);outcome.failed++; return true;
         }
         // 一覧用の見出しは補助なので処理記録に入れず、結果を確定する前に別に書く（ここで止まっても、次の整理で同じ本文の見出しを置き換えるだけ）。
-        await saveItemTitlesLocked(vault, titles);
+        await optional(() => saveItemTitlesLocked(vault, titles));
         const owner = resolveProject(projects, chain.root.project);
-        if (!plan.resumed && owner) await saveItemRelationsLocked(vault, { memoId: chain.root.id, readId: input.id, projectId: owner }, relations, receipt.organized_at);
+        if (!plan.resumed && owner) await optional(() => saveItemRelationsLocked(vault, { memoId: chain.root.id, readId: input.id, projectId: owner }, relations, receipt.organized_at));
         // モデル出力の検証後、派生ファイルより先に同じ結果・試行回数・生成日時を耐久化する。
         if (!plan.resumed && !await vault.create(`90_system/receipts/pending/${input.id}.json`, `${JSON.stringify(receipt, null, 2)}\n`)) throw new Error(`処理journalが競合しました: ${input.id}`);
         const result = receipt.result;
@@ -471,7 +473,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         if (!result) return;
         // 失敗の記録が前の読み直しを置き換えたときは、前の読み直しを重ねていたNOWを元の読み方へ作り直す。
         if (result.status === 'failed') { outcome.failed++; if (plan.replaces) await rebuildAffected(state, outcome, chain, [...state.byId.values()], result.reread_at); return; }
-        await saveItemTitlesLocked(vault, titles);
+        await optional(() => saveItemTitlesLocked(vault, titles));
         outcome.processed++; outcome.reread = (outcome.reread ?? 0) + 1;
         await rebuildAffected(state, outcome, chain, [...state.byId.values()], result.reread_at);
         await markRereadViewsCompleteLocked(vault, result);
