@@ -56,8 +56,9 @@ export async function dismissResolutionHint(config: HubConfig, request: HintDism
     if (!projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');
     const records = await readHintDismissals(vault, { raw: true });
     const rebuild = async (dismissalId: string) => {
-      await dismissRelationLocked(vault, (await readNowItems(vault, r.projectId).catch(() => undefined))?.items.find(i => i.key === r.itemKey), r.inputId, dismissalId);
-      await rebuildNowLocked(vault, config, r.projectId, await readInputs(config), await readReceipts(config));
+      const inputs = await readInputs(config), item = (await readNowItems(vault, r.projectId).catch(() => undefined))?.items.find(i => i.key === r.itemKey);
+      await dismissRelationLocked(vault, { projectId: r.projectId, itemKey: r.itemKey, memoId: r.inputId }, item, inputs.map(i => i.id), dismissalId);
+      await rebuildNowLocked(vault, config, r.projectId, inputs, await readReceipts(config));
     };
     const result = (id: string, deduped: boolean): HintDismissResult => ({ projectId: r.projectId, itemKey: r.itemKey, hintInputId: r.inputId, dismissalId: id, deduped });
     if (r.sourceEventId) {

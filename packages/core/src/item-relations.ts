@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { itemKeySchema, itemSections, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
+import { itemKey, itemKeySchema, itemSections, settleItemRecords, type ItemSection, type NowItem } from './item-resolutions.js';
 import type { ItemNote } from './item-notes.js';
 import { projectIdSchema } from './projects.js';
 import type { Vault } from './storage.js';
@@ -29,13 +29,15 @@ const relationSchema = z.object({
 export type ItemRelation = z.infer<typeof relationSchema>;
 const fileSchema = z.object({ schema_version: z.literal(1), relations: z.array(relationSchema) }).strict();
 
-/** ためたつながり。ないか読めないときは空（readableで見分ける）。 */
+/** ためたつながりを、書き直すために読む。中身が壊れていれば空から作り直すが、ファイルを開けないときは失敗させる（一時的に読めないだけで、ためた分を上書きしない）。 */
+async function loadRelations(vault: Vault): Promise<{ relations: ItemRelation[]; readable: boolean }> {
+  const raw = await vault.read(itemRelationsPath);
+  if (raw === undefined) return { relations: [], readable: true };
+  try { return { relations: fileSchema.parse(JSON.parse(raw)).relations, readable: true }; } catch { return { relations: [], readable: false }; }
+}
+/** ためたつながり。ないか読めないときは空（readableで見分ける）。つながりは補助なので、ファイルを開けないときもNOWとHOMEの生成を止めない。 */
 export async function readItemRelations(vault: Vault): Promise<{ relations: ItemRelation[]; readable: boolean }> {
-  // つながりは補助なので、ファイルを開けないときもNOWとHOMEの生成を止めない。
-  try {
-    const raw = await vault.read(itemRelationsPath);
-    return raw === undefined ? { relations: [], readable: true } : { relations: fileSchema.parse(JSON.parse(raw)).relations, readable: true };
-  } catch { return { relations: [], readable: false }; }
+  return loadRelations(vault).catch(() => ({ relations: [], readable: false }));
 }
 
 /** モデルへの指示。一覧用の見出しと同じく補助なので、プロンプトか出力が上限を超えたときと2回目は頼まない。 */
@@ -60,7 +62,7 @@ export function modelRelations(raw: string, openItems: readonly OpenItemRef[], t
 }
 /** メモのつながりを、今回読んだものに置き換える（Writerロック内）。 */
 export async function saveItemRelationsLocked(vault: Vault, memo: { memoId: string; readId: string; projectId: string }, found: readonly MemoRelation[], at: string): Promise<void> {
-  const { relations } = await readItemRelations(vault), others = relations.filter(r => r.memo_id !== memo.memoId);
+  const { relations } = await loadRelations(vault), others = relations.filter(r => r.memo_id !== memo.memoId);
   if (!found.length && others.length === relations.length) return;
   const added = found.map(({ item, quote }): ItemRelation => ({ memo_id: memo.memoId, read_id: memo.readId, project_id: memo.projectId, item_key: item.key, section: item.section, input_id: item.source.input_id, text: item.source.text, quote, created_at: at,
     // 訂正を読み直しても、同じ項目への見送りは引き継ぐ。
@@ -71,12 +73,21 @@ export async function saveItemRelationsLocked(vault: Vault, memo: { memoId: stri
 }
 
 const dismissalOf = (r: ItemRelation | undefined): Pick<ItemRelation, 'dismissal_id'> => r?.dismissal_id ? { dismissal_id: r.dismissal_id } : {};
-/** 本人が見送ったつながりに印を付ける（Writerロック内。NOWを作り直す前に呼ぶ）。つながりは項目の引き継ぎで別のキーになっていることがあるので、項目一覧に出している引用で探す。 */
-export async function dismissRelationLocked(vault: Vault, item: Pick<NowItem, 'key' | 'section' | 'text' | 'related'> | undefined, memoId: string, dismissalId: string): Promise<void> {
-  const shown = item?.related?.find(r => r.input_id === memoId);
-  if (!item || !shown) return;
-  const { relations } = await readItemRelations(vault), same = relations.filter(r => r.memo_id === memoId && r.quote === shown.quote);
-  const target = same.find(r => r.item_key === item.key) ?? same.find(r => r.section === item.section && r.text === item.text) ?? (same.length === 1 ? same[0] : undefined);
+/**
+ * 本人が見送ったつながりに印を付ける（Writerロック内。NOWを作り直す前に呼ぶ）。
+ * つながりは項目の引き継ぎで別のキーになっていることがあるので、まず項目一覧に出している引用で探す。
+ * 一覧に出ていないとき（古い一覧からの依頼で項目のキーが変わっている・見送りの記録だけ残して止まった後の再送）は、依頼のキーがそのつながりの項目のものかで探す。
+ * keyは項目・置き場・根拠・本文から決まるので、根拠の入力を当てはめて確かめられる。
+ */
+export async function dismissRelationLocked(vault: Vault, asked: { projectId: string; itemKey: string; memoId: string }, item: Pick<NowItem, 'key' | 'section' | 'text' | 'related'> | undefined, inputIds: readonly string[], dismissalId: string): Promise<void> {
+  const shown = item?.related?.find(r => r.input_id === asked.memoId);
+  let relations: ItemRelation[];
+  // 出ていないつながりのために、「片付いたかも」の見送りまで失敗させない。
+  try { relations = (await loadRelations(vault)).relations; } catch (error) { if (shown) throw error; return; }
+  const own = relations.filter(r => r.memo_id === asked.memoId), sameItem = (r: ItemRelation) => item !== undefined && r.section === item.section && r.text === item.text;
+  const quoted = shown ? own.filter(r => r.quote === shown.quote) : [];
+  const target = quoted.find(r => r.item_key === asked.itemKey) ?? quoted.find(sameItem) ?? (quoted.length === 1 ? quoted[0] : undefined)
+    ?? own.find(r => r.item_key === asked.itemKey) ?? own.find(sameItem) ?? own.find(r => inputIds.some(id => itemKey(asked.projectId, r.section, id, r.text) === asked.itemKey));
   if (!target || target.dismissal_id === dismissalId) return;
   await vault.write(itemRelationsPath, JSON.stringify({ schema_version: 1, relations: relations.map(r => r === target ? { ...r, dismissal_id: dismissalId } : r) }) + '\n');
 }

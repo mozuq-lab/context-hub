@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { workflowSetup } from './workflow-fixtures.js';
@@ -15,6 +15,8 @@ import { undoAnswer } from '../src/answer-undo-actions.js';
 import { doctor } from '../src/doctor.js';
 import { intakeFeatures } from '../src/intake.js';
 import { itemRelationsPath, modelRelations, readItemRelations } from '../src/item-relations.js';
+import { itemTitlesPath, readItemTitles } from '../src/item-titles.js';
+import { Vault } from '../src/storage.js';
 import type { LlmClient } from '../src/types.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -109,6 +111,33 @@ test('見送りは、項目の根拠が変わっても・行動に引き取っ�
   expect((await item('名前を決める'))!.related).toEqual([{ input_id: linked, quote: '関連: 名前を決める' }]);
 });
 
+test('項目のキーが変わった後に、古い一覧のキーで見送っても効く', async () => {
+  // 0はつながりを残したときのキー、1はその後に一度変わったときのキー。
+  for (const asked of [0, 1]) {
+    const { config, memo, item } = await fixture(), keys: string[] = [];
+    const summaryAgain = async (day: number) => { await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: at(day), receivedAt: at(day), text: summary }); await organize(config, new MockLlm()); };
+    const linked = await memo('関連: 名前を決める', 2);
+    for (const day of [5, 6]) { keys.push((await item('名前を決める'))!.key); await summaryAgain(day); }
+    expect((await item('名前を決める'))!.related).toHaveLength(1); expect(keys).not.toContain((await item('名前を決める'))!.key);
+    await dismissResolutionHint(config, { projectId: 'hub', itemKey: keys[asked]!, inputId: linked, source: 'cli' });
+    expect((await item('名前を決める'))!.related).toBeUndefined();
+    await summaryAgain(7); expect((await item('名前を決める'))!.related).toBeUndefined();
+  }
+});
+
+test('見送りの記録だけ残して止まり、NOWを作り直した後に再送されても、次にキーが変わった後まで効く', async () => {
+  const { config, vault, memo, item } = await fixture();
+  const summaryAgain = async (day: number) => { await capture(config, { source: 'file', kind: 'work-summary', tool: 'codex', project: 'hub', occurredAt: at(day), receivedAt: at(day), text: summary }); await organize(config, new MockLlm()); };
+  const linked = await memo('関連: 名前を決める', 2); await summaryAgain(5);
+  const before = (await vault.read(itemRelationsPath))!, request = { projectId: 'hub', itemKey: (await item('名前を決める'))!.key, inputId: linked, source: 'cli', sourceEventId: 'd-1' };
+  await dismissResolutionHint(config, request);
+  // つながりに印を付ける前に止まり、別の処理がNOWを作り直したのと同じ状態。
+  await vault.write(itemRelationsPath, before); const { rebuildNow } = await import('../src/views.js'); await rebuildNow(config, 'hub');
+  expect((await item('名前を決める'))!.related).toBeUndefined();
+  expect(await dismissResolutionHint(config, request)).toMatchObject({ deduped: true });
+  await summaryAgain(6); expect((await item('名前を決める'))!.related).toBeUndefined();
+});
+
 test('ほぼ同じ行にまとめた行のつながりは、代表の行に載せる', async () => {
   const { config, memo, item } = await fixture();
   const linked = await memo('関連: 名前を決める', 2);
@@ -146,4 +175,26 @@ test('見せていない項目・本文にない引用・短い引用・4件目�
   expect(pick([{ item: 'i9', quote }, { item: 'i1', quote: '見積もりが済んだ' }, { item: 'i2', quote: '名前' }, 'x', { item: 'i3', quote }, { item: 'i3', quote }])).toEqual(['i3']);
   expect(pick(items.map(i => ({ item: i.ref, quote })), [items[0]!.key])).toEqual(['i2', 'i3', 'i4']);
   expect(pick('x')).toEqual([]); expect(modelRelations('{', items, quote, new Set())).toEqual([]);
+});
+
+test('見出しとつながりのファイルを書けなくても、メモの整理は終わる', async () => {
+  const { config, vault, memo } = await fixture(); let calls = 0;
+  const llm: LlmClient = { complete: (prompt, opts) => { calls += 1; return new MockLlm().complete(prompt, opts); } };
+  for (const path of [itemRelationsPath, itemTitlesPath]) await mkdir(join(config.vaultPath, path), { recursive: true });
+  const id = await memo('関連: 名前を決める\n候補を3つ考えたので、来週の打ち合わせで見せて、どれにするかを決めたい', 2, {}, llm);
+  expect(JSON.parse((await vault.read(`90_system/receipts/${id}.json`))!)).toMatchObject({ status: 'organized' });
+  expect((await organize(config, llm)).processed).toBe(0); expect(calls).toBe(1);
+});
+
+test('一時的に読めないだけのときは、ためた見出しとつながりを上書きしない', async () => {
+  const { config, vault, memo } = await fixture(), text = '候補を3つ考えたので、来週の打ち合わせで見せて、どれにするかを決めたい';
+  const first = await memo('関連: 名前を決める', 2); await memo(`## 次の一手\n- [確認済み] ${text}`, 3, { kind: 'work-summary', tool: 'codex' });
+  expect((await readItemTitles(vault)).size).toBeGreaterThan(0);
+  const titles = await vault.read(itemTitlesPath), relations = await vault.read(itemRelationsPath); expect(relations).toContain(first);
+  const original = Vault.prototype.read, spy = vi.spyOn(Vault.prototype, 'read').mockImplementation(async function (this: Vault, ...args: Parameters<Vault['read']>) {
+    if (args[0] === itemRelationsPath || args[0] === itemTitlesPath) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return original.apply(this, args);
+  });
+  try { await memo(`関連: 利用者に見せる\n${text}ので、${text}`, 4); } finally { spy.mockRestore(); }
+  expect(await vault.read(itemRelationsPath)).toBe(relations); expect(await vault.read(itemTitlesPath)).toBe(titles);
 });
