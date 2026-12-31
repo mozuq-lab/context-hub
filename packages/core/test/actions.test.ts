@@ -421,3 +421,62 @@ test('同じプロジェクトの行を行動にしたときも日付を写し�
   expect(items.find(i => i.key === itemKey('hub', 'next', action.inputId, '名前を決める（案を3つ）'))!.schedule).toMatchObject({ due: '2026-12-01' });
   expect(items.find(i => i.key === itemKey('hub', 'next', again.inputId, '名前を決める'))!.schedule).toBeNull();
 });
+
+test('もう済んでいる提案は、1回の依頼で行動として引き取って完了にし、ふりかえりの完了に数える。再送しても、戻した後は完了に戻さない', async () => {
+  const { config, vault, now } = await fixture();
+  const result = (over: Partial<OrganizeResult>): OrganizeResult => ({ category: 'unclassified', summary: 'メモ', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null, ...over });
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '引っ越しの相談' });
+  await organize(config, new MockLlm([result({ next_action_suggestions: ['業者を3社選ぶ', '予算を決める'] })]));
+  // 別のメモから挙がった同じ文面の行は、代表の行（済んだ提案）にまとめてある。
+  await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T01:00:00Z', text: '引っ越しの相談の続き' });
+  await organize(config, new MockLlm([result({ next_action_suggestions: ['業者を3社選ぶ。'] })]));
+  const meta = { action_from_input: memo.inputId, action_from_text: '業者を3社選ぶ' };
+  const p = await packet(config, { kind: 'action', project: 'hub', source: 'flutter-mac', done: true, meta }, '業者を3社選ぶ');
+  expect((await ingest(config)).accepted).toBe(1);
+  const action = (await readInputs(config)).find(i => i.kind === 'action')!, key = itemKey('hub', 'next', action.id, '業者を3社選ぶ');
+  let text = await now();
+  expect(section(text, '提案')).not.toContain('業者を3社選ぶ');
+  expect(section(text, '提案')).toContain('AI提案: 予算を決める');
+  expect(section(text, '次の一手')).not.toContain('業者を3社選ぶ');
+  expect(section(text, '解決済み・完了')).toContain('- 完了: 本人が追加: 業者を3社選ぶ');
+  const items = (await readNowItems(vault, 'hub'))!;
+  expect(items.items.find(i => i.key === key)).toMatchObject({ section: 'next', action: { from: { input_id: memo.inputId, text: '業者を3社選ぶ' } }, resolution: { source: 'flutter-mac' } });
+  expect(items.proposals!.map(x => x.text)).toEqual(['予算を決める']);
+  expect(items.folds!.map(f => f.into.key)).toEqual([key]);
+  // 「やらない」と断ったものとは扱わない。
+  expect(items.declined).toBeUndefined();
+  // 本人が未解決へ戻した後に同じ依頼が再送されても、完了に戻さない。
+  await setItemResolution(config, { projectId: 'hub', itemKey: key, action: 'reopen', source: 'cli' });
+  expect(section(await now(), '次の一手')).toContain('本人が追加: 業者を3社選ぶ');
+  const again = { source: 'flutter-mac', sourceEventId: p.requestId, kind: 'action' as const, project: 'hub', occurredAt: '2026-10-03T10:00:00Z', text: '業者を3社選ぶ', meta, done: true };
+  expect(await capture(config, again)).toMatchObject({ inputId: action.id, deduped: true });
+  text = await now();
+  expect(section(text, '次の一手')).toContain('本人が追加: 業者を3社選ぶ');
+  expect(await vault.files('90_system/item-resolutions')).toHaveLength(2);
+});
+
+test('済んだことにできるのは、いま「提案」にある行だけで、ほかの端末で引き取った行・キーのある行・期日などを添えた依頼は断る', async () => {
+  const { config, vault } = await fixture();
+  const memo = await capture(config, { source: 'cli', project: 'hub', occurredAt: '2026-11-02T00:00:00Z', text: '引っ越しの相談' });
+  await organize(config, new MockLlm([{ category: 'unclassified', summary: 'メモ', project_candidates: [], next_action_suggestions: ['業者を3社選ぶ'], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null }]));
+  const meta = { action_from_input: memo.inputId, action_from_text: '業者を3社選ぶ' }, base = { source: 'cli', kind: 'action' as const, project: 'hub', occurredAt: '2026-11-03T00:00:00Z', text: '業者を3社選ぶ', done: true };
+  await expect(capture(config, base)).rejects.toThrow('「提案」の行だけ');
+  await expect(capture(config, { ...base, meta: { ...meta, action_from_key: 'a'.repeat(64) } })).rejects.toThrow('「提案」の行だけ');
+  await expect(capture(config, { ...base, meta, due: '2026-12-01' })).rejects.toThrow('付けられません');
+  await expect(capture(config, { ...base, kind: 'memo' })).rejects.toThrow('済んだことにできるのは行動だけ');
+  await expect(capture(config, { ...base, meta: { ...meta, action_from_text: '別の文' } })).rejects.toThrow('一覧にありません');
+  expect((await readInputs(config)).filter(i => i.kind === 'action')).toEqual([]);
+  // 同じ受付IDで先に足していた、提案と関係のない行動は完了にしない。
+  const plain = await capture(config, { ...base, done: undefined, sourceEventId: 'E-1' });
+  await capture(config, { ...base, meta, sourceEventId: 'E-1' });
+  expect((await readNowItems(vault, 'hub'))!.items.find(i => i.input_id === plain.inputId)!.resolution).toBeNull();
+  // 引き取った行動を保存した後、一覧の作り直しの前に止まっていても（一覧にはまだ提案が残っている）、ほかの端末の依頼で二重に完了にしない。
+  const listed = (await vault.read('90_system/now-items/hub.json'))!;
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-03T00:00:00Z', text: '業者を3社選ぶ', meta });
+  await vault.write('90_system/now-items/hub.json', listed);
+  const late = await packet(config, { kind: 'action', project: 'hub', source: 'flutter-mac', done: true, meta }, '業者を3社選ぶ');
+  await ingest(config);
+  expect(JSON.parse((await vault.read(`90_system/intake-errors/${hash(late.path)}.json`))!)).toMatchObject({ status: 'error', reason: { code: 'item-missing' } });
+  expect((await readInputs(config)).filter(i => i.kind === 'action')).toHaveLength(2);
+  expect(await vault.files('90_system/item-resolutions')).toEqual([]);
+});

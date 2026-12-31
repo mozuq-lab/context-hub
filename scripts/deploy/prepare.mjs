@@ -32,7 +32,8 @@ export async function preparePlan(configFile,{repository=resolve(import.meta.dir
  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!(/^(CONTEXT_HUB_|OPENCLAW_|OPENAI_|ANTHROPIC_)/.test(k))));
  const checks=[['ci'],['run','check'],['test','--','--maxWorkers=2'],['run','build'],['run','demo']];
  if(c.openclaw)checks.push(['run','check:sdk','--workspace=@context-hub/openclaw-plugin','--',await hostPackage(c)]);
- for(const [i,args]of checks.entries())await checked(execute,'npm',args,{cwd:candidate,env,timeout:600000,logFile:join(folder,`check-${i}.log`)});
+ // 全テストは、Mac miniで常駐サービスと並べて回すと10分を超える。止まったままにならないための上限なので、余裕を持たせる。
+ for(const [i,args]of checks.entries())await checked(execute,'npm',args,{cwd:candidate,env,timeout:(args[0]==='test'?60:10)*60_000,logFile:join(folder,`check-${i}.log`)});
  await rm(join(candidate,'.demo'),{recursive:true,force:true});
  const manifest=await readJson(join(candidate,'scripts/deploy/manifest.json'));
  if(manifest?.schema_version!==1||manifest.vaultFormat!==1||!Array.isArray(manifest.assets)||previous&&previous.vaultFormat!==manifest.vaultFormat)throw new Error('Vault互換形式・配布manifestが未対応です');
