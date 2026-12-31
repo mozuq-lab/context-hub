@@ -63,6 +63,15 @@ export function actionSource(input: Pick<Input, 'kind' | 'meta'>): ActionSource 
   if (!parsed.success) return undefined;
   return { input_id: parsed.data.action_from_input, text: parsed.data.action_from_text, ...(parsed.data.action_from_key ? { key: parsed.data.action_from_key } : {}) };
 }
+/**
+ * もう済んでいる提案を1回で完了にする依頼（done）の、組み合わせの誤り。
+ * 項目キーのある行は「完了・解決にする」（item-resolution）で片付けられるので、キーのない提案の行だけを受け付ける。
+ */
+export function actionDoneProblem(request: { meta?: Record<string, string> | undefined; effort?: unknown; contexts?: unknown; due?: unknown; repeat?: unknown; firmness?: unknown }): string | undefined {
+  const from = actionSource({ kind: 'action', meta: request.meta });
+  if (!from || from.key !== undefined || actionSection(request) === 'open') return '済んだことにできるのは、AIが挙げた「提案」の行だけです（元の行をaction_from_inputとaction_from_textで指します。項目キーのある行は完了にしてください）';
+  return [request.effort, request.contexts, request.due, request.repeat, request.firmness].some(v => v !== undefined) ? '済んだことにするときは、手間の目安・札・期日・繰り返しを付けられません' : undefined;
+}
 /** 元の行と同じ行か（根拠の入力IDと本文の組）。 */
 export const sourceRef = (inputId: string, text: string) => `${inputId}\n${text}`;
 /**

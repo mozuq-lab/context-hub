@@ -250,6 +250,10 @@ async function loadItemResolutions(vault: Vault): Promise<ItemResolution[]> {
   }
   return result.sort((a, b) => a.id.localeCompare(b.id));
 }
+/** 完了・解決などの記録を1件書く（Writerロック内）。 */
+export async function writeItemResolutionLocked(vault: Vault, record: ItemResolution): Promise<void> {
+  if (!await vault.create(`${resolutionDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('解決記録が競合しました');
+}
 /** 項目ごとに最後の記録だけを有効にする。最後が解決・誤りとして外すなら欄から外れたまま、再開なら未解決へ戻す。 */
 export function activeResolutions(records: ItemResolution[], projectId?: string): Map<string, ItemResolution> {
   const latest = new Map<string, ItemResolution>();
@@ -384,7 +388,7 @@ export async function setItemResolution(config: HubConfig, request: ItemResoluti
       ...(r.reason ? { reason: r.reason } : {}), ...(r.note ? { note: r.note } : {}), ...(r.notDoingLine !== undefined ? { not_doing_line: r.notDoingLine } : {}),
       ...(written ? { decided: { text: written.decided, ...(written.reason !== undefined ? { reason: written.reason } : {}), ...(passed.length ? { passed } : {}) } } : {}),
     };
-    if (!await vault.create(`${resolutionDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('解決記録が競合しました');
+    await writeItemResolutionLocked(vault, record);
     await rebuild(wide(record, active));
     return { projectId: r.projectId, itemKey: r.itemKey, action: r.action, resolutionId: record.id, deduped: false };
   });

@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { Vault } from './storage.js';
 import { readProjects, resolveProject } from './projects.js';
 import { readInputs } from './capture.js';
-import { actionSection, actionSource, type ActionSection } from './actions.js';
-import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemKey, readItemResolutions, readNowItems, type NowItem } from './item-resolutions.js';
+import { actionDoneProblem, actionSection, actionSource, type ActionSection } from './actions.js';
+import { ItemTargetError, UNASSIGNED_SCOPE, activeResolutions, itemKey, readItemResolutions, readNowItems, writeItemResolutionLocked, type NowItem } from './item-resolutions.js';
 import { dueFirmnessSchema, effectiveItemRecords, effectiveSchedules, firmnessForDue, readItemSchedules, repeatForDue, repeatRuleSchema, scheduleDateSchema, schedulePath, takeOverEvent, type DueFirmness, type ItemSchedule, type RepeatRule } from './item-schedules.js';
 import { effortPath, itemEffortSchema, readItemEfforts, type ItemEffort, type ItemEffortRecord } from './item-efforts.js';
 import { contextPath, contextTagsSchema, readItemContexts, type ItemContextRecord } from './item-contexts.js';
@@ -132,6 +132,39 @@ export async function assertTakeableRowLocked(config: HubConfig, vault: Vault, r
     const state = row.item.resolution.action === 'exclude' ? 'excluded' as const : 'resolved' as const;
     throw new ItemTargetError({ code: 'item-closed', state }, `この行は既に${state === 'excluded' ? '却下' : '完了'}しています。未解決へ戻してから操作してください`);
   }
+}
+
+/**
+ * もう済んでいる提案を完了にする依頼（done）が指す行を、保存の前に確かめる（Writerロック内）。
+ * 今のどれかのプロジェクトの「提案」に、同じ根拠・同じ本文で載っているときだけ受け付ける
+ * （ほかの端末で引き取った・断った・まとめた提案を、二重に完了と数えない）。同じ出典・受付IDの再送は確かめない（保存済みの入力を返すだけ）。
+ */
+export async function assertDoneProposalLocked(config: HubConfig, vault: Vault, request: Parameters<typeof actionDoneProblem>[0] & { source: string; sourceEventId?: string }): Promise<void> {
+  const from = actionSource({ kind: 'action', meta: request.meta });
+  // 組み合わせの誤った依頼は、原文の保存の検査が断る。
+  if (!from || actionDoneProblem(request) !== undefined) return;
+  const inputs = await readInputs(config);
+  if (request.sourceEventId !== undefined && inputs.some(i => i.source === request.source && i.source_event_id === request.sourceEventId)) return;
+  // 引き取った行動を保存した後、一覧の作り直しの前に止まった依頼があると、一覧にはまだ提案が残っている。保存済みの行動も確かめる。
+  const taken = inputs.some(i => { const s = actionSource(i); return s?.input_id === from.input_id && s.text === from.text; });
+  if (!taken) for (const { id } of await readProjects(config)) {
+    try { if ((await readNowItems(vault, id))?.proposals?.some(p => p.input_id === from.input_id && p.text === from.text)) return; } catch { /* 壊れた一覧では確かめられない。 */ }
+  }
+  throw new ItemTargetError({ code: 'item-missing' }, '済んだことにする提案が一覧にありません（既に「やることに確定」したか、断ったか、整理し直された可能性があります）。再読込して確かめてください');
+}
+/** もう済んでいた提案から引き取った行動の、完了の記録の受付ID（行動の入力ID）。 */
+const actionDoneEvent = (inputId: string) => `action-done:${inputId}`;
+/**
+ * もう済んでいた提案から引き取った行動を、完了として記録する（Writerロック内。NOWの再生成の前に呼ぶ）。
+ * 同じ行動の再送では、その行動に完了などの記録が1件でもあれば何もしない（その後に本人が未解決へ戻したものを、再送で完了に戻さない）。
+ */
+export async function writeActionDoneLocked(vault: Vault, action: { inputId: string; scope?: string; text: string; source: string }): Promise<void> {
+  if ((await readItemResolutions(vault, { raw: true })).some(r => r.input_id === action.inputId)) return;
+  const scope = action.scope ?? UNASSIGNED_SCOPE;
+  await writeItemResolutionLocked(vault, {
+    schema_version: 1, id: `RES-${ulid()}`, project_id: scope, item_key: itemKey(scope, 'next', action.inputId, action.text), section: 'next', text: action.text, input_id: action.inputId,
+    action: 'resolve', source: action.source, source_event_id: actionDoneEvent(action.inputId), created_at: new Date().toISOString(),
+  });
 }
 
 /** 元の行が載っている置き場と、その項目一覧。キーは置き場ごとに異なるので、見つかるのは1か所だけ。 */
