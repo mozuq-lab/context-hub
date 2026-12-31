@@ -58,6 +58,11 @@ export function modelTitles(raw: string, result: Pick<OrganizeResult, 'category'
 /** ためた見出し。ファイルがないか読めないときは、見出しがないものとする（読めないことはdoctorで示す）。 */
 export type ItemTitles = ReadonlyMap<string, string>;
 export async function readItemTitles(vault: Vault): Promise<ItemTitles> {
+  // 見出しは補助なので、ファイルを開けないときもNOWとHOMEの生成を止めない。
+  return loadTitles(vault).catch(() => new Map());
+}
+/** 書き直すために読む。中身が壊れていれば空から作り直すが、ファイルを開けないときは失敗させる（一時的に読めないだけで、ためた分を上書きしない）。 */
+async function loadTitles(vault: Vault): Promise<ItemTitles> {
   const raw = await vault.read(itemTitlesPath);
   if (raw === undefined) return new Map();
   try { return new Map(itemTitlesSchema.parse(JSON.parse(raw)).titles); } catch { return new Map(); }
@@ -73,7 +78,7 @@ export function titleOf(titles: ItemTitles, text: string): string | undefined { 
 /** 見出しを足す（Writerロック内）。同じ本文の見出しは新しいもので置き換える。 */
 export async function saveItemTitlesLocked(vault: Vault, added: readonly ItemTitle[]): Promise<void> {
   if (!added.length) return;
-  const titles = new Map(await readItemTitles(vault)), before = [...titles];
+  const titles = new Map(await loadTitles(vault)), before = [...titles];
   for (const { text, title } of added) { const key = titleKey(text); if (titles.get(key) === title) continue; titles.delete(key); titles.set(key, title); }
   const next = [...titles].slice(-ITEM_TITLES_MAX);
   if (JSON.stringify(next) !== JSON.stringify(before)) await vault.write(itemTitlesPath, JSON.stringify({ schema_version: 1, titles: next }) + '\n');
