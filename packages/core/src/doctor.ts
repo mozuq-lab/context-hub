@@ -24,6 +24,7 @@ import { readCandidateDeclines } from './candidate-declines.js';
 import { readWaitReplyDismissals } from './item-wait-replies.js';
 import { readItemRoundKeeps } from './item-rounds.js';
 import { currentDraftsPath, readCurrentDrafts } from './current-drafts.js';
+import { itemRelationsPath, readItemRelations } from './item-relations.js';
 import { itemTitlesPath, itemTitlesReadable } from './item-titles.js';
 import { readOrganizeSkips } from './organize-skips.js';
 import { readOrganizeRetries } from './organize-retries.js';
@@ -103,6 +104,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   for (const kind of itemMarkKinds) { try { for (const path of await itemMarkProblems(kind, vault)) issues.push(`${kind.label}の記録が不正です: ${path}`); } catch { issues.push(`${kind.label}の記録を走査できません`); } }
   try { for (const path of (await readOrganizeRetries(vault)).problems) issues.push(`整理のやり直しの依頼の記録が不正です: ${path}`); } catch { issues.push('整理のやり直しの依頼の記録を走査できません'); }
   if (!await itemTitlesReadable(vault).catch(() => false)) issues.push(`一覧用の見出しのファイルが不正です（次の整理で作り直します）: ${itemTitlesPath}`);
+  if (!(await readItemRelations(vault).catch(() => ({ readable: false }))).readable) issues.push(`メモと項目のつながりのファイルが不正です（次の整理で作り直します）: ${itemRelationsPath}`);
   if (!(await readCurrentDrafts(vault).catch(() => ({ readable: false }))).readable) issues.push(`現在地の下書きの記録が不正です（次に下書きを作る回に作り直します）: ${currentDraftsPath}`);
   try { for (const path of (await readOrganizeSkips(vault)).problems) issues.push(`「読まなくてよい」の記録が不正です: ${path}`); } catch { issues.push('「読まなくてよい」の記録を走査できません'); }
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }

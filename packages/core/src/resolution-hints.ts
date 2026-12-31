@@ -2,13 +2,14 @@ import { z } from 'zod';
 import { ulid } from 'ulid';
 import { Vault } from './storage.js';
 import { readInputs } from './capture.js';
-import { assertNotMerged, projectIdSchema, readProjects } from './projects.js';
-import { itemKeySchema } from './item-resolutions.js';
+import { assertNotMerged, mergedSources, projectIdSchema, readProjects } from './projects.js';
+import { itemKeySchema, readNowItems, type NowItems } from './item-resolutions.js';
+import { dismissRelationLocked } from './item-relations.js';
 import { withoutUndone } from './answer-undos.js';
 import type { HubConfig } from './types.js';
 
 /**
- * 「片付いたかも」（整理のときAIが示した、メモで片付いた可能性のある次の一手・未解決）を、
+ * 「片付いたかも」（整理のときAIが示した、メモで片付いた可能性のある次の一手・未解決）と、関係しそうなメモ（item-relations.ts）を、
  * 本人が「違う」と見送った記録。項目と根拠のメモの組ごとに残し、同じメモから同じ項目へ再び示さない。
  * 完了・解決そのものは item-resolutions の本人報告だけで決まり、この記録は表示を変えるだけ。
  */
@@ -54,13 +55,23 @@ export async function dismissResolutionHint(config: HubConfig, request: HintDism
     const projects = await readProjects(config);
     if (!projects.some(p => p.id === r.projectId)) throw new Error('プロジェクトが見つかりません');
     const records = await readHintDismissals(vault, { raw: true });
-    const rebuild = async () => { await rebuildNowLocked(vault, config, r.projectId, await readInputs(config), await readReceipts(config)); };
+    const rebuild = async (dismissalId: string) => {
+      const inputs = await readInputs(config), receipts = await readReceipts(config), lists: NowItems[] = [];
+      for (const p of projects) { const list = await readNowItems(vault, p.id).catch(() => undefined); if (list) lists.push(list); }
+      const shown = lists.some(l => l.project === r.projectId && l.items.some(i => i.key === r.itemKey && i.related?.some(x => x.input_id === r.inputId)));
+      let showing: string[] = [], failure: unknown;
+      try { showing = await dismissRelationLocked(vault, { projectIds: [r.projectId, ...mergedSources(projects, r.projectId)], itemKey: r.itemKey, memoId: r.inputId }, lists, inputs, dismissalId); } catch (error) { failure = error; }
+      for (const id of new Set([r.projectId, ...showing])) await rebuildNowLocked(vault, config, id, inputs, receipts);
+      // つながりのファイルを読み書きできなかったら、もう一度試してもらう。今の一覧からは下げたので、次も読み書きできなければ印なしで受け付ける。
+      // 出ていないつながりのために、「片付いたかも」の見送りまで失敗させない。
+      if (failure !== undefined && shown) throw failure;
+    };
     const result = (id: string, deduped: boolean): HintDismissResult => ({ projectId: r.projectId, itemKey: r.itemKey, hintInputId: r.inputId, dismissalId: id, deduped });
     if (r.sourceEventId) {
       const previous = records.find(x => x.source === r.source && x.source_event_id === r.sourceEventId);
       if (previous) {
         if (previous.project_id !== r.projectId || previous.item_key !== r.itemKey || previous.input_id !== r.inputId) throw new Error('同じ受付IDで別の見送りが記録されています');
-        await rebuild();
+        await rebuild(previous.id);
         return result(previous.id, true);
       }
     }
@@ -68,7 +79,7 @@ export async function dismissResolutionHint(config: HubConfig, request: HintDism
     assertNotMerged(projects, r.projectId);
     // 別の経路で既に見送っていれば、新しい記録は作らない。
     const same = (await withoutUndone(vault, records)).find(x => dismissalKey(x.project_id, x.item_key, x.input_id) === dismissalKey(r.projectId, r.itemKey, r.inputId));
-    if (same) { await rebuild(); return result(same.id, true); }
+    if (same) { await rebuild(same.id); return result(same.id, true); }
     // 依頼の後に項目が完了・解決された、メモが訂正された、などで候補が既に消えていても見送りは害がないため記録して受け付ける。
     // 記録が残れば、同じメモから同じ項目へ再び示すこともない。
     const record: HintDismissal = {
@@ -76,7 +87,7 @@ export async function dismissResolutionHint(config: HubConfig, request: HintDism
       source: r.source, ...(r.sourceEventId ? { source_event_id: r.sourceEventId } : {}), created_at: new Date().toISOString(),
     };
     if (!await vault.create(`${dismissalDir}/${record.id}.json`, JSON.stringify(record, null, 2) + '\n')) throw new Error('見送りの記録が競合しました');
-    await rebuild();
+    await rebuild(record.id);
     return result(record.id, false);
   });
 }

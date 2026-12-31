@@ -18,6 +18,7 @@ import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedule
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
 import { effectiveSteps, nowStepsLabel, readItemSteps } from './item-steps.js';
+import { ITEM_RELATIONS_LISTED, relationNotes, type NowItemRelated } from './item-relations.js';
 import { effectiveNotes, readItemNotes } from './item-notes.js';
 import { effectiveProgress, progressLabel, readItemProgress } from './item-progress.js';
 import { contextsLabel, effectiveContexts, readItemContexts } from './item-contexts.js';
@@ -326,6 +327,10 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   }
   // 本人が項目について書いたメモ。片付いた項目にも残す（件数・最後の日・メモのIDだけで、本文は項目の詳細で読む）。
   const notes = effectiveNotes(await readItemNotes(vault, inputs), projectId, [...items.values()], resolved, inputs, config);
+  // メモが触れている項目（AIの推定）。項目の引き継ぎは、本人が選んだ「項目についてのメモ」と同じ規則で読む。
+  const memoOwner = new Map(units.map(u => [u.chain.root.id, resolveProject(projects, u.chain.root.project)]));
+  const relations = await relationNotes(vault, new Map(units.map(u => [u.chain.root.id, { latestId: u.chain.latest.id, occurredAt: u.chain.root.occurred_at }])));
+  const related = effectiveNotes(relations.notes, projectId, [...items.values()], resolved, inputs, config);
   for (const [key, n] of notes) items.get(key)!.notes = n;
   attachRounds(projectId, [...items.values()], roundRecords.occurrences, roundRecords.keeps, config, convertedKeys);
   // 同じメモの同じ文面が「提案」と「未解決」の両方にあるときは、1行にまとめる（mergeProposalCopies）。
@@ -373,7 +378,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   for (const item of items.values()) for (const other of [...sources, ...new Set(formerInto.map(w => w.into))]) alias.set(itemKey(other, item.section, item.input_id, item.text), item.key);
   // まとめた行を指す「片付いたかも」・作業の名指しは、代表の行のものとして読む。
   for (const [key, lead] of folded.into) if (items.has(lead)) alias.set(key, lead);
-  const dismissed = new Set((await readHintDismissals(vault)).filter(d => d.project_id === projectId || sources.includes(d.project_id) || formerInto.some(w => w.into === d.project_id && withinMergeWindow(windows, w.into, w.from, d.created_at))).map(d => dismissalKey(projectId, alias.get(d.item_key) ?? d.item_key, d.input_id)));
+  const dismissals = await readHintDismissals(vault), dismissalIds = new Set(dismissals.map(d => d.id)), dismissedPairs = new Set(dismissals.map(d => `${d.item_key}\n${d.input_id}`));
+  const dismissed = new Set(dismissals.filter(d => d.project_id === projectId || sources.includes(d.project_id) || formerInto.some(w => w.into === d.project_id && withinMergeWindow(windows, w.into, w.from, d.created_at))).map(d => dismissalKey(projectId, alias.get(d.item_key) ?? d.item_key, d.input_id)));
   const reopenedAt = new Map<string, number>();
   for (const r of resolutionRecords) if (r.project_id === projectId && r.action === 'reopen') reopenedAt.set(r.item_key, Math.max(reopenedAt.get(r.item_key) ?? 0, Date.parse(r.created_at)));
   const hinted: { item: NowItem; input: Input; quote: string }[] = [];
@@ -415,6 +421,16 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     }
   }
   for (const item of items.values()) if (item.hints && !item.hints.length) delete item.hints;
+  // まとめた行のつながりは代表の行に載せる。「片付いたかも」で示したメモと、本人が「違う」と見送った組は除く。
+  // 統合していた間に統合先の項目へつながった、統合元を指定したメモは、統合を取り消したら統合先に残さない。
+  const relatedTo = new Map<NowItem, NowItemRelated[]>();
+  for (const [key, { input_ids }] of related) {
+    const item = items.get(key) ?? items.get(folded.into.get(key) ?? '');
+    if (!item) continue;
+    const list = relatedTo.get(item) ?? relatedTo.set(item, []).get(item)!;
+    for (const r of input_ids.map(relations.relationOf)) if (r.memo_id !== item.input_id && !(r.project_id === projectId && memoOwner.get(r.memo_id) !== projectId) && !(r.dismissal_id && dismissalIds.has(r.dismissal_id)) && !dismissedPairs.has(`${r.item_key}\n${r.memo_id}`) && !item.hints?.some(h => h.input_id === r.memo_id) && !dismissed.has(dismissalKey(projectId, item.key, r.memo_id)) && !list.some(x => x.input_id === r.memo_id)) list.push({ input_id: r.memo_id, quote: r.quote });
+  }
+  for (const [item, list] of relatedTo) if (list.length) item.related = list.sort((a, b) => Date.parse(occurredAt.get(b.input_id) ?? '') - Date.parse(occurredAt.get(a.input_id) ?? '') || b.input_id.localeCompare(a.input_id)).slice(0, ITEM_RELATIONS_LISTED);
   hinted.sort((a, b) => Date.parse(b.input.occurred_at) - Date.parse(a.input.occurred_at) || a.input.id.localeCompare(b.input.id));
   const hintRows = hinted.map(({ item, input, quote }) => `- ${item.label || (item.section === 'next' ? '次の一手: ' : '未解決: ')}${plain(item.text)} ← 「${plain(quote)}」 ${ref(input)}`);
   const declinedList = declinedEntries(declines, projectId, hidden);

@@ -241,7 +241,7 @@ function declineCommands(item: Command, config: LoadConfig): void {
 }
 
 function dismissHintCommand(item: Command, config: LoadConfig): void {
-  item.command('dismiss-hint <project> <key> <input-id>').description('「片付いたかも」が違うとき、そのメモからの候補を見送る（項目は未解決のまま）')
+  item.command('dismiss-hint <project> <key> <input-id>').description('「片付いたかも」や関係しそうなメモ（AIの推定）が違うとき、そのメモからの候補を見送る（項目は未解決のまま）')
     .requiredOption('--confirm', '候補と引用を確認した本人による見送り')
     .action(async (id, key, inputId, _opts) => {
       const c = await config();
