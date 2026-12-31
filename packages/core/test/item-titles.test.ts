@@ -91,6 +91,16 @@ test('見出しを足した出力が上限を超えたら、見出しを頼ま�
   expect(JSON.parse((await vault.read(`90_system/receipts/${saved.inputId}.json`))!)).toMatchObject({ status: 'organized', attempts: 1 });
 });
 
+test('見出しを頼まなくても出力が上限を超えたら、ほかのモデルの失敗と分けて記録する', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const saved = await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });
+  let calls = 0;
+  const llm = { complete: async () => { calls += 1; throw new Error('infer:output-limit'); } };
+  expect((await organize(config, llm)).failed).toBe(1);
+  expect(calls).toBe(2);
+  expect(JSON.parse((await vault.read(`90_system/receipts/${saved.inputId}.json`))!)).toMatchObject({ status: 'failed', attempts: 1, error: 'output-too-large' });
+});
+
 test('短いメモのタスクは、本人の言葉の行に、モデルの短い要約を見出しとして付ける', async () => {
   const { config, vault } = await workflowSetup(roots);
   await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });

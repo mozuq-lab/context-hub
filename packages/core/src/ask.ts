@@ -32,7 +32,7 @@ export const ASK_QUOTE_CHARS = 200;
 export const ASK_MAX_EVIDENCE = 3;
 /**
  * 答えの出力の上限（文字）。プロンプトが認める最大の答え（{@link ASK_MAX_SENTENCES}文、各文に引用{@link ASK_MAX_EVIDENCE}件）が
- * JSONで約9000文字になるので、整理の上限（`organize.llm.maxOutputChars`、既定4000）では長い答えが出力の上限で失敗する。
+ * JSONで約9000文字になるので、整理の上限（`organize.llm.maxOutputChars`）を小さくした設定では、長い答えが出力の上限で失敗する。
  * 整理の上限のほうが大きければ、そちらを使う。
  */
 export const ASK_MAX_OUTPUT_CHARS = 12_000;
