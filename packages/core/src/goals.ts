@@ -14,7 +14,7 @@ import { type DayRule, localDate } from './day-rule.js';
  * 目標のID（GL-*）は、書き直し・並べ替え・期間の延長で変わらない。「達成」「やめる」を選んだ目標は並びから外し、その記録のclosedに残す（経緯に載せるため）。
  * 何も選ばずに外した目標は、置いたのが誤りだったとしてclosedに残さない。
  * 結んだプロジェクトは記録のままのIDで持ち、読むときに統合先へ読み替える（統合を取り消すと元に戻る）。
- * 「動いた」は既存の停滞の判定と同じ（NOWの最終根拠と定例の完了の新しいほう）。モデルは使わない。
+ * 「動いた」は既存の停滞の判定と同じ（NOWの最終根拠・定例の完了・項目の完了・現在地の記入の最も新しいもの）。モデルは使わない。
  * AIは目標を作らない・閉じない。目標はNOW.mdにも整理用のモデルにも渡さない。
  */
 export const GOALS_MAX = 3;
@@ -200,7 +200,7 @@ export interface GoalSummary {
   /** 期間中で、置いてから{@link GOAL_QUIET_DAYS}日以上たち、進行中の結んだプロジェクトがあり、どれも直近{@link GOAL_QUIET_DAYS}日動いていない。 */ quiet: boolean;
 }
 /**
- * 目標ごとのまとめ（モデルは使わない）。activityはプロジェクトの最後に動いた日時（NOWの最終根拠と定例の完了の新しいほう。なければundefined）。
+ * 目標ごとのまとめ（モデルは使わない）。activityはプロジェクトの最後に動いた日時（NOWの最終根拠・定例の完了・項目の完了・現在地の記入の最も新しいもの。なければundefined）。
  * 休止・完了したプロジェクトは結んだまま、動きの数からは外す。
  */
 export function goalSummaries(goals: readonly Goal[], projects: readonly Project[], activity: ReadonlyMap<string, string | undefined>, clock: Date, rule: DayRule): GoalSummary[] {

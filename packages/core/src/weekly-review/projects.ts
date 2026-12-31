@@ -2,17 +2,17 @@ import { z } from 'zod';
 import { latestMilestones, milestoneSummary, readProjectMilestones, type ProjectMilestonesRecord } from '../project-milestones.js';
 import { METRIC_STALE_DAYS, projectMetricSummaries, readMetricValues, readProjectMetrics, type MetricValue, type ProjectMetricsRecord } from '../project-metrics.js';
 import { scheduleDateSchema } from '../item-schedules.js';
-import { projectActivity } from '../views.js';
+import { personMoveLabels, projectActivity } from '../views.js';
 import { projectIdSchema } from '../projects.js';
 import { listText } from '../markdown-text.js';
 import { defineStage, type DigestContext } from './shared.js';
 
 /**
  * 進行中のプロジェクト。nextは連絡待ち・「いつかやる」を除いた未完了の次の一手の数（項目一覧を読めないときはnull）、
- * waitingは連絡待ちの次の一手・未解決の数、hintsは「片付いたかも」の付いた項目の数。staleは最終根拠からretrieve.staleDaysを超え、その間に定例の回の完了もないもの。
- * last_occurrenceは定例の回を最後に完了した日時（完了した回のあるプロジェクトだけ）。
+ * waitingは連絡待ちの次の一手・未解決の数、hintsは「片付いたかも」の付いた項目の数。staleは最終根拠からretrieve.staleDaysを超え、その間に定例の回の完了・項目の完了・現在地の記入もないもの。
+ * last_occurrenceは定例の回を最後に完了した日時（完了した回のあるプロジェクトだけ）。last_movedは、項目の完了（done）・現在地の記入（current）がそのどちらより新しいときの日時。
  */
-const projectSchema = z.object({ project_id: projectIdSchema, title: z.string(), area: z.string().optional(), next: z.number().int().nonnegative().nullable(), open: z.number().int().nonnegative().nullable(), waiting: z.number().int().nonnegative(), hints: z.number().int().nonnegative(), last_evidence: z.string().nullable(), last_occurrence: z.string().optional(), stale: z.boolean(),
+const projectSchema = z.object({ project_id: projectIdSchema, title: z.string(), area: z.string().optional(), next: z.number().int().nonnegative().nullable(), open: z.number().int().nonnegative().nullable(), waiting: z.number().int().nonnegative(), hints: z.number().int().nonnegative(), last_evidence: z.string().nullable(), last_occurrence: z.string().optional(), last_moved: z.object({ at: z.string(), by: z.enum(['done', 'current']) }).strict().optional(), stale: z.boolean(),
   /** 本人が置いた節目の今の状態（節目がなければない）。positionは今の節目の番号（すべて越えたらtotal+1）、remainingは今の節目に入れた片付いていない項目の数、days_leftは目標日までの日数（過ぎていれば負）。 */
   milestone: z.object({ title: z.string().nullable(), position: z.number().int().positive(), total: z.number().int().positive(), target: scheduleDateSchema.nullable(), days_left: z.number().int().nullable(), remaining: z.number().int().nonnegative(), ready: z.boolean() }).strict().optional(),
   /** 本人が追っている数字（数字がなければない）。valueは最後の値（まだなければnull）、last_onはその日付、staleは{@link METRIC_STALE_DAYS}日以上記録していないこと。 */
@@ -42,7 +42,7 @@ export const projectsStage = defineStage({
       async finish() {
         const ordered: { row: ProjectRow; at: number }[] = [];
         for (const { project, items } of active) {
-          // 停滞と最近動いた順は、最終根拠と、定例の回を最後に完了した日時の新しいほうで判断する（HOMEと同じ）。
+          // 停滞と最近動いた順は、最終根拠と、定例の回・項目の完了・現在地の記入の最も新しいもので判断する（HOMEと同じ）。
           const activity = await projectActivity(vault, project.id), last = activity.evidence ?? null, at = activity.latest ? Date.parse(activity.latest) : Number.NEGATIVE_INFINITY;
           const stale = activity.latest !== undefined && now.getTime() - at > config.retrieve.staleDays * 86_400_000;
           // 項目一覧を読めない（旧版・壊れた記録）ときは次の一手・未解決を数えない。
@@ -50,7 +50,7 @@ export const projectsStage = defineStage({
           const summary = items ? milestoneSummary(latestMilestones(milestoneRecords, project.id)?.milestones ?? [], items, today) : null;
           const milestone = summary ? { title: summary.current?.title ?? null, position: summary.position, total: summary.total, target: summary.current?.target ?? null, days_left: summary.daysLeft, remaining: summary.remaining, ready: summary.ready } : undefined;
           const metricRows = projectMetricSummaries(metricRecords, metricValues, project.id, today, config).map(m => ({ id: m.metric.id, name: m.metric.name, ...(m.metric.unit ? { unit: m.metric.unit } : {}), value: m.current?.value ?? null, ...(m.metric.target !== undefined ? { target: m.metric.target } : {}), last_on: m.current?.on ?? null, stale: m.stale }));
-          ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next: items ? c.next : null, open: items ? c.open : null, waiting: c.waits, hints: c.hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), stale, ...(milestone ? { milestone } : {}), ...(metricRows.length ? { metrics: metricRows } : {}) }, at });
+          ordered.push({ row: { project_id: project.id, title: project.title, ...(project.area ? { area: project.area } : {}), next: items ? c.next : null, open: items ? c.open : null, waiting: c.waits, hints: c.hints, last_evidence: last, ...(activity.occurrence ? { last_occurrence: activity.occurrence } : {}), ...(activity.moved ? { last_moved: activity.moved } : {}), stale, ...(milestone ? { milestone } : {}), ...(metricRows.length ? { metrics: metricRows } : {}) }, at });
         }
         return { projects: ordered.sort((a, b) => b.at - a.at || a.row.project_id.localeCompare(b.row.project_id)).map(x => x.row) };
       },
@@ -84,12 +84,12 @@ export function milestonesDigest(list: { projects: ProjectRow[] }, _d: DigestCon
 /** 4. 停滞しているプロジェクト。 */
 export function staleProjectsDigest(list: { projects: ProjectRow[]; project_stale_days: number }, { now }: DigestContext): string[] {
   const stale = list.projects.filter(p => p.stale);
-  const lines = [`4. 停滞しているプロジェクト: ${stale.length}件（最終根拠から${list.project_stale_days}日超で、その間に定例の完了もない。再開する・休止・完了を選ぶ）`];
+  const lines = [`4. 停滞しているプロジェクト: ${stale.length}件（最終根拠から${list.project_stale_days}日超で、その間に項目の完了・定例の完了・現在地の記入もない。再開する・休止・完了を選ぶ）`];
   const daysFrom = (at: string) => Math.max(0, Math.floor((now.getTime() - Date.parse(at)) / 86_400_000));
-  // 日数は、最終根拠と定例の完了の新しいほうから数える（停滞の判断と同じ）。
+  // 日数は、最後に動いたきっかけから数える（停滞の判断と同じ）。
   for (const p of stale) {
     const routine = p.last_occurrence && (!p.last_evidence || Date.parse(p.last_occurrence) > Date.parse(p.last_evidence));
-    lines.push(`   - [${listText(p.title)}](10_projects/${p.project_id}/project.md)${routine ? `（定例の完了から${daysFrom(p.last_occurrence!)}日）` : p.last_evidence ? `（最終根拠から${daysFrom(p.last_evidence)}日）` : ''}`);
+    lines.push(`   - [${listText(p.title)}](10_projects/${p.project_id}/project.md)${p.last_moved ? `（${personMoveLabels[p.last_moved.by]}から${daysFrom(p.last_moved.at)}日）` : routine ? `（定例の完了から${daysFrom(p.last_occurrence!)}日）` : p.last_evidence ? `（最終根拠から${daysFrom(p.last_evidence)}日）` : ''}`);
   }
   return lines;
 }

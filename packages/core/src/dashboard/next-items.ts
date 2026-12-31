@@ -10,7 +10,7 @@ import { readItemSomedays,orphanedSomedays } from '../item-somedays.js';
 import { awaitingRound,dueNotes,duePlacement,effectiveSchedules,firmnessOf,readItemSchedules,repeatOfListed,scheduleBucket,scheduleLabel,type DuePlacement } from '../item-schedules.js';
 import { lifecycleOf,projectStatusLabels } from '../project-status.js';
 import { mergeTargets } from '../projects.js';
-import { dateLabel,projectActivity } from '../views.js';
+import { dateLabel,personMoveLabels,projectActivity } from '../views.js';
 import { actionSource,movedActionIds } from '../actions.js';
 import { UNASSIGNED_TITLE } from '../unassigned-actions.js';
 import type { WaitReply } from '../item-wait-replies.js';
@@ -112,12 +112,13 @@ export async function collectNextItems<U extends UnassignedSource>(config:HubCon
    listed.push({row:`- [${plain(project.title)}](10_projects/${project.id}/project.md) — ${project.id} / 統合先: [${plain(mergeTarget.title)}](${targetPath})（${mergeTarget.id}）${policies?` / このプロジェクト限定の方針 ${policies}件は統合先に適用されません（[POLICY.md](10_projects/${project.id}/POLICY.md)。必要なものは統合先で採用し直してください）`:''}`,at:Number.NEGATIVE_INFINITY,group:'merged'});
    continue;
   }
-  // 最近動いた順と停滞は、最終根拠と、定例の回を最後に完了した日時の新しいほうで判断する（メモを書かずに定例をこなしているプロジェクトを停滞としない）。
+  // 最近動いた順と停滞は、最終根拠と、定例の回を最後に完了した日時の新しいほうで判断する（メモを書かずに定例をこなしているプロジェクトを停滞としない）。項目の完了・現在地の記入も動きに数える。
   const lifecycle=lifecycleOf(project),activity=await projectActivity(vault,project.id),last=activity.evidence,at=activity.latest?Date.parse(activity.latest):Number.NEGATIVE_INFINITY;
   const stale=lifecycle==='active'&&activity.latest!==undefined&&clock.getTime()-at>config.retrieve.staleDays*DAY;
   const label=projectStatusLabels[lifecycle]+(project.status===lifecycle?'':`（${plain(project.status)}）`);
   const routine=activity.occurrence&&(!last||Date.parse(activity.occurrence)>Date.parse(last))?` / 定例の完了: ${dateLabel(activity.occurrence,config.timezone)}（${daysSince(activity.occurrence,clock)}日前）`:'';
-  const evidence=(last?` / 最終根拠: ${dateLabel(last,config.timezone)}（${daysSince(last,clock)}日前）`:'')+routine;
+  const moved=activity.moved?` / ${personMoveLabels[activity.moved.by]}: ${dateLabel(activity.moved.at,config.timezone)}（${daysSince(activity.moved.at,clock)}日前）`:'';
+  const evidence=(last?` / 最終根拠: ${dateLabel(last,config.timezone)}（${daysSince(last,clock)}日前）`:'')+routine+moved;
   listed.push({row:`- [${plain(project.title)}](${target}) — ${project.id} / ${label}${areaMode&&project.area?` / 領域: ${plain(project.area)}`:''}${evidence}${target===now?'':' / NOW未生成・根拠未登録'}`,at,group:lifecycle!=='active'?'inactive':stale?'stale':'active',...(project.area?{area:project.area}:{})});
   // 本人が追っている数字（今の値・目標・7日の変化・見込み）。進行中のプロジェクトにだけ添える。
   if(lifecycle==='active'){const metrics=projectMetricSummaries(metricRecords,metricValues,project.id,today,config);if(metrics.length)listed.at(-1)!.row+=` / 数字: ${metrics.map(m=>plain(metricSummaryLabel(m))).join('・')}`;

@@ -26,7 +26,7 @@ export const areasStage = defineStage({
       async finish() {
         const live = projects.filter(p => !merged.has(p.id));
         if (!usesAreas(live)) return {};
-        // 最終根拠（last_evidence）は入力の日時のまま示し、「静か」かどうかは定例の完了も含めた最後に動いた日時で判断する。
+        // 最終根拠（last_evidence）は入力の日時のまま示し、「静か」かどうかは定例・項目の完了と現在地の記入も含めた最後に動いた日時で判断する。
         const evidence = new Map<string, string | undefined>(), moved = new Map<string, string | undefined>();
         for (const p of live) if (lifecycleOf(p) !== 'done') { const activity = await projectActivity(vault, p.id); evidence.set(p.id, activity.evidence); moved.set(p.id, activity.latest); }
         const areas = orderAreas(live.map(p => p.area), await readAreaVocabulary(vault)).map((area): AreaRow => {
