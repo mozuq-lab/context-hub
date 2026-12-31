@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
-import { rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { workflowSetup } from './workflow-fixtures.js';
 import { addProject } from '../src/projects.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
@@ -127,6 +128,15 @@ test('プロジェクトを指定しないメモと作業要約では頼まな�
   await memo('関連: 名前を決める', 3, {}, llm(true));
   expect(prompts.map(p => p.includes('任意キーrelated_items'))).toEqual([true, false]);
   await vault.write(itemRelationsPath, '{'); expect((await doctor(config)).issues.join()).toContain(itemRelationsPath);
+});
+
+test('つながりのファイルを開けなくても、NOWを作り直せる', async () => {
+  const { config, vault, item } = await fixture();
+  await mkdir(join(config.vaultPath, itemRelationsPath), { recursive: true });
+  await setItemResolution(config, { projectId: 'hub', itemKey: (await item('名前を決める'))!.key, action: 'resolve', source: 'cli' });
+  expect((await item('名前を決める'))!.resolution).toBeDefined();
+  expect(await readItemRelations(vault)).toEqual({ relations: [], readable: false });
+  expect((await doctor(config)).issues.join()).toContain(itemRelationsPath);
 });
 
 test('見せていない項目・本文にない引用・短い引用・4件目を捨てる', () => {
