@@ -6,6 +6,7 @@ const knownCodes: Record<string, string> = {
   'infer:invalid-json': 'モデル実行の応答を読めません。OpenClawの版を確認してください',
   'infer:invalid-envelope': 'モデル実行の応答の形式が想定と違います。OpenClawの版を確認してください',
   'infer:output-limit': 'モデルの出力が上限を超えました。設定のorganize.llm.maxOutputCharsを確認してください',
+  'infer:stderr-limit': 'モデルの実行中の警告やエラーの出力が多すぎるため、止めました。OpenClawのログを確認してください',
   'infer:options': 'モデル実行の設定値が不正です。設定のorganizeを確認してください',
   timeout: 'モデルの応答が時間内に返りませんでした',
 };

@@ -64,7 +64,9 @@ export async function saveItemRelationsLocked(vault: Vault, memo: { memoId: stri
   if (!found.length && others.length === relations.length) return;
   const added = found.map(({ item, quote }): ItemRelation => ({ memo_id: memo.memoId, read_id: memo.readId, project_id: memo.projectId, item_key: item.key, section: item.section, input_id: item.source.input_id, text: item.source.text, quote, created_at: at,
     // 訂正を読み直しても、同じ項目への見送りは引き継ぐ。
-    ...dismissalOf(relations.find(r => r.memo_id === memo.memoId && r.dismissal_id && (r.item_key === item.key || (r.section === item.section && r.text === item.source.text)))) }));
+    ...dismissalOf(relations.find(r => r.memo_id === memo.memoId && r.dismissal_id && (r.item_key === item.key || (r.section === item.section && r.text === item.source.text)))) }))
+    // 次に読めない形のつながりは残さない（1件のために、ためた全部が読めなくなるのを防ぐ）。
+    .filter(r => relationSchema.safeParse(r).success);
   await vault.write(itemRelationsPath, JSON.stringify({ schema_version: 1, relations: [...others, ...added].slice(-ITEM_RELATIONS_MAX) }) + '\n');
 }
 
