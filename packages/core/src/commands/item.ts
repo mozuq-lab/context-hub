@@ -136,6 +136,7 @@ function addCommand(item: Command, config: LoadConfig): void {
     .option('--due <date>', '一緒に付ける期日（YYYY-MM-DD。同じ受付IDの再送では最初の期日のまま）')
     .option('--repeat <rule>', '一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど。noneは付けない）。--dueが必要')
     .addOption(new Option('--firmness <value>', '一緒に付ける期日の重み（firm=必ず・soft=目安）。--dueが必要').choices(['firm', 'soft']))
+    .option('--done', 'もう済んでいる提案を、行動として引き取ると同時に完了にする（--fromと--from-textが必要。キーのある項目はitem resolveを使う）')
     .option('--event-id <id>', '再送判定用ID（付けると、途中で止まった追加を同じIDで再送しても重複しない）')
     .requiredOption('--confirm', '文面を確認した本人による追加')
     .action(async (id, text, opts) => {
@@ -148,6 +149,7 @@ function addCommand(item: Command, config: LoadConfig): void {
       if (rule !== undefined && opts.due === undefined) throw new Error('繰り返し（--repeat）には期日（--due）が必要です');
       if (opts.firmness !== undefined && opts.due === undefined) throw new Error('期日の重み（--firmness）には期日（--due）が必要です');
       if ((opts.from === undefined) !== (opts.fromText === undefined)) throw new Error('--fromと--from-textは組で指定してください');
+      if (opts.done && opts.from === undefined) throw new Error('--doneには、提案の行を示す--fromと--from-textが必要です（キーのある項目はitem resolveで完了にしてください）');
       let from: { input_id: string; text: string; key?: string } | undefined = opts.from !== undefined ? { input_id: opts.from, text: opts.fromText } : undefined;
       if (opts.fromKey !== undefined) {
         const found = (await readNowItems(vault, id))?.items.find(i => i.key === opts.fromKey);
@@ -175,6 +177,7 @@ function addCommand(item: Command, config: LoadConfig): void {
         ...(opts.due !== undefined ? { due: opts.due as string } : {}),
         ...(rule !== undefined ? { repeat: rule } : {}),
         ...(opts.firmness !== undefined ? { firmness: opts.firmness as 'firm' | 'soft' } : {}),
+        ...(opts.done ? { done: true } : {}),
       });
       // 同じ受付IDの再送で、別の内容の入力が記録されていれば項目キーを示さない（--event-idを付けて再送すると重複しない）。
       const saved = (await readInputs(c)).find(i => i.id === result.inputId);

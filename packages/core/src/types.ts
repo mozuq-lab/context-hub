@@ -80,6 +80,8 @@ export interface CaptureRequest {
   effort?: 'quick' | 'hour' | 'half-day'; contexts?: string[];
   /** 行動（kind: action）を追加するときに一緒に付ける期日（YYYY-MM-DD）と定例の繰り返し（期日が要る）。行動の日付の記録（item-schedules）として書く。 */
   due?: string; repeat?: { unit: 'day' | 'week' | 'month'; every: number; weekdays?: number[] | undefined } | null; firmness?: 'firm' | 'soft' | null;
+  /** AIが挙げた「提案」の行（項目キーのない候補）が、もう済んでいた。行動として引き取り、同時に完了として記録する。元の行への参照（meta）が要る。 */
+  done?: boolean;
   /** メモ・作業要約を資料として保存する（AIの分類に関係なく資料棚に載せる）。referenceTitleは本人が付ける資料の名前。資料の記録（reference-marks）として書く。 */
   reference?: boolean; referenceTitle?: string;
   /**
