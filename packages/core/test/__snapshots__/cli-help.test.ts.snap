@@ -1371,7 +1371,7 @@ Options:
 
 Options:
   --line <text>  現在地の1行（複数指定すると、指定した順に並べる） (default: [])
-  --clear        書いた現在地を下げる（経緯には残る）
+  --clear        書いた現在地と、AIがまとめた下書きを下げる（書いた現在地は経緯に残る）
   --base <id>    確かめた現在地の記録のID（今の記録と違えば書かない。省くと今の記録に続けて書く）
   --confirm      現在地を確認した本人による変更（変えるときに必要）
   -h, --help     display help for command

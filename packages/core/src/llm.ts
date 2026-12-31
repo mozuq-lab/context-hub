@@ -253,6 +253,12 @@ function mockDedupe(payload: MockDedupePayload): string {
   return JSON.stringify({ groups });
 }
 
+interface MockCurrentDraftPayload { projects?: { ref: string; memos: { ref: string; text: string }[] }[] }
+/** デモ・検証用: 現在地の下書きの依頼へ、プロジェクトごとに、最も新しいメモの書き出しを引いて1行を返す。 */
+function mockCurrentDraft(payload: MockCurrentDraftPayload): string {
+  return JSON.stringify({ projects: (payload.projects ?? []).map(p => { const memo = p.memos.at(-1)!; return { ref: p.ref, lines: [{ text: `${[...memo.text.replace(/\s+/g, ' ')].slice(0, 60).join('').trim()}（mock）`, refs: [memo.ref] }] }; }) });
+}
+
 interface MockAskPayload { sources?: { ref: string; text: string }[] }
 /** デモ・検証用: 記録に聞くの依頼へ、問いに最も近い記録（先頭）の最初の行をそのまま引用して答える。 */
 function mockAsk(payload: MockAskPayload): string {
@@ -281,6 +287,7 @@ export class MockLlm implements LlmClient {
     const payload = JSON.parse(prompt.slice(prompt.indexOf(dataMarker) + dataMarker.length)) as { operation?:string; metadata: { kind: string }; existing_projects: Pick<Project, 'id' | 'title' | 'aliases' | 'keywords'>[]; source_text: string; open_items?: { ref: string; text: string }[]; excluded_items?: { text: string; reason: string; own: boolean }[] };
     if (payload.operation === 'synthesis') return { text: mockSynthesis(payload as unknown as MockSynthesisPayload), model: 'mock' };
     if (payload.operation === 'ask') return { text: mockAsk(payload as unknown as MockAskPayload), model: 'mock' };
+    if (payload.operation === 'current-draft') return { text: mockCurrentDraft(payload as unknown as MockCurrentDraftPayload), model: 'mock' };
     if (payload.operation === 'dedupe') return { text: mockDedupe(payload as unknown as MockDedupePayload), model: 'mock' };
     if (payload.operation === 'research-records') return { text: mockResearchRecords(payload as unknown as MockResearchRecordsPayload), model: 'mock' };
     const text = payload.source_text;

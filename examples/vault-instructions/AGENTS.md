@@ -9,7 +9,7 @@
 | 用語 | 意味 |
 |---|---|
 | 端末保存済み／Mini受領済み／整理済み | それぞれ別の状態。前の状態から後の状態を推測しない |
-| プロジェクト定義・NOW | `10_projects/<id>/project.md`（人が保守する定義。望む結果 `outcome`・やらないこと `not_doing`・領域 `area`・統合先 `merged_into` を含むことがある）と、同じフォルダーの `NOW.md`（現在地の生成要約。現在地の「本人が書いた（日付）: 」の行と、未解決の「本人が追加した問い: 」の行は、本人の言葉のまま）。`not_doing` は本人が決めた範囲の外なので、それに当たる作業を提案・着手しない |
+| プロジェクト定義・NOW | `10_projects/<id>/project.md`（人が保守する定義。望む結果 `outcome`・やらないこと `not_doing`・領域 `area`・統合先 `merged_into` を含むことがある）と、同じフォルダーの `NOW.md`（現在地の生成要約。現在地の「本人が書いた（日付）: 」の行と、未解決の「本人が追加した問い: 」の行は、本人の言葉のまま。「現在地の下書き（AIのまとめ・未確認）」の欄は、AIがメモから推定したもので本人は確かめていないので、確定した進み具合として扱わず、添えられたメモを確かめる）。`not_doing` は本人が決めた範囲の外なので、それに当たる作業を提案・着手しない |
 | 候補 | AIが作った未承認の提案。知識・方針は `90_system/candidates/`、プロジェクト案は `90_system/project-candidates/`（`PCAN-…`） |
 | KNW | 本人が採用した知識（knowledge）・判断（decision）・好み（preference）の正式記録。共通は `30_knowledge/KNW-*.md`、プロジェクトは `10_projects/<id>/knowledge/KNW-*.md` |
 | 採用済み | 本人が候補に `action: approve` を確定した状態。記録は `90_system/approvals/APR-*.json`（知識・方針）と `90_system/project-approvals/PAPR-*.json`（プロジェクト案）。`action: reject` は却下。KNWや `project.md` がまだ届いていなければ反映待ちで、採用済み・反映済み・現在有効は区別する |

@@ -18,7 +18,7 @@ const WATCH_ALIVE_MS = 5 * 60_000;
 const RECORD_LOCK_WAIT_MS = 3_000;
 const at = z.string().datetime({ offset: true }), count = z.number().int().min(0);
 /** 失敗した部分。stoppedは、cycle全体が途中のエラーで止まった回（messageに利用者向けの文）。interruptedは、終わる前に止められた回（制限時間・再起動など）。 */
-export const runFailureParts = ['intake', 'intake-blocked', 'organize', 'dedupe', 'synthesis', 'ask', 'research', 'git', 'history', 'references', 'people', 'archive', 'stopped', 'interrupted'] as const;
+export const runFailureParts = ['intake', 'intake-blocked', 'organize', 'dedupe', 'current-draft', 'synthesis', 'ask', 'research', 'git', 'history', 'references', 'people', 'archive', 'stopped', 'interrupted'] as const;
 export type RunFailurePart = typeof runFailureParts[number];
 const failureSchema = z.object({ part: z.enum(runFailureParts), count: count.optional(), message: z.string().max(500).optional() }).strict();
 export type RunFailure = z.infer<typeof failureSchema>;
@@ -69,7 +69,8 @@ async function record(vault: Vault, cycle: (previous: RunStatus['cycle']) => Run
 
 const runMarkSchema = z.object({ schema_version: z.literal(1), vault: z.string(), pid: z.number().int().positive(), started_at: at }).strict();
 const runMarkPath = (config: HubConfig) => join(config.statePath, 'cycle-running.json');
-async function saveState(config: HubConfig, path: string, value: object): Promise<void> {
+/** Vaultの外（statePath）の控えを、途中の内容を残さずに書く。 */
+export async function saveState(config: HubConfig, path: string, value: object): Promise<void> {
   const temp = `${path}.${process.pid}.tmp`;
   await mkdir(config.statePath, { recursive: true, mode: 0o700 });
   await writeFile(temp, JSON.stringify(value) + '\n', { mode: 0o600 }); await rename(temp, path);
