@@ -210,6 +210,10 @@ test('NOWを作り直す前に止まっても、次の回に載せる。読め�
   // 記録が壊れても消えても、間隔の途中では呼ばない。
   expect(await runCurrentDrafts(config, llm, { now: at(1) })).toMatchObject({ ran: false });
   await vault.remove(currentDraftsPath);
+  // 同期の競合などで「呼び出し中」の古い記録が戻っても、途中で止められた回とは扱わない。
+  await vault.write(currentDraftsPath, JSON.stringify({ schema_version: 1, attempt: { at: at(-0.1).toISOString(), status: 'running' }, drafts: [] }));
+  expect(await runCurrentDrafts(config, llm, { now: at(1) })).toMatchObject({ ran: false });
+  await vault.remove(currentDraftsPath);
   expect(await runCurrentDrafts(config, llm, { now: at(6.9) })).toMatchObject({ ran: false });
   expect(await runCurrentDrafts(config, llm, { now: at(7) })).toMatchObject({ ran: true, status: 'done' });
   expect(await draft()).toBeDefined(); expect(llm.prompts).toHaveLength(2);
@@ -263,4 +267,23 @@ test('根拠のない行・別のプロジェクトのメモを指した行・�
   // 答えのないプロジェクトと、書いた行をすべて捨てたプロジェクトは、前の下書きを残すために返さない。
   expect(currentDraftsFrom(JSON.stringify({ projects: [{ ref: 'p1', lines: [{ text: '4章まで', refs: ['m1'] }] }] }), targets, '2026-12-30T00:00:00Z', '2026-12-30')).toEqual([]);
   expect(() => currentDraftsFrom('{}', targets, '2026-12-30T00:00:00Z', '2026-12-30')).toThrow('形式が不正');
+});
+
+test('記録が消えた・読めないときは、有効でも無効にしていても、前に載せた下書きをモデルを呼ばずに下げる', async () => {
+  for (const enabled of [true, false]) for (const broken of [true, false]) {
+    const { config, vault, memo, read, draft, now: text } = await fixture(), llm = new Recorder();
+    await memo('手順を書き始めた'); await memo('手順は半分まで'); await read();
+    await runCurrentDrafts(config, llm, { now: at(0) }); expect(await draft()).toBeDefined();
+    if (broken) await vault.write(currentDraftsPath, '{'); else await vault.remove(currentDraftsPath);
+    expect(await runCurrentDrafts({ ...config, currentDraft: { enabled, intervalDays: 7, timeoutSec: 90 } }, llm, { now: at(1) })).toMatchObject({ ran: false });
+    expect(await draft()).toBeUndefined(); expect(await text()).not.toContain('現在地の下書き'); expect(llm.prompts).toHaveLength(1);
+  }
+});
+
+test('日時を記録の形で書けないメモがあっても、そのメモだけを渡さず、下書きを作る', async () => {
+  const { config, memo, read, draft } = await fixture(), llm = new Recorder();
+  await memo('手順を書き始めた'); await memo('手順は半分まで');
+  await capture(config, { source: 'file', kind: 'memo', project: 'hub', text: '遠い先の話', occurredAt: '9999-12-31T24:00:00Z' }); await read();
+  expect(await runCurrentDrafts(config, llm, { now: at(0) })).toMatchObject({ ran: true, status: 'done', drafted: 1 });
+  expect(llm.prompts[0]).not.toContain('遠い先の話'); expect(await draft()).toBeDefined();
 });

@@ -70,6 +70,15 @@ async function readAttempt(config: HubConfig): Promise<string | undefined> {
 }
 /** 間隔が空いたか。時計が進んでいたときの記録（先の日時）では待たない。 */
 const passed = (last: string | undefined, intervalDays: number, now: Date) => last === undefined || Date.parse(last) + intervalDays * DAY <= now.getTime() || Date.parse(last) > now.getTime() + DAY;
+/**
+ * 今回モデルを呼べるか。途中で止められた回のやり直しは、Vaultの外の控えがその回より新しくないときだけにする
+ * （同期の競合やバックアップから「呼び出し中」の古い記録が戻っても、間隔の途中で呼び直さない）。
+ */
+async function callable(config: HubConfig, state: CurrentDraftState | undefined, settings: CurrentDraftSettings, now: Date): Promise<{ call: boolean; resumed: boolean }> {
+  const kept = await readAttempt(config), newer = kept !== undefined && Date.parse(kept) > Date.parse(state?.attempt.at ?? '') && Date.parse(kept) <= now.getTime() + DAY;
+  const resumed = interrupted(state) && !newer;
+  return { resumed, call: resumed || (due(state, settings.intervalDays, now) && passed(kept, settings.intervalDays, now)) };
+}
 const due = (state: CurrentDraftState | undefined, intervalDays: number, now: Date) => passed(state?.attempt.at, intervalDays, now);
 /** 途中で止められ、まだやり直していない回か。整理のロックを取ってから確かめる（呼び出し中の回も同じ印なので）。 */
 const interrupted = (state: CurrentDraftState | undefined): boolean => state?.attempt.status === 'running' && !state.attempt.resumed;
@@ -121,8 +130,9 @@ export async function selectDraftTargets(config: HubConfig, units: readonly Effe
     const mine = units.filter(u => u.receipt?.result && associatedProjects(u.chain.root, u.receipt, config).includes(project.id));
     const summary = Math.max(Number.NEGATIVE_INFINITY, ...mine.filter(u => u.chain.root.kind === 'work-summary').map(u => Date.parse(u.chain.root.occurred_at)));
     const after = Math.max(summary, lastWrittenAt(currents, projects, project.id)), previous = state?.drafts.find(d => d.project_id === project.id), last = previous ? Date.parse(previous.created_at) : Number.NEGATIVE_INFINITY;
+    // 日時を記録の形で書けないメモ（1万年より先など）は渡さない。1件のために、ほかのプロジェクトの下書きまで残せなくなる。
     // 資料のメモ（本人が加えた・外した記録があれば、それに従う）・AIが書いたメモ・訂正の整理を待つメモは、本人の進み具合の根拠にしない。
-    const memos = mine.filter(u => u.chain.root.kind === 'memo' && !u.chain.root.tool && !u.pendingCorrection && !onReferenceShelf(u.receipt!.result!.category, marks.references.get(u.chain.root.id)) && Date.parse(u.chain.root.occurred_at) > after);
+    const memos = mine.filter(u => u.chain.root.kind === 'memo' && !u.chain.root.tool && !u.pendingCorrection && !onReferenceShelf(u.receipt!.result!.category, marks.references.get(u.chain.root.id)) && Date.parse(u.chain.root.occurred_at) > after && at.safeParse(new Date(u.chain.root.occurred_at).toISOString()).success);
     if (memos.length < CURRENT_DRAFT_MIN_MEMOS) continue;
     const chosen = [...memos].sort((a, b) => Date.parse(a.chain.root.occurred_at) - Date.parse(b.chain.root.occurred_at) || a.chain.root.id.localeCompare(b.chain.root.id)).slice(-CURRENT_DRAFT_MEMOS);
     const basis = hash(chosen.map(u => `${u.chain.root.id}:${u.chain.latest.id}`).join('\n'));
@@ -185,6 +195,7 @@ export async function runCurrentDrafts(config: HubConfig, llm: LlmClient, option
   const settings = currentDraftSettings(config), none: CurrentDraftOutcome = { ran: false, projects: 0, drafted: 0 }, now = options.now ?? new Date(), vault = new Vault(config);
   const before = (await readCurrentDrafts(vault)).state;
   if (before?.rebuild?.length) await finishRebuild(config, vault);
+  if (!before) await dropStaleDrafts(config, vault);
   if (!settings.enabled) {
     // 無効にしたら、更新されない下書きを残さない。
     if (before?.drafts.length) {
@@ -193,14 +204,14 @@ export async function runCurrentDrafts(config: HubConfig, llm: LlmClient, option
     }
     return none;
   }
-  if (!interrupted(before) && !(due(before, settings.intervalDays, now) && passed(await readAttempt(config), settings.intervalDays, now))) return none;
+  if (!(await callable(config, before, settings, now)).call) return none;
   // 呼び出しの間は整理のロックを持つ。取れたのに「呼び出し中」のままの記録は、途中で止められた回と分かる。
   return vault.withLock(() => draftLocked(config, vault, llm, settings, now), 'organize');
 }
 /** 整理のロックを持って、下書きを作る。 */
 async function draftLocked(config: HubConfig, vault: Vault, llm: LlmClient, settings: CurrentDraftSettings, now: Date): Promise<CurrentDraftOutcome> {
-  const none: CurrentDraftOutcome = { ran: false, projects: 0, drafted: 0 }, before = (await readCurrentDrafts(vault)).state, resumed = interrupted(before);
-  if (!resumed && !(due(before, settings.intervalDays, now) && passed(await readAttempt(config), settings.intervalDays, now))) return none;
+  const none: CurrentDraftOutcome = { ran: false, projects: 0, drafted: 0 }, before = (await readCurrentDrafts(vault)).state, { call, resumed } = await callable(config, before, settings, now);
+  if (!call) return none;
   const { readEffectiveInputs } = await import('./effective-inputs.js');
   const { readReceipts } = await import('./views.js'), { readOrganizeSkipState } = await import('./organize-skips.js'), { effectiveReferenceMarks, readReferenceMarks } = await import('./reference-marks.js');
   const projects = await readProjects(config), currents = (await readProjectCurrents(vault)).records;
@@ -234,6 +245,18 @@ async function draftLocked(config: HubConfig, vault: Vault, llm: LlmClient, sett
     if ((await readCurrentDrafts(vault)).state?.attempt.status === 'running') await settle('failed', []);
     return { ran: true, status: 'failed', projects: targets.length, drafted: 0, error: userFacingError(error) };
   }
+}
+/** 記録が消えた・読めないときに、前に載せた下書きを下げる（作り直すと欄がなくなるので、次の回には残らない）。 */
+async function dropStaleDrafts(config: HubConfig, vault: Vault): Promise<void> {
+  const { rebuildNowLocked, readReceipts } = await import('./views.js'), { readInputs } = await import('./capture.js'), { readNowItems } = await import('./item-resolutions.js');
+  const shown: string[] = [];
+  for (const p of await readProjects(config)) if ((await readNowItems(vault, p.id).catch(() => undefined))?.current_draft) shown.push(p.id);
+  if (!shown.length) return;
+  await vault.withLock(async () => {
+    if ((await readCurrentDrafts(vault)).state) return;
+    const inputs = await readInputs(config), receipts = await readReceipts(config);
+    for (const id of shown) await rebuildNowLocked(vault, config, id, inputs, receipts);
+  });
 }
 /** 下書きを書いたプロジェクトのNOWを作り直し、その印を消す。 */
 async function finishRebuild(config: HubConfig, vault: Vault): Promise<void> {
