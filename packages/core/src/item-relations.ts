@@ -31,9 +31,11 @@ const fileSchema = z.object({ schema_version: z.literal(1), relations: z.array(r
 
 /** ためたつながり。ないか読めないときは空（readableで見分ける）。 */
 export async function readItemRelations(vault: Vault): Promise<{ relations: ItemRelation[]; readable: boolean }> {
-  const raw = await vault.read(itemRelationsPath);
-  if (raw === undefined) return { relations: [], readable: true };
-  try { return { relations: fileSchema.parse(JSON.parse(raw)).relations, readable: true }; } catch { return { relations: [], readable: false }; }
+  // つながりは補助なので、ファイルを開けないときもNOWとHOMEの生成を止めない。
+  try {
+    const raw = await vault.read(itemRelationsPath);
+    return raw === undefined ? { relations: [], readable: true } : { relations: fileSchema.parse(JSON.parse(raw)).relations, readable: true };
+  } catch { return { relations: [], readable: false }; }
 }
 
 /** モデルへの指示。一覧用の見出しと同じく補助なので、プロンプトか出力が上限を超えたときと2回目は頼まない。 */
