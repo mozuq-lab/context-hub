@@ -5,7 +5,7 @@ import { logOperation } from './logger.js';
 import { z } from 'zod';
 import { FileCopyError, Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
 import { readProjects, projectIdSchema, assertNotMerged, resolveProject } from './projects.js';
-import { actionSection, actionSource, actionTextSchema, assertActionMeta } from './actions.js';
+import { actionDoneProblem, actionSection, actionSource, actionTextSchema, assertActionMeta } from './actions.js';
 import { AttachmentError, assertFileNameSafe, attachmentPath, attachmentSchema, fileNameSchema, maxFileBytes } from './attachments.js';
 import { DEFAULT_MAX_BACKDATE_DAYS, HappenedOnError, calendarDateSchema, effectiveHappenedOn, happenedOnProblem, localNoon } from './happened.js';
 import type { CaptureRequest, CaptureResult, HubConfig, Input } from './types.js';
@@ -152,7 +152,9 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
       const reason = tags.error.issues[0]?.message;
       throw new Error(reason && /^[\u3040-\u30ff\u4e00-\u9fff]/.test(reason) ? reason : '手間の目安・札・期日・繰り返しのいずれかが不正です');
     }
+    if (request.done) { const problem = actionDoneProblem(request); if (problem) throw new Error(problem); }
   } else if (request.effort !== undefined || request.contexts !== undefined) throw new Error('手間の目安と札は行動にだけ付けられます');
+  else if (request.done) throw new Error('済んだことにできるのは行動だけです');
   else if (request.due !== undefined || request.repeat !== undefined || request.firmness !== undefined) throw new Error('期日と繰り返しは行動にだけ付けられます');
   if (request.reference !== undefined || request.referenceTitle !== undefined) {
     if (request.kind === 'action') throw new Error('行動は資料として保存できません');
@@ -259,6 +261,8 @@ function memoResearchAskedAt(occurredAt: string, saved: CaptureResult): string {
 export async function captureAndReflectLocked(config: HubConfig, vault: Vault, request: CaptureRequest): Promise<CaptureResult> {
   // 本人が追加した行動を指す行動（別の置き場へ移す依頼）は、元の行動を確かめてから保存する。
   const movedKey = request.kind === 'action' ? await (await import('./take-over-records.js')).movedActionSourceLocked(config, vault, request) : undefined;
+  // 済んだことにする提案は、今の一覧に残っているかを確かめてから保存する（ほかの端末で引き取った・断った提案を、二重に完了と数えない）。
+  if (request.kind === 'action' && request.done) await (await import('./take-over-records.js')).assertDoneProposalLocked(config, vault, request);
   if (request.research !== undefined && (request.kind ?? 'memo') !== 'memo') throw new Error('調べものを頼めるのはメモだけです');
   if (request.research === true && request.reference === true) throw new Error('資料として保存するメモは、調べものの依頼にできません');
   const saved = await captureLocked(config, vault, request);
@@ -301,6 +305,10 @@ export async function captureAndReflectLocked(config: HubConfig, vault: Vault, r
       const { writeActionTagsLocked } = await import('./take-over-records.js');
       await writeActionTagsLocked(vault, { inputId: action.id, scope: target, section: actionSection(action), text: action.text, source: action.source, from: from ? { ...from, ...(fromKey ? { key: fromKey } : {}) } : undefined, effort: request.effort, contexts: request.contexts, due: request.due, repeat: request.repeat, firmness: request.firmness });
     }
+    // もう済んでいた提案は、行動の完了の記録も、一覧を作り直す前に書く。
+    // 同じ受付IDで、別の行から追加した行動が保存済みだったとき（受付IDの使い回し）は、その行動を完了にしない。
+    const recorded = action && actionSource(action);
+    if (action && request.done && recorded?.input_id === from?.input_id && recorded?.text === from?.text) await (await import('./take-over-records.js')).writeActionDoneLocked(vault, { inputId: action.id, scope: target, text: action.text, source: action.source });
     if (from) await rebuildNowsForInputLocked(vault, config, projects.map(p => p.id), from.input_id, target, inputs, receipts);
     else if (target) await rebuildNowLocked(vault, config, target, inputs, receipts);
     if (!target || from) {

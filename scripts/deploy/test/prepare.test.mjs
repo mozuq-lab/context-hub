@@ -27,6 +27,12 @@ test('配布manifestから原文領域への書き込みを要求しても拒否
  const f=await setup();await writeFile(join(f.repository,'scripts/deploy/manifest.json'),JSON.stringify({schema_version:1,vaultFormat:1,assets:[{id:'bad-target',scope:'vault',source:'agents.md',target:'00_inbox/overwrite.md'}]}));f.git('add','.');f.git('commit','-qm','不正な配布先のfixture');
  await expect(preparePlan(f.file,{repository:f.repository,run:f.execute})).rejects.toThrow(/配布先|原文/);
 });
+test('全テストには1時間まで待ち、時間切れは検証の失敗と分けて知らせる',async()=>{
+ const f=await setup(),limits=new Map();
+ const slow=async(exe,args,o)=>{if(exe==='npm'){limits.set(args[0]==='run'?args[1]:args[0],o.timeout);if(args[0]==='test')return{code:1,stdout:'',stderr:'',timedOut:true};}return f.execute(exe,args,o);};
+ await expect(preparePlan(f.file,{repository:f.repository,run:slow})).rejects.toThrow('制限時間（60分）内に終わらなかった');
+ expect(Object.fromEntries(limits)).toEqual({ci:600_000,check:600_000,test:3_600_000});
+},20000);
 test('検証失敗時はplanを発行せず、内部から外へ抜ける依存リンクも拒否する',async()=>{
  const f=await setup();const broken=async(exe,args,o)=>exe==='npm'?{code:1,stdout:'',stderr:'fixture failure'}:f.execute(exe,args,o);
  await expect(preparePlan(f.file,{repository:f.repository,run:broken})).rejects.toThrow(/失敗/);
