@@ -103,7 +103,7 @@ export async function doctor(config: HubConfig): Promise<{issues:string[];notice
   for (const kind of itemMarkKinds) { try { for (const path of await itemMarkProblems(kind, vault)) issues.push(`${kind.label}の記録が不正です: ${path}`); } catch { issues.push(`${kind.label}の記録を走査できません`); } }
   try { for (const path of (await readOrganizeRetries(vault)).problems) issues.push(`整理のやり直しの依頼の記録が不正です: ${path}`); } catch { issues.push('整理のやり直しの依頼の記録を走査できません'); }
   if (!await itemTitlesReadable(vault).catch(() => false)) issues.push(`一覧用の見出しのファイルが不正です（次の整理で作り直します）: ${itemTitlesPath}`);
-  if (!(await readCurrentDrafts(vault).catch(() => ({ readable: false }))).readable) issues.push(`現在地の下書きの記録が不正です（次の回に作り直します）: ${currentDraftsPath}`);
+  if (!(await readCurrentDrafts(vault).catch(() => ({ readable: false }))).readable) issues.push(`現在地の下書きの記録が不正です（次に下書きを作る回に作り直します）: ${currentDraftsPath}`);
   try { for (const path of (await readOrganizeSkips(vault)).problems) issues.push(`「読まなくてよい」の記録が不正です: ${path}`); } catch { issues.push('「読まなくてよい」の記録を走査できません'); }
   try { for (const path of (await readProjectMilestones(vault)).problems) issues.push(`節目の記録が不正です: ${path}`); } catch { issues.push('節目の記録を走査できません'); }
   try { for (const path of (await readRecordRevisits(vault)).problems) issues.push(`読み返しの予約の記録が不正です: ${path}`); } catch { issues.push('読み返しの予約の記録を走査できません'); }
