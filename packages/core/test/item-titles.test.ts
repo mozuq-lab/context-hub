@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
-import { rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { workflowSetup } from './workflow-fixtures.js';
 import { addProject } from '../src/projects.js';
 import { capture } from '../src/capture.js';
@@ -79,6 +80,10 @@ test('ためる数に上限があり、壊れたファイルはdoctorが示し�
   await vault.withLock(() => saveItemTitlesLocked(vault, [{ text: LONG, title: '配布方法を絞る' }]));
   expect((await doctor(config)).issues.join('\n')).not.toContain('一覧用の見出し');
   expect(intakeFeatures(config).item_titles).toEqual({ max_chars: 30 });
+  // ファイルを開けないときも、見出しがないものとして読む。
+  await rm(join(config.vaultPath, itemTitlesPath)); await mkdir(join(config.vaultPath, itemTitlesPath));
+  expect((await readItemTitles(vault)).size).toBe(0);
+  expect((await doctor(config)).issues.join('\n')).toContain('一覧用の見出しのファイルが不正です');
 });
 
 test('見出しを足した出力が上限を超えたら、見出しを頼まずに整理し直す', async () => {

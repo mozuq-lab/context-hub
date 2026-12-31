@@ -58,9 +58,8 @@ export function modelTitles(raw: string, result: Pick<OrganizeResult, 'category'
 /** ためた見出し。ファイルがないか読めないときは、見出しがないものとする（読めないことはdoctorで示す）。 */
 export type ItemTitles = ReadonlyMap<string, string>;
 export async function readItemTitles(vault: Vault): Promise<ItemTitles> {
-  const raw = await vault.read(itemTitlesPath);
-  if (raw === undefined) return new Map();
-  try { return new Map(itemTitlesSchema.parse(JSON.parse(raw)).titles); } catch { return new Map(); }
+  // 見出しは補助なので、ファイルを開けないときもNOWとHOMEの生成を止めない。
+  try { const raw = await vault.read(itemTitlesPath); return raw === undefined ? new Map() : new Map(itemTitlesSchema.parse(JSON.parse(raw)).titles); } catch { return new Map(); }
 }
 /** 見出しのファイルが読める形か（doctor用）。 */
 export async function itemTitlesReadable(vault: Vault): Promise<boolean> {
