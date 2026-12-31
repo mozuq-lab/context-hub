@@ -673,6 +673,8 @@ Options:
   --repeat <rule>     一緒に付ける定例の繰り返し（daily・weekly・monthly・14d・2w・3m、曜日はweekdays（平日）・mon,wed,friなど。noneは付けない）。--dueが必要
   --firmness <value>  一緒に付ける期日の重み（firm=必ず・soft=目安）。--dueが必要 (choices: "firm",
                       "soft")
+  --done              もう済んでいる提案を、行動として引き取ると同時に完了にする（--fromと--from-textが必要。キーのある項目はitem
+                      resolveを使う）
   --event-id <id>     再送判定用ID（付けると、途中で止まった追加を同じIDで再送しても重複しない）
   --confirm           文面を確認した本人による追加
   -h, --help          display help for command
