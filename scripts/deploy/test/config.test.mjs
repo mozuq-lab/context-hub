@@ -3,7 +3,7 @@ import {mkdtemp,mkdir,writeFile,rm,realpath,symlink,readFile,lstat} from 'node:f
 import {tmpdir} from 'node:os';
 import {join,dirname,basename} from 'node:path';
 import {loadConfig} from '../config.mjs';
-import {safePath,writeJson,withUpdateLock,run} from '../common.mjs';
+import {safePath,writeJson,withUpdateLock,run,checked} from '../common.mjs';
 
 const roots=[];
 afterEach(async()=>{await Promise.all(roots.splice(0).map(p=>rm(p,{recursive:true,force:true})));});
@@ -46,6 +46,10 @@ test('SIGTERMで終了する期限超過も、通常の終了コード1と区別
  const r=await run(process.execPath,['-e',"process.on('SIGTERM',()=>process.exit(1));process.stdout.write('ready');setInterval(()=>{},1000);"],{timeout:500});
  expect(r.stdout).toBe('ready');expect(r.code).toBe(1);expect(r.signal).toBeNull();expect(r.timedOut).toBe(true);
 });
+test('出力が上限を超えて止めたときは、時間切れと言わない',async()=>{
+ const big=[process.execPath,['-e',"const b='x'.repeat(1024*1024);const w=()=>{while(process.stdout.write(b));process.stdout.once('drain',w);};w();"],{timeout:10_000}];
+ expect(await run(...big)).toMatchObject({timedOut:true,overflow:true});await expect(checked(run,...big)).rejects.toThrow('出力が上限（32MB）を超えた');
+},20000);
 test.each(['vault','source'])('運用先が%s内にある設定を拒否する',async kind=>{
  const f=await fixture();f.config.installDir=join(kind==='vault'?f.vault:f.repository,'runtime');await writeFile(f.file,JSON.stringify(f.config));
  await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/外|重な|包含/);
