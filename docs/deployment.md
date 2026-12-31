@@ -44,7 +44,7 @@ git pull --ff-only
 npm run deploy -- plan --config "<deployment.jsonの絶対パス>"
 ```
 
-未コミット変更のないHEADを`git archive`で候補へ取り出します。無視されている個人設定、既存`dist`、`node_modules`、worktreeはコピーしません。候補内で依存導入・check・全テスト（並列数2）・build・mock demoを行い、OpenClaw使用時は導入済みパッケージに対するSDK検査も行います。npmの依存取得にはネットワークが必要です。
+未コミット変更のないHEADを`git archive`で候補へ取り出します。無視されている個人設定、既存`dist`、`node_modules`、worktreeはコピーしません。候補内で依存導入・check・全テスト（並列数2）・build・mock demoを行い、OpenClaw使用時は導入済みパッケージに対するSDK検査も行います。全テストには10分以上かかることがあります。全テストは1時間、ほかの検査は10分で終わらなければ、時間切れとして止めます。npmの依存取得にはネットワークが必要です。
 
 `plan`は運用コードや配布先を書き換えず、サービスも停止しません。Hub設定は新版で読み取り専用検査します。実モデルや`cycle`・`organize`は呼び出しません。候補・ログは`installDir/updates/<plan-id>/`に保存します。
 
