@@ -69,7 +69,8 @@ async function record(vault: Vault, cycle: (previous: RunStatus['cycle']) => Run
 
 const runMarkSchema = z.object({ schema_version: z.literal(1), vault: z.string(), pid: z.number().int().positive(), started_at: at }).strict();
 const runMarkPath = (config: HubConfig) => join(config.statePath, 'cycle-running.json');
-async function saveState(config: HubConfig, path: string, value: object): Promise<void> {
+/** Vaultの外（statePath）の控えを、途中の内容を残さずに書く。 */
+export async function saveState(config: HubConfig, path: string, value: object): Promise<void> {
   const temp = `${path}.${process.pid}.tmp`;
   await mkdir(config.statePath, { recursive: true, mode: 0o700 });
   await writeFile(temp, JSON.stringify(value) + '\n', { mode: 0o600 }); await rename(temp, path);
