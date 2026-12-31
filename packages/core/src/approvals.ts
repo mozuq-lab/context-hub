@@ -1,5 +1,5 @@
 import {assertAdoptionCapacity,rebuildPoliciesLocked} from './policies.js';
-import {adoptionTargetSchema,knowledgePath,readKnowledge,sameScope,validateAdoptionTarget,type AdoptionTarget} from './knowledge-scope.js';
+import {KnowledgeDecisionError,adoptionTargetSchema,knowledgePath,readKnowledge,sameScope,validateAdoptionTarget,type AdoptionTarget} from './knowledge-scope.js';
 import {isDeepStrictEqual} from 'node:util';
 import {relative as pathRelative,dirname} from 'node:path/posix';
 import { z } from 'zod';
@@ -88,13 +88,14 @@ async function decide(config: HubConfig, id: string, expectedHash: string, actio
   const vault = new Vault(config); const started = Date.now();
   const result = await vault.withLock(async () => {
     let decision = await decisionAt(vault, id); const deduped = decision !== undefined;
-    if (decision && (decision.action !== action || decision.candidate_hash !== expectedHash || !isDeepStrictEqual(decision.target,target))) throw new Error('この候補には異なる判断が記録済みです');
+    if (decision && (decision.action !== action || decision.candidate_hash !== expectedHash || !isDeepStrictEqual(decision.target,target))) throw new KnowledgeDecisionError('decided','この候補には異なる判断が記録済みです');
     if (!decision) {
       const candidate = await candidateAt(vault, id);
-      if (hash(candidate.content) !== expectedHash) throw new Error('候補のハッシュが一致しません。内容を再確認してください');
+      if (hash(candidate.content) !== expectedHash) throw new KnowledgeDecisionError('changed','候補のハッシュが一致しません。内容を再確認してください');
       const state=await readKnowledgeCandidate(config,id);
       // 古くなった候補（根拠に新しい訂正がある・置き換え元に別の後継があるなど）は採用できないが、却下して片付けられる。
-      if(state.status!=='pending'&&!(action==='reject'&&state.status==='stale'))throw new Error(state.warnings[0]??'候補を確認できません');
+      if(state.status==='stale'&&action==='approve')throw new KnowledgeDecisionError('stale',state.warnings[0]??'候補が古くなっています');
+      if(state.status!=='pending'&&state.status!=='stale')throw new Error(state.warnings[0]??'候補を確認できません');
       if(state.candidateHash!==expectedHash)throw new Error('確認中に候補の内容が変わりました。再確認してください');
       for(const[path,want]of Object.entries(state.dependencies)){
         const bytes=await vault.readBytes(path,1_048_576),actual=bytes===undefined?null:hash(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
@@ -103,7 +104,7 @@ async function decide(config: HubConfig, id: string, expectedHash: string, actio
       if(action==='approve'){
         await validateAdoptionTarget(vault,target!);
         await assertAdoptionCapacity(vault,{id:`KNW-${id.slice(4)}`,kind:candidate.meta.kind,claim:candidate.meta.claim,path:knowledgePath(`KNW-${id.slice(4)}`,target),target:target!,supersedes:candidate.meta.supersedes});
-        if(candidate.meta.supersedes){const previous=await previousKnowledge(vault,candidate.meta.supersedes,`KNW-${id.slice(4)}`);if(!sameScope(previous.target,target))throw new Error('置き換え元と採用先の範囲が一致しません');}
+        if(candidate.meta.supersedes){const previous=await previousKnowledge(vault,candidate.meta.supersedes,`KNW-${id.slice(4)}`);if(!sameScope(previous.target,target))throw new KnowledgeDecisionError('scope-mismatch','置き換え元と採用先の範囲が一致しません');}
       }
       decision = { schema_version: 1, id: `APR-${id.slice(4)}`, candidate_id: id, candidate_hash: expectedHash, action, actor: 'user', decided_at: new Date().toISOString(), snapshot: candidate.content, ...(target?{target}:{}) };
       // 先に承認済み内容のスナップショットを追記し、停止後も同じ判断から知識を復元する。

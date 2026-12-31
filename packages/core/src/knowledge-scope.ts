@@ -7,6 +7,16 @@ export const adoptionTargetSchema=z.discriminatedUnion('scope',[
  z.object({scope:z.literal('project'),projectId:projectIdSchema,projectHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict(),
 ]);
 export type AdoptionTarget=z.infer<typeof adoptionTargetSchema>;
+/**
+ * 方針の候補への判断を受け付けない理由。同じ内容の依頼は何度受け付けても同じ結果になるため、受付は理由を付けて断り、再試行しない。
+ * decided: 既に別の判断が記録されている / stale: 候補が古くなった（根拠の訂正・置き換え元の別の後継） / changed: 本人が確かめた後に候補の内容が変わった /
+ * target-changed: 本人が確かめた後に、使う場所のプロジェクトの定義が変わった / scope-mismatch: 置き換え元の方針と使う場所が違う。
+ */
+export const knowledgeRefusalCauses=['decided','stale','changed','target-changed','scope-mismatch'] as const;
+export class KnowledgeDecisionError extends Error{
+ readonly reason:{code:'knowledge-refused';cause:(typeof knowledgeRefusalCauses)[number]};
+ constructor(cause:(typeof knowledgeRefusalCauses)[number],message:string){super(message);this.name='KnowledgeDecisionError';this.reason={code:'knowledge-refused',cause};}
+}
 export interface KnowledgeRecord{id:string;path:string;raw:string;meta:Record<string,unknown>;text:string;target?:AdoptionTarget}
 export function knowledgePath(id:string,target?:AdoptionTarget):string{
  knowledgeIdSchema.parse(id);if(target)adoptionTargetSchema.parse(target);
@@ -31,7 +41,8 @@ export async function validateAdoptionTarget(vault:Vault,target:AdoptionTarget):
  const t=adoptionTargetSchema.parse(target);if(t.scope==='global')return t;
  const bytes=await vault.readBytes(`10_projects/${t.projectId}/project.md`,1_048_576);if(!bytes)throw new Error('採用先プロジェクトが見つかりません');
  const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),project=projectSchema.parse(parseMarkdown(raw).meta);
- if(project.id!==t.projectId||hash(raw)!==t.projectHash)throw new Error('採用先プロジェクトが変更されています。再確認してください');
+ if(project.id!==t.projectId)throw new Error('採用先プロジェクトのIDと保存先が一致しません');
+ if(hash(raw)!==t.projectHash)throw new KnowledgeDecisionError('target-changed','採用先プロジェクトが変更されています。再確認してください');
  // 統合済みのプロジェクトの方針は、どの入力にも適用されなくなる。
  if(project.merged_into)assertNotMerged((await inspectProjects(vault.config)).projects,t.projectId);return t;
 }

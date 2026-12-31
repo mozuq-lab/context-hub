@@ -13,7 +13,7 @@ import { correctionNotice, effectiveFromInputs, groundedResult } from './effecti
 import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
-import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, readItemResolutions, readNowItems, type ItemSection, type NowItem, type ItemResolution } from './item-resolutions.js';
+import { activeResolutions, closedMergeWindows, withinMergeWindow, exclusionReasonText, itemKey, nowItemsPath, projectShowsInput, readItemResolutions, readNowItems, type ItemSection, type NowItem, type ItemResolution } from './item-resolutions.js';
 import { effectiveSchedules, listedRepeat, readItemOccurrences, readItemSchedules, scheduleLabel, type ItemOccurrence } from './item-schedules.js';
 import { attachRounds, readItemRoundKeeps, type ItemRoundKeep } from './item-rounds.js';
 import { effectiveEfforts, effortLabel, readItemEfforts } from './item-efforts.js';
@@ -37,7 +37,7 @@ import { evidenceBound, inputWhen } from './happened.js';
 import { dismissalKey, readHintDismissals } from './resolution-hints.js';
 import { computeScopeFolds, foldRecordsFor, foldSectionRows, proposalFoldKey, readFoldRecords, type FoldRow } from './item-folds.js';
 import { type CandidateSection } from './candidate-decline-fields.js';
-import { declinedAgain, declinedEntries, declinedRow, declinedSectionRows, listedDeclines, readDeclineIndex, withoutTaken, type DeclinedCandidate } from './candidate-declines.js';
+import { declinedAgain, declinedEntries, declinedRow, declinedFields, declinedSectionRows, readDeclineIndex, withoutTaken, type DeclinedCandidate } from './candidate-declines.js';
 import { appliedReread, readExclusionOverlays } from './item-rereads.js';
 import { actionLabel, actionName, actionSection, actionSource, movedActionIds, sourceRef, type ActionSection } from './actions.js';
 import { convertedAliases, hiddenBySplit, readMemoSplitState } from './memo-splits.js';
@@ -147,11 +147,8 @@ async function effectiveUnits(config: HubConfig, inputs: Input[], receipts: Rece
  * 効いたり外れたりして、操作したプロジェクト以外のNOWも変わるため。今その入力を載せているNOWと、今の帰属先を対象にする。
  */
 export async function rebuildNowsForInputLocked(vault: Vault, config: HubConfig, projectIds: string[], inputId: string | readonly string[], alsoProject: string | readonly string[] | undefined, inputs: Input[], receipts: Receipt[]): Promise<void> {
-  const targets = new Set(alsoProject === undefined ? [] : typeof alsoProject === 'string' ? [alsoProject] : alsoProject), ids = new Set<unknown>(typeof inputId === 'string' ? [inputId] : inputId);
-  for (const id of projectIds) {
-    const raw = await vault.read(`10_projects/${id}/NOW.md`);
-    if (raw) try { const { meta } = parseMarkdown(raw); if (Array.isArray(meta.input_ids) && meta.input_ids.some(i => ids.has(i))) targets.add(id); } catch { /* 手で壊したNOWは、作り直しのときに競合として退避する。 */ }
-  }
+  const targets = new Set(alsoProject === undefined ? [] : typeof alsoProject === 'string' ? [alsoProject] : alsoProject), ids = new Set<string>(typeof inputId === 'string' ? [inputId] : inputId);
+  for (const id of projectIds) if (await projectShowsInput(vault, id, ids)) targets.add(id);
   for (const unit of await effectiveUnits(config, inputs, receipts)) if (ids.has(unit.chain.root.id) && unit.receipt) for (const id of associatedProjects(unit.chain.root, unit.receipt, config)) targets.add(id);
   const generatedAt = new Date().toISOString();
   for (const id of projectIds) if (targets.has(id)) await rebuildNowLocked(vault, config, id, inputs, receipts, generatedAt);
@@ -444,7 +441,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   for (const item of items.values()) { const title = titleOf(titles, item.text); if (title) item.title = title; }
   const titledProposals = listedProposals.map(p => { const title = titleOf(titles, p.text); return title ? { ...p, title } : p; });
   // 項目一覧はNOWの手動編集と無関係に、常に最新の整理結果から書き直す。
-  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(written ? { current: { id: written.id, lines: written.lines, written_at: written.written_at } } : {}), ...(draft ? { current_draft: draft } : {}), ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...(declinedList.length ? { declined: listedDeclines(declinedList) } : {}), ...(titledProposals.length ? { proposals: titledProposals } : {}) }, null, 2) + '\n');
+  await vault.write(nowItemsPath(projectId), JSON.stringify({ schema_version: 1, project: projectId, generated_at: generatedAt, items: [...items.values()], ...(written ? { current: { id: written.id, lines: written.lines, written_at: written.written_at } } : {}), ...(draft ? { current_draft: draft } : {}), ...(folded.entries.length ? { folds: folded.entries.slice(0, 2000) } : {}), ...declinedFields(declinedList), ...(titledProposals.length ? { proposals: titledProposals } : {}) }, null, 2) + '\n');
   await recordNowDayStartLocked(vault, projectId, config.dayStartHour, generatedAt);
   // NOWは書く直前に読み、手編集の有無を判定する（読んでから書くまでの間に同期で届いた手編集を上書きしにくくする）。
   const relative = `10_projects/${projectId}/NOW.md`; const existing = await vault.read(relative);

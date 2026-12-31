@@ -1,13 +1,16 @@
 import {afterEach,expect,test,vi} from 'vitest';
 import {rm} from 'node:fs/promises';
 import {workflowSetup,packet} from './workflow-fixtures.js';
-import {aiCandidate} from './review-fixtures.js';
-import {propose} from '../src/approvals.js';
-import {ingest,readIntakeReceipts,intakeReceiptSchema} from '../src/intake.js';
+import {aiCandidate,scopedAiCandidate} from './review-fixtures.js';
+import {approve,propose,reject} from '../src/approvals.js';
+import {ingest,intakeErrorMessage,intakeErrorSchema,isIntakeRefusal,readIntakeReceipts,intakeReceiptSchema} from '../src/intake.js';
 import {parseIntake} from '../src/intake-format.js';
-import {Vault,markdown} from '../src/storage.js';
+import {Vault,hash,markdown} from '../src/storage.js';
 import {readInputs} from '../src/capture.js';
 import {correctInput} from '../src/corrections.js';
+import {MockLlm} from '../src/llm.js';
+import {organize} from '../src/organize.js';
+import {readReviewCandidates} from '../src/candidate-review.js';
 import {doctor} from '../src/doctor.js';
 const roots:string[]=[];afterEach(async()=>{vi.restoreAllMocks();await Promise.all(roots.splice(0).map(p=>rm(p,{recursive:true,force:true})));});
 test.each(['knowledge','decision','preference'] as const)('Inputから%sを採用し別REQの同判断を集約する',async kind=>{
@@ -38,4 +41,34 @@ test('承認記録の直後に停止しても受付snapshotから同じ知識へ
  const create=Vault.prototype.create;vi.spyOn(Vault.prototype,'create').mockImplementation(async function(this:Vault,path,text){if(path.startsWith('30_knowledge/'))throw new Error('停止');return create.call(this,path,text);});
  expect((await ingest(config)).rejected).toBe(1);expect(await vault.files('90_system/approvals')).toHaveLength(1);vi.restoreAllMocks();
  await rm(await vault.path(p.path));expect((await ingest(config)).accepted).toBe(1);expect(await vault.files('30_knowledge')).toHaveLength(1);
+});
+test('同じ内容では受け付けられない判断は、理由を付けて断って試し直さない',async()=>{
+ const f=await scopedAiCandidate(roots,'hub'),project='10_projects/hub/project.md',other=await propose(f.config,{claim:'外した方針'});
+ const former=await propose(f.config,{claim:'前の方針'}),old=await approve(f.config,former.candidateId,former.hash,{scope:'global'}),next=await propose(f.config,{claim:'次の方針',supersedes:old.knowledgeId!});
+ const projectHash=async()=>hash((await f.vault.read(project))!),before=await projectHash();
+ const cause=async(extra:Record<string,unknown>)=>{
+  const p=await packet(f.config,{operation:'knowledge-approve',confirmed:true,...extra},'');expect((await ingest(f.config)).rejected).toBe(1);
+  const read=async()=>intakeErrorSchema.parse(JSON.parse((await f.vault.read(`90_system/intake-errors/${hash(p.path)}.json`))!)),error=await read();
+  expect(isIntakeRefusal(error)).toBe(true);expect(intakeErrorMessage(error)).toMatch(/候補|採用先/);
+  await ingest(f.config);expect((await read()).updated_at).toBe(error.updated_at);
+  return error.reason;
+ };
+ const own={candidate_id:f.id,candidate_hash:f.hash},refused=(c:string)=>({code:'knowledge-refused',cause:c});
+ expect(await cause({...own,candidate_hash:'0'.repeat(64),scope:'global'})).toEqual(refused('changed'));
+ await f.vault.write(project,`${await f.vault.read(project)}\n補足\n`);
+ expect(await cause({...own,scope:'project',project_id:'hub',project_hash:before})).toEqual(refused('target-changed'));
+ expect(await cause({candidate_id:next.candidateId,candidate_hash:next.hash,scope:'project',project_id:'hub',project_hash:await projectHash()})).toEqual(refused('scope-mismatch'));
+ await reject(f.config,other.candidateId,other.hash);
+ expect(await cause({candidate_id:other.candidateId,candidate_hash:other.hash,scope:'global'})).toEqual(refused('decided'));
+ await correctInput(f.config,f.input.inputId,{source:'cli',occurredAt:'2026-11-01T02:00:00Z',text:'方針を再検討'});
+ expect(await cause({...own,scope:'global'})).toEqual(refused('stale'));
+});
+test('根拠の訂正が未同期の間は断らずに待ち、届いたら方針にする',async()=>{
+ const f=await aiCandidate(roots),fixed=await correctInput(f.config,f.input.inputId,{source:'cli',occurredAt:'2026-11-01T02:00:00Z',text:'正本はMarkdownとし、写しも残す'});
+ const base={category:'decision-candidate' as const,summary:'保存方針',project_candidates:[],next_action_suggestions:[],extracted:{current:[],next:[],open:[]},knowledge_candidate:{kind:'decision' as const,claim:'正本はMarkdownとし、写しも残す',rationale:'復旧しやすい'},new_project_hint:null};
+ await organize(f.config,new MockLlm([base]));
+ const c=(await readReviewCandidates(f.config)).find(i=>i.status==='pending')!,path=(await readInputs(f.config)).find(i=>i.id===fixed.inputId)!.path,text=(await f.vault.read(path))!;expect(c.inputIds).toEqual([f.input.inputId,fixed.inputId]);
+ await rm(await f.vault.path(path));await packet(f.config,{operation:'knowledge-approve',scope:'global',candidate_id:c.id,candidate_hash:c.candidateHash,confirmed:true},'');
+ expect((await ingest(f.config)).rejected).toBe(1);await f.vault.create(path,text);
+ expect((await ingest(f.config)).accepted).toBe(1);expect(await f.vault.files('30_knowledge')).toHaveLength(1);
 });

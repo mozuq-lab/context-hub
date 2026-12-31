@@ -3,7 +3,7 @@ import { monotonicFactory } from 'ulid';
 import { Vault, readOncePerLock } from './storage.js';
 import { clipText } from './markdown-text.js';
 import { actionSource, sourceRef } from './actions.js';
-import { UNASSIGNED_SCOPE, activeResolutions, itemKey, itemMergeTargets, itemScopeSchema, readItemResolutions, readNowItems, type NowItems } from './item-resolutions.js';
+import { UNASSIGNED_SCOPE, itemKey, itemMergeTargets, itemScopeSchema, readNowItems, type NowItems } from './item-resolutions.js';
 import { foldText, proposalFoldKey } from './item-folds.js';
 import { DECLINED_LISTED_MAX, candidateDeclineIdSchema, candidateSections, type CandidateSection, type DeclinedEntry } from './candidate-decline-fields.js';
 import { readMemoSplitState, splitSuccessors, type MemoSplitState } from './memo-splits.js';
@@ -194,6 +194,9 @@ export function listedDeclines(entries: readonly DeclinedEntry[]): DeclinedEntry
   const kept = new Set([...entries.filter(e => !e.gone), ...entries.filter(e => e.gone)].slice(0, DECLINED_LISTED_MAX));
   return entries.filter(e => kept.has(e));
 }
+/** 項目一覧に載せる欄。載せきれないときは、全体の件数も付ける。 */
+export const declinedFields = (entries: readonly DeclinedEntry[]): Pick<NowItems, 'declined' | 'declined_total'> =>
+  entries.length ? { declined: listedDeclines(entries), ...(entries.length > DECLINED_LISTED_MAX ? { declined_total: entries.length } : {}) } : {};
 /** 置き場の、断った候補のすべて（項目一覧の上限を超えた分も。CLIの一覧に使う）。 */
 export async function allDeclined(config: HubConfig, scope: string): Promise<DeclinedEntry[]> {
   const vault = new Vault(config), { readInputs } = await import('./capture.js');
@@ -230,7 +233,7 @@ function findCandidate(items: NowItems, scope: string, requested: string, key: s
  */
 export async function declineCandidates(config: HubConfig, request: CandidateDeclineRequest): Promise<CandidateDeclineResult> {
   const r = requestSchema.parse(request), vault = new Vault(config);
-  const { readProjects, mergeTargets } = await import('./projects.js'), { blockTargetKeys, readItemBlocks } = await import('./item-blocks.js');
+  const { readProjects, mergeTargets } = await import('./projects.js'), { blockTargetsInUse } = await import('./item-blocks.js');
   return vault.withLock(async () => {
     const projects = await readProjects(config), targets = mergeTargets(projects), { records } = await readCandidateDeclines(vault), splits = await readMemoSplitState(vault);
     const result = (record: CandidateDecline, deduped: boolean): CandidateDeclineResult => ({
@@ -253,9 +256,7 @@ export async function declineCandidates(config: HubConfig, request: CandidateDec
       }
     }
     const index = buildDeclineIndex(records, targets, splits);
-    // 待っている側が片付いていれば、先に済ませることの設定は残っていても断れる（片付いた項目の設定は、本人が外せないため）。
-    const done = activeResolutions(await readItemResolutions(vault), undefined);
-    const lists = new Map<string, NowItems | undefined>(), inUse = blockTargetKeys((await readItemBlocks(vault)).records.filter(b => !done.has(b.item_key)));
+    const lists = new Map<string, NowItems | undefined>(), inUse = await blockTargetsInUse(vault, projects.filter(p => !p.merged_into).map(p => p.id));
     const byKey = new Map<string, Map<string, DeclinedCandidate>>(), declinedByKey = (projectId: string) => {
       let map = byKey.get(projectId);
       if (!map) byKey.set(projectId, map = new Map([...index.active].reverse().flatMap(d => candidateSections.map(s => [candidateKey(projectId, s, d.input_id, d.text), d] as const))));

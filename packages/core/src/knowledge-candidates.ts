@@ -79,6 +79,8 @@ export async function readKnowledgeCandidate(config:HubConfig,id:string,draft?:s
     if(!chain){issue('unavailable','根拠の原文または訂正が未同期です。');return item;}
     for(const input of [chain.root,...chain.revisions])await depend(input.path);
     const ids=[chain.root,...chain.revisions].map(i=>i.id);
+    // 候補の根拠にした訂正が見当たらないのは、新しい訂正ではなく未同期。同期が済めば選べる。
+    if(m.input_ids.some(i=>!ids.includes(i))){issue('unavailable','根拠の原文または訂正が未同期です。');return item;}
     if(JSON.stringify(ids)!==JSON.stringify(m.input_ids)){issue('stale','根拠に新しい訂正があります。最新の候補を確認してください。');return item;}
     const receiptRaw=await depend(`90_system/receipts/${chain.latest.id}.json`);
     if(receiptRaw===undefined){issue('unavailable','整理記録が未同期です。');return item;}

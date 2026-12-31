@@ -1,6 +1,7 @@
 import { ulid } from 'ulid';
 import { eventMarker, inputIdSchema, inputSchema, readInputRecords, readInputs } from './capture.js';
-import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
+import { Vault, hash, markdown, readOncePerLock } from './storage.js';
+import { projectShowsInput } from './item-resolutions.js';
 import { readProjects } from './projects.js';
 import { actionTextSchema } from './actions.js';
 import { readReceipts,rebuildNowLocked } from './views.js';
@@ -69,9 +70,7 @@ export async function correctInput(config: HubConfig, targetId: string, request:
     const refreshNow=async(root:Input)=>{
       const current=await readInputs(config),receipts=await readReceipts(config);
       for(const project of await readProjects(config)){
-        const raw=await vault.read(`10_projects/${project.id}/NOW.md`);let referenced=false;
-        if(raw)try{const{meta}=parseMarkdown(raw);referenced=Array.isArray(meta.input_ids)&&meta.input_ids.includes(root.id);}catch{ /* 手動変更はWriterの競合保護で扱う。 */ }
-        if(root.project===project.id||referenced)await rebuildNowLocked(vault,config,project.id,current,receipts);
+        if(root.project===project.id||await projectShowsInput(vault,project.id,new Set([root.id])))await rebuildNowLocked(vault,config,project.id,current,receipts);
       }
       // プロジェクトを決めずに追加した行動は、プロジェクト未定の一覧に載る。直した文面をすぐに載せる（循環を避けて遅延読込する）。
       if(root.kind==='action'&&root.project===undefined){const{rebuildUnassignedLocked}=await import('./unassigned-actions.js');await rebuildUnassignedLocked(config,vault);}

@@ -12,7 +12,7 @@ import { context } from '../src/retrieve.js';
 import { hash } from '../src/storage.js';
 import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
 import { setItemWait } from '../src/item-waits.js';
-import { ItemBlocksError, readItemBlocks, setItemBlocks } from '../src/item-blocks.js';
+import { ItemBlocksError, prerequisiteLists, prerequisiteState, readItemBlocks, setItemBlocks } from '../src/item-blocks.js';
 import { moveAction } from '../src/action-moves.js';
 import { mergeProjects } from '../src/project-merges.js';
 import { readFile } from 'node:fs/promises';
@@ -215,4 +215,20 @@ test('受付で、同じ項目を2回選んだ依頼は受け付ける前に断�
   expect((await ingest(config)).rejected).toBe(1);
   expect(await vault.files('90_system/intake/pending')).toEqual([]);
   expect((await readItemBlocks(vault)).records).toHaveLength(0);
+});
+
+test('NOW.mdを手で直した後に足した行動でも、移すと元の一覧から外れ、移した先で片付けると待っている項目が動けるようになる', async () => {
+  const { config, vault, quote } = await fixture(), now = '10_projects/hub/NOW.md', edited = (await vault.read(now))!.replace('- 発注する', '- 発注する（手で直した行）');
+  await vault.write(now, edited);
+  const added = await capture(config, { source: 'cli', kind: 'action', project: 'hub', occurredAt: '2026-11-22T00:00:00Z', text: '銀行に電話する' });
+  const list = async (id: string) => (await readNowItems(vault, id))!.items, own = (await list('hub')).find(i => i.input_id === added.inputId)!;
+  await setItemBlocks(config, { projectId: 'shop', itemKey: quote.key, after: [{ projectId: 'hub', itemKey: own.key }], source: 'cli' });
+  const moved = await moveAction(config, { from: 'hub', itemKey: own.key, to: 'shop', source: 'cli', occurredAt: '2026-11-23T00:00:00Z' });
+  expect((await list('hub')).some(i => i.text === '銀行に電話する')).toBe(false);
+  // 手で直したNOW.mdは書き直さない。
+  expect(await vault.read(now)).toBe(edited);
+  const state = async () => { const { lists, resolutions, targets } = await prerequisiteLists(vault, ['hub', 'shop', '_unassigned']); return prerequisiteState((await list('shop')).find(i => i.key === quote.key)!.after!.items[0]!, lists, resolutions, targets); };
+  expect(await state()).toBe('open');
+  await setItemResolution(config, { projectId: 'shop', itemKey: moved.itemKey, action: 'resolve', source: 'cli' });
+  expect(await state()).toBe('done');
 });

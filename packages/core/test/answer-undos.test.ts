@@ -3,6 +3,7 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { workflowSetup } from './workflow-fixtures.js';
 import { aiCandidate } from './review-fixtures.js';
+import { POLICY_FOLD_SCOPE, unfoldItem, writeItemFoldsLocked } from '../src/item-folds.js';
 import { undoAnswer, undoableAnswers } from '../src/answer-undo-actions.js';
 import { answerUndoPath, readAnswerUndos } from '../src/answer-undos.js';
 import { approve, propose, reject } from '../src/approvals.js';
@@ -78,6 +79,27 @@ test('出し直した候補をもう一度外して、また戻せる。本人�
   expect(again.status).toBe('pending');
   const second = await undoAnswer(config, { answerId: (await reject(config, to, again.candidateHash)).approvalId, ...NONE });
   expect((await readReviewCandidates(config)).filter(i => i.status === 'pending').map(i => i.id)).toEqual([second.candidates![0]!.to]);
+});
+
+test('言い換えとしてまとめた候補を外して戻すと、まとめたまま1件で並ぶ。分けた候補は分けたまま戻る', async () => {
+  const { config, vault } = await workflowSetup(roots), made: Awaited<ReturnType<typeof propose>>[] = [];
+  for (const claim of ['正本はMarkdownとする', '元の記録はMarkdownで持つ', '写真は端末に残す']) { made.push(await propose(config, { claim })); await pause(); }
+  const [lead, member, split] = made.map(c => c.candidateId) as [string, string, string];
+  await vault.withLock(() => writeItemFoldsLocked(vault, [member, split].map(key => ({ scope: POLICY_FOLD_SCOPE, key, into: lead, text: '', into_text: '' }))));
+  await unfoldItem(config, { scope: POLICY_FOLD_SCOPE, key: split, text: '', source: 'cli' });
+  const ids = new Map([lead, member, split].map(id => [id, id]));
+  for (let round = 0; round < 2; round++) {
+    // 代表を後から戻しても、前と同じ候補が代表になる。
+    for (const id of [split, member, lead]) {
+      const c = (await readReviewCandidates(config)).find(i => i.id === ids.get(id))!, { approvalId } = await reject(config, c.id, c.candidateHash);
+      ids.set(id, (await undoAnswer(config, { answerId: approvalId, ...NONE })).candidates![0]!.to); await pause();
+    }
+    const pending = (await readReviewCandidates(config)).filter(i => i.status === 'pending');
+    expect(new Map(pending.map(i => [i.id, i.foldedInto]))).toEqual(new Map([[ids.get(lead), undefined], [ids.get(member), ids.get(lead)], [ids.get(split), undefined]]));
+  }
+  // 取り消しの記録を読めなければ、分けた印を見落とさないよう、まとめない。
+  await vault.write((await vault.files('90_system/answer-undos'))[0]!, '{broken');
+  expect((await readReviewCandidates(config)).filter(i => i.foldedInto)).toEqual([]);
 });
 
 test('元のメモを直した候補は、もう選べないので理由を付けて断る', async () => {
@@ -310,8 +332,11 @@ test('片付けた後に別の置き場へ移した行動は、移った先で�
   expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.items.find(i => i.key === loose.key)).toMatchObject({ schedule: { due }, steps: { done: 1 } });
   const again = await finish(config, UNASSIGNED_SCOPE, loose.key, due);
   const moved = await moveAction(config, { from: UNASSIGNED_SCOPE, itemKey: loose.key, to: 'hub', source: 'cli', occurredAt: new Date().toISOString() });
+  const before = (await readNowItems(vault, UNASSIGNED_SCOPE))!.generated_at;
   await pause();
   expect(await undoAnswer(config, { answerId: again.occurrenceId, ...NONE })).toMatchObject({ projectId: 'hub', itemKey: moved.itemKey, due });
+  // 片付けたときの置き場の一覧も作り直す。
+  expect((await readNowItems(vault, UNASSIGNED_SCOPE))!.generated_at > before).toBe(true);
   const now = (await readNowItems(vault, 'hub'))!.items.find(i => i.key === moved.itemKey)!;
   expect(now).toMatchObject({ schedule: { due }, steps: { done: 1 } });
   expect(now.rounds).toBeUndefined();

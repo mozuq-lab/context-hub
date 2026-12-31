@@ -6,7 +6,7 @@ import { projectCurrentIdSchema, projectCurrentLineSchema, projectCurrentLinesSc
 import { decidedSchema } from './item-decided-fields.js';
 import { nowItemQuestionSchema } from './item-question-fields.js';
 import { ulid } from 'ulid';
-import { Vault, hash, readOncePerLock } from './storage.js';
+import { Vault, hash, parseMarkdown, readOncePerLock } from './storage.js';
 import { readInputs } from './capture.js';
 import { ProjectChangeError, assertNotMerged, inspectProjects, mergeTargets, projectIdSchema, readProjects } from './projects.js';
 import { PROJECT_NOT_DOING_CHARS, notDoingLines } from './project-not-doing.js';
@@ -124,6 +124,8 @@ export type NowItem = z.infer<typeof nowItemSchema>;
 export const nowItemsSchema = z.object({ schema_version: z.literal(1), project: itemScopeSchema, generated_at: z.string().datetime({ offset: true }), items: z.array(nowItemSchema), folds: z.array(foldEntrySchema).max(2000).optional(), proposals: z.array(foldProposalSchema).max(500).optional(),
   // 本人が「やらない」と断った候補（candidate-declines.ts。新しい順）。断った候補がない置き場と、旧版の一覧にはない。
   declined: z.array(declinedEntrySchema).max(DECLINED_LISTED_MAX).optional(),
+  // 断った候補の全体の件数。declinedに載せきれなかったときだけ付ける。
+  declined_total: z.number().int().min(DECLINED_LISTED_MAX + 1).optional(),
   // 本人が書いた現在地（project-current.ts）。書いていないプロジェクトと、旧版の一覧にはない。
   current: z.object({ id: projectCurrentIdSchema, lines: projectCurrentLinesSchema.min(1), written_at: z.string().datetime({ offset: true }) }).strict().optional(),
   // メモからAIがまとめた現在地の下書き（current-drafts.ts。未確認）。input_idsはもとのメモ。出す下書きのないプロジェクトと、旧版の一覧にはない。
@@ -286,6 +288,25 @@ export async function readNowItems(vault: Vault, projectId: string): Promise<Now
   const parsed = nowItemsSchema.parse(JSON.parse(raw));
   if (parsed.project !== projectId) throw new Error('NOW項目の記録とプロジェクトが一致しません');
   return parsed;
+}
+
+/**
+ * プロジェクトのNOWか項目一覧に、今その入力（のどれか）が載っているか。作り直すNOWを選ぶのに使う。
+ * 手で直したNOW.mdは書き直さない（新しい版は競合として退避する）ので、その後に足した入力は、いつも書き直す項目一覧で見つける。
+ */
+export async function projectShowsInput(vault: Vault, projectId: string, ids: ReadonlySet<string>): Promise<boolean> {
+  const has = (list: unknown, id: (entry: any) => unknown) => Array.isArray(list) && list.some(e => ids.has(id(e) as string));
+  const now = await vault.read(`10_projects/${projectId}/NOW.md`);
+  // 手で壊したNOWは、作り直しのときに競合として退避する。読めない一覧も、作り直しのときに書き直す。
+  if (now !== undefined) try { if (has(parseMarkdown(now).meta.input_ids, i => i)) return true; } catch { /* 上のとおり。 */ }
+  const raw = await vault.read(nowItemsPath(projectId));
+  if (raw !== undefined) try {
+    const list = JSON.parse(raw), rows = [list.items, list.folds, list.proposals, list.declined];
+    // 行の根拠のほか、行に触れているメモと、現在地の下書きのもとになったメモも見る。
+    if (rows.some(l => has(l, e => e?.input_id)) || (list.items ?? []).some((i: any) => has(i?.related, r => r?.input_id))) return true;
+    return (list.current_draft?.lines ?? []).some((l: any) => has(l?.input_ids, i => i));
+  } catch { /* 上のとおり。 */ }
+  return false;
 }
 
 export interface ItemResolutionRequest {

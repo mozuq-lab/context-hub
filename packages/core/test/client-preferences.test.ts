@@ -97,6 +97,14 @@ test('「今日の3つ」をそろえ、2台で別々に選んだときは後か
   expect((await readClientPreferences(vault))!.groups.pins?.value).toEqual({ ids: ['hub'] });
 });
 
+test('時計の進んだ端末が受付の前に2回送っても、後から選んだ方が残る', async () => {
+  const { config, vault } = await workflowSetup(roots), ahead = (min: number) => new Date(Date.now() + 3_600_000 + min * 60_000).toISOString();
+  // 受付IDは、後の依頼の方が先に並ぶ。
+  for (const [id, min, ids] of [['f', 0, ['hub']], ['0', 1, ['home']]] as const) await packet(config, { operation: 'client-preferences', source: 'flutter', confirmed: true, request_id: `REQ-${id.repeat(32)}`, occurred_at: ahead(min) }, body('fast', { pins: pins([...ids], ahead(min)) }));
+  expect(await ingest(config)).toMatchObject({ accepted: 2 });
+  expect((await readClientPreferences(vault))!.groups.pins!.value).toEqual({ ids: ['home'] });
+});
+
 test('「今日の3つ」の件数・重なり・日付・本文の形を確かめる', () => {
   const pick = (n: string, extra = {}) => ({ project_id: 'hub', item_key: n.repeat(64), text: '項目', ...extra }), value = (v: object) => body('mac', { today: { updated_at: '2026-11-21T01:00:00Z', value: { date: '2026-11-21', picks: [], ...v } } });
   expect(() => parsePreferencesPayload(value({ picks: [pick('a'), pick('b'), pick('c')] }))).not.toThrow();
