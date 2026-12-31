@@ -34,6 +34,11 @@ export interface OrganizeOptions { limit?: number; dryRun?: boolean; retryFailed
 export interface OrganizeRunResult { processed: number; failed: number; skipped: number; conflicts: string[]; dryRun: boolean; inputIds: string[]; recovered?:number; reassociated?:number; /** 本人が誤りとして外した項目の入力を読み直した件数。 */ reread?:number }
 const optionsSchema = z.object({ limit: z.number().int().min(1).optional(), dryRun: z.boolean().optional(), retryFailed: z.boolean().optional(), id: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/).optional(), now: z.date().optional() }).strict();
 class LlmTimeout extends Error {}
+/** 整理に失敗した理由の種類（receiptと読み直しの記録の`error`）。返答が長すぎた失敗は、設定で直せるので、ほかのモデルの失敗と分ける。 */
+const organizeErrorKind = (error: unknown): string => error instanceof InvalidOrganizeOutput ? 'invalid-output'
+  : error instanceof LlmTimeout || isInferTimeout(error) ? 'timeout'
+  : error instanceof PromptTooLargeError ? 'prompt-too-large'
+  : isInferOutputLimit(error) ? 'output-too-large' : 'llm-error';
 async function complete(config: HubConfig, llm: LlmClient, prompt: string): Promise<LlmCompletion> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -328,7 +333,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         try {
           const classified = await classify(config, llm, input, plan.projects, plan.chain, plan.policyText, plan.openItems, plan.excluded, plan.previous, plan.pendingProposals); receipt.result = classified.result; titles = classified.titles; if (classified.model) receipt.llm.model = classified.model;
         }
-        catch (error) { receipt.status = 'failed'; receipt.error = error instanceof InvalidOrganizeOutput ? 'invalid-output' : error instanceof LlmTimeout || isInferTimeout(error) ? 'timeout' : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error'; }
+        catch (error) { receipt.status = 'failed'; receipt.error = organizeErrorKind(error); }
       }
       const committed = await vault.withLock(async (): Promise<boolean> => {
         const state = await current(), { byId, projects } = state;
@@ -452,7 +457,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         const { category, summary, project_candidates, next_action_suggestions, extracted } = classified.result;
         record.result = { category, summary, project_candidates, next_action_suggestions, extracted }; titles = classified.titles;
         if (classified.model) record.model = classified.model;
-      } catch (error) { record.status = 'failed'; record.result = null; record.error = error instanceof InvalidOrganizeOutput ? 'invalid-output' : error instanceof LlmTimeout || isInferTimeout(error) ? 'timeout' : error instanceof PromptTooLargeError ? 'prompt-too-large' : 'llm-error'; }
+      } catch (error) { record.status = 'failed'; record.result = null; record.error = organizeErrorKind(error); }
       await vault.withLock(async () => {
         const state = await current();
         const result = await commitRereadLocked(config, vault, plan, record, { inboxUnchanged: state.key === rereads.key });

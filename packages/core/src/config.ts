@@ -27,7 +27,7 @@ export function defaultConfig(vaultPath: string, statePath = join(homedir(), 'Li
     policy: {projectRoots:[]},
     capture: { maxInputChars: 8000, allowedSenderIds: [] },
     organize: { maxItemsPerRun: 20, maxAttempts: 3, timeoutSec: 60, projectThreshold: 0.7,
-      llm: { provider: 'mock', model: null, maxOutputChars: 4000, executable: 'openclaw' } },
+      llm: { provider: 'mock', model: null, maxOutputChars: 12_000, executable: 'openclaw' } },
     retrieve: { contextMaxChars: 6000, discordMaxChars: 1900, staleDays: 14, digestDays: 7 },
     logging: { dir: join(expandPath(statePath), 'logs'), retentionDays: 14 },
     git: { enabled: false, repos: [], maxCommits: 30, lookbackDays: 14 },

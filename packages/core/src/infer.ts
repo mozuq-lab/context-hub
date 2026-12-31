@@ -84,7 +84,7 @@ export class OpenClawInferLlm implements LlmClient {
       });
       child.stderr.on('data', (chunk: Buffer) => {
         stderrBytes += chunk.length;
-        if (stderrBytes > 16_384) abort('output-limit');
+        if (stderrBytes > 16_384) abort('stderr-limit');
       });
       child.once('error', () => abort('spawn'));
       child.once('close', (code) => {

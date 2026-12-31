@@ -15,7 +15,7 @@
     "llm": {
       "provider": "mock",
       "model": null,
-      "maxOutputChars": 4000,
+      "maxOutputChars": 12000,
       "executable": "openclaw"
     }
   },
