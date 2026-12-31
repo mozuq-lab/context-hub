@@ -274,6 +274,7 @@ node packages/core/dist/cli.js --config "<設定ファイル>" skip-organize IN-
 AIの読み取り（整理）に失敗したメモは、HOMEの「受領と整理状況」とアプリの「保存と反映」に「整理失敗」と出ます。`--retry-failed`は失敗した全件を`organize.maxAttempts`回まで試し直しますが、選んだ1件だけを試すには、本人がやり直しを頼みます。
 
 - アプリの対応版では、失敗したメモの「やり直しを頼む」から`operation: organize-retry`の受付ファイル（`input_id`は失敗したメモ、`attempts`は確かめた時点の試行回数）を送ります。CLIでは`retry-organize <入力ID> --confirm`です。
+- 失敗の理由は、アプリの失敗したメモの画面と、`90_system/receipts/<入力ID>.json`の`error`で確かめられます。`invalid-output`（返答の形式が不正）・`timeout`（時間切れ）・`prompt-too-large`（送る内容が大きすぎる）・`output-too-large`（返答が長すぎる）・`llm-error`（そのほかの、モデルの呼び出しの失敗）です。`output-too-large`は長いメモで起き、やり直しても続くことが多いので、先に設定の`organize.llm.maxOutputChars`（文字数。既定は12000）を大きくします。以前の構成例から作った設定には、`4000`と書かれていることがあります。長い返答は時間もかかるため、`timeout`で失敗するときは`organize.timeoutSec`（秒。既定は60、最大600）も延ばします。
 - 頼んだメモは、次の`cycle`の整理で1回だけモデルへ送ります。本人の依頼なので`organize.maxAttempts`には縛られませんが、1回の依頼で試すのは1回だけで、また失敗したら頼み直します。頼んでから試すまでの間、HOMEに「やり直しを頼まれています」と示します。
 - 失敗していないメモ（整理済み・まだ整理を待っている）、訂正が届いたメモ、本人が追加した行動、確かめた後に試行回数が変わったメモへの依頼は、理由（`organize-retry-refused`）を付けて断り、再試行しません。同じ失敗への依頼が既にあれば、それより前の日時の依頼や再送は、記録を増やさずに受け付けます。後の日時の依頼は記録しますが、試すのは1回だけです。
 - 依頼は`90_system/organize-retries/ORT-*.json`に残し、receiptの試行回数が依頼した時点を超えたら使い終えたとします。原文・receipt・整理結果は書き換えません。
