@@ -1,3 +1,4 @@
+import { readItemTitles, titleOf } from './item-titles.js';
 import { z } from 'zod';
 import { clipText } from './markdown-text.js';
 import { Vault } from './storage.js';
@@ -268,6 +269,8 @@ export async function rebuildUnassignedActionsLocked(config: HubConfig, vault: V
   records.noteInputs = await readInputs(config);
   records.notes = await readItemNotes(vault, records.noteInputs);
   const built = buildUnassigned(config, units, now, resolutions, records);
+  const titles = await readItemTitles(vault);
+  for (const item of built.items.items) { const title = titleOf(titles, item.text); if (title) item.title = title; }
   const items = await writeIfChanged(vault, unassignedItemsPath, built.items, raw => nowItemsSchema.parse(JSON.parse(raw)));
   return { actions: await writeIfChanged(vault, unassignedActionsPath, built.actions, raw => unassignedActionsSchema.parse(JSON.parse(raw))), items };
 }

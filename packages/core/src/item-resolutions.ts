@@ -1,3 +1,4 @@
+import { itemTitleSchema } from './item-titles.js';
 import { z } from 'zod';
 import { foldEntrySchema, foldProposalSchema } from './item-folds.js';
 import { DECLINED_LISTED_MAX, declinedEntrySchema } from './candidate-decline-fields.js';
@@ -65,6 +66,8 @@ export const itemResolutionSchema = z.object({
 export type ItemResolution = z.infer<typeof itemResolutionSchema>;
 const nowItemSchema = z.object({
   key: digest, section: z.enum(itemSections), label: z.string().max(200), text: z.string().max(4000), input_id: inputIdSchema,
+  // AIが付けた一覧用の短い見出し（item-titles.ts）。30文字以内の行・見出しのない行と旧版の一覧にはない。もとの文はtext。
+  title: itemTitleSchema.optional(),
   // 完了・解決（actionなし）か、誤りとして外した記録（action: exclude と理由・一言）。どちらも欄からは外れる。
   resolution: z.object({ id: resolutionIdSchema, at: z.string().datetime({ offset: true }), source: z.string().max(200), action: z.literal('exclude').optional(), reason: exclusionReasonSchema.optional(), note: exclusionNoteSchema.optional(), not_doing_line: notDoingLineSchema.optional() }).strict().nullable(),
   // 本人が付けた期日・見直す日（item-schedules）。旧版の一覧にはない。

@@ -206,6 +206,9 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "max_bytes": 26214400,
     "name_max_bytes": 200
   },
+  "item_titles": {
+    "max_chars": 30
+  },
   "organize_auto_retry": {
     "enabled": true,
     "after_hours": 3

@@ -124,9 +124,11 @@ test('やらないことを足して整理のプロンプトが上限を超え�
   const prompts: string[] = [], mock = new MockLlm();
   const llm = { complete: async (prompt: string, options: never) => { prompts.push(prompt); if (prompt.includes('"not_doing"')) throw new PromptTooLargeError(); return mock.complete(prompt, options); } };
   await organize(config, llm as never);
-  expect(prompts).toHaveLength(2);
-  expect(prompts[1]).not.toContain('温室は建てない');
-  expect(prompts[1]).toContain('夏に収穫する');
+  // 一覧用の見出しの指示を最初に外し、それでも超えるときにやらないことを外す。
+  expect(prompts).toHaveLength(3);
+  expect(prompts[1]).toContain('温室は建てない');
+  expect(prompts[2]).not.toContain('温室は建てない');
+  expect(prompts[2]).toContain('夏に収穫する');
   expect((await readReceipts(config)).map(r => r.status)).toEqual(['organized']);
 });
 

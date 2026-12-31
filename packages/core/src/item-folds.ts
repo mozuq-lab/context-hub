@@ -1,3 +1,4 @@
+import { itemTitleSchema } from './item-titles.js';
 import { z } from 'zod';
 import { monotonicFactory } from 'ulid';
 import { Vault, hash } from './storage.js';
@@ -64,7 +65,7 @@ export const foldEntrySchema = z.object({
 }).strict();
 export type FoldEntry = z.infer<typeof foldEntrySchema>;
 /** 項目一覧（now-items）の`proposals`の1件。欄に並ぶ（まとめていない）提案の行。言い換えの判定に使う（提案は項目一覧の`items`に載らないため）。 */
-export const foldProposalSchema = z.object({ key: z.string().regex(/^[a-f0-9]{64}$/), text: z.string().max(4000), input_id: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/) }).strict();
+export const foldProposalSchema = z.object({ key: z.string().regex(/^[a-f0-9]{64}$/), text: z.string().max(4000), input_id: z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/), /** 一覧用の短い見出し（item-titles.ts）。 */ title: itemTitleSchema.optional() }).strict();
 export type FoldProposal = z.infer<typeof foldProposalSchema>;
 
 /** IDのULIDの時刻（ミリ秒）。根拠の古い順に並べるのに使う。 */
