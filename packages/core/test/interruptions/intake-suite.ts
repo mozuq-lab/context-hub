@@ -44,6 +44,9 @@ const more: readonly IntakeScenario[] = [
     await rebuildDashboard(config);
     const candidates = [{ project_id: 'hub', item_key: (await readNowItems(vault, 'hub'))!.proposals![0]!.key }, { project_id: UNASSIGNED_SCOPE, item_key: (await readNowItems(vault, UNASSIGNED_SCOPE))!.items[0]!.key }];
     for (const action of ['decline', 'restore']) await accept(config, { operation: 'candidate-decline', action, candidates, confirmed: true });
+    // もう済んでいた提案を、行動の追加と完了の記録の途中で止めても、再送で1回だけ完了にする。
+    const { input_id, text } = (await readNowItems(vault, 'hub'))!.proposals![0]!;
+    await accept(config, { kind: 'action', project: 'hub', done: true, meta: { action_from_input: input_id, action_from_text: text } }, text);
   } },
   { name: 'ファイルを添えたメモと、項目についてのメモ', run: async (accept, roots) => {
     const { config, vault } = await workflowSetup(roots);
