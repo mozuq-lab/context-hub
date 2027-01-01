@@ -127,7 +127,7 @@ test('同じメモと引き継ぎで、事実を問いにした件数と本当�
       const prompt = legacy ? oldRules + PROMPT_DATA_MARKER + JSON.stringify({ source_text: input.text, metadata: { kind: input.kind }, existing_projects: [] }) : buildOrganizePrompt(input, []);
       const [rules, payload] = prompt.split(PROMPT_DATA_MARKER), data = JSON.parse(payload!);
       // 旧Mockは見出しと疑問符に従う。新指示では句点で終わる迷いも拾う一方、未解決の事実も誤って返す例。
-      const fixture = rules!.includes('question_candidate') ? JSON.stringify({ ...base, segments: data.parts.flatMap((quote: string, part: number) =>
+      const fixture = rules!.includes('question_candidate') ? JSON.stringify({ ...base, segments: (data.parts ?? [data.source_text]).flatMap((quote: string, part: number) =>
         input.kind === 'work-summary' || /？|迷う/.test(quote) ? [question(part, quote)] : []) }) : undefined;
       const response = await new MockLlm(fixture ? [fixture] : []).complete(prompt, { model: null, maxOutputChars: 12000, timeoutSec: 1 });
       const result = validateOrganizeResult(response.text, [], 12000, [], { parts: sourceParts(input), rootId: input.id, revision: input.id, offered: [] });
@@ -215,4 +215,21 @@ test('T18 資料棚から外しても新形式の候補は再利用せず、元�
     expect((await readEffectiveInputs(config))[0]?.receipt?.result?.segments ?? []).toEqual([]);
   }
   expect((await readReceipts(config))[0]?.result?.segments).toHaveLength(1);
+});
+
+test('本文全体が1区間なら重ねて送らず、番号0の引用だけを根拠にできる', async () => {
+  const text = '包装紙はどちらを使うか。';
+  const { prompt, data, result } = await read(text, [question(0, text), question(1, text)]);
+  expect(data).not.toHaveProperty('parts');
+  expect(data.source_text).toBe(text);
+  expect(prompt.split(text)).toHaveLength(2);
+  expect(prompt).toContain('part:0');
+  expect(result.segments).toMatchObject([{ part: 0, quote: text, source_ref: { start: 0, end: text.length } }]);
+});
+
+test('区間が1つでも見出しやラベルを除いた引用は番号付きのまま送る', async () => {
+  const text = '配色はどちらにするか', prefix = '## 未解決\n- [未確認] ';
+  const { data, result } = await read(prefix + text, [question(0, text)], 'work-summary');
+  expect(data.parts).toEqual([text]);
+  expect(result.segments).toMatchObject([{ part: 0, quote: text, source_ref: { start: prefix.length, end: prefix.length + text.length } }]);
 });
