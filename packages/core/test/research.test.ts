@@ -411,7 +411,7 @@ test('アプリの依頼を受付で調べ待ちにし、cycleで調べ、上限
   expect(intakeErrorMessage(error)).toContain('無効');
   expect((await ingest(off)).rejected).toBe(0);
   await runCycle(off, new MockLlm(), {}, { researchAgent: new Recorder() });
-  expect(JSON.parse((await vault.read('90_system/intake-features.json'))!).research).toEqual({ enabled: false, max_question_chars: 500, tools: ['web_search', 'web_fetch'], from_memos: false });
+  expect(JSON.parse((await vault.read('90_system/intake-features.json'))!).research).toEqual({ enabled: false, max_question_chars: 500, tools: ['web_search', 'web_fetch'], from_memos: false, app_memos: false });
 });
 
 test('壊れた記録はdoctorとHOMEに出し、ほかの記録は読める。モックは依頼と記録から決まった下書きを返す', async () => {

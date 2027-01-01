@@ -394,7 +394,8 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "web_search",
       "web_fetch"
     ],
-    "from_memos": false
+    "from_memos": false,
+    "app_memos": false
   }
 }"
 `;

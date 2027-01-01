@@ -117,6 +117,13 @@ describe('メモから調べ待ちの依頼にする', () => {
     await memo('調べて: UPSの選び方', { meta: { capture_mode: 'guided' } });
     await memo('調べて: UPSの選び方', { tool: 'claude-code' });
     await memo('調べて: UPSの選び方', { meta: { git_draft: 'GDR-01JAAAAAAAAAAAAAAAAAAAAAAA' } });
+    // アプリのメモ（作業ツールの名前がcontext-hub-client）でも、資料・調べた結果・質問に答えたメモ・gitの下書きは依頼にしない。
+    const app = { tool: 'context-hub-client' };
+    await memo('調べて: UPSの選び方', { ...app, reference: true });
+    await memo('調べて: UPSの選び方', { ...app, meta: { research_id: 'RSR-01JAAAAAAAAAAAAAAAAAAAAAAA' } });
+    await memo('調べて: UPSの選び方', { ...app, meta: { capture_mode: 'guided' } });
+    await memo('調べて: UPSの選び方', { ...app, meta: { git_draft: 'GDR-01JAAAAAAAAAAAAAAAAAAAAAAA' } });
+    await memo('調べて: UPSの選び方', { ...app, research: false });
     await expect(memo('UPSの選び方', { research: true, reference: true })).rejects.toThrow('資料として保存するメモは');
     expect((await readResearchRecords(vault)).records).toHaveLength(0);
     await memo('NASの静音化', { research: true });
@@ -137,18 +144,20 @@ describe('メモから調べ待ちの依頼にする', () => {
 
   test('アプリの受付からも依頼になり、機能一覧で知らせる', async () => {
     const { config, vault } = await fixture();
-    expect(intakeFeatures(config).research).toMatchObject({ enabled: true, from_memos: true });
+    expect(intakeFeatures(config).research).toMatchObject({ enabled: true, from_memos: true, app_memos: true });
     expect(intakeFeatures(config).capture_fields).toContain('research');
     await packet(config, {}, '調べて: UPSの選び方');
+    // アプリは本人が書いたメモにも作業ツールの名前（context-hub-client）を付ける。AIのメモとしない。
+    await packet(config, { source: 'context-hub-client/00000000-0000-4000-8000-000000000001', tool: 'context-hub-client' }, '調べて: 電気代の比較');
     await packet(config, {}, '電気代の比較を調べて欲しい');
     await packet(config, { research: false }, '調べて: NASの選び方');
     await packet(config, { kind: 'action', research: true }, 'UPSを買う');
     await ingest(config);
     const receipts = await readIntakeReceipts(config);
-    expect(receipts.map(r => r.status)).toEqual(['accepted', 'accepted', 'accepted']);
-    expect((await readResearchRecords(vault)).records.map(r => r.question)).toEqual(['UPSの選び方']);
+    expect(receipts.map(r => r.status)).toEqual(['accepted', 'accepted', 'accepted', 'accepted']);
+    expect((await readResearchRecords(vault)).records.map(r => r.question).sort()).toEqual(['UPSの選び方', '電気代の比較']);
     config.research = { ...config.research!, enabled: false };
-    expect(intakeFeatures(config).research).toMatchObject({ enabled: false, from_memos: false });
+    expect(intakeFeatures(config).research).toMatchObject({ enabled: false, from_memos: false, app_memos: false });
   });
 
   test('調べるときは依頼にしたメモを記録として渡さない（ほかの記録は渡す）', async () => {
@@ -257,6 +266,18 @@ describe('調べる前の待ちと確かめ直し', () => {
     expect(agent.calls.map(call => payload(call.prompt).question).sort()).toEqual(['NASの静音化とファンの交換', '庭の水やり']);
   });
 
+  test('アプリで書いたメモも、訂正で印を消せば取り消す', async () => {
+    const { config, vault, memo } = await fixture();
+    const saved = await memo('調べて: UPSの選び方', { source: 'context-hub-client/00000000-0000-4000-8000-000000000002', tool: 'context-hub-client' });
+    expect((await readResearchRecords(vault)).records).toHaveLength(1);
+    await correctInput(config, saved.inputId, { text: 'UPSの選び方', source: 'context-hub-client/00000000-0000-4000-8000-000000000003', occurredAt: '2026-10-12T01:00:00Z' });
+    await organize(config, new MockLlm());
+    const agent = new Recorder();
+    await researchPending(config, agent, new LlmRecorder(), { now: new Date(Date.now() + 16 * 60 * 1000) });
+    expect(agent.calls).toHaveLength(0);
+    expect((await readResearchRecords(vault)).records[0]).toMatchObject({ status: 'failed', error: 'cancelled' });
+  });
+
   test('訂正で印を消した後に話ごとに分けたメモも、取り消したものとして閉じる', async () => {
     const { config, vault, memo } = await fixture();
     const saved = await memo('調べて: UPSの選び方');
@@ -305,6 +326,7 @@ describe('調べる前の待ちと確かめ直し', () => {
     for (const source of ['mac-agent', 'linux-agent', 'windows-agent', 'ai-agent'])
       expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', source })).toBeUndefined();
     expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', tool: 'claude-code' })).toBeUndefined();
+    expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', tool: 'context-hub-client' })).toBe('UPSの選び方');
     expect(memoResearchRequest(config, { text: '調べて: UPSの選び方', research: false })).toBeUndefined();
     // 印のないメモは、頼む言い方でも、ほかの段落を指す頼みでも依頼にしない。
     for (const text of ['UPSの選び方を調べて欲しい', '離婚の相談をした。\n\nUPSの価格を調べて欲しい', '記事 https://example.com/a\n\nこの記事の主張を調べて欲しい'])
