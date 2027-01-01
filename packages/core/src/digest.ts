@@ -1,3 +1,4 @@
+import { forProject } from './topic-projects.js';
 import { clipText, listText } from './markdown-text.js';
 import { z } from 'zod';
 import { Vault } from './storage.js';
@@ -176,7 +177,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     // 断った候補と同じ文面でも、本人が印を付けた・分けた行はNOWに残しているので、項目一覧に残っているかで決める。
     let listedOpen = new Set<string>(); if (declines.texts.size) try { listedOpen = new Set((await readNowItems(vault, project.id))?.items.map(i => i.key)); } catch { /* 壊れた項目一覧はHOMEとdoctorで示す。 */ }
     const carried = [...askedBefore, ...mine.filter(u => before(u.input.received_at)).flatMap(u => {
-      const result = u.unit.receipt!.result!;
+      const result = forProject(u.unit, u.unit.receipt!.result!, project.id);
       return [...(result.category === 'question' ? [result.summary] : []), ...result.extracted.open.map(i => i.text)].map(text => ({ text, input: u.input }));
     })].sort((a, b) => Date.parse(a.input.occurred_at) - Date.parse(b.input.occurred_at) || a.input.id.localeCompare(b.input.id)).filter(item => !resolvedNow.has(itemKey(project.id, 'open', item.input.id, item.text)) && !takenOver.has(sourceRef(item.input.id, item.text)) && !takenOver.has(itemKey(project.id, 'open', item.input.id, item.text)) && !declinedRow(declines, item.input.id, item.text) && !(declinedAgain(declines, project.id, item.input, item.input.text, item.text) && !listedOpen.has(itemKey(project.id, 'open', item.input.id, item.text))));
     if (carried.length) {

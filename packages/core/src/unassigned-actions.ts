@@ -1,3 +1,4 @@
+import { unassignedSuggestion } from './topic-preservation.js';
 import { readClientPreferences } from './client-preferences.js';
 import { readItemTitles, titleOf } from './item-titles.js';
 import { z } from 'zod';
@@ -172,9 +173,12 @@ export function buildUnassigned(config: HubConfig, units: EffectiveInput[], now 
   attachRounds(UNASSIGNED_SCOPE, ownOpen, records.occurrences ?? [], records.roundKeeps ?? [], config, convertedKeys);
   for (const unit of units) {
     const { chain, receipt } = unit, result = receipt?.result;
-    if (!receipt || !result || unit.pendingCorrection || associatedProjects(chain.root, receipt, config).length) continue;
+    if (!receipt || !result || unit.pendingCorrection) continue;
+    // 従来の未所属一覧は行動だけ。問いは別の比較用一覧で扱う。
+    const loose = unit.topics ? result.segments?.filter((s,i) => s.role === 'task_candidate' && unit.topics![i]?.owner === null && !unit.topics![i]?.suppressed).map(s => s.quote) : undefined;
+    if (!loose && associatedProjects(chain.root, receipt, config).length) continue;
     const task = result.category === 'task' && chain.root.kind === 'memo';
-    const suggestions = [...new Set(result.next_action_suggestions.map(s => clipChars(hide(s).trim().replace(/\s+/g, ' '), TEXT_CHARS)).filter(Boolean))].slice(0, 10);
+    const suggestions = [...new Set((loose ?? result.next_action_suggestions).map(s => unassignedSuggestion(config, s)).filter(Boolean))].slice(0, 10);
     if (!task && !suggestions.length) continue;
     // 短いメモは、古い整理結果の言い換えではなく本人の言葉を見せる（モデルへ渡すときと同じ伏せ字の本文）。
     const own = shortMemoText({ root: { ...chain.root, text: hide(chain.root.text) }, revisions: chain.revisions });
