@@ -1,3 +1,4 @@
+import { chainAuthorship } from './authorship.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -105,13 +106,17 @@ export function shownCurrentDraft(state: CurrentDraftState | undefined, projects
   const draft = state?.drafts.find(d => d.project_id === projectId);
   if (!draft || lastWrittenAt(currents, projects, projectId) >= Date.parse(draft.created_at)) return undefined;
   if (mine.some(u => u.chain.root.kind === 'work-summary' && Date.parse(u.chain.root.occurred_at) >= Date.parse(draft.until))) return undefined;
-  const latest = new Map(mine.map(u => [u.chain.root.id, u.chain.latest.id]));
+  const latest = new Map(mine.filter(isPersonalMemo).map(u => [u.chain.root.id, u.chain.latest.id]));
   const lines = draft.lines.filter(l => l.sources.every(s => latest.get(s.input_id) === s.latest_id)).map(l => ({ text: l.text, input_ids: l.sources.map(s => s.input_id) }));
   return lines.length ? { created_at: draft.created_at, lines } : undefined;
 }
 /** NOWに載せる欄（出す下書きがなければ空）。refはもとのメモへのリンク。 */
 export function currentDraftSection(draft: ShownCurrentDraft | undefined, rule: DayRule, ref: (inputId: string) => string): string {
   return draft ? `# 現在地の下書き（AIのまとめ・未確認）\n${localDate(draft.created_at, rule)}に、メモからAIがまとめたもの。本人が書いた現在地ではありません。\n${draft.lines.map(l => `- ${nowText(l.text)} ← ${l.input_ids.map(ref).join('、')}`).join('\n')}\n\n` : '';
+}
+
+function isPersonalMemo({ chain, pendingCorrection }: EffectiveInput): boolean {
+  return chain.root.kind === 'memo' && !pendingCorrection && chainAuthorship(chain) === 'person';
 }
 
 interface DraftMemo { inputId: string; latestId: string; date: string; text: string }
@@ -132,7 +137,7 @@ export async function selectDraftTargets(config: HubConfig, units: readonly Effe
     const after = Math.max(summary, lastWrittenAt(currents, projects, project.id)), previous = state?.drafts.find(d => d.project_id === project.id), last = previous ? Date.parse(previous.created_at) : Number.NEGATIVE_INFINITY;
     // 日時を記録の形で書けないメモ（1万年より先など）は渡さない。1件のために、ほかのプロジェクトの下書きまで残せなくなる。
     // 資料のメモ（本人が加えた・外した記録があれば、それに従う）・AIが書いたメモ・訂正の整理を待つメモは、本人の進み具合の根拠にしない。
-    const memos = mine.filter(u => u.chain.root.kind === 'memo' && !u.chain.root.tool && !u.pendingCorrection && !onReferenceShelf(u.receipt!.result!.category, marks.references.get(u.chain.root.id)) && Date.parse(u.chain.root.occurred_at) > after && at.safeParse(new Date(u.chain.root.occurred_at).toISOString()).success);
+    const memos = mine.filter(u => isPersonalMemo(u) && !marks.skipped.has(u.chain.latest.id) && !onReferenceShelf(u.receipt!.result!.category, marks.references.get(u.chain.root.id)) && Date.parse(u.chain.root.occurred_at) > after && at.safeParse(new Date(u.chain.root.occurred_at).toISOString()).success);
     if (memos.length < CURRENT_DRAFT_MIN_MEMOS) continue;
     const chosen = [...memos].sort((a, b) => Date.parse(a.chain.root.occurred_at) - Date.parse(b.chain.root.occurred_at) || a.chain.root.id.localeCompare(b.chain.root.id)).slice(-CURRENT_DRAFT_MEMOS);
     const basis = hash(chosen.map(u => `${u.chain.root.id}:${u.chain.latest.id}`).join('\n'));

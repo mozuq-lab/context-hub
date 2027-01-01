@@ -50,18 +50,21 @@ test('作業要約がなくても、受付ファイルで書いた現在地が�
   expect((await doctor(config)).issues).toEqual([]);
 });
 
-test('作業要約と本人の現在地は、新しいほうを上に並べ、どちらも消さない', async () => {
-  const { write, summary, now } = await fixture();
+test('本人の現在地を先頭に固定し、それより新しい作業要約だけを後ろに並べる', async () => {
+  const { config, write, summary, now } = await fixture();
   await summary(ago(5));
   const first = await write('感想を待っている', null, ago(3));
   let text = section(await now(), '現在地');
-  expect(text.indexOf('感想を待っている')).toBeLessThan(text.indexOf('試作が動いた'));
+  expect(text).toContain('感想を待っている');
+  expect(text).not.toContain('試作が動いた');
+  expect(await buildHistory(config, 'hub')).toContain('試作が動いた');
   await summary(ago(1));
   text = section(await now(), '現在地');
-  expect(text.indexOf('試作が動いた')).toBeLessThan(text.indexOf('感想を待っている'));
+  expect(text).toMatch(/感想を待っている[\s\S]*その後の報告.*試作が動いた/);
   await write('配り方を決める', first.currentId);
   text = section(await now(), '現在地');
-  expect(text.indexOf('配り方を決める')).toBeLessThan(text.indexOf('試作が動いた'));
+  expect(text).toContain('配り方を決める');
+  expect(text).not.toContain('試作が動いた');
   expect(text).not.toContain('感想を待っている');
 });
 

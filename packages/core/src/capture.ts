@@ -1,3 +1,4 @@
+import { authorships, inputAuthorship } from './authorship.js';
 import { ulid } from 'ulid';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -18,7 +19,7 @@ const timestamp = z.string().refine(s => /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(s) && 
 export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdSchema, kind: z.enum(['memo', 'work-summary', 'action', 'correction']), corrects_input_id: inputIdSchema.optional(),
   source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(1000), occurred_at: timestamp, received_at: timestamp,
   project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(),
-  origin: z.enum(['user-note', 'ai-self-report']), text: z.string().min(1), path: z.string(),
+  origin: z.enum(['user-note', 'ai-self-report']), authorship: z.enum(authorships).optional(), text: z.string().min(1), path: z.string(),
   // 本人が後から記録した出来事の日付と、実際に書いた日時。両方そろっているときだけ有効（occurred_atはその日の正午）。
   happened_on: calendarDateSchema.optional(), recorded_at: timestamp.optional(),
   // 本人が「続き」として書いたときの前のメモ（訂正を除いた元の入力のID）。メモと作業要約にだけ付く。
@@ -193,6 +194,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     tool: request.tool, meta: request.meta, origin: request.kind === 'work-summary' ? 'ai-self-report' : 'user-note',
     ...(happenedOn !== undefined ? { happened_on: happenedOn, recorded_at: request.occurredAt } : {}),
     ...(request.workedItems !== undefined ? { worked_items: request.workedItems } : {}) });
+  if (meta.kind === 'memo' || meta.kind === 'work-summary') meta.authorship = inputAuthorship(meta);
   {
     const marker = eventMarker(meta.source, meta.source_event_id), existing = await vault.read(marker);
     // 再送の判定は、先にイベント記録を見て、その原文1件だけを読む（通常の経路で全原文を読まない）。

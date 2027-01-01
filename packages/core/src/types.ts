@@ -106,6 +106,8 @@ export interface CaptureRequest {
 }
 export interface CaptureResult { inputId: string; deduped: boolean; path: string; receivedAt: string }
 export interface Input {
+  /** 本文の由来。以前の原文は書き換えず、読むときに入力経路などから確かめる。 */
+  authorship?: import('./authorship.js').Authorship;
   schema_version: 1; id: string; /** actionは本人が直接追加した次の一手（モデルで整理しない）。 */ kind: 'memo' | 'work-summary' | 'action' | 'correction'; source: string; source_event_id: string; corrects_input_id?: string;
   occurred_at: string; received_at: string; project?: string; tool?: string;
   meta?: Record<string, string>; origin: 'user-note' | 'ai-self-report'; text: string; path: string;
