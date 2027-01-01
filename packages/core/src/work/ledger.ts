@@ -68,6 +68,19 @@ export async function readLedger(vault: Vault): Promise<Ledger> {
     const known = z.object({ sequence: revision, head: digest }).strict().parse(JSON.parse(saved));
     if (entries[known.sequence - 1]?.fingerprint !== known.head) throw new Error('受領した本人の操作を確認できません');
   }
+  // 同期順の逆転で控えも未着のとき、画面で既に見た本人操作より前へ戻さない。
+  const knownHeads = new Set(entries.map(e => e.fingerprint));
+  for (const file of ['current', 'previous']) {
+    const raw = await vault.read('90_system/work/' + file + '.json');
+    if (!raw) continue;
+    let known: unknown;
+    try { known = JSON.parse(raw)?.head; } catch { continue; }
+    if (typeof known === 'string' && digest.safeParse(known).success && !knownHeads.has(known)) {
+      throw new Error('一覧までの本人操作がまだ届いていません');
+    }
+  }
+  const ids = new Set(state.items.map(i => i.item_id));
+  if (state.picks.some(p => !ids.has(p.item_id))) throw new Error('選択した項目を照合できません');
   return { state, history, requests, head };
 }
 

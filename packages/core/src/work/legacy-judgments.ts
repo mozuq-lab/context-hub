@@ -33,7 +33,7 @@ export async function legacyJudgments(vault: Vault, resolutions: ItemResolution[
       ...(item ? { item_id: item.item_id } : {}),
       ...(decision ? { conclusion: decision.chosen.label, ...(decision.reason ? { reason: decision.reason } : {}),
         ...(decision.others.length ? { alternatives: decision.others.map(o => o.label) } : {}) } : {}),
-      ...(check ? { review_on: check.check_on } : {}),
+      ...(check && check.outcome !== 'good' && check.outcome !== 'bad' ? { review_on: check.check_on } : {}),
     });
   }
   return result.reverse();

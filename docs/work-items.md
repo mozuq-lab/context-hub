@@ -49,3 +49,30 @@
 項目の操作には item_id と expected_revision が必要です。決定の系列（WS-）は有効な結論を head_id で1件だけ指します。再検討・撤回とその系列の問いの状態を変える操作には expected_series_revision も指定します。開いた問いがあるときの撤回は expected_item_revision も必要です。再検討の基準 base_decision_id が変わったら、以前の問いを再開したり古い結論を反映したりできません。
 
 受領結果の decision_id、series_id、series_revision を保管してください。受領済みの同じ依頼は同じ結果を返します。競合時は本人の入力を手元に残し、現行の結論を確認してから新しい操作にします。旧版の行動・判断は比較表示で参照でき、変更は引き続き従来の経路で行います。
+
+## 比較表示と同期
+
+本人が一時Vaultを使って確認する場合は、従来の `dashboard` で機能一覧と秘密情報の検査規則を用意し、[CLIの手順](operations.md#本人の項目を確認する) で `ctx work --refresh` を実行します。比較を開始したVaultでは、本人操作の受領時と従来のHOME更新時にも一覧を再生成します。モデルの呼び出しはありません。旧HOME・NOWと `screen-state.json` は引き続き従来の形式です。
+
+1. `work.current` が示す `90_system/work/current.json` を開きます。指定された `screen`（screen.json）、`home`（HOME.md）、`now`（プロジェクトID別のMarkdown。所属未定は `_unassigned`）の一式を読みます。参照先は同じ `90_system/work/views/a/` または `b/` の下だけを許可します。
+2. 本体は画面・文書を先に書き、最後に参照を切り替えます。ファイルのUTF-8バイト列のSHA-256、`schema_version: 1`、画面・view・summary・文書の `generation` を照合します。値は内容の識別子です。文字列の大小を時系列と解釈しないでください。
+3. 同期途中、未解決の参照、業務日のずれでは更新中と表示します。前回検査した一式を保持し、必要なら `90_system/work/previous.json` の参照から読み直します。二つの保存先は交互に再利用します。最後に検査済みのデータを端末にも保持してください。未生成時はCLI・MCPで `generation: null`、`updating: true` になります。空の一覧として確定しません。
+4. 端末保存、Mini受領、画面反映を別に管理します。受領だけでは未反映の行を消さず、対象ID・版と `view.history` を照合します。同じ結果にまとまった別の受付は履歴を増やさないため、受領結果の対象IDと版も使ってください。本人操作の正本は履歴一覧や表示用ファイルから変更しません。
+
+### 画面の契約
+
+- `view.items` に保留・終了分を含む本人項目、`summary.item_ids` に未完了と保留中の表示順があります。件数は open の task と question を別に数えます。保留の見直しと期限は `review` と `due`、今日の選択と理由は `today`、持ち越し待ちは `carry` で確認できます。共有した選択だけが対象です。
+- `summary.decision_ids` は有効な結論だけです。新形式は `view.decisions` と `series`、旧版の結論は `judgments` から参照します。旧版で本人が残した結論なしの判断と、印だけで種類が不明な `tracked` は別枠です。過去の判断の通知に撤回済みの結論を使いません。
+- `view.confirm` は承認待ち、競合、返答待ちなど、`view.candidates` は未検証の行動・問いの提案です。未所属の問いも project_id が null のまま残ります。採否は `replies`、再抽出時に照合できない差分は `changes`、訂正の参照は `corrections` を使います。
+- 本人用の `selectWork` はプロジェクトや検索語で項目・結論を絞れます。CLIとMCPには結論や理由、個人用の補足、相手名、選択肢を出さず、候補は明示された場合だけ返します。検索でも同じ非公開条件を使います。
+
+### クライアントからの確認
+
+[本人向けの見本](../packages/core/test/fixtures/work-screen.json) と [CLI・MCP向けの見本](../packages/core/test/fixtures/work-public.json) は同じ架空の展示会です。本体の検査は次のコマンドで再現できます。
+
+```sh
+npm run build
+npx vitest run packages/core/test/work-contract.test.ts packages/mcp-server/test/work-contract.test.ts
+```
+
+Flutter側は本人向けの見本を読み、行動1、検討中1、有効な結論1、未所属の問い候補1を確認します。本人が選んだ行動の今日の理由は selected と due の2つ、表示は1行です。決定した問いは決定と履歴から同じIDへ戻れます。次にCLI・MCPの見本と世代・本人項目ID・有効な決定ID・今日の順序を照合します。端末の実装、実機での同期と切り替え、旧記録の一括変換はこの比較経路に含みません。

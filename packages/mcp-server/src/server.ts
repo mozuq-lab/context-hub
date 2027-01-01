@@ -6,7 +6,7 @@ import { RootsListChangedNotificationSchema, type CallToolResult } from '@modelc
 import { z } from 'zod';
 import {
   DEFAULT_MAX_BACKDATE_DAYS, Vault, applyDayStart, calendarDateSchema, periodSchema, periodText, periodView, context, decisionsReport, find, findKinds, formatPolicies, happenedOnMessage, happenedOnProblem,
-  lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects,
+  lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects, readPublicWork,
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
   UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, linksReport, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
   findSecrets, privacyPatternsPath, syncedSecretSettings, referenceTitleSchema,
@@ -65,6 +65,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     instructions: [
       'ContextHub（個人の記録とプロジェクトの現在地）を読むためのツールです。',
       '作業を始めるときは contexthub_policies で有効方針を、contexthub_resume で現在地・次の一手・未解決を確かめてください。詳しい経緯が要るときは contexthub_context、記録を探すときは contexthub_find を使います。',
+      '本人の行動・問い・決定と共有された今日の選択は contexthub_work で確認できます。候補を求められた場合だけ candidates を指定し、本人の項目と区別してください。',
       '今日やるべきこと（期日・取りかかり中・連絡待ちの確認）は contexthub_today、1つの次の一手の手順・資料・先に済ませること・経緯は contexthub_item、ある日に何をしたかは contexthub_day で確かめられます。',
       '本人がAIエージェントに任せた項目は contexthub_delegated で受け取れます。任された項目でも、作業を始めるのは本人に頼まれたときだけにし、任された項目以外を勝手に始めないでください。作業したら、作業要約の items でその項目を名指ししてください（完了・解決の確定は本人だけ）。',
       '任された項目で、本人に聞かないと進められないことがあるときだけ、contexthub_ask_owner で質問を1つ残せます。答えは次に contexthub_delegated を読んだときに受け取ります。調べれば分かることや、確認のためだけの質問は残さず、答えを待つ間は聞かなくても進められるところまで進めてください。',
@@ -234,6 +235,18 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     inputSchema: {},
     annotations: { title: '未整理と失敗', ...readOnly },
   }, async () => guard(async () => text(hide(await pending(config, { hide })))));
+
+  server.registerTool('contexthub_work', {
+    title: '本人の行動・問い・決定',
+    description: `本人の行動、検討中の問い、有効な決定と共有された今日の選択を、出典と一覧の世代付きで読む（ctx workと同じ）。端末内の選択は対象外。updatingがtrueなら更新中で、generationがnullならまだ一覧がない。個人用の補足、決定の結論と理由は返さない。検索時は決定を対象外とする。再集計や本人操作はできない。${dataNotice}`,
+    inputSchema: z.object({
+      project: projectIdSchema.optional().describe('このプロジェクトだけに絞る。省略時は作業フォルダーに関係なく全体を読む'),
+      query: z.string().max(500).trim().min(1).optional().describe('検索語'),
+      candidates: z.boolean().optional().describe('未採用の候補も求められた場合だけtrue。行動・問いと別に返す'),
+    }).strict(),
+    annotations: { title: '本人の行動・問い・決定', ...readOnly },
+  }, async ({ project, query, candidates }) => guard(async () =>
+    json(await readPublicWork(config, { project_id: project, query, candidates }))));
 
   server.registerTool('contexthub_today', {
     title: '今日の見通し',

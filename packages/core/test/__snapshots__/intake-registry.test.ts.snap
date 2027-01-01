@@ -75,6 +75,7 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
   "work": {
     "version": 1,
     "comparison": true,
+    "current": "90_system/work/current.json",
     "actions": [
       "create",
       "accept",

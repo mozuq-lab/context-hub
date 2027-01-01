@@ -16,6 +16,10 @@ export const workChange = defineOperation({
   async run({ config, id, packet }) {
     let command: unknown;
     try { command = JSON.parse(packet.text); } catch { throw new WorkError('invalid'); }
-    return { work: await applyWork(config, id, command) };
+    const work = await applyWork(config, id, command);
+    // 受領と一覧の反映を分ける。世代の生成で止まっても確定した依頼は次の更新で反映できる。
+    const { refreshWork } = await import('../../work/publication.js');
+    await refreshWork(config).catch(() => undefined);
+    return { work };
   },
 });

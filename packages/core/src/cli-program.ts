@@ -4,6 +4,7 @@ import type { LoadConfig, RegisterCommand } from './cli-shared.js';
 import { registerInit, registerAdd, registerCorrect } from './commands/capture.js';
 import { registerProject } from './commands/project.js';
 import { registerGoal } from './commands/goals.js';
+import { registerWork } from './commands/work.js';
 import { registerItem } from './commands/item.js';
 import { registerHistory, registerReferences, registerReference } from './commands/references.js';
 import { registerRevisit } from './commands/revisits.js';
@@ -28,7 +29,7 @@ import { registerPolicies, registerPolicy, registerRetire, registerCandidates, r
  * 並びを変えると`--help`の文面が変わる（test/cli-help.test.tsのスナップショットで確かめる）。
  */
 const commands: RegisterCommand[] = [
-  registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerMemo, registerItem, registerDecisions,
+  registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerMemo, registerWork, registerItem, registerDecisions,
   registerHistory, registerReferences, registerReference, registerRevisit, registerExcerpt, registerGit, registerPerson, registerIdea,
   registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerPeriod, registerConflict,
   registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerResearchCancel, registerRetryOrganize, registerSkipOrganize, registerIngest, registerAppServer, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,

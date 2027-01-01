@@ -4,7 +4,7 @@
 
 配布元は[共通AGENTS.md](../../examples/vault-instructions/AGENTS.md)と[CLAUDE.md](../../examples/vault-instructions/CLAUDE.md)。本番への新規配置・既存指示の変更は、対象と内容を確認した本人の依頼に基づいて行う。端末のVaultの実際の保存先を使い、Miniの絶対パスを別Macへそのまま流用しない。
 
-比較用の本人操作 `work-change` はAIから送信しない。`90_system/work/` は個人用のため、直接読み書きしない。提案を本人の確定事項として扱わない。
+比較用の本人操作 `work-change` はAIから送信しない。`90_system/work/` は個人用のため、直接読み書きしない。提案を本人の確定事項として扱わない。比較結果を依頼されたときは読取専用の `contexthub_work` を使う。候補は本人に求められたときだけ指定し、更新中の件数を確定値として扱わない。
 
 ## Vaultを作業フォルダーとして開く
 

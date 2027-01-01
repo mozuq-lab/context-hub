@@ -34,7 +34,8 @@ export async function readWorkLocked(config: HubConfig, vault: Vault, ledger?: L
     .map(s => [s.input_id + ':' + s.revision, { input_id: s.input_id, revision: s.revision, latest_id: latest.get(s.input_id) ?? null }])).values()];
   const heads = new Map(state.series.map(s => [s.series_id, s.head_id]));
   const activeDecisions = state.decisions.filter(d => d.state === 'active' && heads.get(d.series_id) === d.decision_id);
-  return { ...state, activeDecisions, head, history, candidates, changes, corrections, legacy,
+  const project_ids = (await readProjects(config)).map(p => p.id).sort();
+  return { ...state, project_ids, activeDecisions, head, history, candidates, changes, corrections, legacy,
     items: [...state.items, ...legacy.items], picks: [...visiblePicks(state, todayIn(config, now)), ...legacy.picks] };
 }
 

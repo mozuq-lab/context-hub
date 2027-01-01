@@ -194,3 +194,17 @@ test('頼んだ日をさかのぼる連絡待ちを明け方に付け直して�
   // 午前4時の区切りなら、4時すぎは頼んだ日の翌日。付け直した時刻が何時でも、翌日に書いたメモとして出す。
   for (const markedAt of ['2026-11-11T12:00', '2026-11-12T04:30', '2026-11-12T05:59', '2026-11-12T06:00', '2026-11-12T12:00']) expect(await found(markedAt), markedAt).toEqual(['田中さんから見積もり（明け方）']);
 });
+
+test('同じ更新で見つかった返事を比較用画面の確認にも載せる', async () => {
+  const { refreshWork, readWorkScreen } = await import('../src/work/publication.js');
+  const { config, estimate } = await fixture();
+  const { todayIn } = await import('../src/day-rule.js');
+  const { addDays } = await import('../src/item-schedules.js');
+  await setItemWait(config, { projectId: 'hub', itemKey: estimate,
+    waiting: { who: '展示係', since: addDays(todayIn(config, clock), -5) }, source: 'cli', now: clock });
+  await refreshWork(config);
+  const hit = await memo(config, '展示係から見積もりが届いた。', '2026-11-19T03:00:00Z');
+  await rebuildDashboard(config, { now: clock });
+  expect((await readWorkScreen(config)).screen?.view.confirm.replies.rows).toContainEqual(
+    expect.objectContaining({ input_id: hit.inputId, item_key: estimate }));
+});
