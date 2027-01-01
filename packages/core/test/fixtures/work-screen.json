@@ -1,0 +1,261 @@
+{
+  "schema_version": 1,
+  "generation": "05cd9f124ffd9acbc2ee96d1ca0b35c14db2f002cd2ea724f4de1a2ef86ced05",
+  "day": "2026-10-05",
+  "generated_at": "2026-10-05T03:00:00.000Z",
+  "view": {
+    "schema_version": 1,
+    "day": "2026-10-05",
+    "head": "72958dc4db4ff63625d46fdfe91b5d595b1135c86a278d46c0ec8175aa982001",
+    "project_ids": [
+      "gallery"
+    ],
+    "items": [
+      {
+        "item_id": "WI-00000000000000000000000001",
+        "revision": 2,
+        "kind": "task",
+        "text": "案内図を印刷する",
+        "project_id": "gallery",
+        "state": "open",
+        "sources": [
+          {
+            "input_id": "IN-00000000000000000000000001",
+            "revision": "IN-00000000000000000000000001",
+            "start": 0,
+            "end": 8
+          }
+        ],
+        "legacy_keys": [],
+        "marks": [],
+        "note": "試し刷りは青い紙",
+        "due": "2026-10-05"
+      },
+      {
+        "item_id": "WI-00000000000000000000000002",
+        "revision": 2,
+        "kind": "question",
+        "text": "展示係サンプルに何を頼む？",
+        "project_id": null,
+        "state": "open",
+        "sources": [],
+        "legacy_keys": [],
+        "marks": [],
+        "waiting_for": "展示係サンプル",
+        "options": [
+          "照明の準備",
+          "看板の準備"
+        ]
+      },
+      {
+        "item_id": "WI-00000000000000000000000003",
+        "revision": 2,
+        "kind": "question",
+        "text": "展示の順番をどうする？",
+        "project_id": "gallery",
+        "state": "decided",
+        "sources": [
+          {
+            "input_id": "IN-00000000000000000000000002",
+            "revision": "IN-00000000000000000000000002",
+            "start": 0,
+            "end": 11
+          }
+        ],
+        "legacy_keys": [],
+        "marks": []
+      }
+    ],
+    "picks": [
+      {
+        "item_id": "WI-00000000000000000000000001",
+        "day": "2026-10-05",
+        "keep": false
+      }
+    ],
+    "candidates": [
+      {
+        "candidate_id": "CA-bee46aa1d725961410eccbc17ee8d0a06cc48c73748c8af16abc522b400614f9",
+        "source_ref": {
+          "input_id": "IN-00000000000000000000000003",
+          "revision": "IN-00000000000000000000000003",
+          "start": 0,
+          "end": 10
+        },
+        "kind": "question",
+        "quote": "雨の日はどこで開く？",
+        "title": "雨の日の開催場所",
+        "project_id": null,
+        "legacy_keys": []
+      }
+    ],
+    "changes": [],
+    "replies": [],
+    "series": [
+      {
+        "series_id": "WS-00000000000000000000000001",
+        "revision": 1,
+        "head_id": "WD-00000000000000000000000001"
+      }
+    ],
+    "decisions": [
+      {
+        "decision_id": "WD-00000000000000000000000001",
+        "series_id": "WS-00000000000000000000000001",
+        "item_id": "WI-00000000000000000000000003",
+        "conclusion": "季節順に並べる",
+        "reason": "色の変化を見せたい",
+        "alternatives": [
+          "作品の大きさ順"
+        ],
+        "project_id": "gallery",
+        "sources": [
+          {
+            "input_id": "IN-00000000000000000000000002",
+            "revision": "IN-00000000000000000000000002",
+            "start": 0,
+            "end": 11
+          }
+        ],
+        "state": "active"
+      }
+    ],
+    "active_decision_ids": [
+      "WD-00000000000000000000000001"
+    ],
+    "corrections": [],
+    "judgments": [],
+    "tracked": [],
+    "problems": [],
+    "history": [
+      {
+        "sequence": 6,
+        "request_id": "REQ-00000000000000000000000000000006",
+        "action": "decide",
+        "recorded_at": "2026-10-05T02:56:00.000Z",
+        "item_id": "WI-00000000000000000000000003",
+        "revision": 2,
+        "decision_id": "WD-00000000000000000000000001",
+        "series_id": "WS-00000000000000000000000001",
+        "series_revision": 1
+      },
+      {
+        "sequence": 5,
+        "request_id": "REQ-00000000000000000000000000000005",
+        "action": "create",
+        "recorded_at": "2026-10-05T02:55:00.000Z",
+        "item_id": "WI-00000000000000000000000003",
+        "revision": 1
+      },
+      {
+        "sequence": 4,
+        "request_id": "REQ-00000000000000000000000000000004",
+        "action": "edit",
+        "recorded_at": "2026-10-05T02:54:00.000Z",
+        "item_id": "WI-00000000000000000000000002",
+        "revision": 2
+      },
+      {
+        "sequence": 3,
+        "request_id": "REQ-00000000000000000000000000000003",
+        "action": "create",
+        "recorded_at": "2026-10-05T02:53:00.000Z",
+        "item_id": "WI-00000000000000000000000002",
+        "revision": 1
+      },
+      {
+        "sequence": 2,
+        "request_id": "REQ-00000000000000000000000000000002",
+        "action": "edit",
+        "recorded_at": "2026-10-05T02:52:00.000Z",
+        "item_id": "WI-00000000000000000000000001",
+        "revision": 2
+      },
+      {
+        "sequence": 1,
+        "request_id": "REQ-00000000000000000000000000000001",
+        "action": "create",
+        "recorded_at": "2026-10-05T02:51:00.000Z",
+        "item_id": "WI-00000000000000000000000001",
+        "revision": 1
+      }
+    ],
+    "confirm": {
+      "unread": {
+        "total": 0,
+        "rows": []
+      },
+      "conflicts": {
+        "total": 1,
+        "rows": [
+          {
+            "project_id": "gallery"
+          }
+        ]
+      },
+      "questions": {
+        "total": 0,
+        "rows": []
+      },
+      "replies": {
+        "total": 0,
+        "rows": []
+      },
+      "policies": {
+        "total": 0,
+        "rows": []
+      },
+      "proposals": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    "generation": "05cd9f124ffd9acbc2ee96d1ca0b35c14db2f002cd2ea724f4de1a2ef86ced05",
+    "generated_at": "2026-10-05T03:00:00.000Z"
+  },
+  "summary": {
+    "generation": "05cd9f124ffd9acbc2ee96d1ca0b35c14db2f002cd2ea724f4de1a2ef86ced05",
+    "day": "2026-10-05",
+    "counts": {
+      "tasks": 1,
+      "questions": 1,
+      "decisions": 1
+    },
+    "today": [
+      {
+        "item_id": "WI-00000000000000000000000001",
+        "reasons": [
+          "selected",
+          "due"
+        ]
+      }
+    ],
+    "carry": [],
+    "selection_scope": "shared",
+    "due": [
+      "WI-00000000000000000000000001"
+    ],
+    "held": [],
+    "review": {
+      "items": [],
+      "decisions": []
+    },
+    "reconsidering": [],
+    "waiting": [
+      "WI-00000000000000000000000002"
+    ],
+    "delegated": [],
+    "blocked": [],
+    "someday": [],
+    "item_ids": [
+      "WI-00000000000000000000000001",
+      "WI-00000000000000000000000002"
+    ],
+    "decision_ids": [
+      "WD-00000000000000000000000001"
+    ],
+    "candidate_ids": [
+      "CA-bee46aa1d725961410eccbc17ee8d0a06cc48c73748c8af16abc522b400614f9"
+    ]
+  }
+}

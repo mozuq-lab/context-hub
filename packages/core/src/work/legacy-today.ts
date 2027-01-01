@@ -47,7 +47,9 @@ export async function legacyToday(vault: Vault, now: Date, context: SelectionCon
     const since = !pick.carried && calendarDate(shared.updated_at, vault.config.timezone) === date ? localDate(shared.updated_at, vault.config) : date;
     if ((!pick.due || pick.due !== item.due) && (lastRound.get(item.item_id) ?? '') >= since) continue;
     seen.add(item.item_id);
-    const row = { item_id: item.item_id, day: today, ...(pick.due ? { due: pick.due } : {}) };
+    // 旧版では期日を送らない場合もある。片付けていない回は、本人が変更した期日で照合できるようにする。
+    const due = item.repeat ? item.due : pick.due;
+    const row = { item_id: item.item_id, day: today, ...(due ? { due } : {}) };
     if (confirmed) selected.push({ ...row, ...(keep && date === today ? { keep: true } : {}) });
     else pending.push({ ...row, carry: true });
   }

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "generation": "05cd9f124ffd9acbc2ee96d1ca0b35c14db2f002cd2ea724f4de1a2ef86ced05",
+  "day": "2026-10-05",
+  "selection_scope": "shared",
+  "counts": {
+    "tasks": 1,
+    "questions": 1,
+    "decisions": 1
+  },
+  "today": [
+    {
+      "item_id": "WI-00000000000000000000000001",
+      "reasons": [
+        "selected",
+        "due"
+      ]
+    }
+  ],
+  "items": [
+    {
+      "item_id": "WI-00000000000000000000000001",
+      "revision": 2,
+      "kind": "task",
+      "project_id": "gallery",
+      "state": "open",
+      "text": "案内図を印刷する",
+      "sources": [
+        {
+          "input_id": "IN-00000000000000000000000001",
+          "revision": "IN-00000000000000000000000001"
+        }
+      ],
+      "due": "2026-10-05"
+    },
+    {
+      "item_id": "WI-00000000000000000000000002",
+      "revision": 2,
+      "kind": "question",
+      "project_id": null,
+      "state": "open",
+      "text": "（非公開）",
+      "sources": []
+    }
+  ],
+  "decisions": [
+    {
+      "decision_id": "WD-00000000000000000000000001",
+      "project_id": "gallery",
+      "item_id": "WI-00000000000000000000000003",
+      "sources": [
+        {
+          "input_id": "IN-00000000000000000000000002",
+          "revision": "IN-00000000000000000000000002"
+        }
+      ]
+    }
+  ],
+  "updating": false
+}

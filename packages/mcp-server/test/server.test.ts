@@ -277,6 +277,55 @@ test('上限を超える・形式の誤った保存はREQを作らずに断る',
   expect((await readdir(join(config.vaultPath, 'Input'))).filter(n => n.startsWith('.'))).toEqual([]);
 });
 
+test('本人の項目はCLIと同じ世代を読み、候補は明示したときだけ表示する。MCPからは再集計できない', async () => {
+  const { root, config, configPath } = await setup();
+  const client = await connect(config, { roots: [join(root, 'repo')] });
+  const read = async (args: Record<string, unknown> = {}) => {
+    const result = await call(client, 'contexthub_work', args);
+    expect(result.isError).toBe(false);
+    return JSON.parse(result.text);
+  };
+  const before = await vaultHash(config);
+  expect(await read()).toMatchObject({ schema_version: 1, generation: null, updating: true });
+  for (const args of [{ refresh: true }, { action: 'complete' }, { query: '語'.repeat(501) }, { project: '../' }]) {
+    expect((await call(client, 'contexthub_work', args)).isError).toBe(true);
+  }
+  await expect(cli(configPath, ['work', '--refresh', '--query', '語'.repeat(501)])).rejects.toThrow('検索語');
+  await expect(cli(configPath, ['work', '--refresh', '--project', '../'])).rejects.toThrow('プロジェクトID');
+  expect(await vaultHash(config)).toBe(before);
+
+  const base = { source: 'cli', occurredAt: '2026-03-03T10:00:00Z' };
+  await capture(config, { ...base, kind: 'action', project: 'context-hub', text: '非公開の相手名に案内を渡す' });
+  await capture(config, { ...base, kind: 'action', project: 'side-work', text: '会場を予約する' });
+  const row = (await readNowItems(new Vault(config), 'context-hub'))!.items.find(i => i.action)!;
+  await setItemWait(config, { source: 'cli', projectId: 'context-hub', itemKey: row.key, waiting: { since: todayIn(config), who: '非公開の相手名' } });
+  const quote = '公開日はいつにするか。';
+  await capture(config, { ...base, project: 'context-hub', text: quote });
+  const response = { category: 'unclassified', summary: '公開日', project_candidates: [], next_action_suggestions: [],
+    extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null,
+    segments: [{ part: 0, quote, role: 'question_candidate' }] };
+  await organize(config, new MockLlm([JSON.stringify(response)]));
+  await rebuildDashboard(config);
+  const published = JSON.parse(await cli(configPath, ['work', '--refresh']));
+  expect(published).toMatchObject({ generation: expect.any(String), updating: false, counts: { tasks: 2, questions: 0 } });
+  expect(published).not.toHaveProperty('candidates');
+  expect(JSON.stringify(published)).not.toContain('非公開の相手名');
+  const snapshot = await vaultHash(config);
+  expect(await read()).toEqual(published);
+  expect((await read({ query: '非公開の相手名', candidates: true })).items).toEqual([]);
+  const options = { project: 'context-hub', candidates: true };
+  const project = await read(options);
+  expect(project).toEqual(JSON.parse(await cli(configPath, ['work', '--project', options.project, '--candidates'])));
+  expect(project).toMatchObject({ generation: published.generation, items: [expect.anything()], candidates: [expect.anything()] });
+  expect(JSON.stringify(project)).not.toContain('会場を予約する');
+  expect(JSON.stringify(project)).not.toContain('非公開の相手名');
+  const searched = await read({ query: '会場' });
+  expect(searched.items).toHaveLength(1);
+  expect(searched).toEqual(JSON.parse(await cli(configPath, ['work', '--query', '会場'])));
+  expect((await read({ ...options, query: '会場' })).items).toEqual([]);
+  expect(await vaultHash(config)).toBe(snapshot);
+}, 30_000);
+
 test('読取ツールはVaultに何も書かない', async () => {
   const { root, config } = await setup(); await withRecords(config);
   const before = await vaultHash(config);
@@ -284,7 +333,7 @@ test('読取ツールはVaultに何も書かない', async () => {
     const client = await connect(config, { roots });
     for (const [name, args] of [['contexthub_resume', {}], ['contexthub_resume', { project: 'side-work' }], ['contexthub_context', {}], ['contexthub_context', { project: 'context-hub', max_chars: 900 }],
       ['contexthub_find', { query: '同期' }], ['contexthub_find', { kinds: ['now'] }], ['contexthub_find', { project: 'context-hub', limit: 1 }], ['contexthub_policies', {}],
-      ['contexthub_policies', { project: 'context-hub' }], ['contexthub_pending', {}], ['contexthub_today', {}], ['contexthub_today', { project: 'context-hub' }],
+      ['contexthub_policies', { project: 'context-hub' }], ['contexthub_pending', {}], ['contexthub_work', {}], ['contexthub_today', {}], ['contexthub_today', { project: 'context-hub' }],
       ['contexthub_item', { project: 'context-hub', item: '受付の検証' }], ['contexthub_day', { date: '2026-09-14' }], ['contexthub_links', { target: 'project:context-hub' }], ['contexthub_links', { unresolved: true }], ['contexthub_decisions', { project: 'context-hub' }], ['contexthub_period', {}]] as const) await call(client, name, args);
   }
   expect(await vaultHash(config)).toBe(before);
@@ -544,7 +593,7 @@ test('任された項目について本人に聞くと受付ファイルを作�
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_decisions', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_period', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_reference', 'contexthub_save_work_summary', 'contexthub_today']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_decisions', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_period', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_reference', 'contexthub_save_work_summary', 'contexthub_today', 'contexthub_work']);
   for (const tool of tools) {
     const write = ['contexthub_save_reference', 'contexthub_save_work_summary', 'contexthub_ask_owner'].includes(tool.name);
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);

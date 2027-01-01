@@ -128,3 +128,6 @@ export * from './calendar.js';
 export * from './policy-reviews.js';
 export * from './error-message.js';
 export { readWork, workByLegacyKey, relatedDecisions, type WorkData } from './work/service.js';
+export { refreshWork, readWorkScreen } from './work/publication.js';
+export { readPublicWork, type WorkQuery } from './work/public.js';
+export { selectWork, type WorkView } from './work/views.js';
