@@ -69,8 +69,23 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
     "candidate-decline",
     "answer-undo",
     "research-cancel",
-    "organize-skip"
+    "organize-skip",
+    "work-change"
   ],
+  "work": {
+    "version": 1,
+    "comparison": true,
+    "actions": [
+      "create",
+      "accept",
+      "link",
+      "dismiss",
+      "restore",
+      "edit",
+      "select",
+      "unselect"
+    ]
+  },
   "capture_fields": [
     "happened_on",
     "continues",

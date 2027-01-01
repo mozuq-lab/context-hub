@@ -210,4 +210,9 @@ export const intakeScenarios: readonly IntakeScenario[] = [
     const run = (await readSynthesisRuns(vault)).runs[0]!;
     await accept(config, { operation: 'insight-reaction', run_id: run.id, item_key: run.items[0]!.key, reaction: 'useful', occurred_at: '2026-11-16T10:00:00+09:00', confirmed: true });
   } },
+  { name: '本人の項目の登録', run: async (accept, roots) => {
+    const { config } = await workflowSetup(roots);
+    await accept(config, { operation: 'work-change', version: 1, confirmed: true },
+      JSON.stringify({ action: 'create', kind: 'task', project_id: null, text: '案内を作る' }));
+  } },
 ];

@@ -1,3 +1,4 @@
+import { WorkError, workCauses } from '../work/model.js';
 import { z } from 'zod';
 import { inputIdSchema } from '../capture.js';
 import { CorrectionRefusedError, CorrectionTargetError, correctionRefusalCauses } from '../corrections.js';
@@ -47,6 +48,7 @@ import { DecisionCheckError, decisionCheckMessage, decisionCheckRefusalCauses } 
 
 // 受付の失敗・拒否の記録（90_system/intake-errors/<パスのハッシュ>.json）。端末が読む形式。
 export const intakeReasonSchema=z.discriminatedUnion('code',[
+ z.object({code:z.literal('work-change'),cause:z.enum(workCauses)}).strict(),
  z.object({code:z.literal('stale-correction-target'),latest_input_id:inputIdSchema}).strict(),
  z.object({code:z.literal('missing-correction-target')}).strict(),
  z.object({code:z.literal('project-exists')}).strict(),
@@ -117,6 +119,12 @@ export const REFUSAL_NOTICE_DAYS=7;
 export function isIntakeRefusal(record:z.infer<typeof intakeErrorSchema>):boolean{return record.status==='error'&&record.reason!==undefined;}
 export function refusalNoticeVisible(record:z.infer<typeof intakeErrorSchema>,now:number):boolean{return now-Date.parse(record.updated_at)<REFUSAL_NOTICE_DAYS*86_400_000;}
 export function intakeErrorMessage(record:z.infer<typeof intakeErrorSchema>):string{
+ if(record.reason?.code==='work-change')return ({
+   missing:'本人の項目または指定先が見つかりません。', conflict:'操作の対象が変わりました。最新の版を確認してください。',
+   state:'現在の状態ではこの操作はできません。', changed:'採用後に操作があるため取り消せません。',
+   capacity:'今日の共有容量を超えます。今日に加えず登録するか選び直してください。',
+   source:'根拠が変わりました。原文と提案を確認してください。', invalid:'本人の操作の形式が不正です。',
+ })[record.reason.cause];
  if(record.reason?.code==='stale-correction-target')return `訂正対象が古くなっています。同期して最新ID ${record.reason.latest_input_id} を対象に新しい訂正を送ってください。`;
  if(record.reason?.code==='missing-correction-target')return '訂正対象がありません。同期して対象IDを確認し、新しい訂正を送ってください。';
  if(record.reason?.code==='project-exists')return '同じIDのプロジェクトが既にあります。作成し直す場合は新しい依頼を送ってください。';
@@ -170,7 +178,7 @@ export type IntakeReason=z.infer<typeof intakeReasonSchema>;
  * 理由付きで断る例外（同じ内容で送り直しても結果が同じ、本人の答えで済むもの）。受付は理由を記録に残し、停止回復を片付ける。
  * 処理が新しい理由で断るときは、ここに例外を足し、{@link intakeReasonSchema}と{@link intakeErrorMessage}にも理由を足す。
  */
-const refusalErrors=[CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,ProjectResumeError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,KnowledgeDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError,QuestionError,DecisionMarkError,PeriodNoteError,MemoSplitError,CandidateDeclineError,AnswerUndoError,OrganizeSkipError] as const;
+const refusalErrors=[WorkError,CorrectionTargetError,ProjectCreateError,ConflictResolveError,IdeaLinkError,InsightReactionError,HappenedOnError,PolicyReviewError,ProjectMergeError,ProjectMergedError,ItemTargetError,OccurrenceError,PreferencesError,AskError,PersonDefinitionError,SomedayError,ProjectResumeError,OrganizeRetryError,ItemStepsError,ReferenceMarkError,AttachmentError,ItemReferencesError,ItemBlocksError,DayCloseError,ItemProgressError,ItemUnchangedError,ProjectChangeError,ProposalDecisionError,KnowledgeDecisionError,GitDraftError,CorrectionRefusedError,MilestoneError,RevisitError,ExcerptError,MetricError,ConcernError,ResearchError,ItemOptionsError,GoalError,UnfoldError,DecisionCheckError,QuestionError,DecisionMarkError,PeriodNoteError,MemoSplitError,CandidateDeclineError,AnswerUndoError,OrganizeSkipError] as const;
 /** 例外が理由付きの拒否なら、その理由。 */
 export function refusalReason(error:unknown):IntakeReason|undefined{return refusalErrors.some(E=>error instanceof E)?(error as InstanceType<(typeof refusalErrors)[number]>).reason:undefined;}
 /**
