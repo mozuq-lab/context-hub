@@ -249,9 +249,12 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     }
     for (const value of result.extracted.open) open.push(...openEntry(value.text, input, value.status === 'proposal' ? '提案・判断待ち: ' : '未解決: '));
   }
-  if (latest) {
-    const latestTexts = new Set(latest.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => item.text));
-    for (const old of summaries.slice(0, -1)) for (const item of old.result.extracted.current) {
+  // 旧版で本人が印を付けた可能性のある差異だけを、旧版同士の比較で残す。
+  // 位置付きで読んだ作業要約は、前の報告と異なるというだけで問いを増やさない。
+  const legacy = summaries.filter(s => !s.result.segments), lastLegacy = legacy.at(-1);
+  if (lastLegacy) {
+    const latestTexts = new Set(lastLegacy.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => item.text));
+    for (const old of legacy.slice(0, -1)) for (const item of old.result.extracted.current) {
       if (item.status === 'confirmed' && !latestTexts.has(item.text)) open.push(...openEntry(item.text, old.input, '過去の報告との差異（矛盾・時点差は未確認）: '));
     }
   }

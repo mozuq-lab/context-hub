@@ -140,7 +140,18 @@ export interface Project {
   not_doing?: string[];
 }
 export interface ExtractedItem { text: string; status: 'confirmed' | 'proposal' | 'unverified'; input_id?: string }
+/** 整理の根拠。位置は改行をLFにそろえた版のUnicodeコードポイントで終端を含まない。 */
+export interface ExtractionSegment {
+  part: number;
+  quote: string;
+  role: 'observation' | 'task_candidate' | 'question_candidate';
+  title?: string;
+  project_candidates?: string[];
+  source_ref: { input_id: string; revision: string; start: number; end: number };
+}
 export interface OrganizeResult {
+  /** 根拠を位置付きで読んだ結果。旧形式では省略。 */
+  segments?: ExtractionSegment[];
   project_proposal?: ProjectProposal | null;
   category: 'idea' | 'task' | 'reference' | 'question' | 'project-update' | 'decision-candidate' | 'unclassified';
   summary: string;
