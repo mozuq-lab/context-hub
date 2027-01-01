@@ -144,7 +144,7 @@ describe('メモから調べ待ちの依頼にする', () => {
 
   test('アプリの受付からも依頼になり、機能一覧で知らせる', async () => {
     const { config, vault } = await fixture();
-    expect(intakeFeatures(config).research).toMatchObject({ enabled: true, from_memos: true });
+    expect(intakeFeatures(config).research).toMatchObject({ enabled: true, from_memos: true, app_memos: true });
     expect(intakeFeatures(config).capture_fields).toContain('research');
     await packet(config, {}, '調べて: UPSの選び方');
     // アプリは本人が書いたメモにも作業ツールの名前（context-hub-client）を付ける。AIのメモとしない。
@@ -157,7 +157,7 @@ describe('メモから調べ待ちの依頼にする', () => {
     expect(receipts.map(r => r.status)).toEqual(['accepted', 'accepted', 'accepted', 'accepted']);
     expect((await readResearchRecords(vault)).records.map(r => r.question).sort()).toEqual(['UPSの選び方', '電気代の比較']);
     config.research = { ...config.research!, enabled: false };
-    expect(intakeFeatures(config).research).toMatchObject({ enabled: false, from_memos: false });
+    expect(intakeFeatures(config).research).toMatchObject({ enabled: false, from_memos: false, app_memos: false });
   });
 
   test('調べるときは依頼にしたメモを記録として渡さない（ほかの記録は渡す）', async () => {
