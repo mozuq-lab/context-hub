@@ -1,3 +1,4 @@
+import { isReferenceMemo, readReferenceMarks, referenceMemoIds } from './reference-marks.js';
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { randomBytes } from 'node:crypto';
@@ -174,7 +175,8 @@ export async function readProjectCandidate(config:HubConfig,id:string,coverage?:
   // 自分の判断記録がなくても、代表の案とまとめて判断されていれば、その判断を自分の状態にする。
   const index=decision?undefined:coverage??await readProjectCoverage(vault),covered=index?.covered.get(meta.id);
   // 読めない判断記録がある間は、まとめて判断済みの案かもしれないので、確認待ちには戻さない。
-  const stale=!confirmation||outdated(meta,chain,projects)||!!index?.unreadable.length;
+  const stale=!confirmation||outdated(meta,chain,projects)||!!index?.unreadable.length||
+    (!!chain && isReferenceMemo(chain.root,referenceMemoIds((await readReferenceMarks(vault)).records)));
   return{candidateId:meta.id,projectId:meta.project_id,path,rootInputId:meta.root_input_id,evidenceHash:meta.evidence_hash,candidateHash:hash(raw),confirmationToken:confirmation?.confirmation_token??'',proposal:meta.proposal,generatedAt:meta.generated_at,status:decision?decision.action==='approve'?'approved':'rejected':covered?covered.action==='approve'?'approved':'rejected':stale?'stale':'pending',...(!decision&&!covered&&(!confirmation||!chain)?{unsynced:true}:{}),...(covered?{coveredBy:covered.by}:{}),...(decision?.covers?{duplicates:decision.covers.map(c=>c.candidate_id)}:{})};
 }
 export {readDecision as readProjectDecision};

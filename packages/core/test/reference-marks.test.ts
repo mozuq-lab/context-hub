@@ -26,7 +26,7 @@ async function fixture() {
   return { config, vault };
 }
 
-test('資料として保存したメモは、AIが読み取る前から名前付きで資料棚に載り、整理後もAIの分類に関係なく資料として扱う', async () => {
+test('資料として保存したメモは、モデルを呼ばずに名前付きで資料棚に載る', async () => {
   const { config, vault } = await fixture();
   // MockLlmは「試したい」をアイデアに分類する。資料として保存したので、アイデアのファイルは作らない。
   const saved = await capture(config, { source: 'cli', project: 'hub', ...at('2026-11-01T01:00:00Z'), text: '同期の手法を試したい\n詳しくは https://example.com/sync', reference: true, referenceTitle: '同期の手法の記事' });
@@ -34,22 +34,22 @@ test('資料として保存したメモは、AIが読み取る前から名前付
   let text = await buildReferences(config, 'hub');
   expect(text).toContain('同期の手法の記事');
   expect(text).toContain('本人が追加');
-  expect(text).toContain('AIの読み取り待ち');
+  expect(text).not.toContain('AIの読み取り待ち');
   expect(text).toContain('<https://example.com/sync>');
   let index = (await readReferenceIndex(vault))!;
-  expect(index.entries).toEqual([expect.objectContaining({ input_id: saved.inputId, label: '同期の手法の記事', title: '同期の手法の記事', ai_summary: null, added_by: 'person', unorganized: true, projects: ['hub'], project: 'hub' })]);
+  expect(index.entries).toEqual([expect.objectContaining({ input_id: saved.inputId, label: '同期の手法の記事', title: '同期の手法の記事', ai_summary: null, added_by: 'person', unorganized: false, projects: ['hub'], project: 'hub' })]);
 
   await organize(config, new MockLlm());
-  // 整理の記録にはAIの読み取りをそのまま残し、読むときに資料として扱う。アイデアのファイルは作らない。
+  // 資料の処理記録とAIの整理結果を区別する。
   const receipt = (await readReceipts(config)).find(r => r.input_id === saved.inputId)!;
-  expect(receipt.result?.category).toBe('idea');
+  expect(receipt.llm.provider).toBe('local');
   expect((await readEffectiveInputs(config)).find(u => u.chain.root.id === saved.inputId)?.receipt?.result?.category).toBe('reference');
   expect(await vault.files('20_ideas')).toEqual([]);
   await rebuildReferences(config);
   text = await buildReferences(config, 'hub');
   expect(text).not.toContain('AIの読み取り待ち');
   index = (await readReferenceIndex(vault))!;
-  expect(index.entries[0]).toMatchObject({ label: '同期の手法の記事', ai_summary: expect.stringContaining('同期の手法を試したい'), unorganized: false, failed: false, mark_id: expect.stringMatching(/^REFM-/) });
+  expect(index.entries[0]).toMatchObject({ label: '同期の手法の記事', ai_summary: null, unorganized: false, failed: false, mark_id: expect.stringMatching(/^REFM-/) });
   // 検索の「資料」の絞り込みにも入る。
   expect(await find(config, '', { kinds: ['reference'] })).toContain(saved.inputId);
 });
@@ -149,7 +149,7 @@ test('アプリの依頼で資料として保存し、保存済みのメモを�
   const features = intakeFeatures(config);
   expect(features.operations).toContain('reference-mark');
   expect(features.capture_fields).toEqual(expect.arrayContaining(['reference', 'reference_title']));
-  expect(features.references).toEqual({ title_max_chars: 100 });
+  expect(features.references).toEqual({ title_max_chars: 100, memo_only: true, text_max_chars: config.capture.maxInputChars });
 });
 
 test('不正な資料の記録は無いものとして資料棚を作り、HOMEとdoctorで示す。一覧は内容が変わったときだけ書く', async () => {
@@ -168,7 +168,7 @@ test('不正な資料の記録は無いものとして資料棚を作り、HOME�
   expect(new Vault(config)).toBeDefined();
 });
 
-test('資料に加えたメモは、整理の記録を変えずにタスク・問い・提案の行を作らず、外すと元の読み取りに戻る', async () => {
+test('資料に加えたメモは、整理の記録を変えずにタスク・問い・提案の行を作らず、外しても元の候補を戻さない', async () => {
   const { config } = await fixture();
   const memo = await capture(config, { source: 'cli', project: 'hub', ...at('2026-11-01T01:00:00Z'), text: '集約の進め方はどうする？' });
   await organize(config, new MockLlm([{ category: 'question', summary: '集約の進め方はどうする？', project_candidates: [], next_action_suggestions: ['集約の担当を決める'], extracted: { current: [], next: [], open: [{ text: '集約の進め方', status: 'confirmed' }] }, knowledge_candidate: null, new_project_hint: null }]));
@@ -183,10 +183,10 @@ test('資料に加えたメモは、整理の記録を変えずにタスク・�
   expect((await readReceipts(config)).find(r => r.input_id === memo.inputId)?.result?.category).toBe('question');
   await setReferenceMark(config, { inputId: memo.inputId, action: 'remove', source: 'test' });
   text = await now();
-  expect(text).toContain('集約の担当を決める');
+  expect(text).not.toContain('集約の担当を決める');
 });
 
-test('資料として保存したメモからはプロジェクト案を作らず、整理に失敗した資料は失敗と示す', async () => {
+test('資料として保存したメモからはプロジェクト案を作らず、モデルが使えなくても失敗にならない', async () => {
   const { config, vault } = await fixture();
   const hinted = await capture(config, { source: 'cli', ...at('2026-11-01T01:00:00Z'), text: '新しい取り組みの資料', reference: true });
   const broken = await capture(config, { source: 'cli', project: 'hub', ...at('2026-11-02T01:00:00Z'), text: '集約の資料', reference: true });
@@ -198,8 +198,8 @@ test('資料として保存したメモからはプロジェクト案を作ら�
   expect(await vault.files('90_system/project-candidates')).toEqual([]);
   await rebuildReferences(config);
   const entry = (await readReferenceIndex(vault))!.entries.find(e => e.input_id === broken.inputId)!;
-  expect({ unorganized: entry.unorganized, failed: entry.failed }).toEqual({ unorganized: false, failed: true });
-  expect(await buildReferences(config, 'hub')).toContain('AIの読み取りに失敗');
+  expect({ unorganized: entry.unorganized, failed: entry.failed }).toEqual({ unorganized: false, failed: false });
+  expect(await buildReferences(config, 'hub')).not.toContain('AIの読み取りに失敗');
 });
 
 test('時計の進んだ判断は記録した時刻に丸め、秘密情報らしい名前は断る。長い受付IDでも保存と資料の記録がそろう', async () => {

@@ -4,6 +4,7 @@
   "assets": [
     {"id":"quickadd","scope":"vault","source":"examples/quickadd/context-hub.js","target":"_ContextHub/scripts/context-hub.js"},
     {"id":"submit-input","scope":"vault","source":"scripts/submit-input.mjs","target":"_ContextHub/scripts/submit-input.mjs"},
+    {"id":"submit-input-secrets","scope":"vault","source":"packages/core/dist/secrets.js","target":"_ContextHub/scripts/secrets.mjs"},
     {"id":"template-memo","scope":"vault","source":"examples/quickadd/templates/memo.md","target":"_ContextHub/templates/memo.md"},
     {"id":"template-summary","scope":"vault","source":"examples/quickadd/templates/work-summary.md","target":"_ContextHub/templates/work-summary.md"},
     {"id":"file-input","scope":"vault","source":"docs/prompts/file-input.md","target":"_ContextHub/docs/file-input.md"},

@@ -20,10 +20,12 @@ export const inputSchema = z.object({ schema_version: z.literal(1), id: inputIdS
   source: z.string().min(1).max(200), source_event_id: z.string().min(1).max(1000), occurred_at: timestamp, received_at: timestamp,
   project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(),
   origin: z.enum(['user-note', 'ai-self-report']), authorship: z.enum(authorships).optional(), text: z.string().min(1), path: z.string(),
+  reference_only: z.literal(true).optional(),
   // 本人が後から記録した出来事の日付と、実際に書いた日時。両方そろっているときだけ有効（occurred_atはその日の正午）。
   happened_on: calendarDateSchema.optional(), recorded_at: timestamp.optional(),
   // 本人が「続き」として書いたときの前のメモ（訂正を除いた元の入力のID）。メモと作業要約にだけ付く。
   continues_input_id: inputIdSchema.optional(),
+  unresolved_continues_id: inputIdSchema.optional(),
   // 本人がメモに添えたファイル（Vault内の場所・名前・大きさ・SHA-256）。メモにだけ付く（attachments.ts）。
   attachment: attachmentSchema.optional(),
   // 作業したAIが作業要約に添えた、進めた次の一手（worked-items.ts）。プロジェクトを指定した作業要約にだけ付く。
@@ -39,6 +41,8 @@ export function parseInput(path: string, content: string): Input {
   if ((input.kind === 'correction') !== (input.corrects_input_id !== undefined)) throw new Error('訂正の参照と種別が一致しません');
   if ((input.happened_on === undefined) !== (input.recorded_at === undefined) || (input.happened_on !== undefined && input.kind === 'correction')) throw new Error('出来事の日付と記録日時が一致しません');
   if (input.continues_input_id !== undefined && ((input.kind !== 'memo' && input.kind !== 'work-summary') || input.continues_input_id === input.id)) throw new Error('続きの参照と種別が一致しません');
+  if (input.reference_only && input.kind !== 'memo') throw new Error('資料専用で保存できるのはメモだけです');
+  if (input.unresolved_continues_id && (!input.reference_only || input.continues_input_id || input.unresolved_continues_id === input.id)) throw new Error('資料の保存時に見つからなかった続き先の記録が不正です');
   if (input.attachment !== undefined && input.kind !== 'memo') throw new Error('ファイルを添えられるのはメモだけです');
   const worked = workedItemsProblem(input);
   if (worked) throw new Error(worked);
@@ -161,6 +165,10 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     if (request.kind === 'action') throw new Error('行動は資料として保存できません');
     if (request.reference !== true) throw new Error('資料の名前は資料として保存するときだけ付けられます');
     // reference-marks.tsはこのファイルを読むため、循環を避けて遅延読込する。
+    if ((request.kind ?? 'memo') === 'memo') {
+      const { assertReferenceTextSafe } = await import('./reference-marks.js');
+      assertReferenceTextSafe(config, request.text);
+    }
     if (request.referenceTitle !== undefined) { const { referenceTitleSchema, assertReferenceTitleSafe } = await import('./reference-marks.js'); const title = referenceTitleSchema.safeParse(request.referenceTitle); if (!title.success) throw new Error(title.error.issues[0]?.message ?? '資料の名前が不正です'); assertReferenceTitleSafe(config, title.data); }
   }
   if (request.attachment !== undefined) {
@@ -192,17 +200,37 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     source: request.source, source_event_id: request.sourceEventId ?? ulid(), occurred_at: happenedOn !== undefined ? localNoon(happenedOn, config.timezone) : request.occurredAt,
     received_at: request.receivedAt ?? new Date().toISOString(), kind: request.kind ?? 'memo', project: request.project,
     tool: request.tool, meta: request.meta, origin: request.kind === 'work-summary' ? 'ai-self-report' : 'user-note',
+    // 原文と資料棚の印の書き込みの間で止まっても、モデルに送らない。
+    ...(request.reference && (request.kind ?? 'memo') === 'memo' ? { reference_only: true } : {}),
     ...(happenedOn !== undefined ? { happened_on: happenedOn, recorded_at: request.occurredAt } : {}),
     ...(request.workedItems !== undefined ? { worked_items: request.workedItems } : {}) });
   if (meta.kind === 'memo' || meta.kind === 'work-summary') meta.authorship = inputAuthorship(meta);
   {
     const marker = eventMarker(meta.source, meta.source_event_id), existing = await vault.read(marker);
-    // 再送の判定は、先にイベント記録を見て、その原文1件だけを読む（通常の経路で全原文を読まない）。
+    // 同じイベントを別の用途で再送しても、資料の印や調べものを後付けしない。旧版の原文は同時に残った印で確かめる。
+    const checkPurpose = async (found: Input) => {
+      if (found.kind !== 'memo' && !meta.reference_only) return;
+      const { readReferenceMarks } = await import('./reference-marks.js');
+      const mark = (await readReferenceMarks(vault)).records.find(r => r.input_id === found.id && r.source === found.source && r.source_event_id === found.source_event_id);
+      if (!found.reference_only && mark?.action !== 'add' && !meta.reference_only) return;
+      // 初回につないだときだけ訂正元までたどる。後から前のメモが届いても、保存時の判断を変えない。
+      let project = meta.project;
+      if (found.continues_input_id) {
+        const previous = request.continues && await continuationTarget(vault, inbox, request.continues);
+        if (!previous || found.continues_input_id !== previous.id) throw new Error('event-conflict');
+        if (found.project !== undefined) project ??= previous.project;
+      } else if (found.unresolved_continues_id !== request.continues) throw new Error('event-conflict');
+      if (!(meta.reference_only && (found.reference_only || mark?.action === 'add') && found.text === request.text &&
+          found.project === project &&
+          found.tool === meta.tool && (!mark || mark.title === (request.referenceTitle ?? null)))) throw new Error('event-conflict');
+    };
+    // 再送の判定は、先にイベント記録を見て、対応する原文と資料の続き先だけを読む。
     const inbox = (await vault.files('00_inbox')).filter(isInputPath);
     if (existing !== undefined) {
       const id = existing.trim(), path = inputIdSchema.safeParse(id).success ? inbox.find(p => p.endsWith(`_${id}.md`)) : undefined;
       const found = path === undefined ? undefined : parseInput(path, (await vault.read(path))!);
       if (!found || found.source !== meta.source || found.source_event_id !== meta.source_event_id) throw new Error('イベント記録と原文が一致しません。doctorで確認してください');
+      await checkPurpose(found);
       return { inputId: found.id, deduped: true, path: found.path, receivedAt: found.received_at };
     }
     // イベント記録がないとき、このイベントの原文がありうるのは、イベント記録が指していない原文（原文の保存後・記録の作成前に停止した場合など）だけ。
@@ -217,6 +245,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     if (matching.length) {
       const found = matching[0];
       await vault.create(marker, `${found.id}\n`);
+      await checkPurpose(found);
       return { inputId: found.id, deduped: true, path: found.path, receivedAt: found.received_at };
     }
     // 出来事の日付は、記録した日より後と、上限より古いものを理由付きで拒否する。記録した日と同じなら指定がないのと同じに扱う。
@@ -233,7 +262,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
     if (continues !== undefined) {
       meta.continues_input_id = continues.id;
       if (project === undefined && continues.project !== undefined && (await readProjects(config)).some(p => p.id === continues.project)) project = meta.project = continues.project;
-    }
+    } else if (meta.reference_only && request.continues) meta.unresolved_continues_id = request.continues;
     if (project && !(await readProjects(config)).some(p => p.id === project)) throw new Error('指定プロジェクトがありません。先にproject addを実行してください');
     // 統合済みのプロジェクトのNOWは統合先にあるため、行動は統合先へ追加してもらう（完了報告・期日の依頼と同じ）。
     if (meta.kind === 'action' && request.project) assertNotMerged(await readProjects(config), request.project);

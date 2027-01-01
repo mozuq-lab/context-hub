@@ -115,8 +115,8 @@ export function currentDraftSection(draft: ShownCurrentDraft | undefined, rule: 
   return draft ? `# 現在地の下書き（AIのまとめ・未確認）\n${localDate(draft.created_at, rule)}に、メモからAIがまとめたもの。本人が書いた現在地ではありません。\n${draft.lines.map(l => `- ${nowText(l.text)} ← ${l.input_ids.map(ref).join('、')}`).join('\n')}\n\n` : '';
 }
 
-function isPersonalMemo({ chain, pendingCorrection }: EffectiveInput): boolean {
-  return chain.root.kind === 'memo' && !pendingCorrection && chainAuthorship(chain) === 'person';
+function isPersonalMemo({ chain, pendingCorrection, referenceOnly }: EffectiveInput): boolean {
+  return !referenceOnly && chain.root.kind === 'memo' && !pendingCorrection && chainAuthorship(chain) === 'person';
 }
 
 interface DraftMemo { inputId: string; latestId: string; date: string; text: string }

@@ -103,7 +103,12 @@ export async function readReviewCandidates(config:HubConfig,options:{now?:Date}=
  for(const path of await vault.files('90_system/project-candidates')){const m=/^90_system\/project-candidates\/(PCAN-[0-9A-HJKMNP-TV-Z]{26})\.md$/.exec(path);if(m)ids.set(m[1]!,'project');}
  for(const path of await vault.files('90_system/project-approvals')){const m=/^90_system\/project-approvals\/PAPR-([0-9A-HJKMNP-TV-Z]{26})\.json$/.exec(path);if(m)ids.set(`PCAN-${m[1]}`,'project');}
  const items:ReviewCandidate[]=[],{family,hidden}=await splitFamilies(config,vault);
+ // 本人が資料にしたメモの未採用分だけを外す。判断済みの候補と手で提案したものは残す。
+ const { referenceMemoIds, readReferenceMarks } = await import('./reference-marks.js');
+ const references = referenceMemoIds((await readReferenceMarks(vault)).records);
+ const suppressed = new Set(references.size ? (await readCorrectionChains(config)).filter(c => c.root.kind === 'memo' && references.has(c.root.id)).map(c => c.root.id) : []);
  for(const[id,kind]of ids)items.push(kind==='project'?await projectReview(config,id,coverage):await readKnowledgeCandidate(config,id));
+ if(suppressed.size)items.splice(0,items.length,...items.filter(i=>i.decisionId||!i.inputIds.some(id=>suppressed.has(id))));
  // 読取途中の別版を混ぜた一覧を操作可能としない。indexの依存は取得値と再照合する。
  for(const item of items){
   try{

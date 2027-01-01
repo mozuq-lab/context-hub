@@ -172,6 +172,12 @@ test('断る: 本文が変わった・資料・分けてできたメモ・メモ
   await setReferenceMark(config, { inputId, action: 'add', source: 'cli', decidedAt: '2026-11-03T00:00:00Z' });
   await expect(split('e')).rejects.toMatchObject(refuse('reference'));
   await setReferenceMark(config, { inputId, action: 'remove', source: 'cli', decidedAt: '2026-11-04T00:00:00Z' });
+  await expect(split('f')).rejects.toMatchObject(refuse('reference'));
+});
+
+test('分けてできたメモ・メモでないもの・分割中の訂正は断る', async () => {
+  const { config, inputId, split } = await fixture();
+  const refuse = (cause: string) => ({ reason: { code: 'memo-split-refused', cause } });
   const done = await split('f'), part = (await readInputs(config)).find(i => i.id === done.partIds![0])!;
   await expect(setMemoSplit(config, { action: 'split', inputId: part.id, textInputId: part.id, textHash: hash(part.text), parts: [{ start: 0, end: 5 }], source: 'cli', sourceEventId: 'g' })).rejects.toMatchObject(refuse('part'));
   await expect(correctInput(config, inputId, { source: 'cli', text: '直した', occurredAt: '2026-11-05T00:00:00Z' })).rejects.toMatchObject({ reason: { cause: 'memo-split' } });

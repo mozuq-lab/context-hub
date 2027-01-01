@@ -9,6 +9,7 @@ import {
   lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects,
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
   UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, linksReport, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
+  findSecrets, privacyPatternsPath, syncedSecretSettings, referenceTitleSchema,
   INTAKE_FEATURES_PATH, listDelegated, DELEGATION_STALE_DAYS, WORKED_ITEMS_MAX, WORKED_QUOTE_CHARS, workedStates, workedStateLabels, type WorkedItem,
   QUESTION_CHOICES_MAX, QUESTION_CHOICE_CHARS, QUESTION_TEXT_CHARS, hash, questionBySchema, questionChoicesSchema, questionMessage, questionTextSchema,
 } from '@context-hub/core';
@@ -57,7 +58,7 @@ const fold = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').tri
  * Codex・Claude Codeから使うContextHubのMCPサーバー。
  * 読取は本体のCLIと同じ関数を呼び、出力をそのまま返す（別のAIへ渡るため秘密情報らしい文字列は伏せる）。
  * 決まった頼み方（プロンプト）は prompts.ts に置き、手順の文だけを返す。
- * 書込は作業要約と、任された項目についての質問を受付ファイル（Input/のREQ）として新規作成するだけで、整理・承認・訂正などの本人操作とモデルの呼び出しは出さない。
+ * 書込は作業要約・資料と、任された項目についての質問を受付ファイル（Input/のREQ）として新規作成するだけで、整理・承認・訂正などの本人操作とモデルの呼び出しは出さない。
  */
 export function createServer(config: HubConfig, options: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: 'context-hub', version: '0.1.0' }, {
@@ -68,6 +69,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       '本人がAIエージェントに任せた項目は contexthub_delegated で受け取れます。任された項目でも、作業を始めるのは本人に頼まれたときだけにし、任された項目以外を勝手に始めないでください。作業したら、作業要約の items でその項目を名指ししてください（完了・解決の確定は本人だけ）。',
       '任された項目で、本人に聞かないと進められないことがあるときだけ、contexthub_ask_owner で質問を1つ残せます。答えは次に contexthub_delegated を読んだときに受け取ります。調べれば分かることや、確認のためだけの質問は残さず、答えを待つ間は聞かなくても進められるところまで進めてください。',
       dataNotice,
+      'contexthub_save_reference は本人が「資料として保存して」と頼み、端末の指示でも許可されているときだけ使います。未対応のときはメモや作業要約に替えず、保存せずに伝えてください。',
       'contexthub_save_work_summary は、本人が「ContextHubへ保存して」と頼んだときだけ使ってください。頼まれていない保存・同じ内容の再保存はしないでください。',
     ].join('\n'),
   });
@@ -399,6 +401,52 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     return text(hide(periodText(await periodView(config, value, { now }), { personal, all: all === true })));
   }));
 
+  server.registerTool('contexthub_save_reference', {
+    title: '資料を保存',
+    description: '本人が週報や比較レポートなどを「資料として保存して」と頼んだときだけ、本文を資料1件として新規保存する。端末の指示で許可されていることを確かめる。自動でAIに読ませず、行動や問いの候補にしない。添付・変更・本人の操作は不可。未対応ならメモや作業要約で代用しない。結果が不明なら再送しない。',
+    inputSchema: z.strictObject({
+      text: z.string().min(1).max(config.capture.maxInputChars).describe('資料の本文。秘密情報・認証情報を含めない'),
+      title: referenceTitleSchema.optional().describe('資料の名前（1行）'),
+      project: projectIdSchema.optional().describe('本人が指定したプロジェクトID。省くと未指定のまま保存する'),
+      tool: toolNameSchema.optional().describe('作成元のツール名。省くと接続しているクライアントから決める'),
+      happened_on: calendarDateSchema.optional().describe('本人が指定した出来事の日付（YYYY-MM-DD）'),
+    }),
+    annotations: { title: '資料を保存', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async ({ text: body, title, project, tool, happened_on }) => {
+    const refuse = (reason: string) => text(`資料を保存しませんでした（受付ファイルは作っていません）。${reason}。通常のメモや作業要約で代用しないでください。`, true);
+    const vault = new Vault(config);
+    let id: string, content: string;
+    try {
+      const features = JSON.parse(await vault.read(INTAKE_FEATURES_PATH) ?? '{}'), limits = features?.references;
+      if (features?.schema_version !== 1 || !Array.isArray(features.operations) || !features.operations.includes('capture') ||
+          !Array.isArray(features.capture_fields) || !features.capture_fields.includes('reference_only') || limits?.memo_only !== true ||
+          !Number.isSafeInteger(limits.text_max_chars) || !Number.isSafeInteger(limits.title_max_chars)) {
+        return refuse('本体が資料専用の保存に対応していません');
+      }
+      if (!body.trim() || body.length > limits.text_max_chars || (title?.length ?? 0) > limits.title_max_chars) return refuse('資料の本文または名前の長さを確認してください');
+      const now = (options.now ?? (() => new Date()))().toISOString();
+      if (happened_on !== undefined) {
+        const maxDays = config.capture.maxBackdateDays ?? DEFAULT_MAX_BACKDATE_DAYS, problem = happenedOnProblem(happened_on, now, config, maxDays);
+        if (problem) return refuse(happenedOnMessage({ cause: problem, max_days: maxDays }));
+      }
+      if (project && !(await readProjects(config)).some(p => p.id === project)) return refuse('プロジェクトは登録されていません');
+      const client = server.server.getClientVersion()?.name;
+      const sourceTool = tool ?? clientTool(client) ?? toolNameSchema.safeParse(client).data ?? 'mcp-client';
+      const checks = [secretSettings(config), syncedSecretSettings(await vault.read(privacyPatternsPath))];
+      if ([body, title, sourceTool].some(v => v && checks.some(settings => findSecrets(v, settings).length))) return refuse('秘密情報らしい文字列があります');
+      id = `REQ-${(options.requestToken ?? (() => randomBytes(16).toString('hex')))()}`;
+      const meta = { schema_version: 1, request_id: id, operation: 'capture', source: SAVE_SOURCE, occurred_at: now,
+        kind: 'memo', reference: true, reference_only: true, reference_title: title, project, tool: sourceTool, happened_on };
+      content = `---\n${JSON.stringify(meta)}\n---\n${body}`;
+      parseIntake(`Input/${id}.md`, content, config.capture.maxInputChars);
+    } catch { return refuse('機能一覧・秘密情報の規則と依頼の内容を確かめてください'); }
+    return (await writeRequest(id, content, refuse)) ?? text([
+      `資料を保存しました: ${id}（Input/${id}.md）`,
+      '状態: 端末保存済み（Mini未受領）。同期してMiniが受け付けると資料と検索に載ります。同じ内容を保存し直さないでください。',
+      `プロジェクト: ${project ?? '未指定'}`,
+    ].join('\n'));
+  });
+
   server.registerTool('contexthub_save_work_summary', {
     title: '作業要約を保存',
     description: [
@@ -407,7 +455,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
       '本文は「## 現在地」「## 次の一手」「## 未解決」の見出しで書き、各箇条書きの先頭に[確認済み][提案][未確認]を付ける。[確認済み]はこのセッションで根拠を示せる事項だけにし、秘密情報や認証情報を含めない。',
       '末尾に空行と「---」を置き、「ツール: <ツール名> / プロジェクト: <IDまたは未指定> / 作業日時: <タイムゾーン付き日時> / 元セッション: <参照先または元会話は参照不可>」の1行を付ける。',
     ].join('\n'),
-    inputSchema: {
+    inputSchema: z.strictObject({
       text: z.string().min(1).max(100_000).describe(`作業要約の本文（Markdown、1〜${config.capture.maxInputChars}文字）`),
       project: projectIdSchema.optional().describe('登録済みのプロジェクトID。省くと作業フォルダーの対応から決め、対応がなければプロジェクト未指定で保存する（整理で判断）'),
       tool: toolNameSchema.optional().describe('作業したAIのツール名（codex・claude-code）。省くと接続しているクライアントの名前から決める'),
@@ -417,7 +465,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
         state: z.enum(workedStates).describe('progressed: 進めた（まだ残っている） / maybe-done: 終えたと思う（片付いたかもの候補になる。完了の報告ではない）'),
         quote: z.string().max(WORKED_QUOTE_CHARS).optional().describe(`根拠となる本文の一部（本文にそのまま含まれる${WORKED_QUOTE_CHARS}文字以内）。maybe-doneには必須`),
       }).strict()).max(WORKED_ITEMS_MAX).optional().describe(`このセッションで取り組んだ、作業要約のプロジェクトの項目（${WORKED_ITEMS_MAX}件まで）。項目の経緯と取りかかり中の「最後に動いた日」に残り、maybe-doneは本人が確かめる「片付いたかも」に出る。完了・解決の確定は本人だけ`),
-    },
+    }),
     annotations: { title: '作業要約を保存', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async ({ text: body, project, tool, happened_on, items }) => {
     const refuse = (reason: string) => text(`保存しませんでした（受付ファイルは作っていません）: ${reason}`, true);

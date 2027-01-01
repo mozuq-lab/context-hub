@@ -11,18 +11,20 @@ node --version
 node "<Vaultの絶対パス>/_ContextHub/scripts/submit-input.mjs" --vault "<Vaultの絶対パス>" --kind work-summary --source mac-agent --tool claude-code --file "<Vault外の本文ファイルの絶対パス>"
 ```
 
-Nodeが22未満または使えない場合は実行せず、本文を返して本人のQuickAddかアプリでの保存へ渡します。環境の制約で実行に失敗した場合も、下記の照合を済ませてから同じように渡します。
+Nodeが22未満または使えない場合は実行せず、本文を返して本人のQuickAddかアプリでの保存へ渡します。資料は本人に未保存と伝え、資料専用の保存が使えるまで待ちます。環境の制約で実行に失敗した場合も、下記の照合を済ませてから同じように渡します。
 
 ## オプション
 
-受け付けるオプションは次の7つだけです。`--occurred-at`・`--session`・`project add` はMini上の管理CLIのもので、このツールに付けると終了2で失敗します。
+受け付けるオプションは次の9つです。`--occurred-at`・`--session`・`project add` はMini上の管理CLIのもので、このツールに付けると終了2で失敗します。
 
-ファイル（PDF・画像など）の添付、前のメモの続き、資料としての保存には対応していません（MCPの `contexthub_save_work_summary` も同じです）。必要なら、本人のアプリか、Miniの `ctx add`（`--attach`・`--continues`・`--reference`）での操作を本人に案内します。
+ファイル（PDF・画像など）の添付や前のメモの続きは、本人のアプリかMiniの `ctx add`（`--attach`・`--continues`）での操作を本人に案内します。
 
 | オプション | 指定内容 |
 |---|---|
 | `--vault` | 必須。この端末のVaultルートの絶対パス |
-| `--kind` | 利用者メモは `memo`、AIの作業報告は `work-summary` |
+| `--kind` | 利用者メモは `memo`（既定）、AIの作業報告は `work-summary` |
+| `--reference` | 本人が資料として保存するように頼んだときだけ、`--kind memo` に付ける |
+| `--reference-title` | `--reference` を付けたときだけ指定できる資料の名前（任意。1行、100文字以内、前後に空白なし） |
 | `--source` | 下表の出典ラベル。省略せず明示する |
 | `--tool` | 作業したAI・ツール名。下表を参照 |
 | `--project` | `10_projects/<id>/project.md` で確認した既存の `id`（フォルダー名と同じ）が明確な場合だけ。未承認の `PCAN-…` や推測した名前は使わない |
@@ -36,7 +38,7 @@ Nodeが22未満または使えない場合は実行せず、本文を返して�
 | Windows | `windows-agent` |
 | OS不明 | `ai-agent` |
 
-利用者が出典名を指定した場合や、同じ端末で従来の `other-mac` 等を使い続けていることが明確な場合は、その値を維持します。出典ラベルは端末の一意なIDや本人認証ではなく、OS対応の保証でもありません。MCPの `contexthub_save_work_summary` で保存した作業報告の出典は、端末のOSに関係なく `mac-agent` になります（ツール名は、省くと接続しているクライアントから決まります）。
+利用者が出典名を指定した場合や、同じ端末で従来の `other-mac` 等を使い続けていることが明確な場合は、その値を維持します。出典ラベルは端末の一意なIDや本人認証ではなく、OS対応の保証でもありません。MCPの `contexthub_save_work_summary`・`contexthub_save_reference` で保存した作業報告や資料の出典は、端末のOSに関係なく `mac-agent` になります（ツール名は、省くと接続しているクライアントから決まります）。
 
 | 作業したAI・ツール | `--tool` の値 |
 |---|---|
@@ -59,6 +61,20 @@ CONTEXT_HUB_BODY
 
 記録上の `occurred_at` は、このツールを実行した時刻です。本人が出来事の日付を示したときは `--happened-on` を付けると、Miniが経緯・最終根拠・NOWの並びをその日付で扱います（実行した時刻は記録日時として残ります。記録した日より後の日付と、Miniの設定 `capture.maxBackdateDays`（既定365日）より前の日付は受け付けません）。それ以外の過去の作業日時や元セッションは本文末尾のメタ情報に残します。
 
+## 週報や比較レポートを資料として保存する
+
+本人が資料としての保存を明示し、端末のAGENTS.mdでも許可されている場合だけ使います。複数のプロジェクトに触れていても、資料1件として保存します。`--project` は本人が指定した場合だけ付けます。
+
+```sh
+node "<Vaultの絶対パス>/_ContextHub/scripts/submit-input.mjs" --vault "<Vaultの絶対パス>" --kind memo --reference --reference-title "観測の週報" --source mac-agent --tool codex --file "<Vault外の本文ファイルの絶対パス>"
+```
+
+Miniの受付後に資料と検索で読めます。整理用のAIに送らず、本文から行動や問いを提案したり、調べものを始めたりしません。AIの作業報告には従来どおり `--kind work-summary` を使います。
+
+- 保存ツールと同じ場所に同じ版の `secrets.mjs` が必要です。秘密情報を含めず、本文は上記の上限とMiniの上限の両方に収めます。
+- `90_system/intake-features.json` の `references.memo_only` と `capture_fields` の `reference_only` を確かめ、`90_system/privacy/patterns.json` の設定に従って秘密情報を検査してから、`kind: memo`・`reference: true`・`reference_only: true` を付けて保存します。機能一覧が届いていない、未対応、検査規則を読めないなどの場合は保存を止めます。オプションを外して通常メモを送ったり、QuickAddや作業報告で代用したりしません。
+- 結果が分からないときは、ほかの方法でも再送せず、下記の手順で照合します。
+
 ## 終了コード
 
 | 結果 | 意味と次の操作 |
@@ -79,7 +95,7 @@ CONTEXT_HUB_BODY
 
 ## 必要なときだけ行う詳細照合
 
-1. IDや保存先が分かれば、該当REQを読みます。frontmatterの `request_id`・`source`・`tool`・`kind`・`project` と本文を今回の依頼に照合します。ファイルがあってもディスクへの書き込み完了が不明なら、その旨を伝えます。
+1. IDや保存先が分かれば、該当REQを読みます。frontmatterの `request_id`・`source`・`tool`・`kind`・`project` と本文を今回の依頼に照合します。資料の依頼は `reference: true`・`reference_only: true` と、名前があれば `reference_title` も確かめます。ファイルがあってもディスクへの書き込み完了が不明なら、その旨を伝えます。
 2. IDが不明なら、`Input/` を更新日時で絞り、直近の `REQ-*.md` から出典・ツール・本文が一致する候補を探します。同じ本文でも別の操作で保存された可能性があるので、更新日時や本文の一致だけで今回の成功とは断定しません。候補が複数ある・部分的にしか保存されていない・一致しない場合は、本人に確認して止めます。
 3. Mini受領は、`90_system/intake/<REQ-ID>.json` の `request_id`・`path`・`status: accepted` と `request_hash` を照合します。`request_hash` はREQファイルのバイト列そのもののSHA-256です。次に、`result.inputId` が指す正式原文を確認します。原文の `id` が `result.inputId` と、`source_event_id` がREQの `request_id` と一致すること、出典・種別・project・本文も一致することを確かめます。欠けている・一致しない場合は、受領済みとしません。
 4. 整理結果は、`90_system/receipts/<IN-ID>.json`（直下のファイルだけ）で確認します。`input_id`、正式原文ファイルのバイト列のSHA-256と一致する `input_hash`、`status` を照合し、HOMEの生成時刻・整理待ち・訂正未反映もあわせて確認します。`organized` は処理完了の記録であり、内容の独立した検証ではありません。`receipts/pending/` と `receipts/events/` は使いません。

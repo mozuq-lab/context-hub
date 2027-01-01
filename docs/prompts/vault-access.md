@@ -61,6 +61,7 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 | `contexthub_links` | 読取 | 本人がメモに書いた`[[ ]]`リンクの、指している先とそれを指しているメモ（`ctx links`）。`target`に記録ID・`project:ID`・`person:ID`か名前、`unresolved: true`で解決できないリンク |
 | `contexthub_delegated` | 読取 | 本人が「AIに任せる」の印を付けた、片付いていない項目の一覧（`ctx item delegated`）。置き場・項目キー・本文・任せた日・相手・ひとこと・最後に動いた日・期日・手順・添えた資料・最後の質問と本人の答え。`project`で置き場、`to`で相手のAIを絞れる（相手を決めていない項目も含む） |
 | `contexthub_ask_owner` | 書込 | 任された項目について、本人に聞かないと進められないことを質問として1つ残す（`Input/`へREQとして新規作成）。`choices`で答えの候補を4つまで添えられる。答えは`contexthub_delegated`の`question`に返る |
+| `contexthub_save_reference` | 書込 | 本人が依頼した週報・仕様書・比較レポートなどを[資料として保存](#資料として保存する)。本文1件を新規作成し、整理用のAIには送らない |
 | `contexthub_save_work_summary` | 書込 | 作業要約を`Input/`へREQとして新規作成（`submit-input.mjs --kind work-summary`と同じ形式）。`items`でこのセッションで取り組んだ項目（キーと、進めた／終えたと思う）を添えられる |
 
 - 取りかかり中のひとこと・連絡待ちの相手・話す相手・決めたことの結論と理由・1日の締めの明日へのひとこと・月と年のひとことは、HOMEとアプリにだけ示す本人のメモなので、`contexthub_today`・`contexthub_item`・`contexthub_decisions`・`contexthub_resume`・`contexthub_day`などは既定では返さない（項目の欄は`null`にし、経緯の文からも外す）。別のAIに読ませてよい場合だけ、設定ファイルに`"mcp": { "includePersonalNotes": true }`を書いてサーバーを起動し直す。このときの`contexthub_item`・`contexthub_day`の結果は`ctx item show`・`ctx day show`と同じになる。
@@ -70,7 +71,7 @@ Vaultのファイルを直接読ませる代わりに、ContextHubのMCPサー�
 - 秘密情報らしい文字列は、項目の本文や日ごとのメモを抜粋する前と、JSONにする前の値ごとに伏せる（切った境目や引用符の中の値も残さない）。
 - 読取の結果は同名のCLIと同じ。別のAIへ渡るため、秘密情報らしい文字列は`[伏せ字:種類]`に置き換える（`context`は元から伏せている）。読取ツールはVaultに書き込まない。
 - `resume`・`context`・`policies`でプロジェクトを省くと、クライアントが渡す作業フォルダー（MCPのroots。渡さないクライアントではサーバーを起動したフォルダー）を設定の`policy.projectRoots`に照らして決める。対応がない、複数のプロジェクトに分かれる、または対応付けたプロジェクトが未登録のときは、`resume`・`context`は登録済みプロジェクトの一覧を返して指定を求め、勝手に選ばない。`policies`は共通の方針だけを返す。`find`は作業フォルダーで絞らない。
-- 書込は作業要約の保存と、任された項目についての質問だけ。整理・承認・却下・訂正・状態変更・完了報告などの本人操作は出さず、モデルも呼ばない。保存前に、この端末の設定で受付と同じ検証（本文1〜`capture.maxInputChars`文字、作業日の範囲、指定したプロジェクトが登録済みか）を通し、通らなければREQを作らない。Miniの設定（上限など）がこの端末と違うと、ここで通ってもMiniで断られることがある。作業フォルダーから決めたプロジェクトが未登録（未作成・未同期）なら、未指定で保存する。結果はREQ IDと「端末保存済み（Mini未受領）」で、同期後にMiniが受け付けて整理する。受け付けた後の整理待ちは`contexthub_pending`に出るが、REQ IDは出ず、受付で断られたものも出ない。断られたかどうかは本人がHOMEで確かめる。
+- 書込は作業要約・資料の保存と、任された項目についての質問だけ。整理・承認・却下・訂正・状態変更・完了報告などの本人操作は出さず、モデルも呼ばない。保存前に、この端末の設定で受付と同じ検証（本文1〜`capture.maxInputChars`文字、作業日の範囲、指定したプロジェクトが登録済みか）を通し、通らなければREQを作らない。Miniの設定（上限など）がこの端末と違うと、ここで通ってもMiniで断られることがある。作業要約で、作業フォルダーから決めたプロジェクトが未登録（未作成・未同期）なら、未指定で保存する。結果はREQ IDと「端末保存済み（Mini未受領）」で、同期後にMiniが受け付ける。作業要約を受け付けた後の整理待ちは`contexthub_pending`に出るが、REQ IDは出ず、受付で断られたものも出ない。断られたかどうかは本人がHOMEで確かめる。
 - **作業要約の保存は、本人が「ContextHubへ保存して」と頼んだときだけ使う。** ツールの説明にも同じことを書いているが、自動許可にはしない（下の設定例）。
 - **質問（`contexthub_ask_owner`）は、任された項目で本人に聞かないと進められないときだけ使う。** その場で本人に聞けるとき、調べれば分かること、確認のためだけの質問には使わない。1つの項目に答えていない質問は1つまで。答えを待つ間は、聞かなくても進められるところまで進める。取り下げられた質問は繰り返さない。[AIからの質問](../work-records.md#aiからの質問)
 
@@ -130,6 +131,9 @@ default_tools_approval_mode = "writes"
 [mcp_servers.context-hub.tools.contexthub_save_work_summary]
 approval_mode = "prompt"
 
+[mcp_servers.context-hub.tools.contexthub_save_reference]
+approval_mode = "prompt"
+
 [mcp_servers.context-hub.tools.contexthub_ask_owner]
 approval_mode = "prompt"
 ```
@@ -166,6 +170,15 @@ ContextHubで今日の見通しを短くまとめてください。
 本人が今日選んだものを尋ねられたら、Vaultを読める場合は`HOME.md`の「今日やること（本人が選択）」を確認する。共有した項目だけが載る。`contexthub_today`で分かる期日や取りかかり中の項目から、本人の選択を推測しない。
 
 「ContextHubで今のプロジェクトの現在地と方針を確認して」のように頼むと、エージェントは`contexthub_policies`と`contexthub_resume`を呼ぶ。「今日が期日のものや取りかかり中のものを確かめて」なら`contexthub_today`、「この次の一手の手順と資料を見て」なら`contexthub_item`、「昨日どこまでやったか」なら`contexthub_day`を呼ぶ。作業の終わりに「今回の作業結果をContextHubへ保存して」と頼むと、[作業要約の形式](handoff-summary.md)で`contexthub_save_work_summary`を呼ぶ。ツール名（`codex`・`claude-code`）は接続しているクライアントから決まり、プロジェクトは指定か作業フォルダーの対応から決まる（決まらなければ未指定で保存し、整理で判断する）。作業の前に`contexthub_today`・`contexthub_item`で取り組む項目のキーを確かめていれば、保存のときに`items`で名指しして添える（終えたと思う項目には本文からの引用を付ける）。添えた項目は項目の経緯に残り、終えたと思う項目は本人が確かめる「片付いたかも」に出る。完了の報告ではない（[作業したAIが進めた項目を添える](../work-records.md#作業したaiが進めた項目を添える)）。
+
+## 資料として保存する
+
+本人が「この週報を資料として保存して」と依頼し、端末側にも資料保存を許可する指示が反映されているときだけ、`contexthub_save_reference` を1回使う。自動許可にはしない。MCPを使わない場合は[保存ツール](file-input.md#週報や比較レポートを資料として保存する)の `--kind memo --reference` を使える。
+
+- `text` は必須。`title`（1行100文字以内）、`project`（本人が指定した登録済みのID）、`tool`、`happened_on`（出来事の日付）は任意。`tool` を省くと接続しているクライアントを出典にする。複数のプロジェクトに触れても原文は1件。`project` は作業フォルダーから補わない。
+- 既存の記録の変更、添付、調べもの、本人に代わって行動や問いを追加する操作は受け付けない。本文と名前に秘密情報を含めない。
+- 返るREQ IDと「端末保存済み（Mini未受領）」を控える。Miniが受け付けた後は資料と検索から読める。整理用のAIに送らず、行動・問いの提案、現在地の下書きは作らない。作業報告には `contexthub_save_work_summary` を使う。
+- 本体・ツールや端末の指示が未対応なら、通常メモや作業報告として送らずに止める。結果不明時は再送せず、[受付ファイルと処理記録を照合する](file-input.md)。
 
 ## 結果を保存する
 

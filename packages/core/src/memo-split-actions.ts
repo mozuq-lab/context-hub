@@ -14,7 +14,7 @@ import { projectsWaitingOn } from './memo-split-carry.js';
 import { splitFromSchema } from './split-from.js';
 import { UNASSIGNED_SCOPE, projectShowsInput, readNowItems, type NowItem } from './item-resolutions.js';
 import { assertNotMerged, projectIdSchema, readProjects } from './projects.js';
-import { effectiveReferenceMarks, onReferenceShelf, readReferenceMarks, type ReferenceMark } from './reference-marks.js';
+import { isReferenceMemo, referenceMemoIds, effectiveReferenceMarks, onReferenceShelf, readReferenceMarks, type ReferenceMark } from './reference-marks.js';
 import { findSecrets, redactText, secretSettings } from './secrets.js';
 import { associatedProjects, readReceipts, rebuildNowLocked } from './views.js';
 import type { HubConfig, Input } from './types.js';
@@ -27,7 +27,7 @@ export function memoSplitMessage(reason: MemoSplitReason): string {
     case 'missing': return '分けるメモが見つかりません。同期してから、記録を確かめ直してください。';
     case 'kind': return '話ごとに分けられるのはメモだけです（作業要約・行動・気づきへの答えは分けられません）。';
     case 'changed': return 'メモの本文が、分け方を選んだときから変わっています。再読込して、最新の本文で分け直してください。';
-    case 'reference': return '資料棚に載せているメモは分けられません。資料棚から外してから分けてください（ファイルを添えたメモは分けられません）。';
+    case 'reference': return '資料にしたメモは分けられません。棚から外しても自動読み取りは再開しません。';
     case 'part': return 'このメモは、別のメモを分けてできたものです。元のメモの「分けるのをやめる」から、分け直してください。';
     case 'already': return 'このメモは既に話ごとに分けています。分け直すときは、先に分けるのをやめてください。';
     case 'range': return '分ける範囲が本文と合いません。まとまりを選び直してください。';
@@ -103,8 +103,9 @@ export async function setMemoSplit(config: HubConfig, request: MemoSplitRequest)
       return latest?.action === 'keep' ? done(latest, true) : write({ ...head, action: 'keep' });
     }
     if (chain.latest.id !== r.textInputId || hash(chain.latest.text) !== r.textHash) throw new MemoSplitError('changed');
-    const marks = effectiveReferenceMarks((await readReferenceMarks(vault)).records), category = effectiveFromChains([chain], await readReceipts(config))[0]?.receipt?.result?.category;
-    if (root.attachment !== undefined || onReferenceShelf(category, marks.get(root.id))) throw new MemoSplitError('reference');
+    const referenceRecords = (await readReferenceMarks(vault)).records;
+    const marks = effectiveReferenceMarks(referenceRecords), category = effectiveFromChains([chain], await readReceipts(config))[0]?.receipt?.result?.category;
+    if (isReferenceMemo(root, referenceMemoIds(referenceRecords)) || root.attachment !== undefined || onReferenceShelf(category, marks.get(root.id))) throw new MemoSplitError('reference');
     const parts = assertSplitRanges(chain.latest.text, r.parts), secrets = secretSettings(config);
     if (secrets.enabled && findSecrets(chain.latest.text, secrets).some(s => parts.some(p => [p.start, p.end].some(at => at > s.start && at < s.end)))) throw new MemoSplitError('secret');
     const projects = await readProjects(config);
@@ -183,7 +184,7 @@ export function buildMixedMemos(config: HubConfig, units: readonly EffectiveInpu
   const settings = secretSettings(config);
   const memos = units.flatMap(u => {
     const { chain, receipt } = u, { root, latest } = chain;
-    if (root.kind !== 'memo' || !receipt?.result || u.pendingCorrection || root.split_from !== undefined || root.attachment !== undefined || root.meta?.capture_mode === INSIGHT_ANSWER_MODE) return [];
+    if (u.referenceOnly || root.kind !== 'memo' || !receipt?.result || u.pendingCorrection || root.split_from !== undefined || root.attachment !== undefined || root.meta?.capture_mode === INSIGHT_ANSWER_MODE) return [];
     if (state.kept.has(root.id) || onReferenceShelf(receipt.result.category, marks.get(root.id))) return [];
     const projects = associatedProjects(root, receipt, config);
     if (projects.length < 2 || memoBlocks(latest.text).length < 2) return [];
