@@ -1,13 +1,16 @@
 import { afterEach, expect, test } from 'vitest';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { workflowSetup } from './workflow-fixtures.js';
-import { addProject } from '../src/projects.js';
+import { packet, workflowSetup } from './workflow-fixtures.js';
+import { todayIn } from '../src/day-rule.js';
+import { addDays } from '../src/item-schedules.js';
+import { readEffectiveInputs } from '../src/effective-inputs.js';
+import { addProject, readProjects } from '../src/projects.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
 import { setMemoSplit } from '../src/memo-split-actions.js';
-import { hash } from '../src/storage.js';
+import { hash, markdown } from '../src/storage.js';
 import { setProjectStatus } from '../src/project-status.js';
-import { capture } from '../src/capture.js';
+import { capture, readInputs } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
@@ -18,11 +21,11 @@ import { resume } from '../src/retrieve.js';
 import { readNowItems } from '../src/item-resolutions.js';
 import { setOrganizeSkip } from '../src/organize-skips.js';
 import { setReferenceMark } from '../src/reference-marks.js';
-import { intakeFeatures } from '../src/intake.js';
+import { ingest, intakeFeatures } from '../src/intake.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { setProjectCurrent } from '../src/project-current.js';
 import { mergeProjects } from '../src/project-merges.js';
-import { currentDraftsFrom, currentDraftsPath, failedCurrentDraft, readCurrentDrafts, runCurrentDrafts, type DraftTarget } from '../src/current-drafts.js';
+import { currentDraftsFrom, currentDraftsPath, failedCurrentDraft, readCurrentDrafts, runCurrentDrafts, selectDraftTargets, type DraftTarget } from '../src/current-drafts.js';
 import type { LlmClient } from '../src/types.js';
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))));
@@ -49,6 +52,138 @@ async function fixture() {
   const now = async (project = 'hub') => (await vault.read(`10_projects/${project}/NOW.md`))!;
   return { config, vault, memo, read, draft, now };
 }
+
+const app = { source: 'context-hub-client/00000000-0000-4000-8000-000000000001', tool: 'context-hub-client' };
+
+test('アプリで本人が書いたメモだけを下書きに使い、AI文・資料・訂正待ちと本人記入は渡さない', async () => {
+  const { config, read, draft, now: text } = await fixture(), llm = new Recorder();
+  const own = '本人の見通しを残す';
+  await setProjectCurrent(config, { projectId: 'hub', base: null, text: own, writtenAt: at(-5).toISOString(), source: 'cli' });
+  const add = (body: string, other: Record<string, unknown> = {}) => packet(config, { ...app, project: 'hub', occurred_at: at(-2).toISOString(), ...other }, body);
+  await add('手書きの案内を直した');
+  await add('除外する対話まとめ', { meta: { capture_mode: 'guided' } });
+  await add('除外する調べもの', { meta: { research_id: 'sample' } });
+  await add('除外する履歴', { meta: { git_draft: 'sample' } });
+  await add('除外する資料', { reference: true });
+  await add('除外する出典不明', { source: 'unknown', meta: { authorship: 'person' } });
+  await add('除外する新しい方法', { meta: { capture_mode: 'unrecognized' } });
+  await add('除外する自動生成', { meta: { authorship: 'agent' } });
+  await add('除外する訂正前');
+  await ingest(config);
+  await read();
+  const before = await readInputs(config), find = (body: string) => before.find(i => i.text === body)!;
+  await correctInput(config, find('除外する訂正前').id, { source: 'cli', text: '除外する訂正後', occurredAt: at(-1).toISOString() });
+  // 1件では呼ばない。2件目を整理してから、訂正待ちの状態を作り直す。
+  expect((await runCurrentDrafts(config, llm, { now: at(0) })).ran).toBe(false);
+  await add('手書きの案内を配った', { occurred_at: at(-1).toISOString() });
+  await ingest(config);
+  await read();
+  const latest = (await readInputs(config)).find(i => i.text === '除外する訂正後')!;
+  await correctInput(config, latest.id, { source: 'cli', text: '除外する再訂正', occurredAt: at(-0.5).toISOString() });
+  expect(await runCurrentDrafts(config, llm, { now: at(0) })).toMatchObject({ ran: true, status: 'done', drafted: 1 });
+  expect(llm.prompts).toHaveLength(1);
+  expect(llm.prompts[0]).toContain('手書きの案内を直した');
+  expect(llm.prompts[0]).toContain('手書きの案内を配った');
+  expect(llm.prompts[0]).not.toContain('除外する');
+  expect(llm.prompts[0]).not.toContain(own);
+  expect(await text()).toContain(own);
+  const last = (await readInputs(config)).find(i => i.text === '手書きの案内を配った')!;
+  expect((await draft())!.lines[0]!.input_ids).toEqual([last.id]);
+  expect(find('手書きの案内を直した')).toMatchObject({ origin: 'user-note', authorship: 'person' });
+  expect(find('除外する対話まとめ')).toMatchObject({ origin: 'user-note', authorship: 'mixed' });
+  expect(find('除外する調べもの')).toMatchObject({ authorship: 'agent' });
+  expect(find('除外する履歴')).toMatchObject({ authorship: 'agent' });
+  expect(find('除外する出典不明')).toMatchObject({ authorship: 'unknown' });
+});
+
+test('ツール名だけで本人と判定せず、出典不明・AI・ツール名なしの代理入力も下書きには渡さない', async () => {
+  const { config, read } = await fixture(), llm = new Recorder();
+  for (const via of [{ source: 'unknown' }, { source: 'mac-agent' }, { source: 'not-the-app', tool: app.tool }, { source: app.source, tool: 'other' }]) {
+    await capture(config, { ...via, text: '本人のメモではない', project: 'hub', occurredAt: at(-1).toISOString() });
+  }
+  await read();
+  expect((await runCurrentDrafts(config, llm, { now: at(0) })).ran).toBe(false);
+  expect(llm.prompts).toEqual([]);
+});
+
+test('旧版の作業要約や生成元不明の原文にひも付く下書きは、再送信せずに表示して下げられる', async () => {
+  const { config, vault, read, draft } = await fixture(), llm = new Recorder();
+  const ids = [1, 2, 3].map(n => 'IN-' + String(n).padStart(26, '0'));
+  for (const [i, id] of ids.entries()) {
+    const date = at(i - 3).toISOString();
+    await vault.create(`00_inbox/${date.slice(0, 10)}_${id}.md`, markdown({
+      schema_version: 1, id, source_event_id: id, project: 'hub', occurred_at: date, received_at: date,
+      ...(i === 0 ? { kind: 'work-summary', source: 'file', tool: 'sample-ai', origin: 'ai-self-report' }
+        : { kind: 'memo', source: 'unknown', origin: 'user-note' }),
+    }, i === 0 ? '## 現在地\n- [確認済み] 検証を始めた' : '検証を進めた'));
+  }
+  await read();
+  const created = at(-0.5).toISOString(), text = '検証が進んでいる';
+  await vault.write(currentDraftsPath, JSON.stringify({
+    schema_version: 1, attempt: { at: created, status: 'done' },
+    drafts: [{ project_id: 'hub', created_at: created, until: at(-1).toISOString(), basis: hash('旧版'),
+      lines: [{ text, sources: ids.map(id => ({ input_id: id, latest_id: id })) }] }],
+  }));
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: '案内を作る', occurredAt: at(-0.1).toISOString() });
+  expect((await draft())?.lines).toEqual([{ text, input_ids: ids }]);
+  expect((await runCurrentDrafts(config, llm, { now: at(8) })).ran).toBe(false);
+  expect(llm.prompts).toEqual([]);
+  await setProjectCurrent(config, { projectId: 'hub', base: null, text: '', writtenAt: new Date().toISOString(), source: 'cli' });
+  expect(await draft()).toBeUndefined();
+});
+
+test('旧版の下書きでも、本人が資料にしたメモは棚から外した後も根拠に戻さない', async () => {
+  const { config, vault, read, draft } = await fixture();
+  const id = 'IN-' + '1'.repeat(26), date = at(-1).toISOString();
+  await vault.create(`00_inbox/${date.slice(0, 10)}_${id}.md`, markdown({
+    schema_version: 1, id, source_event_id: id, project: 'hub', occurred_at: date, received_at: date,
+    kind: 'memo', source: 'cli', origin: 'user-note',
+  }, '会場を下見した'));
+  await read();
+  const created = at(-0.5).toISOString();
+  await vault.write(currentDraftsPath, JSON.stringify({
+    schema_version: 1, attempt: { at: created, status: 'done' },
+    drafts: [{ project_id: 'hub', created_at: created, until: date, basis: hash('旧版'),
+      lines: [{ text: '下見をした', sources: [{ input_id: id, latest_id: id }] }] }],
+  }));
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: '案内を作る', occurredAt: at(-0.1).toISOString() });
+  expect(await draft()).toBeDefined();
+  for (const action of ['add', 'remove'] as const) {
+    await setReferenceMark(config, { source: 'cli', inputId: id, action });
+    expect(await draft()).toBeUndefined();
+  }
+});
+
+test('生成元を記録する前のアプリでも、対象外のメモを除いてから直近10件を選ぶ', async () => {
+  const { config, read } = await fixture();
+  await capture(config, { ...app, kind: 'memo', text: '手順を書いた', project: 'hub', occurredAt: at(-1).toISOString() });
+  await read();
+  const original = (await readEffectiveInputs(config))[0]!;
+  // 旧アプリで記録した12件。最後に読み取りから外した1件と、AIのまとめ1件もある。
+  const units = Array.from({ length: 14 }, (_, i) => {
+    const { authorship: _drop, ...input } = original.chain.root;
+    const root = { ...input, id: 'IN-' + String(i).padStart(26, '0'), text: '進み具合' + i, occurred_at: at(i - 14).toISOString(),
+      ...(i === 13 ? { meta: { capture_mode: 'guided' } } : {}) };
+    return { ...original, chain: { ...original.chain, root, latest: root }, receipt: { ...original.receipt!, input_id: root.id } };
+  });
+  const targets = await selectDraftTargets(config, units, await readProjects(config), [], undefined, { skipped: new Set([units[12]!.chain.root.id]), references: new Map() });
+  expect(targets[0]!.memos.map(m => m.inputId)).toEqual(units.slice(2, 12).map(u => u.chain.root.id));
+});
+
+test('対話をまとめたメモは、本人が訂正して話を分けても本人だけの入力にはならない', async () => {
+  const { config, read } = await fixture(), llm = new Recorder();
+  const text = '見本を並べた。\n\n印刷の準備をした。';
+  const { inputId } = await capture(config, { ...app, project: 'hub', text: '対話のまとめ', meta: { capture_mode: 'guided' }, occurredAt: at(-2).toISOString() });
+  const correction = await correctInput(config, inputId, { text, source: 'cli', occurredAt: at(-1).toISOString() });
+  const cut = text.indexOf('\n');
+  await setMemoSplit(config, { action: 'split', inputId, textInputId: correction.inputId, textHash: hash(text), parts: [
+    { start: 0, end: cut, project: 'hub' }, { start: cut + 2, end: text.length, project: 'hub' },
+  ], source: 'cli', sourceEventId: 'split' });
+  await read();
+  const parts = (await readInputs(config)).filter(i => i.split_from);
+  expect(parts.map(p => p.authorship)).toEqual(['mixed', 'mixed']);
+  expect((await runCurrentDrafts(config, llm, { now: at(0) })).ran).toBe(false);
+});
 
 test('メモの増えたプロジェクトだけを1回の呼び出しで渡し、もとのメモと一緒に載せる。7日たつまで呼ばない', async () => {
   const { config, vault, memo, read, draft, now: text } = await fixture();
@@ -222,8 +357,9 @@ test('NOWを作り直す前に止まっても、次の回に載せる。読め�
 });
 
 test('秒のない日時・24時の日時のメモが最新でも、cycleを重ねて呼ぶのは1回で、下書きを載せる', async () => {
-  for (const occurredAt of ['2026-12-30T10:00+09:00', '2026-12-29T24:00:00Z']) {
+  for (const time of ['10:00+09:00', '24:00:00Z']) {
     const { config, vault, memo, draft } = await fixture(), llm = new Recorder();
+    const occurredAt = addDays(todayIn(config), -3) + 'T' + time;
     await memo('手順を書き始めた', 'hub', -30);
     await capture(config, { source: 'file', kind: 'memo', project: 'hub', text: '手順は半分まで', occurredAt });
     for (let i = 0; i < 3; i++) await runCycle(config, llm);

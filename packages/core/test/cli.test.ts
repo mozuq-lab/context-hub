@@ -28,14 +28,14 @@ test('UTF-16ファイルを文字化けのまま成功保存しない',async()=>
 });
 test('organize --thinking は推論CLIへ渡り、報告されたモデルをreceiptに記録する',async()=>{
  const root=await mkdtemp(join(tmpdir(),'ctx-cli-'));roots.push(root);const config=join(root,'config.json');const executable=join(root,'infer fixture');const argvFile=join(root,'argv.json');
- const result={category:'idea',summary:'試すと面白そう',project_candidates:[],next_action_suggestions:[],extracted:{current:[],next:[],open:[]},knowledge_candidate:null,new_project_hint:null};
+ const result={segments:[],category:'idea',summary:'試すと面白そう',project_candidates:[],next_action_suggestions:[],extracted:{current:[],next:[],open:[]},knowledge_candidate:null,new_project_hint:null};
  await writeFile(executable,`#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(argvFile)},JSON.stringify(process.argv.slice(2)));process.stdout.write(JSON.stringify({ok:true,capability:'model.run',transport:'gateway',provider:'openai',model:'gpt-6-astra',attempts:[],outputs:[{text:${JSON.stringify(JSON.stringify(result))}}]}));\n`,{mode:0o700});
  const base=defaultConfig(join(root,'vault'),join(root,'state'));await writeFile(config,JSON.stringify({...base,organize:{...base.organize,llm:{...base.organize.llm,provider:'openclaw-infer',executable,agent:'hub'}}}));
  expect((await cli(config,['init'])).code).toBe(0);const saved=await cli(config,['add'],'いつか試すと面白そう');const id=JSON.parse(saved.out).inputId;
  expect((await cli(config,['organize','--thinking','bogus'])).code).not.toBe(0);
  const organized=await cli(config,['organize','--thinking','low','--id',id]);expect(organized.code).toBe(0);expect(JSON.parse(organized.out).processed).toBe(1);
  const argv=JSON.parse(await readFile(argvFile,'utf8'));expect(argv.slice(0,3)).toEqual(['infer','model','run']);expect(argv).toContain('--gateway');expect(argv.slice(-4)).toEqual(['--agent','hub','--thinking','low']);expect(argv).not.toContain('--model');
- const receipt=JSON.parse(await readFile(join(root,'vault/90_system/receipts',`${id}.json`),'utf8'));expect(receipt.llm).toEqual({provider:'openclaw-infer',model:'openai/gpt-6-astra',prompt_version:1});
+ const receipt=JSON.parse(await readFile(join(root,'vault/90_system/receipts',`${id}.json`),'utf8'));expect(receipt.llm).toEqual({provider:'openclaw-infer',model:'openai/gpt-6-astra',prompt_version:2});
 },15000);
 test('CLIで次の一手を完了にするとHOMEの次の一手からも外れる',async()=>{
  const{root,config}=await setup();await cli(config,['init']);

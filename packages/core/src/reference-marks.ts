@@ -13,7 +13,7 @@ import type { HubConfig, Input, OrganizeResult } from './types.js';
  * - remove: AIが参考資料に分類したメモも含めて、資料棚から外す。メモ自体と整理結果は変えない。
  * 同じメモの記録は、本人が判断した日時（decided_at）の順で最後のものを有効にする。記録のないメモは、AIの分類（reference）で決まる。
  * 原文（00_inbox）と整理の記録（receipts）は書き換えない。本文やURLを直すときは、今の訂正（correct）を使う。
- * 資料棚に加えたメモは、読むときにAIの読み取りへ重ねて（asPersonReference）タスク・問い・提案の行を作らない。外すと元の読み取りに戻る。
+ * 資料棚に加えたメモは、読むときにAIの読み取りへ重ねて（asPersonReference）タスク・問い・提案の行を作らない。棚から外すだけでは読み取りを再開しない。
  */
 export const REFERENCE_TITLE_CHARS = 100;
 export const referenceMarkIdSchema = z.string().regex(/^REFM-[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -59,6 +59,14 @@ export function effectiveReferenceMarks(records: ReferenceMark[]): Map<string, R
   return latest;
 }
 
+// 「棚から外す」は表示だけを変える。資料化した記録を残し、過去の候補を自動で復活させない。
+export function referenceMemoIds(records: readonly ReferenceMark[]): Set<string> {
+  return new Set(records.filter(r => r.action === 'add').map(r => r.input_id));
+}
+export function isReferenceMemo(input: Input, ids: ReadonlySet<string>): boolean {
+  return input.kind === 'memo' && (input.reference_only === true || ids.has(input.id));
+}
+
 /** 資料棚に載るか。本人の記録があればそれに従い、なければAIの分類（reference）で決まる。 */
 export function onReferenceShelf(category: string | undefined, mark: ReferenceMark | undefined): boolean {
   return mark ? mark.action === 'add' : category === 'reference';
@@ -71,7 +79,8 @@ export function onReferenceShelf(category: string | undefined, mark: ReferenceMa
  */
 export function asPersonReference(result: OrganizeResult, kind: Input['kind']): OrganizeResult {
   return kind === 'memo'
-    ? { ...result, category: 'reference', next_action_suggestions: [], extracted: { current: [], next: [], open: [] } }
+    ? { category: 'reference', summary: result.summary, project_candidates: result.project_candidates,
+        knowledge_candidate: null, new_project_hint: null, next_action_suggestions: [], extracted: { current: [], next: [], open: [] } }
     : { ...result, category: 'reference' };
 }
 
@@ -83,16 +92,17 @@ export function referenceMessage(reason: { cause: ReferenceRefusalCause }): stri
     : reason.cause === 'split'
       ? 'このメモは話ごとに分けている（または、分けるのをやめた）ので、資料にできません。今数えている方のメモを資料にするか、元のメモなら先に分けるのをやめてください。'
       : reason.cause === 'secret'
-      ? '資料の名前に秘密情報らしい文字列があります。名前を変えてから、もう一度依頼してください。'
+      ? '資料の名前か本文に秘密情報らしい文字列があります。取り除いてから、もう一度依頼してください。'
       : '資料にできるのはメモと作業要約だけです（本人が追加した行動と訂正は資料にできません）。';
 }
 
-/** 資料の名前は資料棚・HOMEにそのまま載るため、秘密情報らしい文字列があれば断る（秘密情報の検出を止める設定では調べない）。 */
-export function assertReferenceTitleSafe(config: HubConfig, title: string | null | undefined): void {
-  if (!title) return;
+/** 資料の本文と名前はVaultへ送るため、秘密情報らしい文字列があれば断る（秘密情報の検出を止める設定では調べない）。 */
+export function assertReferenceTextSafe(config: HubConfig, text: string | null | undefined): void {
+  if (!text) return;
   const settings = secretSettings(config);
-  if (settings.enabled && findSecrets(title, settings).length) throw new ReferenceMarkError({ code: 'reference-refused', cause: 'secret' });
+  if (settings.enabled && findSecrets(text, settings).length) throw new ReferenceMarkError({ code: 'reference-refused', cause: 'secret' });
 }
+export const assertReferenceTitleSafe = assertReferenceTextSafe;
 export class ReferenceMarkError extends Error {
   constructor(readonly reason: { code: 'reference-refused'; cause: ReferenceRefusalCause }) {
     super(referenceMessage(reason));
@@ -144,12 +154,24 @@ export async function setReferenceMark(config: HubConfig, request: ReferenceMark
   assertReferenceTitleSafe(config, r.title);
   return vault.withLock(async () => {
     // 再送は、記録の後にメモが見えなくなっていても同じ結果を返す。
-    if (r.sourceEventId && (await readReferenceMarks(vault)).records.some(x => x.source === r.source && x.source_event_id === r.sourceEventId)) return writeReferenceMarkLocked(vault, r);
-    const input = (await readInputs(config)).find(i => i.id === r.inputId);
+    const inputs = await readInputs(config), input = inputs.find(i => i.id === r.inputId);
+    const save = async () => {
+      const result = await writeReferenceMarkLocked(vault, r);
+      // 再送でも作り直す。印の作成と表示の更新の間で止まっても、古い関連先の提案を残さない。
+      if (input?.kind === 'memo') {
+        const { rebuildUnassignedLocked } = await import('./unassigned-actions.js');
+        const { readProjects } = await import('./projects.js');
+        const { readReceipts, rebuildNowsForInputLocked } = await import('./views.js');
+        await rebuildNowsForInputLocked(vault, config, (await readProjects(config)).map(p => p.id), input.id, input.project, inputs, await readReceipts(config));
+        await rebuildUnassignedLocked(config, vault);
+      }
+      return result;
+    };
+    if (r.sourceEventId && (await readReferenceMarks(vault)).records.some(x => x.source === r.source && x.source_event_id === r.sourceEventId)) return save();
     if (!input) throw new ReferenceMarkError({ code: 'reference-refused', cause: 'missing' });
     if (input.kind !== 'memo' && input.kind !== 'work-summary') throw new ReferenceMarkError({ code: 'reference-refused', cause: 'kind' });
     // 数えていないメモは資料棚に載らないので、載せる依頼は断る（外す依頼は受ける）。
     if (r.action === 'add' && hiddenBySplit(await readMemoSplitState(vault), input)) throw new ReferenceMarkError({ code: 'reference-refused', cause: 'split' });
-    return writeReferenceMarkLocked(vault, r);
+    return save();
   });
 }

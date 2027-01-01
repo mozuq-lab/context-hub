@@ -12,7 +12,7 @@ export function evidenceText(input: Input, config: HubConfig, prefix: string): s
 const ideaId = (chain: CorrectionChain) => `IDEA-${chain.root.id.slice(3)}`;
 const ideaPath = (chain: CorrectionChain) => `20_ideas/${ideaId(chain)}.md`;
 function ideaMeta(chain: CorrectionChain, receipt: Receipt) {
-  return { schema_version: 1, generated_by: { model: receipt.llm.model, prompt_version: 1 }, generated_at: receipt.organized_at, input_ids: [chain.root, ...chain.revisions].map(i => i.id), source: chain.root.source, occurred_at: chain.root.occurred_at, origin: chain.root.origin, verified: false, id: ideaId(chain) };
+  return { schema_version: 1, generated_by: { model: receipt.llm.model, prompt_version: receipt.llm.prompt_version }, generated_at: receipt.organized_at, input_ids: [chain.root, ...chain.revisions].map(i => i.id), source: chain.root.source, occurred_at: chain.root.occurred_at, origin: chain.root.origin, verified: false, id: ideaId(chain) };
 }
 function ideaDocument(config: HubConfig, chain: CorrectionChain, input: Input, receipt: Receipt): string {
   const result = receipt.result!;

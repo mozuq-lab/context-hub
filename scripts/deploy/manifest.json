@@ -3,6 +3,7 @@
   "vaultFormat": 1,
   "assets": [
     {"id":"submit-input","scope":"vault","source":"scripts/submit-input.mjs","target":"_ContextHub/scripts/submit-input.mjs"},
+    {"id":"submit-input-secrets","scope":"vault","source":"packages/core/dist/secrets.js","target":"_ContextHub/scripts/secrets.mjs"},
     {"id":"file-input","scope":"vault","source":"docs/prompts/file-input.md","target":"_ContextHub/docs/file-input.md"},
     {"id":"policy-check","scope":"vault","source":"docs/prompts/policy-check.md","target":"_ContextHub/docs/policy-check.md"},
     {"id":"handoff-summary","scope":"vault","source":"docs/prompts/handoff-summary.md","target":"_ContextHub/docs/handoff-summary.md"},

@@ -10,6 +10,7 @@ import { effectiveProjectCurrent, projectCurrentRows, readProjectCurrents, type 
 import { notDoingSection } from './project-not-doing.js';
 import { organizeResultSchema } from './llm.js';
 import { correctionNotice, effectiveFromInputs, groundedResult } from './effective-inputs.js';
+import { forProject } from './topic-projects.js';
 import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
@@ -160,7 +161,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const units = await effectiveUnits(config, inputs, receipts, projects);
   const evidence = units.flatMap((unit) => {
     const {chain,receipt}=unit, input=chain.root;
-    return receipt?.result && associatedProjects(input,receipt,config).includes(projectId) ? [{input,result:groundedResult(chain,receipt.input_id,receipt.result),notice:correctionNotice(unit)}] : [];
+    return receipt?.result && associatedProjects(input,receipt,config).includes(projectId) ? [{input,result:forProject(unit,groundedResult(chain,receipt.input_id,receipt.result),projectId),notice:correctionNotice(unit)}] : [];
   }).sort((left, right) => Date.parse(left.input.occurred_at) - Date.parse(right.input.occurred_at) || left.input.id.localeCompare(right.input.id));
   const summaries = evidence.filter(({ input }) => input.kind === 'work-summary'); const latest = summaries.at(-1);
   // 本人が直接追加した行動。モデルで整理しないため処理記録はなく、最新の文面（訂正があれば訂正）を本人の言葉のまま載せる。
@@ -199,15 +200,19 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     }
     return resolution ? [] : [`${row(text, input, label)}${mark}${key}`];
   };
-  const reported = latest?.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => row(item.text, latest.input)) ?? [];
-  // 本人が書いた現在地（統合元で書いたものも続けて読む）。作業要約の現在地と、新しいほうを上に並べる。読めない記録はHOMEとdoctorで示し、ここでは載せない。
+  // 本人が書いた現在地（統合元の記録も含む）を先頭に置く。読めない記録はHOMEとdoctorで示す。
   let written: ProjectCurrentRecord | undefined, writtenRecords: ProjectCurrentRecord[] | undefined;
   try { writtenRecords = (await readProjectCurrents(vault)).records; written = effectiveProjectCurrent(writtenRecords, projects, projectId); } catch { /* 上のとおり。 */ }
   // メモからAIがまとめた下書き。本人が書いた現在地・作業要約の現在地とは別の欄に、もとのメモと一緒に載せる。本人の記録を読めないときは出さない。
   const evidenceIds = new Set(evidence.map(e => e.input.id));
   const draft = writtenRecords && shownCurrentDraft((await readCurrentDrafts(vault)).state, projects, writtenRecords, projectId, units.filter(u => evidenceIds.has(u.chain.root.id)));
-  const own = written ? projectCurrentRows(written, config) : [];
-  const current = written && latest && Date.parse(latest.input.occurred_at) > Date.parse(written.written_at) ? [...reported, ...own] : [...own, ...reported];
+  const current = written ? projectCurrentRows(written, config) : [];
+  // 本人が書く前の作業要約は経緯に残し、その後の報告だけを出典付きで添える。
+  if (latest && (!written || Date.parse(latest.input.occurred_at) > Date.parse(written.written_at))) {
+    for (const item of latest.result.extracted.current) {
+      if (item.status === 'confirmed') current.push(row(item.text, latest.input, written ? 'その後の報告: ' : ''));
+    }
+  }
   // 本人が追加した行動を先に、作業要約の次の一手を後に並べる。
   // 本人が足した問い（決めたいこと）は、同じく未解決の先頭に並べる。
   const ownRows = (section: ActionSection) => actions.filter(u => actionSection(u.chain.root) === section).flatMap(unit => {
@@ -245,9 +250,12 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     }
     for (const value of result.extracted.open) open.push(...openEntry(value.text, input, value.status === 'proposal' ? '提案・判断待ち: ' : '未解決: '));
   }
-  if (latest) {
-    const latestTexts = new Set(latest.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => item.text));
-    for (const old of summaries.slice(0, -1)) for (const item of old.result.extracted.current) {
+  // 旧版で本人が印を付けた可能性のある差異だけを、旧版同士の比較で残す。
+  // 位置付きで読んだ作業要約は、前の報告と異なるというだけで問いを増やさない。
+  const legacy = summaries.filter(s => !s.result.segments), lastLegacy = legacy.at(-1);
+  if (lastLegacy) {
+    const latestTexts = new Set(lastLegacy.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => item.text));
+    for (const old of legacy.slice(0, -1)) for (const item of old.result.extracted.current) {
       if (item.status === 'confirmed' && !latestTexts.has(item.text)) open.push(...openEntry(item.text, old.input, '過去の報告との差異（矛盾・時点差は未確認）: '));
     }
   }

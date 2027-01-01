@@ -1,3 +1,4 @@
+import { isReferenceMemo, readReferenceMarks, referenceMemoIds } from './reference-marks.js';
 import { z } from 'zod';
 import { ulid } from 'ulid';
 import { randomBytes } from 'node:crypto';
@@ -31,7 +32,7 @@ export interface ProjectDecisionRequest { candidateId:string; expectedHash:strin
 export const PROJECT_COVERS_MAX=PROPOSAL_GROUP_MAX;
 export interface ProjectDecisionResult { candidateId:string; projectId:string; decisionId:string; deduped:boolean }
 const candidateId = z.string().regex(/^PCAN-[0-9A-HJKMNP-TV-Z]{26}$/), digest=z.string().regex(/^[a-f0-9]{64}$/);
-const candidateSchema=z.object({ schema_version:z.literal(1),id:candidateId,project_id:z.string().regex(/^project-[0-9a-hjkmnp-tv-z]{26}$/),root_input_id:inputIdSchema,evidence_ids:z.array(inputIdSchema).min(1).max(33),evidence_hash:digest,proposal:projectProposalSchema,generated_at:z.string().datetime({offset:true}),generated_by:z.object({model:z.string(),prompt_version:z.literal(1)}).strict(),verified:z.literal(false),generated_hash:z.string() }).strict();
+const candidateSchema=z.object({ schema_version:z.literal(1),id:candidateId,project_id:z.string().regex(/^project-[0-9a-hjkmnp-tv-z]{26}$/),root_input_id:inputIdSchema,evidence_ids:z.array(inputIdSchema).min(1).max(33),evidence_hash:digest,proposal:projectProposalSchema,generated_at:z.string().datetime({offset:true}),generated_by:z.object({model:z.string(),prompt_version:z.union([z.literal(1),z.literal(2)])}).strict(),verified:z.literal(false),generated_hash:z.string() }).strict();
 const confirmationSchema=z.object({schema_version:z.literal(1),candidate_id:candidateId,candidate_hash:digest,confirmation_token:digest}).strict();
 const requestSchema=z.object({candidateId,expectedHash:digest,confirmationToken:digest,action:z.enum(['approve','reject']),source:z.string().min(1).max(200),sourceEventId:z.string().min(1).max(1000),confirmed:z.literal(true),covers:z.array(z.object({candidateId,expectedHash:digest}).strict()).max(PROJECT_COVERS_MAX).optional(),outcome:z.string().optional(),notDoing:z.array(z.string()).optional()}).strict().refine(r=>r.outcome===undefined||r.action==='approve','望む結果は採用のときだけ指定できます').refine(r=>r.notDoing===undefined||r.action==='approve','やらないことは採用のときだけ指定できます');
 const decisionSchema=z.object({schema_version:z.literal(1),id:z.string().regex(/^PAPR-[0-9A-HJKMNP-TV-Z]{26}$/),candidate_id:candidateId,candidate_hash:digest,confirmation_hash:digest,action:z.enum(['approve','reject']),source:z.string().min(1).max(200),source_event_id:z.string().min(1).max(1000),decided_at:z.string().datetime({offset:true}),candidate_snapshot:z.string().max(30000),project_text:z.string().max(30000),
@@ -92,7 +93,7 @@ export async function saveProjectCandidateLocked(config:HubConfig,vault:Vault,ch
  const proposal=receipt.result?.project_proposal;if(!proposal)return undefined;
  const id=`PCAN-${chain.latest.id.slice(3)}`,path=candidatePath(id);
  if(overlaps(proposal,await readProjects(config))&&await vault.read(path)===undefined)return undefined;
- const meta={schema_version:1,id,project_id:`project-${chain.latest.id.slice(3).toLowerCase()}`,root_input_id:chain.root.id,evidence_ids:[chain.root,...chain.revisions].map(i=>i.id),evidence_hash:chain.evidenceHash,proposal,generated_at:receipt.organized_at,generated_by:{model:receipt.llm.model,prompt_version:1},verified:false};
+ const meta={schema_version:1,id,project_id:`project-${chain.latest.id.slice(3).toLowerCase()}`,root_input_id:chain.root.id,evidence_ids:[chain.root,...chain.revisions].map(i=>i.id),evidence_hash:chain.evidenceHash,proposal,generated_at:receipt.organized_at,generated_by:{model:receipt.llm.model,prompt_version:receipt.llm.prompt_version},verified:false};
  const raw=generatedMarkdown(meta,`# 新規プロジェクト候補（AI生成・未検証）\n\n名前: ${proposal.title}\n別名: ${proposal.aliases.join('、')||'なし'}\n検索語: ${proposal.keywords.join('、')||'なし'}\n理由: ${proposal.rationale}\n\n根拠:\n${[chain.root,...chain.revisions].map(i=>`- [${i.id}](../../${i.path}) / ${i.source} / ${i.origin} / ${i.occurred_at}`).join('\n')}\n\n定義は人の明示承認後に作成されます。\n`);
  if(!await vault.create(path,raw)&&await vault.read(path)!==raw)throw new Error('プロジェクト候補が競合しています');
  const existing=await vault.read(confirmationPath(id));
@@ -174,7 +175,8 @@ export async function readProjectCandidate(config:HubConfig,id:string,coverage?:
   // 自分の判断記録がなくても、代表の案とまとめて判断されていれば、その判断を自分の状態にする。
   const index=decision?undefined:coverage??await readProjectCoverage(vault),covered=index?.covered.get(meta.id);
   // 読めない判断記録がある間は、まとめて判断済みの案かもしれないので、確認待ちには戻さない。
-  const stale=!confirmation||outdated(meta,chain,projects)||!!index?.unreadable.length;
+  const stale=!confirmation||outdated(meta,chain,projects)||!!index?.unreadable.length||
+    (!!chain && isReferenceMemo(chain.root,referenceMemoIds((await readReferenceMarks(vault)).records)));
   return{candidateId:meta.id,projectId:meta.project_id,path,rootInputId:meta.root_input_id,evidenceHash:meta.evidence_hash,candidateHash:hash(raw),confirmationToken:confirmation?.confirmation_token??'',proposal:meta.proposal,generatedAt:meta.generated_at,status:decision?decision.action==='approve'?'approved':'rejected':covered?covered.action==='approve'?'approved':'rejected':stale?'stale':'pending',...(!decision&&!covered&&(!confirmation||!chain)?{unsynced:true}:{}),...(covered?{coveredBy:covered.by}:{}),...(decision?.covers?{duplicates:decision.covers.map(c=>c.candidate_id)}:{})};
 }
 export {readDecision as readProjectDecision};

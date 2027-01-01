@@ -93,7 +93,8 @@ export function appliedReread(overlays: ExclusionOverlays, unit: EffectiveInput)
  */
 export function overlayReread(result: OrganizeResult, reread: RereadResult): OrganizeResult {
   const keep = result.category === 'idea' || reread.category === 'idea';
-  return { ...result, ...(keep ? {} : { category: reread.category, summary: reread.summary }), project_candidates: reread.project_candidates, next_action_suggestions: reread.next_action_suggestions, extracted: reread.extracted };
+  const { segments: _old, ...base } = result;
+  return { ...base, ...(reread.segments ? { segments: reread.segments } : {}), ...(keep ? {} : { category: reread.category, summary: reread.summary }), project_candidates: reread.project_candidates, next_action_suggestions: reread.next_action_suggestions, extracted: reread.extracted };
 }
 
 const EXCLUDED_OWN_MAX = 10, EXCLUDED_OTHERS_MAX = 10, EXCLUDED_TEXT_CHARS = 200;

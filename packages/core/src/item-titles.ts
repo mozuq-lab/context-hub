@@ -22,8 +22,8 @@ const titleKey = (text: string) => hash(oneLine(text)).slice(0, 24);
 export const needsTitle = (text: string): boolean => chars(oneLine(text)) > ITEM_TITLE_CHARS;
 const digits = (text: string) => text.normalize('NFKC').match(/\d+/g) ?? [];
 /** 使える見出しならその1行、使えなければundefined。本文にない数字（日付・金額・数）を足した見出しは使わない。 */
-export function usableTitle(text: string, raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || !needsTitle(text)) return undefined;
+export function usableTitle(text: string, raw: unknown, includeShort = false): string | undefined {
+  if (typeof raw !== 'string' || (!includeShort && !needsTitle(text))) return undefined;
   const title = oneLine(raw).replace(/[。．]$/, '');
   if (!title || chars(title) > ITEM_TITLE_CHARS || !/[\p{L}\p{N}]/u.test(title)) return undefined;
   const known = new Set(digits(text));
@@ -32,13 +32,17 @@ export function usableTitle(text: string, raw: unknown): string | undefined {
 
 /** モデルへの指示。整理し直すとき（2回目）と、プロンプトか出力が上限を超えたときは頼まない。 */
 export const TITLE_RULES = [
-  `extracted.next・extracted.openの要素と、statusがconfirmedでないextracted.currentの要素は、textが${ITEM_TITLE_CHARS}文字を超えるときだけ、任意キーtitleに一覧用の見出しを25文字以内で書く。`,
-  `categoryがtaskかquestionで、source_textかsummaryが${ITEM_TITLE_CHARS}文字を超えるときは、同じ見出しを任意キーsummary_titleに書く。next_action_suggestionsに${ITEM_TITLE_CHARS}文字を超えるものがあるときは、同じ順・同じ件数の配列を任意キーnext_action_titlesに書く（見出しの要らない要素はnull）。`,
+  'segmentsの任意のtitleは何についての問いか・何をするかを、必要なら前後の文で明記された対象を含め25文字以内で書く。対象を推測しない。不明なら省く。quoteは変えない。',
   '見出しは、もとの文を開かなくても何をするか・何を決めるかが分かる短い言い方にする（例: 「〜を決める」「〜へ連絡」）。もとの文にある言葉を使い、期限・数・固有名詞・完了を足したり変えたりしない。',
 ] as const;
 
 /** モデルの出力から、行の本文と見出しの組を取り出す。本文はresult（検証済み）にあるものだけを対象にする。 */
-export function modelTitles(raw: string, result: Pick<OrganizeResult, 'category' | 'summary' | 'next_action_suggestions' | 'extracted'>): ItemTitle[] {
+export function modelTitles(raw: string, result: Pick<OrganizeResult, 'segments' | 'category' | 'summary' | 'next_action_suggestions' | 'extracted'>): ItemTitle[] {
+  // 旧端末の一覧用見出しは本文をキーにする。同文の別の根拠に固有の文脈を移さない。
+  if (result.segments) return result.segments.flatMap(s => {
+    const title = usableTitle(s.quote, s.title);
+    return s.role !== 'observation' && title && s.quote.includes(title) ? [{ text: s.quote, title }] : [];
+  });
   let output: { summary?: unknown; summary_title?: unknown; next_action_suggestions?: unknown; next_action_titles?: unknown; extracted?: Record<string, unknown> };
   try { output = JSON.parse(raw); } catch { return []; }
   const pairs: { text: unknown; title: unknown }[] = [];

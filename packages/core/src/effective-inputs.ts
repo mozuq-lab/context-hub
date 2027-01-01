@@ -7,7 +7,11 @@ import { groundExtractedHistory, groundExtractedStatuses } from './llm.js';
 import { hiddenBySplit, readMemoSplitState } from './memo-splits.js';
 import type { HubConfig, Input, OrganizeResult, Receipt } from './types.js';
 export interface EffectiveInput {
+  /** 読み取り時にのみ合成する。旧形式の項目や受付結果に混ぜない。 */
+  topics?: import('./topic-projects.js').TopicAssignment[];
+  topicBindings?: import('./topic-projects.js').TopicBinding[];
   chain: CorrectionChain; receipt?: Receipt; pendingCorrection: boolean;
+  /** 資料にしたメモ。棚から外した後も自動送信はしない。 */ referenceOnly?: boolean;
   /** いまの定義一覧での関連付けがまだなく、前回の定義一覧での関連付けで表示しているときの、関連付け前の帰属候補（再関連付けの要否の判定に使う）。 */
   previousAssociation?: { baseCandidates: { id: string; confidence: number }[] };
 }

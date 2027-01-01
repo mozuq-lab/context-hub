@@ -26,6 +26,7 @@ Syncthingで新しいVaultを共有し、各端末は専用フォルダーで受
 | ソース | Vault内の配置先 |
 |---|---|
 | scripts/submit-input.mjs | _ContextHub/scripts/submit-input.mjs |
+| packages/core/dist/secrets.js（`npm run build`で生成） | _ContextHub/scripts/secrets.mjs |
 | docs/prompts/file-input.md | _ContextHub/docs/file-input.md |
 | docs/prompts/policy-check.md | _ContextHub/docs/policy-check.md |
 | docs/prompts/handoff-summary.md | _ContextHub/docs/handoff-summary.md |
@@ -33,6 +34,8 @@ Syncthingで新しいVaultを共有し、各端末は専用フォルダーで受
 | examples/vault-instructions/AGENTS.md | AGENTS.md |
 | examples/vault-instructions/CLAUDE.md | CLAUDE.md |
 | examples/vault-instructions/.claude/skills/guided-capture/ | .claude/skills/guided-capture/（Claude Code用。使わなければ省略可） |
+
+AIに[資料の保存](prompts/vault-access.md#資料として保存する)を頼む場合は、本体と端末のMCPサーバーを更新し、保存スクリプトと秘密情報の検査規則（`secrets.mjs`）、利用指示も同じ版にそろえます。端末側に資料保存の許可が届くまでは、AIに保存させません。
 
 各端末での入力と閲覧には[Mac・Androidアプリ](https://github.com/mozuq-lab/context-hub-flutter-client)を使い、同期したVaultのフォルダーを選びます。Androidでは、同期アプリの提供状況と、アプリから共有フォルダーへアクセスできることを自分の端末で確認します。
 

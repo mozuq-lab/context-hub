@@ -1,3 +1,4 @@
+import { isReferenceMemo, readReferenceMarks, referenceMemoIds } from './reference-marks.js';
 import {readRetirement,retirementPath} from './knowledge-retirement.js';
 import { sliceUnits } from './markdown-text.js';
 import {adoptionTargetSchema,knowledgePath,readKnowledge,readProjectCatalog} from './knowledge-scope.js';
@@ -77,6 +78,7 @@ export async function readKnowledgeCandidate(config:HubConfig,id:string,draft?:s
    try{
     const chains=await readCorrectionChains(config),chain=chains.find(c=>c.root.id===m.input_ids[0]);
     if(!chain){issue('unavailable','根拠の原文または訂正が未同期です。');return item;}
+    if(!decision&&isReferenceMemo(chain.root,referenceMemoIds((await readReferenceMarks(vault)).records)))issue('stale','資料にしたメモの候補は採用できません。');
     for(const input of [chain.root,...chain.revisions])await depend(input.path);
     const ids=[chain.root,...chain.revisions].map(i=>i.id);
     // 候補の根拠にした訂正が見当たらないのは、新しい訂正ではなく未同期。同期が済めば選べる。

@@ -2,18 +2,20 @@ import { afterEach, expect, test } from 'vitest';
 import { rm } from 'node:fs/promises';
 import { workflowSetup } from './workflow-fixtures.js';
 import { addProject } from '../src/projects.js';
+import { correctInput } from '../src/corrections.js';
 import { capture } from '../src/capture.js';
 import { organize } from '../src/organize.js';
 import { MockLlm } from '../src/llm.js';
 import { rebuildDashboard } from '../src/dashboard.js';
 import { readNowItems, setItemResolution } from '../src/item-resolutions.js';
-import { addDays, setItemSchedule, todayIn } from '../src/item-schedules.js';
+import { addDays, completeOccurrence, setItemSchedule, todayIn } from '../src/item-schedules.js';
 import { setItemProgress } from '../src/item-progress.js';
 import { setItemWait } from '../src/item-waits.js';
 import { setItemDelegation } from '../src/item-delegations.js';
 import { setItemBlocks } from '../src/item-blocks.js';
 import { setItemSomeday } from '../src/item-somedays.js';
 import { askItemQuestion } from '../src/item-questions.js';
+import { setDayClose } from '../src/day-closes.js';
 import { setClientPreferences } from '../src/client-preferences.js';
 import { setProjectCurrent } from '../src/project-current.js';
 import { setProjectConcerns } from '../src/project-concerns.js';
@@ -69,7 +71,7 @@ test('期日が近いもの・取りかかり中・候補を、本人のもの�
   expect(texts(second!.today.near)[0]).toBe('過ぎた'); expect(texts(second!.today.near).slice(1, 4).sort()).toEqual(['任せた', '明日', '毎日の定例'].sort()); expect(texts(second!.today.near).slice(4).sort()).toEqual(['必ず明後日', '明後日'].sort());
   expect(texts(s.confirm.candidates)).toEqual(['AIが拾った行']);
   expect(s.incomplete).toBeUndefined();
-  // 今日の3つに選んだAIの行は、候補から外して本人のものとして並べる。
+  // 旧形式で今日やることに選んだAIの行は、候補から外して本人のものとして並べる。
   await setClientPreferences(config, { source: 'flutter-mac', sourceEventId: 'e1', payload: { schema_version: 1, device: 'mac', groups: { today: { updated_at: now.toISOString(), value: { date: today, picks: [{ project_id: 'hub', item_key: (await at('AIが拾った行')).itemKey, text: 'AIが拾った行' }] } } } } });
   const picked = await state();
   expect(picked.confirm.candidates).toEqual({ total: 0, rows: [] });
@@ -150,4 +152,55 @@ test('中身が変わったときだけ書き、読めない記録があれば�
   await vault.write('90_system/wait-replies.json', '{'); await vault.write('90_system/someday-reviews/SDR-01J00000000000000000000000.json', '{'); await vault.write('10_projects/hub/NOW.md', '壊れた');
   const broken = await buildScreenState(config, vault, now);
   expect(broken.incomplete).toEqual(['now-items/side', 'now/hub', 'project-concerns', 'someday-reviews', 'wait-replies']); expect(broken.confirm.candidates.total).toBe(1);
+});
+
+test('HOMEには当日「今日やること」に選んだ未完了の項目名だけを選択順で載せる', async () => {
+  const { config, vault, now, today, day, project, action, at, key, schedule, state } = await fixture();
+  const names = ['会場の予約', '写真を選ぶ', '原稿の校正', '招待状の印刷', '見積もりを取る', '昼食を決める', '定例会', '古い案', '棚上げ', '済んだこと'];
+  await project('hub', summary(names.map(t => '[確認済み] ' + t), ['[確認済み] 場所をどうするか']));
+  await action('買い出し');
+  await schedule('定例会', today, { repeat: { unit: 'day', every: 1 } });
+  const pick = async (text: string, project_id = 'hub') => ({ project_id, item_key: await key(text, project_id), text: '送信時の控え' });
+  const picks = [{ ...await pick('買い出し', '_unassigned'), keep: true as const }, await pick('場所をどうするか'), ...await Promise.all(names.filter(t => t !== '古い案').reverse().map(t => pick(t)))];
+  await setClientPreferences(config, { source: 'flutter', sourceEventId: 'REQ-today', now, payload: {
+    schema_version: 1, device: 'my-device', groups: { today_all: { updated_at: now.toISOString(), value: {
+      date: today, picks, carry: [await pick('古い案')],
+    } } },
+  } });
+  await setItemResolution(config, { ...await at('済んだこと'), action: 'resolve' });
+  await setItemSomeday(config, { ...await at('棚上げ'), someday: { since: today } });
+  await completeOccurrence(config, { ...await at('定例会'), action: 'skip', due: today, now });
+  await state();
+  const home = (await vault.read('HOME.md'))!;
+  const section = home.split('## 今日やること（本人が選択・8件）')[1]?.split('\n## ')[0];
+  expect(section).toBeDefined();
+  expect(section!.split('\n').filter(s => s.startsWith('- '))).toEqual(['買い出し', '場所をどうするか', ...names.slice(0, 6).reverse()].map(t => '- ' + t));
+  expect(section).not.toMatch(/送信時の控え|my-device|REQ-today|古い案|済んだこと|棚上げ|定例会/);
+  expect(section).toContain('<details>');
+  const next = new Date(day(1) + 'T04:00:00+09:00');
+  await rebuildDashboard(config, { now: new Date(next.getTime() - 1) });
+  expect(await vault.read('HOME.md')).toContain('## 今日やること（本人が選択・8件）');
+  await rebuildDashboard(config, { now: next });
+  const tomorrow = (await vault.read('HOME.md'))!.split('## 今日やること（本人が選択・1件）')[1]?.split('\n## ')[0];
+  expect(tomorrow?.trim()).toBe('- 買い出し');
+  await rebuildDashboard(config, { now: new Date(next.getTime() + DAY) });
+  expect(await vault.read('HOME.md')).not.toContain('## 今日やること');
+});
+
+
+test('旧形式の選択を翌日に引き継ぐのは、本人がその日を締めた場合だけ', async () => {
+  const { config, vault, now, today, day, action, key } = await fixture();
+  await action('照明を確認する');
+  const pick = { project_id: '_unassigned', item_key: await key('照明を確認する', '_unassigned'), text: '控え' };
+  await setClientPreferences(config, { source: 'flutter', sourceEventId: 'REQ-old', now, payload: {
+    schema_version: 1, device: 'phone', groups: { today: { updated_at: now.toISOString(), value: { date: today, picks: [pick] } } },
+  } });
+  const tomorrow = new Date(day(1) + 'T08:00:00+09:00');
+  await rebuildDashboard(config, { now: tomorrow });
+  expect(await vault.read('HOME.md')).not.toContain('## 今日やること');
+  const id = (await readNowItems(vault, '_unassigned'))!.items[0]!.input_id;
+  await correctInput(config, id, { source: 'cli', occurredAt: new Date().toISOString(), text: '会場の照明を確認する' });
+  await setDayClose(config, { action: 'close', on: today, source: 'cli', note: null, now });
+  await rebuildDashboard(config, { now: tomorrow });
+  expect(await vault.read('HOME.md')).toContain('## 今日やること（本人が選択・1件）\n- 会場の照明を確認する');
 });

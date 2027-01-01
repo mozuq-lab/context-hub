@@ -1,3 +1,5 @@
+import { AI_SOURCES, CLIENT_TOOL } from './authorship.js';
+export { CLIENT_TOOL } from './authorship.js';
 import { RESEARCH_QUESTION_CHARS, requestResearchLocked, researchSettings } from './research.js';
 import { redactText, secretSettings } from './secrets.js';
 import type { Vault } from './storage.js';
@@ -49,12 +51,6 @@ export function memoResearchQuestion(text: string): string {
   const strip = (value: string) => { let start = 0, end = value.length; while (start < end && /\s/u.test(value[start]!)) start++; while (end > start && /\s/u.test(value[end - 1]!)) end--; return value.slice(start, end); };
   return strip(clip(strip(text.slice(memoResearchMarker(text) ?? 0)), RESEARCH_QUESTION_CHARS));
 }
-
-/** Vault向けの指示でAIが使う既定の出典（docs/prompts/file-input.md の端末ごとの値）。この出典のメモはAIが書いたものとみなす。 */
-const AI_SOURCES = new Set(['mac-agent', 'linux-agent', 'windows-agent', 'ai-agent']);
-
-/** アプリ（ContextHub Client）が、本人が書いたメモに付ける作業ツールの名前。本人のメモなので、AIや道具が書いたメモとしない。 */
-export const CLIENT_TOOL = 'context-hub-client';
 
 export interface MemoResearchInput {
   inputId: string; text: string; project?: string; occurredAt: string;

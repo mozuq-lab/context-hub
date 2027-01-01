@@ -229,6 +229,21 @@ export function dartPatternProblem(pattern: string): string | undefined {
 }
 /** 設定の追加規則をアプリへ渡すファイル。形式はFlutterクライアントと共有する取り決め（変えない）。 */
 export const privacyPatternsPath = '90_system/privacy/patterns.json';
+/**
+ * 端末から資料を送る前に、Miniから届いた追加規則を確かめる。MCPと、依存パッケージなしで配布する
+ * submit-input.mjsで同じ検査を使う。同期途中の壊れた内容を「規則なし」として扱わない。
+ */
+export function syncedSecretSettings(raw: string | undefined): SecretSettings {
+  if (raw === undefined) throw new Error('秘密情報の検査規則が届いていません');
+  const value = JSON.parse(raw);
+  if (value?.schema_version !== 1 || typeof value.redact_secrets !== 'boolean' ||
+      !Array.isArray(value.patterns) || value.patterns.length > 50 ||
+      value.patterns.some((p: Record<string, unknown>) => typeof p?.label !== 'string' || !p.label || p.label.length > 40 ||
+        /[\]\r\n]/.test(p.label) || typeof p.pattern !== 'string' || !p.pattern || p.pattern.length > 500 || dartPatternProblem(p.pattern))) {
+    throw new Error('秘密情報の検査規則を読めません');
+  }
+  return secretSettings({ privacy: { redactSecrets: value.redact_secrets, patterns: value.patterns } });
+}
 /** 有効な設定から、アプリと共有する追加規則のファイルの本文を作る。生成日時を入れず、同じ設定なら同じ本文にする。 */
 export function privacyPatternsDocument(config: Pick<HubConfig, 'privacy'>): string {
   const privacy = config.privacy ?? { redactSecrets: true, patterns: [] };

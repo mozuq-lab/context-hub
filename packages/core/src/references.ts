@@ -114,13 +114,13 @@ export function referenceEntries(config: HubConfig, units: EffectiveInput[], mar
     const { chain, receipt } = unit, mark = marks.get(chain.root.id), result = receipt?.result ?? undefined;
     if (chain.root.kind !== 'memo' && chain.root.kind !== 'work-summary') continue;
     if (!onReferenceShelf(result?.category, mark)) continue;
-    const evidence = [chain.root, ...chain.revisions], source = receipt && result ? evidence.find(i => i.id === receipt.input_id) ?? chain.root : chain.latest;
+    const evidence = [chain.root, ...chain.revisions], source = !unit.referenceOnly && receipt && result ? evidence.find(i => i.id === receipt.input_id) ?? chain.root : chain.latest;
     const text = redactText(source.text, settings).text, { urls, skipped } = extractUrls(text);
     // AIの要約は、要約より後に足した秘密情報の検出でも伏せ字にして示す。
-    const title = mark?.action === 'add' ? mark.title : null, aiSummary = result ? redactText(result.summary, settings).text : null;
+    const title = mark?.action === 'add' ? mark.title : null, aiSummary = result && receipt?.llm.provider !== 'local' ? redactText(result.summary, settings).text : null;
     const noRead = unread.skipped.has(chain.latest.id), failed = !result && !noRead && unread.failed.has(chain.latest.id);
     entries.push({
-      input: chain.root, summary: title ?? aiSummary ?? firstLine(text), title, aiSummary, addedByPerson: mark?.action === 'add', unorganized: !result && !failed && !noRead, failed,
+      input: chain.root, summary: title ?? aiSummary ?? firstLine(text), title, aiSummary, addedByPerson: mark?.action === 'add', unorganized: !unit.referenceOnly && !result && !failed && !noRead, failed,
       urls, skippedUrls: skipped, file: fileOf(chain.root), owned: false, corrected: chain.revisions.length > 0, pendingCorrection: unit.pendingCorrection,
       // AIがまだ読み取っていない資料は、本人が指定したプロジェクトにだけ載せる。
       projects: receipt && result ? associatedProjects(chain.root, receipt, config) : chain.root.project ? [chain.root.project] : [],

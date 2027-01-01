@@ -90,7 +90,7 @@ test('見出しを足した出力が上限を超えたら、見出しを頼ま�
   const { config, vault } = await workflowSetup(roots);
   const saved = await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });
   const prompts: string[] = [];
-  const llm = { complete: async (prompt: string) => { prompts.push(prompt); if (prompt.includes('next_action_titles')) throw new Error('infer:output-limit'); return { text: JSON.stringify(base) }; } };
+  const llm = { complete: async (prompt: string) => { prompts.push(prompt); if (prompt.includes('segmentsの任意のtitle')) throw new Error('infer:output-limit'); return { text: JSON.stringify(base) }; } };
   expect((await organize(config, llm)).processed).toBe(1);
   expect(prompts).toHaveLength(2);
   expect(JSON.parse((await vault.read(`90_system/receipts/${saved.inputId}.json`))!)).toMatchObject({ status: 'organized', attempts: 1 });
@@ -118,7 +118,8 @@ test('見出しの指示は1回目だけに入れる', async () => {
   const { config, vault } = await workflowSetup(roots);
   const saved = await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });
   const input = { schema_version: 1, id: saved.inputId, kind: 'memo', source: 'cli', source_event_id: 'x', occurred_at: '2026-11-20T00:00:00Z', received_at: '2026-11-20T00:00:00Z', origin: 'user-note', text: LONG, path: saved.path } as const;
-  expect(buildOrganizePrompt(input, [])).toContain('next_action_titles');
-  expect(buildOrganizePrompt(input, [], true)).not.toContain('next_action_titles');
+  expect(buildOrganizePrompt(input, [])).toContain('segmentsの任意のtitle');
+  expect(buildOrganizePrompt(input, [])).toContain('何についての問いか');
+  expect(buildOrganizePrompt(input, [], true)).not.toContain('segmentsの任意のtitle');
   expect(vault).toBeDefined();
 });
