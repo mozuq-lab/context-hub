@@ -334,6 +334,11 @@ describe('プロジェクトを決めずに追加した行動', () => {
     const { items } = (await import('../src/unassigned-actions.js')).buildUnassigned(config, [...units, ...many], new Date('2026-11-10T00:00:00Z'));
     expect(items.items[0]).toMatchObject({ input_id: saved.inputId, text: '古い行動', action: {} });
     expect(items.items).toHaveLength(101);
+    // 選択後に新しいメモが届いても、共有した行はたどれる。ほかの古い行は増やさない。
+    const first = many[0]!.chain.root, chosen = unassignedItemKey(first.id, first.text);
+    const shared = (await import('../src/unassigned-actions.js')).buildUnassigned(config, [...units, ...many], new Date(), [], { picked: new Set([chosen]) });
+    expect(shared.items.items).toHaveLength(102);
+    expect(shared.items.items.at(-1)?.key).toBe(chosen);
   });
 
   test('片付けた本人の行動は、片付けたAIの行の上限とは別に項目一覧へ残す', async () => {

@@ -163,7 +163,9 @@ ContextHubで今日の見通しを短くまとめてください。
 
 ### 使い方
 
-「ContextHubで今のプロジェクトの現在地と方針を確認して」のように頼むと、エージェントは`contexthub_policies`と`contexthub_resume`を呼ぶ。「今日やることを確かめて」なら`contexthub_today`、「この次の一手の手順と資料を見て」なら`contexthub_item`、「昨日どこまでやったか」なら`contexthub_day`を呼ぶ。作業の終わりに「今回の作業結果をContextHubへ保存して」と頼むと、[作業要約の形式](handoff-summary.md)で`contexthub_save_work_summary`を呼ぶ。ツール名（`codex`・`claude-code`）は接続しているクライアントから決まり、プロジェクトは指定か作業フォルダーの対応から決まる（決まらなければ未指定で保存し、整理で判断する）。作業の前に`contexthub_today`・`contexthub_item`で取り組む項目のキーを確かめていれば、保存のときに`items`で名指しして添える（終えたと思う項目には本文からの引用を付ける）。添えた項目は項目の経緯に残り、終えたと思う項目は本人が確かめる「片付いたかも」に出る。完了の報告ではない（[作業したAIが進めた項目を添える](../work-records.md#作業したaiが進めた項目を添える)）。
+本人が今日選んだものを尋ねられたら、Vaultを読める場合は`HOME.md`の「今日やること（本人が選択）」を確認する。共有した項目だけが載る。`contexthub_today`で分かる期日や取りかかり中の項目から、本人の選択を推測しない。
+
+「ContextHubで今のプロジェクトの現在地と方針を確認して」のように頼むと、エージェントは`contexthub_policies`と`contexthub_resume`を呼ぶ。「今日が期日のものや取りかかり中のものを確かめて」なら`contexthub_today`、「この次の一手の手順と資料を見て」なら`contexthub_item`、「昨日どこまでやったか」なら`contexthub_day`を呼ぶ。作業の終わりに「今回の作業結果をContextHubへ保存して」と頼むと、[作業要約の形式](handoff-summary.md)で`contexthub_save_work_summary`を呼ぶ。ツール名（`codex`・`claude-code`）は接続しているクライアントから決まり、プロジェクトは指定か作業フォルダーの対応から決まる（決まらなければ未指定で保存し、整理で判断する）。作業の前に`contexthub_today`・`contexthub_item`で取り組む項目のキーを確かめていれば、保存のときに`items`で名指しして添える（終えたと思う項目には本文からの引用を付ける）。添えた項目は項目の経緯に残り、終えたと思う項目は本人が確かめる「片付いたかも」に出る。完了の報告ではない（[作業したAIが進めた項目を添える](../work-records.md#作業したaiが進めた項目を添える)）。
 
 ## 結果を保存する
 

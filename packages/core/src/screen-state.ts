@@ -28,7 +28,7 @@ import type { HubConfig, Input, Project } from './types.js';
  * アプリが同じ規則を書き写さなくて済むようにする。モデルは使わない。ほかの一覧（項目一覧・確認待ち・「いつかやる」など）から作る派生物で、消しても次のHOMEの更新で作り直す。
  * - 行はIDだけを持つ（本文・期日・印は、項目一覧や原文から読む）。本文を写さないので、秘密情報らしい文字列も、ほかの一覧より増えない。
  * - 日付で変わるものは、今日と明日の分を並べる（daysのon）。日付が変わってからMac miniの次の更新が届くまでも、アプリは明日の分を使える。どの日にも当たらないときは使わない。
- * - 端末だけが知っていることは入れない: 反映待ちの依頼（送ったばかりのもの・答えたもの）、「今日の3つ」の今の選択、断られた依頼、バックアップの注意。
+ * - 端末だけが知っていることは入れない: 反映待ちの依頼（送ったばかりのもの・答えたもの）、「今日やること」の今の選択、断られた依頼、バックアップの注意。
  *   アプリは、ここの行から反映待ちのものと選んだものを外して並べる。項目一覧に見当たらない・片付いている項目の行も外す（ファイルが別々に同期されるため）。
  */
 export const screenStatePath = '90_system/screen-state.json';
@@ -36,7 +36,7 @@ export const screenStatePath = '90_system/screen-state.json';
 export const SCREEN_STATE_DAYS = 2;
 /** 1つの一覧に載せる行の上限。全体の件数はtotalで示す。 */
 export const SCREEN_ROWS_MAX = 300;
-/** 「今日やることの候補」に載せる数。画面に出すのは3件だが、アプリが今日の3つ・持ち越し・反映待ちを外しても足りるよう多めに載せる。 */
+/** 「今日やることの候補」に載せる数。画面に出すのは3件だが、アプリが今日やること・持ち越し・反映待ちを外しても足りるよう多めに載せる。 */
 export const SCREEN_OFFERS_MAX = 20;
 /** 「続きから」に載せるプロジェクトの数（画面に出すのは3件）。 */
 export const SCREEN_CONTINUES_MAX = 10;
@@ -112,7 +112,7 @@ interface Sources {
 
 /**
  * 本人の印が付いた行か（AIが拾った行でも、本人が期日・取りかかり中などを付けていれば、自分のものとして並べる）。
- * 印のない行は「やることの候補」に分ける。pickedは「今日の3つ」に選んだ項目と、持ち越しの確認に残る項目。
+ * 印のない行は「やることの候補」に分ける。pickedは「今日やること」に選んだ項目と、持ち越しの確認に残る項目。
  */
 export function personMarked(item: NowItem, picked: ReadonlySet<string> = new Set()): boolean {
   return !!(item.action || item.schedule?.due || item.schedule?.review_after || item.progress || item.waiting || item.promise || item.delegation || item.question || item.someday
@@ -217,8 +217,8 @@ export async function buildScreenState(config: HubConfig, vault: Vault, now = ne
   const records = async <T>(name: string, read: () => Promise<{ records: T[]; problems: string[] }>): Promise<T[]> => safe(name, async () => { const r = await read(); if (r.problems.length) incomplete.add(name); return r.records; }, []);
   const projects = inputs.projects ?? await readProjects(config), effective = inputs.effective ?? await readEffectiveInputs(config), merged = mergeTargets(projects);
   const preferences = await safe<ClientPreferences | undefined>('client-preferences', () => readClientPreferences(vault), undefined);
-  const pins = preferences?.groups.pins?.value.ids ?? [], picks = preferences?.groups.today?.value;
-  // 「今日の3つ」に選んだ項目は、AIが拾った行でも本人のものとして並べる。前の日に選んで残ったものは、アプリが翌日に続けるかを聞くので、選んだ日は問わない。
+  const pins = preferences?.groups.pins?.value.ids ?? [], picks = (preferences?.groups.today_all ?? preferences?.groups.today)?.value;
+  // 「今日やること」に選んだ項目は、AIが拾った行でも本人のものとして並べる。前の日に選んで残ったものは、アプリが翌日に続けるかを聞くので、選んだ日は問わない。
   const picked = new Set([...(picks?.picks ?? []), ...(picks?.carry ?? [])].map(p => p.item_key));
 
   // 最後のメモ（作業要約・本人のメモ）をプロジェクトごとに1つ選ぶ。行動は一覧の行として出ているので除く。
