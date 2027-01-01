@@ -23,7 +23,7 @@
 
 業務日は本体のタイムゾーンと日付の区切りに従います。端末内だけの選択は送らず、受領後に端末で処理します。共有分は32 KiBを超えると操作全体を拒否します。今日への追加を外す場合は本人に確認し、新しい受付IDで送ります。
 
-受領記録の `result.work` は本人項目ID（WI-）、版、該当時は候補ID（CA-）と返事の版、同じ結果への重複操作かを返します。拒否理由 `work-change` の cause は missing（対象なし）、conflict（版の競合）、source（出典変更）、state（状態不一致）、changed（採用後の変更）、capacity（容量不足）、invalid（形式不正）です。入力を保持し、最新版を読み直して本人に確認します。
+受領記録の `result.work` は本人項目ID（WI-）、版、該当時は候補ID（CA-）と返事の版、同じ結果への重複操作かを返します。比較用の拒否は `90_system/work/refusals/<request_id>.json` を読み、request_hash を依頼のバイト列と照合します。旧端末用の拒否理由とは別経路です。code は表示用の文、reason.code は `work-change`、reason.cause は missing（対象なし）、conflict（版の競合）、source（出典変更）、state（状態不一致）、changed（採用後の変更）、capacity（容量不足）、invalid（形式不正）です。入力を保持し、最新版を読み直して本人に確認します。
 
 ## 保存と照合
 

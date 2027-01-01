@@ -1,3 +1,4 @@
+import { readWorkRefusal } from '../work/refusals.js';
 import { lstat } from 'node:fs/promises';
 import { hash, LockTimeoutError, Vault, waitingForLocks } from '../storage.js';
 import { ingest, intakePaths } from '../intake.js';
@@ -158,7 +159,11 @@ async function signatureOf(vault: Vault, path: string): Promise<string> { const 
 /** 受け付けたか、断った・失敗したと記録した依頼か（失敗の再試行はcycleが行う）。 */
 async function answered(vault: Vault, path: string): Promise<boolean> {
   const id = requestId(path);
-  return (id !== undefined && await vault.exists(ackPath(id))) || vault.exists(`90_system/intake-errors/${hash(path)}.json`);
+  if ((id && await vault.exists(ackPath(id))) || await vault.exists(`90_system/intake-errors/${hash(path)}.json`)) return true;
+  const refused = await readWorkRefusal(vault, path).catch(() => undefined);
+  if (!refused) return false;
+  const current = await vault.readBytes(path, vault.config.capture.maxInputChars * 4 + 8192).catch(() => undefined);
+  return !!current && hash(current.toString('utf8')) === refused.request_hash;
 }
 
 export interface IntakeWatchOptions {
