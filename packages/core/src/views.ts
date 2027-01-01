@@ -10,6 +10,7 @@ import { effectiveProjectCurrent, projectCurrentRows, readProjectCurrents, type 
 import { notDoingSection } from './project-not-doing.js';
 import { organizeResultSchema } from './llm.js';
 import { correctionNotice, effectiveFromInputs, groundedResult } from './effective-inputs.js';
+import { forProject } from './topic-projects.js';
 import { applyAssociations } from './associations.js';
 import { readCorrectionChains } from './corrections.js';
 import { Vault, hash, markdown, parseMarkdown, readOncePerLock } from './storage.js';
@@ -160,7 +161,7 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const units = await effectiveUnits(config, inputs, receipts, projects);
   const evidence = units.flatMap((unit) => {
     const {chain,receipt}=unit, input=chain.root;
-    return receipt?.result && associatedProjects(input,receipt,config).includes(projectId) ? [{input,result:groundedResult(chain,receipt.input_id,receipt.result),notice:correctionNotice(unit)}] : [];
+    return receipt?.result && associatedProjects(input,receipt,config).includes(projectId) ? [{input,result:forProject(unit,groundedResult(chain,receipt.input_id,receipt.result),projectId),notice:correctionNotice(unit)}] : [];
   }).sort((left, right) => Date.parse(left.input.occurred_at) - Date.parse(right.input.occurred_at) || left.input.id.localeCompare(right.input.id));
   const summaries = evidence.filter(({ input }) => input.kind === 'work-summary'); const latest = summaries.at(-1);
   // 本人が直接追加した行動。モデルで整理しないため処理記録はなく、最新の文面（訂正があれば訂正）を本人の言葉のまま載せる。

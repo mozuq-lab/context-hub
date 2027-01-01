@@ -1,3 +1,6 @@
+import { preserveRereadTopicsLocked } from './topic-preservation.js';
+import { rebuildUnassignedLocked } from './unassigned-actions.js';
+import { namedProjects } from './topic-projects.js';
 import {rebuildPoliciesLocked,readPolicies,formatPolicies} from './policies.js';
 import { sourceParts } from './extraction.js';
 import { foldText } from './item-folds.js';
@@ -94,6 +97,11 @@ async function classify(config: HubConfig, llm: LlmClient, input: Input, project
       const validated = validateOrganizeResult(completion.text, projects.map(p => p.id), config.organize.llm.maxOutputChars, openItems, source);
       // 実運用では以前のキーだけの応答で引用の照合を迂回できない。MockLlmは旧版の挙動も再現する。
       if (!validated.segments && config.organize.llm.provider !== 'mock') throw new InvalidOrganizeOutput();
+      // 名前による補完は整理結果に残す。読み直しでは、保存の直前に本人が操作した未所属の行を保護する。
+      for (const segment of validated.segments ?? []) if (!segment.project_candidates?.length) {
+        const matches = namedProjects(offered, segment.quote);
+        if (matches.length && matches.length <= 10) segment.project_candidates = matches;
+      }
       const scoped = withoutAbout(withoutPrevious(validated, previous), about);
       const grounded = groundResolutionHints(grounding.latest.text, groundExtractedHistory(grounding, scoped));
       const result = excluded.wrongProjects.size ? { ...grounded, project_candidates: grounded.project_candidates.filter(c => !excluded.wrongProjects.has(resolveProject(projects, c.id))) } : grounded;
@@ -416,6 +424,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
           remaining--;outcome.inputIds.push(unit.chain.root.id);
           if(options.dryRun)continue;
           await rebuildAffected(state,outcome,unit.chain,[...state.byId.values()],saved.associated_at);
+          if (saved.topic_bindings) await rebuildUnassignedLocked(config, vault);
           await markAssociationViewsCompleteLocked(vault,saved);
           outcome.processed++;outcome.recovered=(outcome.recovered??0)+1;continue;
         }
@@ -441,6 +450,8 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         if(result.status==='failed'){outcome.failed++;return;}
         outcome.processed++;outcome.reassociated=(outcome.reassociated??0)+1;
         await rebuildAffected(state,outcome,plan.effective.chain,[...state.byId.values()],result.associated_at);
+        // 移動元にも古い提案が残らないよう、未所属の一覧を更新してから処理済みにする。
+        if (result.topic_bindings) await rebuildUnassignedLocked(config, vault);
         await markAssociationViewsCompleteLocked(vault,result);
       });
     }
@@ -460,6 +471,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
           // 読み直しは保存済みで、NOWの作り直しだけが途中で止まっている。
           const saved = overlays.rereads.get(unit.chain.root.id)!;
           await rebuildAffected(state, outcome, unit.chain, [...state.byId.values()], saved.reread_at);
+          if (saved.result?.segments) await rebuildUnassignedLocked(config, vault);
           await markRereadViewsCompleteLocked(vault, saved);
           outcome.processed++; outcome.recovered = (outcome.recovered ?? 0) + 1; continue;
         }
@@ -484,6 +496,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
       } catch (error) { record.status = 'failed'; record.result = null; record.error = organizeErrorKind(error); }
       await vault.withLock(async () => {
         const state = await current();
+        if (record.result?.segments) await preserveRereadTopicsLocked(vault, plan.effective, record.result.segments);
         const result = await commitRereadLocked(config, vault, plan, record, { inboxUnchanged: state.key === rereads.key });
         // 対象外になった入力は次回の実行に任せる。
         if (!result) return;
@@ -492,6 +505,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         await optional(() => saveItemTitlesLocked(vault, titles));
         outcome.processed++; outcome.reread = (outcome.reread ?? 0) + 1;
         await rebuildAffected(state, outcome, chain, [...state.byId.values()], result.reread_at);
+        if (result.result?.segments) await rebuildUnassignedLocked(config, vault);
         await markRereadViewsCompleteLocked(vault, result);
       });
     }

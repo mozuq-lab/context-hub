@@ -1,4 +1,5 @@
 export * from './types.js';
+export { readTopicAssignments, type TopicAssignment } from './topic-projects.js';
 export * from './config.js';
 export * from './capture.js';
 export * from './projects.js';
