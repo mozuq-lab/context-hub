@@ -199,15 +199,19 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
     }
     return resolution ? [] : [`${row(text, input, label)}${mark}${key}`];
   };
-  const reported = latest?.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => row(item.text, latest.input)) ?? [];
-  // 本人が書いた現在地（統合元で書いたものも続けて読む）。作業要約の現在地と、新しいほうを上に並べる。読めない記録はHOMEとdoctorで示し、ここでは載せない。
+  // 本人が書いた現在地（統合元の記録も含む）を先頭に置く。読めない記録はHOMEとdoctorで示す。
   let written: ProjectCurrentRecord | undefined, writtenRecords: ProjectCurrentRecord[] | undefined;
   try { writtenRecords = (await readProjectCurrents(vault)).records; written = effectiveProjectCurrent(writtenRecords, projects, projectId); } catch { /* 上のとおり。 */ }
   // メモからAIがまとめた下書き。本人が書いた現在地・作業要約の現在地とは別の欄に、もとのメモと一緒に載せる。本人の記録を読めないときは出さない。
   const evidenceIds = new Set(evidence.map(e => e.input.id));
   const draft = writtenRecords && shownCurrentDraft((await readCurrentDrafts(vault)).state, projects, writtenRecords, projectId, units.filter(u => evidenceIds.has(u.chain.root.id)));
-  const own = written ? projectCurrentRows(written, config) : [];
-  const current = written && latest && Date.parse(latest.input.occurred_at) > Date.parse(written.written_at) ? [...reported, ...own] : [...own, ...reported];
+  const current = written ? projectCurrentRows(written, config) : [];
+  // 本人が書く前の作業要約は経緯に残し、その後の報告だけを出典付きで添える。
+  if (latest && (!written || Date.parse(latest.input.occurred_at) > Date.parse(written.written_at))) {
+    for (const item of latest.result.extracted.current) {
+      if (item.status === 'confirmed') current.push(row(item.text, latest.input, written ? 'その後の報告: ' : ''));
+    }
+  }
   // 本人が追加した行動を先に、作業要約の次の一手を後に並べる。
   // 本人が足した問い（決めたいこと）は、同じく未解決の先頭に並べる。
   const ownRows = (section: ActionSection) => actions.filter(u => actionSection(u.chain.root) === section).flatMap(unit => {

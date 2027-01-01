@@ -1,3 +1,4 @@
+import { inputAuthorship } from './authorship.js';
 import { ulid } from 'ulid';
 import { eventMarker, inputIdSchema, inputSchema, readInputRecords, readInputs } from './capture.js';
 import { Vault, hash, markdown, readOncePerLock } from './storage.js';
@@ -91,6 +92,7 @@ export async function correctInput(config: HubConfig, targetId: string, request:
     if (chain.root.kind === 'action') { const text = actionTextSchema.safeParse(request.text); if (!text.success) throw new CorrectionRefusedError('action-text', text.error.issues[0]?.message ?? '行動の文面が不正です'); }
     if (chain.revisions.length >= 32 || [chain.root,...chain.revisions].reduce((n,i) => n+i.text.length,request.text.length) > config.capture.maxInputChars*4) throw new CorrectionRefusedError('history-limit', '訂正履歴の上限を超えています');
     const meta = inputSchema.omit({ text:true,path:true }).parse({ schema_version:1,id:`IN-${ulid()}`,kind:'correction',corrects_input_id:targetId,source:request.source,source_event_id:request.sourceEventId??ulid(),occurred_at:request.occurredAt,received_at:request.receivedAt??new Date().toISOString(),origin:chain.root.origin,tool:chain.root.tool,meta:request.meta });
+    if (chain.root.kind !== 'action') meta.authorship = inputAuthorship(meta);
     const marker = eventMarker(meta.source,meta.source_event_id);
     if (await vault.read(marker) !== undefined) throw new Error('訂正イベント記録に原文がありません');
     const date = calendarDate(meta.occurred_at, config.timezone);

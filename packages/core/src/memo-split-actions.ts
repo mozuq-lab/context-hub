@@ -1,3 +1,4 @@
+import { chainAuthorship } from './authorship.js';
 import { z } from 'zod';
 import { monotonicFactory, ulid } from 'ulid';
 import { Vault, hash, markdown, parseMarkdown } from './storage.js';
@@ -133,7 +134,7 @@ async function writePartLocked(config: HubConfig, vault: Vault, chain: Correctio
     return found;
   }
   const meta = inputSchema.omit({ text: true, path: true }).parse({
-    schema_version: 1, id: `IN-${partUlid()}`, kind: 'memo', source: root.source, source_event_id: eventId, occurred_at: root.occurred_at, received_at: new Date().toISOString(), origin: root.origin,
+    schema_version: 1, id: `IN-${partUlid()}`, kind: 'memo', source: root.source, source_event_id: eventId, occurred_at: root.occurred_at, received_at: new Date().toISOString(), origin: root.origin, authorship: chainAuthorship(chain),
     ...(part.project !== undefined ? { project: part.project } : {}), ...(root.tool !== undefined ? { tool: root.tool } : {}),
     ...(root.happened_on !== undefined ? { happened_on: root.happened_on, recorded_at: root.recorded_at } : {}),
     split_from: splitFromSchema.parse({ input_id: root.id, text_input_id: latest.id, start: part.start, end: part.end }),
