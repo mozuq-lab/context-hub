@@ -2,6 +2,8 @@
 
 このファイルがあるフォルダーが、この端末のContextHub Vaultです。AIがVaultを参照・保存するときは、この指示に従います。詳しい手順は `_ContextHub/docs/` の各文書にあり、必要なときだけ読みます。
 
+比較用の本人操作 `work-change` はAIから送信しない。`90_system/work/` は個人用のため、直接読み書きしない。提案を本人の確定事項として扱わない。
+
 ## 1. 仕組みと用語
 
 端末が `Input/REQ-*.md`（受付要求）を保存 → Syncthing等で同期 → Mac mini（Mini）が受領して `00_inbox/日付_IN-*.md`（正式原文）を作成 → AIが整理し、HOME・NOW・候補・POLICYを更新します。

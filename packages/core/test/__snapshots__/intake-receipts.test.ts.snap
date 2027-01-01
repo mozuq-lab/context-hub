@@ -1232,6 +1232,26 @@ exports[`整理のやり直しの受領記録 > organize-retry 1`] = `
 "
 `;
 
+exports[`本人の項目の登録 > work-change 1`] = `
+"{
+  "schema_version": 1,
+  "request_id": "<req1>",
+  "request_hash": "<hash1>",
+  "path": "Input/<req1>.md",
+  "operation": "work-change",
+  "status": "accepted",
+  "received_at": "<time>",
+  "result": {
+    "work": {
+      "item_id": "WI-<id1>",
+      "revision": 1,
+      "deduped": false
+    }
+  }
+}
+"
+`;
+
 exports[`知識の候補の採用・見送り・取り下げと、方針の「まだ有効」の受領記録 > knowledge-approve 1`] = `
 "{
   "schema_version": 1,

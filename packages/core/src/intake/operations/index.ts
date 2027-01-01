@@ -1,3 +1,4 @@
+import { workChange } from './work.js';
 import { z } from 'zod';
 import type { IntakeOperation } from '../operation.js';
 import { capture, correct, memoSplit, organizeRetry, organizeSkip, recordExcerpt, recordRevisit, referenceMark } from './memos.js';
@@ -18,7 +19,7 @@ export const intakeOperations = [
   gitDraftDismiss, projectCreate, conflictResolve, ideaLink, projectMerge, projectUnmerge, insightReaction, ask, clientPreferences, policyKeep,
   personDefinition, organizeRetry, projectArea, itemSteps, referenceMark, itemBlocks, dayClose, itemProgress, itemAgenda,
   itemRoundKeep, itemReferences, projectMilestones, itemMilestone, recordRevisit, itemPromise, itemDelegation,
-  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, periodNote, memoSplit, projectCurrent, candidateDecline, answerUndo, researchCancel, organizeSkip,
+  recordExcerpt, projectMetrics, metricValue, projectConcerns, research, itemOptions, goals, keywordHintDismiss, itemUnfold, itemWaitReply, itemDecisionCheck, itemQuestion, itemAnswer, itemDecisionMark, periodNote, memoSplit, projectCurrent, candidateDecline, answerUndo, researchCancel, organizeSkip, workChange,
 ] as const;
 export type RegisteredIntakeOperation = (typeof intakeOperations)[number];
 export type IntakeOperationName = RegisteredIntakeOperation['operation'];

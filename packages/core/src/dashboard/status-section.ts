@@ -1,3 +1,4 @@
+import { readWorkRefusal } from '../work/refusals.js';
 import { autoRetryDue,autoRetryPlanned,ORGANIZE_AUTO_RETRY_HOURS,pendingOrganizeRetries,readOrganizeRetries } from '../organize-retries.js';
 import { readOrganizeSkipState } from '../organize-skips.js';
 import { hash } from '../storage.js';
@@ -27,9 +28,10 @@ export async function receiptStatus(config:HubConfig,vault:Vault,{clock,acks,rec
  const refusals=new Map<string,{file_hash:string;updated_at:string}>();
  for(const path of await vault.files('90_system/intake-errors'))if(path.endsWith('.json'))try{const e=intakeErrorSchema.parse(JSON.parse((await vault.read(path))!));if(isIntakeRefusal(e))refusals.set(e.path,e);}catch{/* 不正な記録は「失敗と競合」に示す。 */}
  for(const path of await intakePaths(vault)){
-  const ack=acksByPath.get(path),refusal=ack?undefined:refusals.get(path);let changed=false,refused=false;
+  const ack=acksByPath.get(path),work=ack?undefined:await readWorkRefusal(vault,path).catch(()=>undefined);
+  const refusal=ack?undefined:work?{file_hash:work.request_hash,updated_at:work.updated_at}:refusals.get(path);let changed=false,refused=false;
   if(ack||refusal)try{const bytes=await vault.readBytes(path,config.capture.maxInputChars*4+8192),current=bytes?hash(decodeIntake(bytes)):undefined;changed=!!ack&&current!==ack.request_hash;refused=!!refusal&&current===refusal.file_hash;}catch{changed=!!ack;}
-  intakeRows.push({row:`- [${plain(path.slice(6,-3))}](${path}): ${ack?changed?'内容変更・旧内容の受領（現在のファイルは未受理）':'Mac mini受領済み':refused?'断った依頼（理由はアプリの依頼の結果で確認できます）':'受付待ち（同期と受付の完了は未確認）'}${ack&&'path'in ack.result?' / ['+ack.result.inputId+']('+ack.result.path+')':''}`,routine:(!!ack&&!changed)||refused,at:ack?Date.parse(ack.received_at):refused?Date.parse(refusal!.updated_at):0});
+  intakeRows.push({row:`- [${plain(path.slice(6,-3))}](${path}): ${ack?changed?'内容変更・旧内容の受領（現在のファイルは未受理）':'Mac mini受領済み':refused&&work?'比較用の操作を断りました。'+work.code:refused?'断った依頼（理由はアプリの依頼の結果で確認できます）':'受付待ち（同期と受付の完了は未確認）'}${ack&&'path'in ack.result?' / ['+ack.result.inputId+']('+ack.result.path+')':''}`,routine:(!!ack&&!changed)||refused,at:ack?Date.parse(ack.received_at):refused?Date.parse(refusal!.updated_at):0});
  }
  statuses.push(...recentRoutine(intakeRows,'Mac mini受領済み・断った依頼'));
  // 本人が直接追加した行動はモデルで整理しないため、整理待ちに数えない。

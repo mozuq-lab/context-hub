@@ -9,6 +9,8 @@ ContextHubはCapture、Organize、Writer、Retrieveを分けます。coreはOpen
 | Writer | スキーマ、パス、ロック、ハッシュを検証し、許可された生成物と処理記録を更新 |
 | Retrieve | 検索、プロジェクト再開、文字数制限付きのコンテキスト出力 |
 
+[本人の項目とAIの提案](work-items.md) は、本人が確定した操作を受付ごとに保存し、旧版の項目や印を読み取り専用で照合します。
+
 ## Vault
 
 ```text

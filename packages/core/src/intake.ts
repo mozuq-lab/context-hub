@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { WorkError } from './work/model.js';
+import { refuseWork,workRefused } from './work/refusals.js';
 import { readdir,lstat } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { Vault,hash,LockTimeoutError } from './storage.js';
@@ -132,6 +134,17 @@ export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<
   if(permanent){outcome.deduped++;await dropPending(item.packet.request_id,item.path,hash(item.raw));if(item.packet.operation==='capture'&&item.packet.attachment)await dropTransport(item.packet.request_id,{path:item.path,requestHash:hash(item.raw)});continue;}
   ordered.push({...item,failedAt});
  }
+ // 比較用の拒否を確定した後だけ、同じ依頼の一時的な失敗と停止回復の写しを片付ける。
+ const finishRefusal=async(id:string,path:string,requestHash:string)=>{
+  const target=`90_system/intake-errors/${hash(path)}.json`,raw=await vault.read(target);
+  if(raw){
+   let parsed:unknown;
+   try{parsed=JSON.parse(raw);}catch{/* 壊れた記録は消さずにdoctorで示す。 */}
+   const previous=intakeErrorSchema.safeParse(parsed);
+   if(previous.success&&previous.data.path===path&&previous.data.file_hash===requestHash&&previous.data.status==='error'&&!previous.data.reason)await vault.remove(target);
+  }
+  await vault.remove(pendingPath(id));
+ };
  // 未試行を先に受け付け、失敗の再試行は古い試行から順に回す。未試行どうしは、本人が操作した日時の順にする
  // （時計の進んだ端末の依頼は日時を受け付けた時刻に抑えて記録するので、まとめて届いても操作の順が残るように）。
  ordered.sort((a,b)=>Number(a.failedAt!==undefined)-Number(b.failedAt!==undefined)||(a.failedAt!==undefined&&b.failedAt!==undefined?a.failedAt-b.failedAt:0)||Number(a.recovery)-Number(b.recovery)||Date.parse(a.packet.occurred_at)-Date.parse(b.packet.occurred_at)||a.path.localeCompare(b.path));
@@ -144,6 +157,13 @@ export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<
   try{
    const claim=async()=>{
     const existing=await vault.read(ackPath(id));if(existing){const ack=intakeReceiptSchema.parse(JSON.parse(existing));if(ack.request_id!==id||ack.path!==path||ack.operation!==packet.operation||ack.request_hash!==requestHash)throw new Error('conflict');if(!options.dryRun)await vault.remove(pendingPath(id));return'done';}
+    // 比較用の拒否も受領と同じく受付IDと元の内容で照合する。拒否の確定直後に止まった場合もここで片付ける。
+    if(await workRefused(vault,id,path,requestHash)){
+     const pending=await vault.read(pendingPath(id));
+     if(pending&&pendingSchema.parse(JSON.parse(pending)).request_hash!==requestHash)throw new Error('conflict');
+     if(pending&&!options.dryRun)await finishRefusal(id,path,requestHash);
+     return'done';
+    }
     // 受付ロックを待っている間に、別の受付が理由付きで断った依頼は、片付けた添付などを探して失敗にし直さない。
     if(await refused(path,requestHash))return'done';
     const old=await vault.read(pendingPath(id));if(old){const{snapshot}=parseIntakePending(pendingPath(id),old,config.capture.maxInputChars);if(snapshot.request_hash!==requestHash)throw new Error('conflict');}
@@ -157,7 +177,17 @@ export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<
    if(attempts>=(options.limit??config.organize.maxItemsPerRun)){outcome.deferred++;continue;}attempts++;attempted=true;outcome.requestIds.push(id);
    if(options.dryRun)continue;
    const definition=findIntakeOperation(packet.operation);if(!definition)throw new Error('受付操作が不正です');
-   const result=await definition.run({config,vault,id,packet}) as IntakeReceipt['result'];
+   let result:IntakeReceipt['result'];
+   try{result=await definition.run({config,vault,id,packet}) as IntakeReceipt['result'];}
+   catch(error){
+    if(packet.operation!=='work-change'||!(error instanceof WorkError))throw error;
+    await vault.withLock(async()=>{
+     await refuseWork(vault,id,path,requestHash,error);
+     await finishRefusal(id,path,requestHash);
+    });
+    outcome.rejected++;
+    continue;
+   }
    const accepted=await vault.withLock(async()=>{
     const receipt={schema_version:1,request_id:id,request_hash:requestHash,path,operation:packet.operation,status:'accepted',received_at:new Date().toISOString(),result};
     // 受領記録を作った後は停止回復記録が要らないため、同じロック内で片付ける（間で停止しても次の受付で片付ける）。
