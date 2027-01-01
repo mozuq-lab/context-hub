@@ -1,3 +1,4 @@
+import { readActivation, publishActivation } from './activation.js';
 import { z } from 'zod';
 import { Vault, hash } from '../storage.js';
 import type { HubConfig } from '../types.js';
@@ -80,6 +81,28 @@ async function collect(config: HubConfig, vault: Vault, now: Date) {
 
 /** 世代を二つだけ保ち、ポインターを最後に差し替える。中断時は正本から再生成する。 */
 export async function refreshWorkLocked(config: HubConfig, vault: Vault, now = new Date()): Promise<WorkScreen> {
+  const change = await readActivation(vault);
+  if (change?.mode === 'paused') {
+    const restored = await recoveryScreen(vault, change.generation);
+    if (!restored || !change.generation) throw new Error('復旧できる検証済みの一覧がありません');
+    if (await vault.read(workCurrent) !== restored.raw) await vault.write(workCurrent, restored.raw);
+    await publishActivation(vault, change, restored.screen.generation);
+    return restored.screen;
+  }
+  const screen = await publishWork(config, vault, now);
+  if (change) await publishActivation(vault, change, screen.generation);
+  return screen;
+}
+
+/** 一覧の末尾が新しくても、本人操作そのものは巻き戻さない。 */
+export async function recoveryScreen(vault: Vault, generation?: string | null) {
+  for (const path of [previous, workCurrent]) {
+    const checked = await load(vault, path);
+    if (checked && (!generation || checked.screen.generation === generation)) return checked;
+  }
+}
+
+async function publishWork(config: HubConfig, vault: Vault, now: Date) {
   const view = await collect(config, vault, now);
   const current = await load(vault, workCurrent);
   if (current?.screen.generation === view.generation) return current.screen;
@@ -107,6 +130,10 @@ export async function readWorkScreen(config: HubConfig) {
   return vault.withLock(async () => {
     const current = await load(vault, workCurrent);
     const screen = current?.screen ?? (await load(vault, previous))?.screen ?? null;
+    const gate = await readActivation(vault);
+    if (gate && (gate.mode === 'paused' || gate.mode === 'staging' || gate.generation !== screen?.generation)) {
+      return { screen, updating: true };
+    }
     const latest = current ? await collect(config, vault, new Date()).catch(() => undefined) : undefined;
     return { screen, updating: !latest || latest.generation !== screen?.generation };
   });

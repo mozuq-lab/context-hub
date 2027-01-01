@@ -21,6 +21,8 @@ Commands:
   correct [options] <id> [text]        元原文を保持して最新入力を訂正
   memo                                 1つのメモに混ざった話を、話ごとに分ける。分けた話は独立したメモとして整理し、元のメモは原文のまま残す（分けている間は件数・検索・NOWでは数えない）
   work [options]                       本人の行動・問い・決定と共有した今日の選択をJSONで表示する
+  work-migrate                         本人の項目の引き継ぎを比較し、端末の確認後に切り替える
+  work-reread [options] <action>       過去の読み取りを検索（history）、再整理の事前確認（preview）、実行（run）・再開（resume）、差分を適用（apply）・切り戻し（rollback）
   item                                 NOWの次の一手・未解決を、本人の確認で完了・解決にする、誤りとして外す、または未解決へ戻す
   decisions                            決めたことの一覧:
                                        選択肢から決めた・決めたことを書いた未解決と、答え合わせの日を付けて解決にした未解決を、選んだ案・理由・見送った案・答え合わせの結果と一緒に新しい順に示す
@@ -1779,6 +1781,99 @@ Options:
   --query <text>  検索語で絞る（500文字まで）
   --candidates    未採用の候補を別に表示する
   -h, --help      display help for command
+",
+  "ctx work-migrate": "Usage: ctx work-migrate [options] [command]
+
+本人の項目の引き継ぎを比較し、端末の確認後に切り替える
+
+Options:
+  -h, --help          display help for command
+
+Commands:
+  preview             差分と対応表を読む。保存もモデル呼び出しもしない
+  status              最後に確定した切り替え状態と確認番号を表示する
+  apply [options]     差分を照合し、旧操作を止めて引き継ぎを準備する
+  activate [options]  確認した世代で新版の利用を開始する
+  pause [options]     書き込みを止め、検証済みの前の表示に戻す
+  resume [options]    本人操作から最新版を復旧して再開する
+  legacy [options]    新版での本人操作がない場合に限り従来の画面へ戻す
+  help [command]      display help for command
+",
+  "ctx work-migrate activate": "Usage: ctx work-migrate activate [options]
+
+確認した世代で新版の利用を開始する
+
+Options:
+  --confirm <plan>  本人が確認した差分の確認番号
+  --devices-ready   全端末の更新と同期、未反映の入力を確認済み
+  -h, --help        display help for command
+",
+  "ctx work-migrate apply": "Usage: ctx work-migrate apply [options]
+
+差分を照合し、旧操作を止めて引き継ぎを準備する
+
+Options:
+  --confirm <plan>  本人が確認した差分の確認番号
+  -h, --help        display help for command
+",
+  "ctx work-migrate legacy": "Usage: ctx work-migrate legacy [options]
+
+新版での本人操作がない場合に限り従来の画面へ戻す
+
+Options:
+  --confirm <plan>  本人が確認した差分の確認番号
+  -h, --help        display help for command
+",
+  "ctx work-migrate pause": "Usage: ctx work-migrate pause [options]
+
+書き込みを止め、検証済みの前の表示に戻す
+
+Options:
+  --confirm <plan>  本人が確認した差分の確認番号
+  -h, --help        display help for command
+",
+  "ctx work-migrate preview": "Usage: ctx work-migrate preview [options]
+
+差分と対応表を読む。保存もモデル呼び出しもしない
+
+Options:
+  -h, --help  display help for command
+",
+  "ctx work-migrate resume": "Usage: ctx work-migrate resume [options]
+
+本人操作から最新版を復旧して再開する
+
+Options:
+  --confirm <plan>  本人が確認した差分の確認番号
+  --devices-ready   全端末の更新と同期、未反映の入力を確認済み
+  -h, --help        display help for command
+",
+  "ctx work-migrate status": "Usage: ctx work-migrate status [options]
+
+最後に確定した切り替え状態と確認番号を表示する
+
+Options:
+  -h, --help  display help for command
+",
+  "ctx work-reread": "Usage: ctx work-reread [options] <action>
+
+過去の読み取りを検索（history）、再整理の事前確認（preview）、実行（run）・再開（resume）、差分を適用（apply）・切り戻し（rollback）
+
+Options:
+  --from <day>         最初の業務日（YYYY-MM-DD）
+  --to <day>           最後の業務日（YYYY-MM-DD）
+  --project <id>       本人が指定したプロジェクトID。所属未定は _unassigned
+  --purpose <purpose>  対象用途（memo）
+  --rules <version>    規則版（1）
+  --mode <mode>        既存の読み取りで再集計（recount）またはモデルで再抽出（extract） (choices:
+                       "recount", "extract")
+  --query <text>       過去の読み取りから検索する文
+  --check <hash>       直前の確認結果。実行・再開、適用、切り戻しごとに異なる
+  --confirm            本人が対象と操作を確認した
+  --allow-paid         再抽出のモデル送信と費用を許可する
+  --unit-yen <amount>  モデル1回あたりの見積額（円）。実モデルでは必須
+  --limit <n>          1回に処理する件数の上限
+  -h, --help           display help for command
 ",
 }
 `;

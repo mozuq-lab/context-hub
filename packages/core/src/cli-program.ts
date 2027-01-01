@@ -1,10 +1,14 @@
 import { Command } from 'commander';
 import { loadConfig } from './config.js';
+import { Vault } from './storage.js';
+import { assertLegacyWritable, undoChangesItem } from './work/legacy-guard.js';
 import type { LoadConfig, RegisterCommand } from './cli-shared.js';
 import { registerInit, registerAdd, registerCorrect } from './commands/capture.js';
 import { registerProject } from './commands/project.js';
 import { registerGoal } from './commands/goals.js';
 import { registerWork } from './commands/work.js';
+import { registerMigration } from './commands/migration.js';
+import { registerReread } from './commands/reread.js';
 import { registerItem } from './commands/item.js';
 import { registerHistory, registerReferences, registerReference } from './commands/references.js';
 import { registerRevisit } from './commands/revisits.js';
@@ -29,7 +33,7 @@ import { registerPolicies, registerPolicy, registerRetire, registerCandidates, r
  * 並びを変えると`--help`の文面が変わる（test/cli-help.test.tsのスナップショットで確かめる）。
  */
 const commands: RegisterCommand[] = [
-  registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerMemo, registerWork, registerItem, registerDecisions,
+  registerInit, registerAdd, registerProject, registerGoal, registerCorrect, registerMemo, registerWork, registerMigration, registerReread, registerItem, registerDecisions,
   registerHistory, registerReferences, registerReference, registerRevisit, registerExcerpt, registerGit, registerPerson, registerIdea,
   registerSomeday, registerWeeklyReview, registerFlow, registerDay, registerPeriod, registerConflict,
   registerOrganize, registerFind, registerTags, registerLinks, registerAsk, registerResearch, registerResearchCancel, registerRetryOrganize, registerSkipOrganize, registerIngest, registerAppServer, registerIntake, registerDigest, registerDashboard, registerSynthesize, registerCycle,
@@ -38,13 +42,42 @@ const commands: RegisterCommand[] = [
   registerBackup, registerDoctor,
 ];
 
+/** 旧項目の変更を伴うCLIだけ、端末の受付と同じロックで切り替えと排他する。 */
+function legacyWrite(command: Command, args: unknown[]) {
+  const parent = command.parent?.name(), name = command.name();
+  if (parent === 'item') return !['list', 'show', 'load', 'candidates', 'delegated'].includes(name);
+  if (command.parent?.parent?.name() === 'item') return name !== 'list';
+  if (parent === 'ctx') return name === 'undo' && typeof args[0] === 'string' && undoChangesItem(args[0]);
+  if (parent === 'decisions') return name === 'mark';
+  if (parent === 'project') return name === 'merge' || name === 'unmerge';
+  if (parent === 'memo') return name === 'split' || name === 'unsplit' || name === 'keep';
+  return parent === 'day' && (name === 'close' || name === 'dismiss');
+}
+
 /** ctxのコマンド全体を組み立てる（解析・実行はcli.ts）。 */
 export function createProgram(): Command {
-  const program = new Command().name('ctx').description('Markdownを正本とする個人用AI Context Hub').version('0.1.0')
+  let guarded: Vault | undefined;
+  class HubCommand extends Command {
+    override createCommand(name?: string): Command { return new HubCommand(name); }
+    override action(fn: Parameters<Command['action']>[0]): this {
+      return super.action(async (...args: unknown[]) => {
+        if (!legacyWrite(this, args)) return fn.apply(this, args);
+        const vault = new Vault(await config());
+        await vault.withLock(async () => {
+          await assertLegacyWritable(vault);
+          // 確認した保存先のまま実行し、失敗時も必ずロックを解放する。
+          guarded = vault;
+          try { await fn.apply(this, args); } finally { guarded = undefined; }
+        }, 'intake');
+      });
+    }
+  }
+  const program = new HubCommand().name('ctx').description('Markdownを正本とする個人用AI Context Hub').version('0.1.0')
     .option('--config <path>', '設定ファイル')
     .option('--vault <path>', '明示的な保存先')
     .option('--state <path>', 'Vault外のローカル状態');
   const config: LoadConfig = async (overrides = {}) => {
+    if (guarded) return guarded.config;
     const opts = program.opts();
     return loadConfig(opts.config, { ...(opts.vault ? { vaultPath: opts.vault } : {}), ...(opts.state ? { statePath: opts.state } : {}), ...overrides });
   };

@@ -143,6 +143,7 @@ export async function captureLocked(config: HubConfig, vault: Vault, request: Ca
   if (!request.text?.trim() || request.text.length > config.capture.maxInputChars) throw new Error('本文が空か文字数上限を超えています');
   // 本人が直接追加する行動は、1行の本人の言葉にする。プロジェクトを指定しない行動は「プロジェクト未定」の一覧に載る。
   if (request.kind === 'action') {
+    await (await import('./work/legacy-guard.js')).assertLegacyWritable(vault);
     const text = actionTextSchema.safeParse(request.text);
     if (!text.success) throw new Error(text.error.issues[0]?.message ?? '行動の文面が不正です');
     if (request.tool !== undefined) throw new Error('行動には作業ツールを指定できません');

@@ -9,14 +9,17 @@ import type { WorkItem } from './model.js';
 
 /** 旧版で書いた結論と選択肢から選んだ結論を、解決した記録のIDで引く。単に閉じただけの問いを決定にしない。 */
 export async function legacyJudgments(vault: Vault, resolutions: ItemResolution[], options: ItemOptionsRecord[],
-  owners: Map<string, WorkItem>, problems: string[]): Promise<LegacyJudgment[]> {
+  owners: Map<string, WorkItem>, problems: string[], replacedBy?: Map<string, string>): Promise<LegacyJudgment[]> {
   const checks = await readDecisionChecks(vault), marks = await readDecisionMarks(vault);
   problems.push(...checks.problems, ...marks.problems);
   const projects = collectDecisions({ resolutions, options, marks: marks.records, checks: checks.records, day: vault.config });
   const active = new Set<string>(), superseded = new Set<string>();
   for (const { current, redecided } of projects.values()) {
     for (const d of current) active.add(d.resolution_id);
-    for (const d of redecided) superseded.add(d.resolution_id);
+    for (const d of redecided) {
+      superseded.add(d.resolution_id);
+      if (d.redecided) replacedBy?.set(d.resolution_id, d.redecided.resolution_id);
+    }
   }
   const chosen = decisionsByResolution(options, resolutions), checked = latestDecisionChecks(checks.records);
   const included = new Set(marks.records.filter(m => m.action === 'include').map(m => m.resolution));

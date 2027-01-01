@@ -131,3 +131,5 @@ export { readWork, workByLegacyKey, relatedDecisions, type WorkData } from './wo
 export { refreshWork, readWorkScreen } from './work/publication.js';
 export { readPublicWork, type WorkQuery } from './work/public.js';
 export { selectWork, type WorkView } from './work/views.js';
+export { previewMigration, migrateWork } from './work/migration.js';
+export { readActivation } from './work/activation.js';

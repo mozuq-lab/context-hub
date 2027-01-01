@@ -34,6 +34,7 @@ export function buildWorkView(config: HubConfig, data: WorkData, now = new Date(
     candidates: data.candidates, changes: data.changes, replies: data.replies, series: data.series, decisions: data.decisions,
     active_decision_ids: [...data.activeDecisions.map(d => d.decision_id), ...active], corrections: data.corrections,
     judgments, tracked, problems, history, confirm,
+    ...(data.past ? { past_candidate_ids: data.candidates.filter(c => data.past!.includes(c.candidate_id)).map(c => c.candidate_id) } : {}),
   });
   return { ...content, generation: hash(JSON.stringify(content)), generated_at: now.toISOString() };
 }

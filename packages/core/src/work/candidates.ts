@@ -5,11 +5,14 @@ import { sourceParts } from '../extraction.js';
 import { proposalFoldKey } from '../item-folds.js';
 import { activeResolutions, itemKey, readItemResolutions, UNASSIGNED_SCOPE } from '../item-resolutions.js';
 import { readMemoSplitState, splitSuccessors, type MemoSplitState } from '../memo-splits.js';
+import { mergeTargets, readProjects } from '../projects.js';
+import { withTopicProjects } from '../topic-projects.js';
 import { hash, Vault } from '../storage.js';
 import { unassignedSuggestion } from '../topic-preservation.js';
 import type { ExtractionSegment, HubConfig } from '../types.js';
 import { readReceipts } from '../views.js';
 import type { Candidate, Reply } from './model.js';
+import { readGeneration, readingBasis, type Readings } from './reread-store.js';
 
 type Evidence = Pick<Candidate, 'source_ref' | 'quote' | 'kind'>;
 
@@ -110,7 +113,7 @@ function comparison(previous: Evidence, chain: EffectiveInput['chain'], text: st
 }
 
 /** 本人の回答を変えず、有効な版だけから提案と「読み取りの変更」を作る。旧一覧の件数上限には依存しない。 */
-export async function readCandidates(config: HubConfig, replies: Reply[]): Promise<{ candidates: Candidate[]; changes: Candidate[] }> {
+export async function readCandidates(config: HubConfig, replies: Reply[], proposed?: Readings): Promise<{ candidates: Candidate[]; changes: Candidate[] }> {
   const candidates: Candidate[] = [], changes: Candidate[] = [];
   const vault = new Vault(config), units = await readEffectiveInputs(config), splits = await readMemoSplitState(vault);
   const handled = await handledRows(vault, units, splits);
@@ -127,9 +130,19 @@ export async function readCandidates(config: HubConfig, replies: Reply[]): Promi
       byInput.get(id)!.push(reply);
     }
   }
-  for (const { chain, receipt, topics, pendingCorrection, referenceOnly } of units) {
+  const readings = proposed ?? (await readGeneration(vault)).readings;
+  const projects = readings.size ? await readProjects(config) : [], targets = mergeTargets(projects);
+  for (const unit of units) {
+    const { chain, pendingCorrection, referenceOnly } = unit;
     const { root, latest } = chain;
-    const segments = receipt?.result?.segments;
+    let segments = unit.receipt?.result?.segments, topics = unit.topics;
+    // 本人が適用した別世代も、既存の所属・見送り・採用・訂正の判定を通す。
+    const reading = readings.get(root.id);
+    if (reading && unit.receipt?.result && reading.revision === latest.id && reading.basis === readingBasis(unit)) {
+      segments = reading.segments;
+      const receipt = { ...unit.receipt, result: { ...unit.receipt.result, segments } };
+      topics = withTopicProjects({ ...unit, receipt }, projects, targets, new Set(), []).topics;
+    }
     if (!segments?.length || !topics || pendingCorrection || referenceOnly || root.kind === 'action') continue;
     const text = latest.text.replace(/\r\n?/g, '\n'), points = [...text];
     const history = byInput.get(root.id) ?? [];
