@@ -674,3 +674,41 @@ test('作業要約に取り組んだ項目を添えると、確かめた項目�
   const oldId = /保存しました: (REQ-[a-f0-9]{32})/.exec(old.text)![1]!;
   expect(JSON.parse((await readFile(join(config.vaultPath, 'Input', `${oldId}.md`), 'utf8')).split('\n')[1]!).worked_items).toBeUndefined();
 });
+
+test('T17 引き継いだ本人項目をHOME・NOW・CLI・MCPで照合し、補足や結論は本人画面だけに残す', async () => {
+  const { root, config, configPath } = await setup();
+  const client = await connect(config, { roots: [join(root, 'repo')] });
+  const base = { source: 'cli', occurredAt: new Date().toISOString(), project: 'context-hub' };
+  await capture(config, { ...base, kind: 'action', text: '印刷する' });
+  await capture(config, { ...base, kind: 'action', text: '会場はどこにするか', meta: { action_section: 'open' } });
+  await capture(config, { ...base, text: '掲示を終えた' });
+  const vault = new Vault(config);
+  const rows = (await readNowItems(vault, base.project))!.items;
+  await setItemWait(config, { source: 'cli', projectId: base.project, itemKey: rows.find(i => i.section === 'next')!.key,
+    waiting: { since: todayIn(config), who: '架空の連絡先' } });
+  await setItemResolution(config, { source: 'cli', projectId: base.project, itemKey: rows.find(i => i.section === 'open')!.key,
+    action: 'resolve', decision: { decided: '青い会議室', reason: '非公開の検討理由' } });
+  await rebuildDashboard(config);
+  const { previewMigration, migrateWork, readWorkScreen } = await import('@context-hub/core');
+  const { plan } = await previewMigration(config);
+  await migrateWork(config, 'apply', plan);
+  const gate = await migrateWork(config, 'activate', plan, true);
+  const screen = (await readWorkScreen(config)).screen!;
+  const current = JSON.parse((await vault.read('90_system/work/current.json'))!);
+  const result = await call(client, 'contexthub_work', {});
+  expect(result.isError).toBe(false);
+  const data = JSON.parse(result.text);
+  expect(data).toEqual(JSON.parse(await cli(configPath, ['work'])));
+  expect(data).toMatchObject({ generation: gate.generation, updating: false, counts: { tasks: 1, questions: 0, decisions: 1 } });
+  expect(data.counts).toEqual(screen.summary.counts);
+  expect(screen.view.decisions).toHaveLength(1);
+  expect(screen.view.judgments).toHaveLength(0);
+  for (const ref of [current.home, current.now[base.project]]) {
+    const body = await vault.read(ref.path);
+    for (const key of [gate.generation, ...screen.summary.item_ids, ...screen.summary.decision_ids]) expect(body).toContain(key);
+  }
+  for (const word of ['架空の連絡先', '青い会議室', '非公開の検討理由']) {
+    expect(JSON.stringify(screen)).toContain(word);
+    expect(result.text).not.toContain(word);
+  }
+}, 60000);

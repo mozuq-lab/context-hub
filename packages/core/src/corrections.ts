@@ -86,6 +86,8 @@ export async function correctInput(config: HubConfig, targetId: string, request:
     const chain = chains.find(c => [c.root,...c.revisions].some(i => i.id === targetId));
     if (!chain) throw new CorrectionTargetError({code:'missing-correction-target'});
     if (chain.latest.id !== targetId) throw new CorrectionTargetError({code:'stale-correction-target',latest_input_id:chain.latest.id});
+    // 訂正済みの行動も、指定された版ではなく起点で判定する。
+    if (chain.root.kind === 'action') await (await import('./work/legacy-guard.js')).assertLegacyWritable(vault);
     // 話ごとに分けている間は、元のメモを直しても分けたメモに反映されないので断る（分けるのをやめたメモも同じ）。
     if (hiddenBySplit(await readMemoSplitState(vault), chain.root)) throw new CorrectionRefusedError('memo-split', 'このメモは話ごとに分けています。分けたメモの方を直すか、分けるのをやめてから直してください');
     // 行動の文面を直すときも、行動と同じく1行・200文字以内にする（元の文面は元の入力に残る）。

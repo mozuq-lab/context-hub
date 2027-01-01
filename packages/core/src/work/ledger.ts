@@ -1,3 +1,4 @@
+import { readActivation, readMigration, type MigrationBase } from './activation.js';
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { hash, type Vault } from '../storage.js';
@@ -24,6 +25,7 @@ const commitSchema = z.object({
 }).strict();
 export type WorkCommit = z.infer<typeof commitSchema>;
 export interface Ledger {
+  base?: MigrationBase;
   state: WorkState;
   requests: Map<string, WorkCommit>;
   history: WorkCommit[];
@@ -39,7 +41,9 @@ function update<T>(all: T[], changes: T[], key: (row: T) => string) {
 }
 
 /** 時計・同期順に依存しない。欠けた操作や同じ順番の別の操作を読み飛ばして次の版を作らない。 */
-export async function readLedger(vault: Vault): Promise<Ledger> {
+export async function readLedger(vault: Vault, original = false): Promise<Ledger> {
+  const change = original ? undefined : await readActivation(vault);
+  const base = change && change.mode !== 'legacy' ? await readMigration(vault, change.plan) : undefined;
   const state = emptyState(), history: WorkCommit[] = [], requests = new Map<string, WorkCommit>();
   let head: string | null = null;
   const entries: { record: WorkCommit; fingerprint: string }[] = [];
@@ -51,12 +55,19 @@ export async function readLedger(vault: Vault): Promise<Ledger> {
     if (file !== path(record.request_id)) throw new Error('本人操作の記録のパスが一致しません');
     entries.push({ record, fingerprint: hash(raw) });
   }
+  // 変換に使った末尾が含まれていることを確認してから、以後の本人操作を順に再生する。
+  if (base) {
+    entries.sort((a, b) => a.record.sequence - b.record.sequence);
+    if ((base.sequence === 0 ? null : entries[base.sequence - 1]?.fingerprint) !== base.head) throw new Error('移行前の本人操作が揃っていません');
+    Object.assign(state, structuredClone(base.state));
+  }
   for (const { record: r, fingerprint } of entries.sort((a, b) => a.record.sequence - b.record.sequence)) {
     if (r.previous !== head || r.sequence !== requests.size + 1) throw new Error('本人操作の順序を確認できません');
     head = fingerprint;
     requests.set(r.request_id, r);
     if (r.result.deduped) continue;
     history.push(r);
+    if (base && r.sequence <= base.sequence) continue;
     update(state.items, r.items, i => i.item_id);
     update(state.replies, r.replies, i => i.candidate.candidate_id);
     update(state.decisions, r.decisions, i => i.decision_id);
@@ -81,7 +92,7 @@ export async function readLedger(vault: Vault): Promise<Ledger> {
   }
   const ids = new Set(state.items.map(i => i.item_id));
   if (state.picks.some(p => !ids.has(p.item_id))) throw new Error('選択した項目を照合できません');
-  return { state, history, requests, head };
+  return { state, history, requests, head, base };
 }
 
 function changed<T>(before: T[], after: T[], key: (v: T) => string) {

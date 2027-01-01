@@ -1,3 +1,4 @@
+import { guardLegacyIntake } from './work/legacy-guard.js';
 import { z } from 'zod';
 import { WorkError } from './work/model.js';
 import { refuseWork,workRefused } from './work/refusals.js';
@@ -178,7 +179,7 @@ export async function ingest(config:HubConfig,options:IngestOptions={}):Promise<
    if(options.dryRun)continue;
    const definition=findIntakeOperation(packet.operation);if(!definition)throw new Error('受付操作が不正です');
    let result:IntakeReceipt['result'];
-   try{result=await definition.run({config,vault,id,packet}) as IntakeReceipt['result'];}
+   try{await guardLegacyIntake(vault,packet);result=await definition.run({config,vault,id,packet}) as IntakeReceipt['result'];}
    catch(error){
     if(packet.operation!=='work-change'||!(error instanceof WorkError))throw error;
     await vault.withLock(async()=>{

@@ -10,7 +10,7 @@ import type { WorkItem } from './model.js';
 type Source = WorkItem['sources'][number];
 
 /** 旧版では引用位置がない。本文中で一意に見つかるときだけ範囲を絞り、ほかは原文全体への参照として残す。 */
-function source(root: Input, version: Input, quote?: string): Source {
+export function legacySource(root: Input, version: Input, quote?: string): Source {
   const text = version.text.replace(/\r\n?/g, '\n'), at = quote ? text.indexOf(quote) : -1;
   if (quote && at >= 0 && at === text.lastIndexOf(quote)) {
     const start = [...text.slice(0, at)].length;
@@ -66,8 +66,8 @@ export function legacyActions(chains: CorrectionChain[], scopes: string[], merge
       if (previous) {
         // 引き取り後の訂正で採用時の判断を置き換えない。
         const original = [previous.root, ...previous.revisions].filter(i => Date.parse(i.received_at) <= Date.parse(first.root.received_at)).at(-1) ?? previous.root;
-        sources.push(source(previous.root, original, from.text));
-        if (original.id !== previous.latest.id) sources.push(source(previous.root, previous.latest, from.text));
+        sources.push(legacySource(previous.root, original, from.text));
+        if (original.id !== previous.latest.id) sources.push(legacySource(previous.root, previous.latest, from.text));
       } else problems.push('引き取り元の原文が見つかりません。' + from.input_id);
     }
     const path: string[] = [];
@@ -85,7 +85,7 @@ export function legacyActions(chains: CorrectionChain[], scopes: string[], merge
         keys.add(itemKey(target, section, root.id, version.text));
         for (const w of former) keys.add(itemKey(w.into, section, root.id, version.text));
       }
-      sources.push(source(root, latest));
+      sources.push(legacySource(root, latest));
       const move = next.get(root.id);
       if (!move) break;
       current = move;

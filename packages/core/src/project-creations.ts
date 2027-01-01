@@ -79,6 +79,8 @@ export async function createProject(config: HubConfig, request: ProjectCreateReq
   const actionHash = action === undefined ? undefined : hash(JSON.stringify([action.text, action.from?.inputId ?? null, action.from?.text ?? null, action.from?.key ?? null]));
   const vault = new Vault(config), path = `10_projects/${r.projectId}/project.md`, content = definition(r.projectId, fields);
   return vault.withLock(async () => {
+    // 行動と一緒に届いた作成を断るときは、プロジェクトや最初のメモだけを先に残さない。
+    if (action) await (await import('./work/legacy-guard.js')).assertLegacyWritable(vault);
     const creations = await readProjectCreations(vault), projects = await readProjects(config);
     let record = r.sourceEventId ? creations.find(c => c.source === r.source && c.source_event_id === r.sourceEventId) : undefined;
     const deduped = record !== undefined;

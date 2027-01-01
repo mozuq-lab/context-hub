@@ -7,6 +7,7 @@ export const inputId = z.string().regex(/^IN-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const itemId = z.string().regex(/^WI-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const decisionId = z.string().regex(/^WD-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const seriesId = z.string().regex(/^WS-[0-9A-HJKMNP-TV-Z]{26}$/);
+export const legacyResolutionId = z.string().regex(/^RES-[0-9A-HJKMNP-TV-Z]{26}$/);
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const candidateId = z.string().regex(/^CA-[a-f0-9]{64}$/);
 export const revision = z.number().int().min(1);
@@ -36,12 +37,15 @@ export const itemSchema = z.object({
   due: scheduleDateSchema.optional(), repeat: scheduleRepeatSchema.optional(), completed_dates: z.array(scheduleDateSchema).optional(),
   base_decision_id: decisionId.optional(), series_id: seriesId.optional(),
   candidate_id: candidateId.optional(), legacy: z.literal(true).optional(),
+  legacy_marks: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 export type WorkItem = z.infer<typeof itemSchema>;
 export const decisionSchema = z.object({
   decision_id: decisionId, series_id: seriesId, item_id: itemId.optional(), previous_id: decisionId.optional(),
   conclusion: line, reason: line.optional(), alternatives: z.array(line).optional(), review_on: scheduleDateSchema.optional(),
   project_id: project, sources: z.array(sourceRef), state: z.enum(['active','superseded','withdrawn']),
+  legacy_resolution_id: legacyResolutionId.optional(),
+  legacy_judgment: z.object({ resolution_id: z.string(), question: z.string(), decided_on: scheduleDateSchema }).strict().optional(),
 }).strict();
 export const seriesSchema = z.object({ series_id: seriesId, revision, head_id: decisionId.nullable() }).strict();
 export type WorkDecision = z.infer<typeof decisionSchema>;

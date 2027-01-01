@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { nextOccurrenceDue, scheduleDateSchema } from '../item-schedules.js';
 import {
-  candidateId, decisionId, inputId, itemId, line, newDecisionId, newItemId, newSeriesId, project, revision, sourceRef,
+  candidateId, decisionId, inputId, itemId, legacyResolutionId, line, newDecisionId, newItemId, newSeriesId, project, revision, sourceRef,
   WorkError, type WorkDecision, type WorkItem, type WorkResult, type WorkSeries, type WorkState,
 } from './model.js';
 
@@ -19,7 +19,8 @@ export const lifecycleCommand = z.discriminatedUnion('action', [
   z.object({ action: z.literal('resume'), ...questionTarget }).strict(),
   z.object({ action: z.literal('close'), ...questionTarget }).strict(),
   z.object({ action: z.literal('decide'), ...questionTarget, ...conclusion }).strict(),
-  z.object({ action: z.literal('record_decision'), project_id: project, source_ref: sourceRef.optional(), ...conclusion }).strict(),
+  z.object({ action: z.literal('record_decision'), project_id: project, source_ref: sourceRef.optional(),
+    legacy_resolution_id: legacyResolutionId.optional(), ...conclusion }).strict(),
   z.object({ action: z.literal('reconsider'), ...decisionTarget, text: line.optional() }).strict(),
   z.object({ action: z.literal('withdraw'), ...decisionTarget, expected_item_revision: revision.optional() }).strict(),
   z.object({ action: z.literal('undo_accept'), candidate_id: candidateId, revision_id: inputId,
@@ -87,7 +88,8 @@ function decide(state: WorkState, command: DecisionCommand, item?: WorkItem, ser
     decision_id: newDecisionId(), series_id: series?.series_id ?? newSeriesId(), state: 'active',
     ...(previous && { previous_id: previous.decision_id }),
     ...(command.action === 'record_decision'
-      ? { project_id: command.project_id, sources: command.source_ref ? [command.source_ref] : [] }
+      ? { project_id: command.project_id, sources: command.source_ref ? [command.source_ref] : [],
+        ...(command.legacy_resolution_id && { legacy_resolution_id: command.legacy_resolution_id }) }
       : { item_id: item!.item_id, project_id: item!.project_id, sources: [...item!.sources] }),
     conclusion: command.conclusion, ...(command.reason && { reason: command.reason }),
     ...(command.alternatives && { alternatives: command.alternatives }), ...(command.review_on && { review_on: command.review_on }),

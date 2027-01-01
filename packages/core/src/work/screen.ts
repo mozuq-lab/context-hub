@@ -19,7 +19,7 @@ export function workMarkdown(view: WorkView, project_id?: string | null) {
   const rows = selectWork(view, { project_id, candidates: true });
   const { counts, items, decisions } = rows;
   const lines = [
-    '# ' + (project_id === undefined ? 'HOME' : 'NOW ' + (project_id ?? '所属未定')) + '（比較用・本人向け）',
+    '# ' + (project_id === undefined ? 'HOME' : 'NOW ' + (project_id ?? '所属未定')) + (view.past_candidate_ids ? '（本人向け）' : '（比較用・本人向け）'),
     '', '業務日 ' + view.day + ' / 生成日時 ' + view.generated_at, '', '世代 ' + view.generation,
     '', '端末内の選択は対象外です。AIの提案は未検証で、残件に含めません。',
     '', '## 今日（' + rows.today.length + '）',
@@ -44,7 +44,8 @@ export function workMarkdown(view: WorkView, project_id?: string | null) {
       rows.review.decisions.includes(d.decision_id) && '見直す', d.item_id, ...d.sources.map(s => s.revision)].filter(Boolean).join(' '));
   }
   lines.push('', '## AIからの提案（未検証）');
-  for (const c of rows.candidates!) lines.push('- ' + c.candidate_id + ' ' + (c.kind === 'task' ? '行動' : '問い') + ' ' +
+  const past = new Set(view.past_candidate_ids);
+  for (const c of rows.candidates!) lines.push('- ' + (past.has(c.candidate_id) ? '過去の読み取り ' : '') + c.candidate_id + ' ' + (c.kind === 'task' ? '行動' : '問い') + ' ' +
     safe(c.title ?? c.quote) + ' ' + c.source_ref.revision);
   return lines.join('\n') + '\n';
 }
