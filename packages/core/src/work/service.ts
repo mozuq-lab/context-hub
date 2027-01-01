@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { lifecycleCommand, transition } from './lifecycle.js';
 import type { HubConfig } from '../types.js';
 import { Vault, hash } from '../storage.js';
 import { readProjects, mergeTargets } from '../projects.js';
@@ -10,8 +12,8 @@ import { commitWorkLocked, markHead, readLedger, type Ledger } from './ledger.js
 import { readLegacyWork } from './legacy.js';
 import { WorkError, type WorkResult, type WorkState, type Candidate } from './model.js';
 
-export const workCommand = itemCommand;
-export const workActions = itemCommand.options.map(s => s.shape.action.value);
+export const workCommand = z.union([itemCommand, lifecycleCommand]);
+export const workActions = [...itemCommand.options, ...lifecycleCommand.options].map(s => s.shape.action.value);
 
 async function available(config: HubConfig, state: WorkState, handled: string[]) {
   const { candidates, changes } = await readCandidates(config, state.replies);
@@ -30,7 +32,9 @@ export async function readWorkLocked(config: HubConfig, vault: Vault, ledger?: L
     ...state.replies.map(r => r.candidate.source_ref)];
   const corrections = [...new Map(sources.filter(s => latest.get(s.input_id) !== s.revision)
     .map(s => [s.input_id + ':' + s.revision, { input_id: s.input_id, revision: s.revision, latest_id: latest.get(s.input_id) ?? null }])).values()];
-  return { ...state, head, history, candidates, changes, corrections, legacy,
+  const heads = new Map(state.series.map(s => [s.series_id, s.head_id]));
+  const activeDecisions = state.decisions.filter(d => d.state === 'active' && heads.get(d.series_id) === d.decision_id);
+  return { ...state, activeDecisions, head, history, candidates, changes, corrections, legacy,
     items: [...state.items, ...legacy.items], picks: [...visiblePicks(state, todayIn(config, now)), ...legacy.picks] };
 }
 
@@ -72,17 +76,28 @@ export async function applyWork(config: HubConfig, requestId: string, raw: unkno
       if (!projects.some(p => p.id === command.project_id) || mergeTargets(projects).has(command.project_id)) throw new WorkError('missing');
     }
     if ('source_ref' in command && command.source_ref) await validateSource(config, command.source_ref);
-    const { candidates, changes } = 'candidate_id' in command
+    const { candidates, changes } = 'candidate_id' in command && command.action !== 'undo_accept'
       ? await available(config, state, (await readLegacyWork(config)).handled_keys) : { candidates: [], changes: [] };
-    if (command.action === 'restore') {
+    if (command.action === 'restore' || command.action === 'undo_accept') {
       const previous = state.replies.find(r => r.candidate.candidate_id === command.candidate_id);
       if (previous) await validateSource(config, previous.candidate.source_ref);
     }
-    const result = changeItems(state, command, today, candidates, changes);
-    if (command.action === 'restore' && !result.deduped) {
+    const item = itemCommand.safeParse(command);
+    const result = item.success ? changeItems(state, item.data, today, candidates, changes)
+      : transition(state, lifecycleCommand.parse(command), today);
+    if ((command.action === 'restore' || command.action === 'undo_accept') && !result.deduped) {
       const next = await available(config, state, (await readLegacyWork(config)).handled_keys);
       if (!next.candidates.some(c => c.candidate_id === command.candidate_id)) throw new WorkError('source');
     }
     return commitWorkLocked(vault, ledger, state, requestId, requestHash, command.action, result);
   });
+}
+
+/** 過去の判断を照合する本人用の候補。担当未定同士は同じ所属と推測しない。 */
+export function relatedDecisions(data: WorkData, projectId: string | null) {
+  if (!projectId) return [];
+  return [
+    ...data.activeDecisions.filter(d => d.project_id === projectId),
+    ...data.legacy.judgments.filter(j => j.project_id === projectId && j.state === 'active' && j.conclusion),
+  ];
 }

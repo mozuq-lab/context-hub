@@ -127,4 +127,4 @@ export * from './day-start.js';
 export * from './calendar.js';
 export * from './policy-reviews.js';
 export * from './error-message.js';
-export { readWork, workByLegacyKey, type WorkData } from './work/service.js';
+export { readWork, workByLegacyKey, relatedDecisions, type WorkData } from './work/service.js';
