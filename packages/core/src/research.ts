@@ -460,13 +460,13 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
     // 調べる前にメモを訂正していれば訂正した本文で見分け直し、印を消していれば取り消したものとして閉じる。頼みの文が変わったときは、訂正を受け取ってからも同じだけ待つ
     // （印の後の本文を依頼にしたものだけ。印のないメモに本人が調べると選んだ（research: true）依頼は、訂正しても依頼のまま）。
     // 話ごとに分けた元のメモも見る（訂正で印を消してから分けたメモも、取り消せるように）。
-    let memoChains: Map<string, { root: { text: string; source: string; tool?: string; meta?: Record<string, string> }; latest: string; latestReceivedAt: string; corrected: boolean }> | undefined;
+    let memoChains: Map<string, { referenceOnly?: boolean; root: { text: string; source: string; tool?: string; meta?: Record<string, string> }; latest: string; latestReceivedAt: string; corrected: boolean }> | undefined;
     const memoNow = async (id: string) => {
       if (!memoChains) {
         memoChains = new Map();
         // 分けた元のメモの原文を読めないときは、これまでどおり分けていないメモだけで見る（1件のために全体を止めない）。
         const inputs = await readEffectiveInputs(config, { split: 'all' }).catch(() => readEffectiveInputs(config));
-        for (const { chain } of inputs) if (chain.root.kind === 'memo') memoChains.set(chain.root.id, { root: { text: chain.root.text, source: chain.root.source, ...(chain.root.tool !== undefined ? { tool: chain.root.tool } : {}), ...(chain.root.meta ? { meta: chain.root.meta } : {}) }, latest: chain.latest.text, latestReceivedAt: chain.latest.received_at, corrected: chain.latest.id !== chain.root.id });
+        for (const { chain, referenceOnly } of inputs) if (chain.root.kind === 'memo') memoChains.set(chain.root.id, { referenceOnly, root: { text: chain.root.text, source: chain.root.source, ...(chain.root.tool !== undefined ? { tool: chain.root.tool } : {}), ...(chain.root.meta ? { meta: chain.root.meta } : {}) }, latest: chain.latest.text, latestReceivedAt: chain.latest.received_at, corrected: chain.latest.id !== chain.root.id });
       }
       return memoChains.get(id);
     };
@@ -476,6 +476,8 @@ export async function researchPending(config: HubConfig, agent: ResearchAgent, l
       if (record.project !== null && projectIds && !projectIds.has(record.project)) { await close('project-missing'); continue; }
       if (record.attempts >= RESEARCH_MAX_ATTEMPTS) { await close('interrupted'); continue; }
       const fromMemo = record.source === 'memo' && record.source_event_id !== undefined && inputIdSchema.safeParse(record.source_event_id).success ? record.source_event_id : undefined;
+      // 猶予中や再試行の前に資料化されたメモは、元の依頼文も送らない。
+      if (fromMemo && (await memoNow(fromMemo))?.referenceOnly) { await close('cancelled'); continue; }
       if (fromMemo && record.attempts === 0) {
         if (now().getTime() - Date.parse(record.asked_at) < RESEARCH_MEMO_GRACE_MS) { result.waiting++; continue; }
         const memo = await memoNow(fromMemo);

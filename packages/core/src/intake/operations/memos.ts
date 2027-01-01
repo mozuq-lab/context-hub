@@ -38,7 +38,7 @@ const inputResult = z.object({ inputId: inputIdSchema, path: z.string(), receive
 // researchは、メモを調べてまとめるの依頼にもするか（trueは依頼にする・falseはしない・省くとメモの最初の印（「調べて:」など）で見分ける。メモだけ）。
 export const capture = defineOperation({
   operation: 'capture',
-  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), firmness: dueFirmnessSchema.optional(), done: z.literal(true).optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), attachment: attachmentRequestSchema.optional(), worked_items: workedItemsSchema.optional(), about_item: itemKeySchema.optional(), research: z.boolean().optional(), text: z.string() }).strict()
+  request: z.object({ ...requestBase, operation: z.literal('capture'), kind: z.enum(['memo', 'work-summary', 'action']), project: projectIdSchema.optional(), tool: z.string().max(100).optional(), meta: z.record(z.string().max(100), z.string().max(2000)).optional(), happened_on: calendarDateSchema.optional(), continues: inputIdSchema.optional(), effort: itemEffortSchema.optional(), contexts: contextTagsSchema.optional(), due: scheduleDateSchema.optional(), repeat: repeatRuleSchema.nullable().optional(), firmness: dueFirmnessSchema.optional(), done: z.literal(true).optional(), reference: z.literal(true).optional(), reference_title: referenceTitleSchema.optional(), reference_only: z.literal(true).optional(), attachment: attachmentRequestSchema.optional(), worked_items: workedItemsSchema.optional(), about_item: itemKeySchema.optional(), research: z.boolean().optional(), text: z.string() }).strict()
     .refine(v => v.about_item === undefined || (v.kind === 'memo' && v.continues === undefined), '項目について書けるのはメモだけで、前のメモの続きとは一緒に使えません')
     .refine(v => v.kind !== 'action' || v.continues === undefined, '行動には前のメモを指定できません')
     .refine(v => v.kind !== 'action' || v.meta?.[ACTION_SECTION_KEY] === undefined || v.project !== undefined, '問い（未解決）はプロジェクトを指定して追加してください')
@@ -48,6 +48,7 @@ export const capture = defineOperation({
     .refine(v => v.firmness === undefined || v.due !== undefined, '必ず・目安には期日が必要です')
     .refine(v => v.done === undefined || (v.kind === 'action' && actionDoneProblem(v) === undefined), '済んだことにできるのは、AIが挙げた「提案」の行だけです（目安・札・期日とは一緒に使えません）')
     .refine(v => v.kind !== 'action' || v.reference === undefined, '行動は資料として保存できません')
+    .refine(v => !v.reference_only || (v.kind === 'memo' && v.reference === true && !v.attachment && !v.continues && !v.about_item && !v.meta), '資料専用の保存は新しいメモだけです')
     .refine(v => v.reference_title === undefined || v.reference === true, '資料の名前は資料として保存するときだけ付けられます')
     .refine(v => v.attachment === undefined || (v.kind === 'memo' && v.reference === true), 'ファイルはメモに添え、資料として保存します')
     .refine(v => v.research === undefined || v.kind === 'memo', '調べものを頼めるのはメモだけです')

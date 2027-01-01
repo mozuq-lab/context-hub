@@ -132,6 +132,28 @@ test('旧版の作業要約や生成元不明の原文にひも付く下書き�
   expect(await draft()).toBeUndefined();
 });
 
+test('旧版の下書きでも、本人が資料にしたメモは棚から外した後も根拠に戻さない', async () => {
+  const { config, vault, read, draft } = await fixture();
+  const id = 'IN-' + '1'.repeat(26), date = at(-1).toISOString();
+  await vault.create(`00_inbox/${date.slice(0, 10)}_${id}.md`, markdown({
+    schema_version: 1, id, source_event_id: id, project: 'hub', occurred_at: date, received_at: date,
+    kind: 'memo', source: 'cli', origin: 'user-note',
+  }, '会場を下見した'));
+  await read();
+  const created = at(-0.5).toISOString();
+  await vault.write(currentDraftsPath, JSON.stringify({
+    schema_version: 1, attempt: { at: created, status: 'done' },
+    drafts: [{ project_id: 'hub', created_at: created, until: date, basis: hash('旧版'),
+      lines: [{ text: '下見をした', sources: [{ input_id: id, latest_id: id }] }] }],
+  }));
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: '案内を作る', occurredAt: at(-0.1).toISOString() });
+  expect(await draft()).toBeDefined();
+  for (const action of ['add', 'remove'] as const) {
+    await setReferenceMark(config, { source: 'cli', inputId: id, action });
+    expect(await draft()).toBeUndefined();
+  }
+});
+
 test('生成元を記録する前のアプリでも、対象外のメモを除いてから直近10件を選ぶ', async () => {
   const { config, read } = await fixture();
   await capture(config, { ...app, kind: 'memo', text: '手順を書いた', project: 'hub', occurredAt: at(-1).toISOString() });

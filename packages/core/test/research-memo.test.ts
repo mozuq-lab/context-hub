@@ -266,6 +266,17 @@ describe('調べる前の待ちと確かめ直し', () => {
     expect(agent.calls.map(call => payload(call.prompt).question).sort()).toEqual(['NASの静音化とファンの交換', '庭の水やり']);
   });
 
+  test('待機中に資料にしたら、棚から外した後でも調べものに送らない', async () => {
+    const { config, vault, memo } = await fixture();
+    const { setReferenceMark } = await import('../src/reference-marks.js');
+    const saved = await memo('調べて: 展示方法');
+    for (const action of ['add','remove'] as const) await setReferenceMark(config, { inputId: saved.inputId, source: 'cli', action });
+    const agent = new Recorder();
+    await researchPending(config, agent, new LlmRecorder(), { now: new Date(Date.now() + 16 * 60 * 1000) });
+    expect(agent.calls).toHaveLength(0);
+    expect((await readResearchRecords(vault)).records[0]).toMatchObject({ status: 'failed', error: 'cancelled' });
+  });
+
   test('アプリで書いたメモも、訂正で印を消せば取り消す', async () => {
     const { config, vault, memo } = await fixture();
     const saved = await memo('調べて: UPSの選び方', { source: 'context-hub-client/00000000-0000-4000-8000-000000000002', tool: 'context-hub-client' });

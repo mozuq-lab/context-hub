@@ -166,6 +166,53 @@ test('見つからない作業フォルダーの対応は外して警告し、�
   }
 });
 
+test('週報は作業フォルダーから主担当を補わず資料として1件保存し、本体で検索できる', async () => {
+  const { root, config } = await setup();
+  await rebuildDashboard(config);
+  const client = await connect(config, { roots: [join(root, 'repo')], name: 'codex-mcp-client' });
+  const day = todayIn(config), body = '週報：海辺の観測所。港・灯台・浜・河口・公園を比較。\n次は観測日を決める？';
+  const saved = await call(client, 'contexthub_save_reference', { text: body, title: '観測所の週報', happened_on: day });
+  expect(saved.isError, saved.text).toBe(false);
+  expect(saved.text).toContain('端末保存済み（Mini未受領）');
+  const id = /REQ-[a-f0-9]{32}/.exec(saved.text)?.[0];
+  expect(await readdir(join(config.vaultPath, 'Input'))).toEqual([`${id}.md`]);
+  const raw = await readFile(join(config.vaultPath, 'Input', `${id}.md`), 'utf8');
+  const meta = JSON.parse(raw.split('\n')[1]!);
+  expect(meta).toMatchObject({ request_id: id, operation: 'capture', source: 'mac-agent', tool: 'codex', kind: 'memo',
+    reference: true, reference_only: true, reference_title: '観測所の週報', happened_on: day });
+  expect(meta).not.toHaveProperty('project');
+  await settle(config);
+  expect(await ingest(config)).toMatchObject({ accepted: 1, rejected: 0 });
+  expect(await readInputs(config)).toMatchObject([{ kind: 'memo', text: body, tool: 'codex' }]);
+  expect((await call(client, 'contexthub_find', { query: '海辺の観測所' })).text).toContain('海辺の観測所');
+  const another = await call(client, 'contexthub_save_reference', { text: '比較表', project: 'side-work', tool: 'claude-code' });
+  expect(another.isError, another.text).toBe(false);
+  await settle(config);
+  expect((await ingest(config)).accepted).toBe(1);
+  expect((await readInputs(config)).find(i => i.text === '比較表')).toMatchObject({ project: 'side-work', tool: 'claude-code' });
+});
+
+test('資料専用の受付がない・依頼の形が違う・秘密情報を含むときは、別の操作で保存しない', async () => {
+  const { config } = await setup(), client = await connect(config), vault = new Vault(config);
+  const save = (args: Record<string, unknown>) => call(client, 'contexthub_save_reference', { text: '比較レポート', ...args });
+  await vault.write('90_system/intake-features.json', JSON.stringify({ schema_version: 1, operations: ['capture'], references: { title_max_chars: 100 } }));
+  expect((await save({})).text).toContain('対応していません');
+  await rebuildDashboard(config);
+  for (const args of [{ text: '  ' }, { text: 'あ'.repeat(config.capture.maxInputChars + 1) }, { title: '二\n行' }, { title: '長'.repeat(101) },
+    { project: 'missing' }, { happened_on: '2026-02-30' }, { attachment: {} }, { research: true }, { kind: 'action' }, { items: [] }, { input_id: '更新先' },
+    { text: '暗証番号は1234' }, { title: '暗証番号は1234' }]) {
+    const result = await save(args);
+    expect(result.isError).toBe(true);
+    expect(result.text).not.toContain('1234');
+  }
+  expect((await call(client, 'contexthub_save_work_summary', { text: '比較', reference: true })).isError).toBe(true);
+  await vault.remove('90_system/privacy/patterns.json');
+  expect((await save({})).isError).toBe(true);
+  await vault.write('90_system/privacy/patterns.json', JSON.stringify({ schema_version: 1, redact_secrets: true, patterns: [{ label: '例', pattern: '配布しない例' }] }));
+  expect((await save({ text: '配布しない例' })).text).toContain('秘密情報');
+  expect(await vault.files('Input')).toEqual([]);
+});
+
 test('作業要約の保存はInputにREQを作り、本体のingestが受理する', async () => {
   const { root, config } = await setup();
   const client = await connect(config, { roots: [join(root, 'repo')], name: 'claude-code', server: { now: () => new Date('2026-11-22T10:00:00Z') } });
@@ -497,9 +544,9 @@ test('任された項目について本人に聞くと受付ファイルを作�
 test('ツールの一覧は読取と書込を区別し、本人操作を出さない', async () => {
   const { config } = await setup();
   const { tools } = await (await connect(config)).listTools();
-  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_decisions', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_period', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_work_summary', 'contexthub_today']);
+  expect(tools.map(t => t.name).sort()).toEqual(['contexthub_ask_owner', 'contexthub_context', 'contexthub_day', 'contexthub_decisions', 'contexthub_delegated', 'contexthub_find', 'contexthub_item', 'contexthub_links', 'contexthub_pending', 'contexthub_period', 'contexthub_policies', 'contexthub_resume', 'contexthub_save_reference', 'contexthub_save_work_summary', 'contexthub_today']);
   for (const tool of tools) {
-    const write = ['contexthub_save_work_summary', 'contexthub_ask_owner'].includes(tool.name);
+    const write = ['contexthub_save_reference', 'contexthub_save_work_summary', 'contexthub_ask_owner'].includes(tool.name);
     expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);
     expect(tool.annotations?.destructiveHint, tool.name).toBe(false);
   }

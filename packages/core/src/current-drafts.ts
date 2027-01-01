@@ -107,7 +107,7 @@ export function shownCurrentDraft(state: CurrentDraftState | undefined, projects
   if (!draft || lastWrittenAt(currents, projects, projectId) >= Date.parse(draft.created_at)) return undefined;
   if (mine.some(u => u.chain.root.kind === 'work-summary' && Date.parse(u.chain.root.occurred_at) >= Date.parse(draft.until))) return undefined;
   // 生成元の欄がない旧版の原文は、保存済みの下書きの表示に限り、以前と同じく根拠のIDで照合する。
-  const latest = new Map(mine.filter(u => isPersonalMemo(u) || (u.chain.root.authorship === undefined && !u.pendingCorrection))
+  const latest = new Map(mine.filter(u => isPersonalMemo(u) || (!u.referenceOnly && u.chain.root.authorship === undefined && !u.pendingCorrection))
     .map(u => [u.chain.root.id, u.chain.latest.id]));
   const lines = draft.lines.filter(l => l.sources.every(s => latest.get(s.input_id) === s.latest_id)).map(l => ({ text: l.text, input_ids: l.sources.map(s => s.input_id) }));
   return lines.length ? { created_at: draft.created_at, lines } : undefined;
@@ -117,8 +117,8 @@ export function currentDraftSection(draft: ShownCurrentDraft | undefined, rule: 
   return draft ? `# 現在地の下書き（AIのまとめ・未確認）\n${localDate(draft.created_at, rule)}に、メモからAIがまとめたもの。本人が書いた現在地ではありません。\n${draft.lines.map(l => `- ${nowText(l.text)} ← ${l.input_ids.map(ref).join('、')}`).join('\n')}\n\n` : '';
 }
 
-function isPersonalMemo({ chain, pendingCorrection }: EffectiveInput): boolean {
-  return chain.root.kind === 'memo' && !pendingCorrection && chainAuthorship(chain) === 'person';
+function isPersonalMemo({ chain, pendingCorrection, referenceOnly }: EffectiveInput): boolean {
+  return !referenceOnly && chain.root.kind === 'memo' && !pendingCorrection && chainAuthorship(chain) === 'person';
 }
 
 interface DraftMemo { inputId: string; latestId: string; date: string; text: string }

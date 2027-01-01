@@ -8,7 +8,7 @@ import { readProjects, mergeTargets, outcomeForPrompt } from './projects.js';
 import { candidateProjects,lifecycleOf } from './project-status.js';
 import { readEffectiveInputs, type EffectiveInput } from './effective-inputs.js';
 import { appliedReread, overlayReread, readExclusionOverlays, wrongProjectsFor, type ExclusionOverlays } from './item-rereads.js';
-import { asPersonReference, effectiveReferenceMarks, readReferenceMarks, type ReferenceMark } from './reference-marks.js';
+import { isReferenceMemo, referenceMemoIds, asPersonReference, effectiveReferenceMarks, readReferenceMarks } from './reference-marks.js';
 import type { HubConfig, LlmClient, OrganizeResult, Project } from './types.js';
 
 const candidatesSchema=z.array(z.object({id:z.string().regex(/^[a-z0-9][a-z0-9-]{1,40}$/),confidence:z.number().min(0).max(1)}).strict()).max(10);
@@ -66,7 +66,7 @@ async function previousAssociation(vault:Vault,effective:EffectiveInput,projects
 export async function associationEligible(config:HubConfig,vault:Vault,effective:EffectiveInput,projects:Project[],retryFailed=false):Promise<boolean>{
  const {chain,receipt,pendingCorrection}=effective;
  // 前回の定義一覧での関連付けで表示している間も、関連付け前の帰属候補で判定する（いまの定義での関連付けを止めない）。
- if(!candidateProjects(projects).length||chain.root.project||!receipt?.result||receipt.input_id!==chain.latest.id||pendingCorrection||(effective.previousAssociation?.baseCandidates??receipt.result.project_candidates).some(c=>c.confidence>=config.organize.projectThreshold)||receipt.project_registry_hash===projectRegistryHash(projects))return false;
+ if(effective.referenceOnly||!candidateProjects(projects).length||chain.root.project||!receipt?.result||receipt.input_id!==chain.latest.id||pendingCorrection||(effective.previousAssociation?.baseCandidates??receipt.result.project_candidates).some(c=>c.confidence>=config.organize.projectThreshold)||receipt.project_registry_hash===projectRegistryHash(projects))return false;
  const existing=await readAssociation(vault,effective,projects);
  if(existing&&!(existing.status==='failed'&&retryFailed&&existing.attempts<config.organize.maxAttempts))return false;
  // 本人が「別のプロジェクトの話」として外している間は、再関連付けをしない。外した状態で求めた関連を残すと、
@@ -85,7 +85,8 @@ export async function applyAssociations(config:HubConfig,effective:EffectiveInpu
  // 外す記録が壊れていても、検索・HOME・経緯は元の解釈で続ける（壊れた記録はNOWの作り直しとdoctorが示す）。
  let overlays:ExclusionOverlays;try{overlays=given??await readExclusionOverlays(vault);}catch{overlays={exclusions:[],wrongProjects:new Map(),rereads:new Map(),problems:[]};}
  // 資料の記録が壊れていても、ほかの記録で続ける（不正な記録はHOMEとdoctorが示す）。
- let marks:Map<string,ReferenceMark>;try{marks=effectiveReferenceMarks((await readReferenceMarks(vault)).records);}catch{marks=new Map();}
+ const { records: referenceRecords } = await readReferenceMarks(vault);
+ const marks=effectiveReferenceMarks(referenceRecords), referenceIds=referenceMemoIds(referenceRecords);
  // 外す記録は統合先のプロジェクトのものとして読むため、帰属候補も統合先へ読み替えてから比べる。
  const targets=mergeTargets(registry),registryHash=projectRegistryHash(registry);
  let index:Awaited<ReturnType<typeof associationIndex>>|undefined;
@@ -111,7 +112,8 @@ export async function applyAssociations(config:HubConfig,effective:EffectiveInpu
    withResult(r=>({...r,project_candidates:record.project_candidates}));
   }
   if(wrong.size)withResult(r=>({...r,project_candidates:r.project_candidates.filter(c=>!wrong.has(targets.get(c.id)??c.id))}));
-  if(marks.get(item.chain.root.id)?.action==='add')withResult(r=>asPersonReference(r,item.chain.root.kind));
+  if(isReferenceMemo(item.chain.root,referenceIds))unit={...unit,referenceOnly:true};
+  if(unit.referenceOnly||marks.get(item.chain.root.id)?.action==='add')withResult(r=>asPersonReference(r,item.chain.root.kind));
   result.push(unit);
  }
  return targets.size?result.map(item=>redirectMerged(item,targets)):result;

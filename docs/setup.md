@@ -27,6 +27,7 @@ Syncthingで新しいVaultを共有し、各端末は専用フォルダーで受
 |---|---|
 | examples/quickadd/context-hub.js | _ContextHub/scripts/context-hub.js |
 | scripts/submit-input.mjs | _ContextHub/scripts/submit-input.mjs |
+| packages/core/dist/secrets.js（`npm run build`で生成） | _ContextHub/scripts/secrets.mjs |
 | examples/quickadd/templates/ | _ContextHub/templates/ |
 | docs/prompts/file-input.md | _ContextHub/docs/file-input.md |
 | docs/prompts/policy-check.md | _ContextHub/docs/policy-check.md |
@@ -35,6 +36,8 @@ Syncthingで新しいVaultを共有し、各端末は専用フォルダーで受
 | examples/vault-instructions/AGENTS.md | AGENTS.md |
 | examples/vault-instructions/CLAUDE.md | CLAUDE.md |
 | examples/vault-instructions/.claude/skills/guided-capture/ | .claude/skills/guided-capture/（Claude Code用。使わなければ省略可） |
+
+AIに[資料の保存](prompts/vault-access.md#資料として保存する)を頼む場合は、本体と端末のMCPサーバーを更新し、保存スクリプトと秘密情報の検査規則（`secrets.mjs`）、利用指示も同じ版にそろえます。端末側に資料保存の許可が届くまでは、AIに保存させません。
 
 各端末のObsidianでQuickAddを登録します。[QuickAdd手順](../examples/quickadd/README.md)を参照してください。モバイルでは同期アプリの提供状況と、Obsidianから共有フォルダーへアクセスできることを自分の端末で確認します。
 

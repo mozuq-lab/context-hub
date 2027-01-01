@@ -29,7 +29,7 @@ import { modelRelations, saveItemRelationsLocked, type MemoRelation } from './it
 import { modelTitles, saveItemTitlesLocked, type ItemTitle } from './item-titles.js';
 import { readOrganizeSkipState } from './organize-skips.js';
 import { autoRetryDue, pendingOrganizeRetries, readOrganizeRetries } from './organize-retries.js';
-import { effectiveReferenceMarks, readReferenceMarks } from './reference-marks.js';
+import { effectiveReferenceMarks, readReferenceMarks, referenceMemoIds, isReferenceMemo, asPersonReference } from './reference-marks.js';
 
 export interface OrganizeOptions { limit?: number; dryRun?: boolean; retryFailed?: boolean; id?: string; /** 現在時刻（検証用）。 */ now?: Date }
 export interface OrganizeRunResult { processed: number; failed: number; skipped: number; conflicts: string[]; dryRun: boolean; inputIds: string[]; recovered?:number; reassociated?:number; /** 本人が誤りとして外した項目の入力を読み直した件数。 */ reread?:number }
@@ -143,12 +143,12 @@ export function aboutItemFor(config: HubConfig, chain: CorrectionChain): AboutIt
  * 切る位置は近くに改行があれば行の頭にそろえ、なければ文字の途中（サロゲートペア）を避けて切る。
  * 前のメモが見つからない（同期が遅れている・行動など）ときは前提なしで整理する。
  */
-export function previousMemoFor(config: HubConfig, chains: CorrectionChain[], chain: CorrectionChain): PreviousMemoRef | undefined {
+export function previousMemoFor(config: HubConfig, chains: CorrectionChain[], chain: CorrectionChain, references: ReadonlySet<string> = new Set()): PreviousMemoRef | undefined {
   if (chain.root.split_from !== undefined) return surroundingMemoFor(config, chains, chain);
   const id = chain.root.continues_input_id;
   if (id === undefined || id === chain.root.id) return undefined;
   const parent = chains.find(c => c.root.id === id);
-  if (!parent || (parent.root.kind !== 'memo' && parent.root.kind !== 'work-summary')) return undefined;
+  if (!parent || isReferenceMemo(parent.root, references) || (parent.root.kind !== 'memo' && parent.root.kind !== 'work-summary')) return undefined;
   const text = redactText(parent.latest.text, secretSettings(config)).text;
   let clipped = text;
   if (text.length > PREVIOUS_MEMO_CHARS) {
@@ -315,27 +315,33 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         if (journal && journal.input_hash !== inputHash) throw new Error(`journalと入力のハッシュが一致しません: ${input.id}`);
         if(journal && chain.revisions.length && (journal.root_input_id!==chain.root.id || journal.evidence_hash!==chain.evidenceHash || JSON.stringify(journal.evidence_ids)!==JSON.stringify([chain.root,...chain.revisions].map(i=>i.id))))throw new Error('journalと訂正根拠が一致しません');
         const registry = projectRegistryHash(projects);
-        // 本人が資料にしたメモ（整理の時点で資料棚に加えている）は、アイデアのファイルとプロジェクト案を作らない。
-        // 整理の記録にはAIの読み取りをそのまま残し、タスク・問い・提案の行は読むときに外す（外せば元に戻る）。記録を読めないときは分類のまま（doctorで示す）。
-        let reference = false; try { reference = effectiveReferenceMarks((await readReferenceMarks(vault)).records).get(chain.root.id)?.action === 'add'; } catch { reference = false; }
+        const { records } = await readReferenceMarks(vault), references = referenceMemoIds(records);
+        const reference = isReferenceMemo(chain.root, references) || effectiveReferenceMarks(records).get(chain.root.id)?.action === 'add';
         // 途中で止まった整理を再開するときも、資料にしたメモからアイデアとプロジェクト案を作らない。
         if (journal) return { chain, input, projects, registry, receipt: journal, resumed: true, policyText: '', openItems: [], excluded: noExclusions, reference };
         const receipt: Receipt = { schema_version: 1, input_id: input.id, input_hash: inputHash, status: 'organized', attempts: (byId.get(input.id)?.attempts ?? 0) + 1, organized_at: new Date().toISOString(), llm: { provider: config.organize.llm.provider, model: config.organize.llm.model ?? (config.organize.llm.provider === 'mock' ? 'mock' : 'inherited-unverified'), prompt_version: 1 }, result: null, writes: [], error: null };
         receipt.project_registry_hash=registry;
         if(chain.revisions.length)Object.assign(receipt,{root_input_id:chain.root.id,evidence_ids:[chain.root,...chain.revisions].map(i=>i.id),evidence_hash:chain.evidenceHash});
+        // 資料専用のメモはモデルへ渡さず、訂正を含めて処理済みの記録だけを残す。作業要約は従来の経路を使う。
+        if (reference && chain.root.kind === 'memo') {
+          receipt.llm = { provider: 'local', model: 'reference-only', prompt_version: 1 };
+          receipt.result = { category: 'reference', summary: '資料として保存', project_candidates: [], extracted: { current: [], next: [], open: [] }, next_action_suggestions: [], knowledge_candidate: null, new_project_hint: null };
+          return { chain, input, projects, registry, receipt, resumed: false, policyText: '', openItems: [], excluded: noExclusions, reference };
+        }
         // 方針はwriterロック内で読み、ロック外の書き込み途中の状態をモデルへ渡さない。
         const policies = await readPolicies(config,resolveProject(projects,chain.root.project));
         // 外した項目の例は補助なので、記録が壊れていても整理は止めない（壊れた記録はNOWの作り直しとdoctorで示す）。
         let overlays: ExclusionOverlays | undefined; try { overlays = await readExclusionOverlays(vault, { inputs }); } catch { overlays = undefined; }
         // 確認待ちのプロジェクト案も補助なので、読めないときは渡さずに整理を続ける。資料にしたメモからは案を作らないので渡さない。
         let pendingProposals: PendingProposalRef[] = []; if (!reference) try { pendingProposals = await pendingProposalRefs(config, vault, chain.root.id, { chains, projects }); } catch { pendingProposals = []; }
-        return { chain, input, projects, registry, receipt, resumed: false, policyText: formatPolicies(policies), policyRevision: policies.revision, openItems: await openItemsFor(vault, chain, projects, inputs), excluded: exclusionContext(overlays, chain, projects), previous: previousMemoFor(config, chains, chain), pendingProposals, reference };
+        return { chain, input, projects, registry, receipt, resumed: false, policyText: formatPolicies(policies), policyRevision: policies.revision, openItems: await openItemsFor(vault, chain, projects, inputs), excluded: exclusionContext(overlays, chain, projects), previous: previousMemoFor(config, chains, chain, references), pendingProposals, reference };
       });
       if (!plan) { outcome.skipped++; continue; }
       const { input, receipt } = plan;
       let titles: ItemTitle[] = [], relations: MemoRelation[] = [];
       // writerロックの外でモデルを呼ぶ。実行側が報告したモデル名を記録し、報告がなければ設定値、それもなければ未検証の継承を明示する。
-      if (!plan.resumed) {
+      const local = plan.reference && plan.chain.root.kind === 'memo';
+      if (!plan.resumed && !local) {
         try {
           const classified = await classify(config, llm, input, plan.projects, plan.chain, plan.policyText, plan.openItems, plan.excluded, plan.previous, plan.pendingProposals); receipt.result = classified.result; titles = classified.titles; relations = classified.relations; if (classified.model) receipt.llm.model = classified.model;
         }
@@ -349,7 +355,10 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
           || (!plan.resumed && await vault.read(`90_system/receipts/pending/${input.id}.json`) !== undefined)
           || (!plan.resumed && (byId.get(input.id)?.attempts ?? 0) + 1 !== receipt.attempts)
           // 待機中に採用・適用停止された方針で作った結果は使わない。
-          || (!plan.resumed && await policyRevision(config, resolveProject(projects, chain.root.project)) !== plan.policyRevision)) return false;
+          || (!plan.resumed && !local && await policyRevision(config, resolveProject(projects, chain.root.project)) !== plan.policyRevision)) return false;
+        // モデル待機中に資料化されたら、次の整理でモデルを呼ばずに処理する。
+        if (!local && isReferenceMemo(chain.root, referenceMemoIds((await readReferenceMarks(vault)).records))) return false;
+        if (local && receipt.result) receipt.result = asPersonReference(receipt.result, 'memo');
         // 待機中に話ごとに分けた・分けるのをやめたメモは数えないので、結果（アイデア・候補）を書かない。
         if (hiddenBySplit(await readMemoSplitState(vault), chain.root)) return false;
         // 原文は不変。待機中の書き換えは競合ではなく整合性違反として停止する。
@@ -362,7 +371,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
         // 一覧用の見出しは補助なので処理記録に入れず、結果を確定する前に別に書く（ここで止まっても、次の整理で同じ本文の見出しを置き換えるだけ）。
         await optional(() => saveItemTitlesLocked(vault, titles));
         const owner = resolveProject(projects, chain.root.project);
-        if (!plan.resumed && owner) await optional(() => saveItemRelationsLocked(vault, { memoId: chain.root.id, readId: input.id, projectId: owner }, relations, receipt.organized_at));
+        if (!plan.resumed && !local && owner) await optional(() => saveItemRelationsLocked(vault, { memoId: chain.root.id, readId: input.id, projectId: owner }, relations, receipt.organized_at));
         // モデル出力の検証後、派生ファイルより先に同じ結果・試行回数・生成日時を耐久化する。
         if (!plan.resumed && !await vault.create(`90_system/receipts/pending/${input.id}.json`, `${JSON.stringify(receipt, null, 2)}\n`)) throw new Error(`処理journalが競合しました: ${input.id}`);
         const result = receipt.result;
@@ -435,7 +444,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
       if (!overlays.exclusions.length) return { plans, key: state.key, previous };
       for (const unit of await readEffectiveInputs(config)) {
         if (remaining <= 0) break;
-        if (!matchesId(unit.chain)) continue;
+        if (unit.referenceOnly || !matchesId(unit.chain)) continue;
         const plan = await prepareRereadLocked(config, unit, state.projects, overlays, { retryFailed: options.retryFailed });
         if (!plan) continue;
         remaining--; outcome.inputIds.push(unit.chain.root.id);
@@ -448,7 +457,7 @@ export async function organize(config: HubConfig, llm: LlmClient, options: Organ
           outcome.processed++; outcome.recovered = (outcome.recovered ?? 0) + 1; continue;
         }
         plans.push(plan);
-        const before = previousMemoFor(config, state.chains, unit.chain);
+        const before = previousMemoFor(config, state.chains, unit.chain, referenceMemoIds((await readReferenceMarks(vault)).records));
         if (before) previous.set(unit.chain.root.id, before);
       }
       return { plans, key: state.key, previous };

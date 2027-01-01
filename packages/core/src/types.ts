@@ -111,10 +111,14 @@ export interface Input {
   schema_version: 1; id: string; /** actionは本人が直接追加した次の一手（モデルで整理しない）。 */ kind: 'memo' | 'work-summary' | 'action' | 'correction'; source: string; source_event_id: string; corrects_input_id?: string;
   occurred_at: string; received_at: string; project?: string; tool?: string;
   meta?: Record<string, string>; origin: 'user-note' | 'ai-self-report'; text: string; path: string;
+  /** 新規保存時に資料と指定したメモ。資料棚の表示とは別に、自動読み取りを止める。 */
+  reference_only?: true;
   /** 本人が指定した出来事の日付。あるときoccurred_atはその日の正午で、recorded_atが実際に書いた日時。 */
   happened_on?: string; recorded_at?: string;
   /** 本人が「続き」として書いたときの前のメモ（訂正を除いた元の入力）のID。 */
   continues_input_id?: string;
+  /** 資料の保存時に見つからなかった前のメモの指定。再送の照合だけに使う。 */
+  unresolved_continues_id?: string;
   /** メモに添えたファイル（Vault内の場所・名前・大きさ・SHA-256）。 */
   attachment?: { path: string; name: string; bytes: number; sha256: string };
   /** 作業したAIが作業要約に添えた、進めた次の一手（項目キー・進めた／終えたかも・根拠の引用）。 */
