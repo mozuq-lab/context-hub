@@ -210,12 +210,12 @@ describe('整理の契約と安全な再処理', () => {
 });
 
 describe('実行モデルの記録', () => {
-  const client = (model?: string) => ({ complete: async () => ({ text: JSON.stringify(valid()), ...(model ? { model } : {}) }) });
+  const client = (model?: string) => ({ complete: async () => ({ text: JSON.stringify({ ...valid(), segments: [] }), ...(model ? { model } : {}) }) });
   test('応答で報告されたprovider/modelをreceiptと生成物に記録する', async () => {
     const config = await setup(); config.organize.llm = { ...config.organize.llm, provider: 'openclaw-infer', model: null };
     const saved = await add(config); expect((await organize(config, client('openai/gpt-6-astra'))).processed).toBe(1);
     const receipt = JSON.parse(await readFile(path.join(config.vaultPath, `90_system/receipts/${saved.inputId}.json`), 'utf8'));
-    expect(receipt.llm).toEqual({ provider: 'openclaw-infer', model: 'openai/gpt-6-astra', prompt_version: 1 });
+    expect(receipt.llm).toEqual({ provider: 'openclaw-infer', model: 'openai/gpt-6-astra', prompt_version: 2 });
     const idea = await readFile(path.join(config.vaultPath, `20_ideas/IDEA-${saved.inputId.slice(3)}.md`), 'utf8');
     expect(idea).toContain('model: openai/gpt-6-astra');
   });
