@@ -78,9 +78,9 @@ test('受付ファイルの本文の形と上限を確かめ、ひな形の秘�
   expect((await readClientPreferences(vault))!.groups.templates).toBeUndefined();
 });
 
-test('「今日の3つ」をそろえ、2台で別々に選んだときは後から選んだ方の3つにする', async () => {
+test('旧版の「今日の3つ」も端末の間でそろえられる', async () => {
   const { config, vault } = await workflowSetup(roots), key = (n: string) => n.repeat(64), pick = (n: string, extra = {}) => ({ project_id: 'hub', item_key: key(n), text: `項目${n}`, ...extra });
-  expect(intakeFeatures(config)).toMatchObject({ today_picks: { max: 3, carry_max: 6, text_max_chars: 40 } });
+  expect(intakeFeatures(config)).toMatchObject({ today_picks: { group: 'today_all', max_bytes: PREFERENCES_MAX_BYTES, text_max_chars: 40 } });
   const send = async (device: string, at: string, value: unknown, more = {}) => { await packet(config, { operation: 'client-preferences', source: 'flutter', confirmed: true }, body(device, { today: { updated_at: at, value }, ...more })); return ingest(config); };
   const stored = async () => (await readClientPreferences(vault))!.groups.today;
   const mac = { date: '2026-11-21', picks: [pick('a'), pick('b', { due: '2026-11-21', carried: 2 }), { ...pick('c'), project_id: '_unassigned' }], carry: [pick('d', { carried: 1 })] };
@@ -112,4 +112,33 @@ test('「今日の3つ」の件数・重なり・日付・本文の形を確か�
   expect(() => parsePreferencesPayload(value({ picks: [pick('a'), pick('a', { project_id: 'side' })] }))).not.toThrow();
   for (const bad of [{ picks: ['a', 'b', 'c', 'd'].map(n => pick(n)) }, { picks: [pick('a')], carry: [pick('a')] }, { carry: ['0', '1', '2', '3', '4', '5', '6'].map(n => pick(n)) }, { date: '2026-02-30' }, { picks: [pick('a', { text: '1行目\n2行目' })] }, { picks: [pick('a', { text: 'あ'.repeat(41) })] }, { picks: [pick('a', { item_key: 'x' })] }, { picks: [pick('a', { note: 'x' })] }])
     expect(() => parsePreferencesPayload(value(bad)), JSON.stringify(bad)).toThrow();
+});
+
+test('今日やることは順番も持ち越しも保ち、移行後に旧版の依頼が届いても上書きしない', async () => {
+  const { config, vault } = await workflowSetup(roots);
+  const list = Array.from({ length: 80 }, (_, i) => ({ project_id: 'hub', item_key: hash(String(i)), text: '選んだ項目' }));
+  const entry = (hour: number, picks: typeof list, carry: typeof list = []) => ({
+    updated_at: new Date(Date.now() - hour * 3_600_000).toISOString(),
+    value: { date: '2026-11-21', picks, carry },
+  });
+  const send = async (groups: Record<string, unknown>) => {
+    const req = await packet(config, { operation: 'client-preferences', source: 'flutter', confirmed: true }, body('mac', groups));
+    expect((await ingest(config)).accepted).toBe(1);
+    return (await readIntakeReceipts(config)).find(r => r.request_id === req.requestId)?.result;
+  };
+  const legacy = entry(4, list.slice(0, 3)), all = entry(2, list.slice(8).reverse(), list.slice(0, 8));
+  expect(await send({ today: legacy })).toMatchObject({ applied: ['today'] });
+  expect(await send({ today_all: entry(5, []) })).toMatchObject({ applied: [] });
+  expect((await readClientPreferences(vault))?.groups.today?.value).toEqual(legacy.value);
+  expect(await send({ today_all: all })).toMatchObject({ applied: ['today_all'] });
+  expect(await send({ today: entry(1, []), pins: pins(['hub'], legacy.updated_at) })).toMatchObject({ applied: ['pins'] });
+  const groups = (await readClientPreferences(vault))!.groups;
+  expect(groups.today).toBeUndefined();
+  expect(groups.today_all?.value).toEqual(all.value);
+  expect(() => parsePreferencesPayload(body('mac', { today: legacy, today_all: all }))).toThrow();
+  expect(() => parsePreferencesPayload(body('mac', { today_all: entry(1, list, list) }))).toThrow(/重ね/);
+  const large = Array.from({ length: 300 }, (_, i) => ({ ...list[0]!, item_key: hash(String(i)) }));
+  expect(() => parsePreferencesPayload(body('mac', { today_all: entry(1, large) }))).toThrow(/上限/);
+  expect(await send({ today_all: entry(1, []) })).toMatchObject({ applied: ['today_all'] });
+  expect((await readClientPreferences(vault))?.groups.today_all?.value.picks).toEqual([]);
 });

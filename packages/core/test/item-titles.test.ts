@@ -119,6 +119,7 @@ test('見出しの指示は1回目だけに入れる', async () => {
   const saved = await capture(config, { source: 'cli', text: LONG, occurredAt: '2026-11-20T00:00:00Z' });
   const input = { schema_version: 1, id: saved.inputId, kind: 'memo', source: 'cli', source_event_id: 'x', occurred_at: '2026-11-20T00:00:00Z', received_at: '2026-11-20T00:00:00Z', origin: 'user-note', text: LONG, path: saved.path } as const;
   expect(buildOrganizePrompt(input, [])).toContain('next_action_titles');
+  expect(buildOrganizePrompt(input, [])).toContain('何についての問いか');
   expect(buildOrganizePrompt(input, [], true)).not.toContain('next_action_titles');
   expect(vault).toBeDefined();
 });

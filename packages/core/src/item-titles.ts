@@ -32,6 +32,7 @@ export function usableTitle(text: string, raw: unknown): string | undefined {
 
 /** モデルへの指示。整理し直すとき（2回目）と、プロンプトか出力が上限を超えたときは頼まない。 */
 export const TITLE_RULES = [
+  'extracted.openの見出しには、何についての問いかが単独で分かるよう、その行のtextに明記された対象を含める。対象がその行にない場合は、ほかの文から補ったり推測したりせずtitleを省く。本人の問いや引用を見出しに合わせて書き換えない。',
   `extracted.next・extracted.openの要素と、statusがconfirmedでないextracted.currentの要素は、textが${ITEM_TITLE_CHARS}文字を超えるときだけ、任意キーtitleに一覧用の見出しを25文字以内で書く。`,
   `categoryがtaskかquestionで、source_textかsummaryが${ITEM_TITLE_CHARS}文字を超えるときは、同じ見出しを任意キーsummary_titleに書く。next_action_suggestionsに${ITEM_TITLE_CHARS}文字を超えるものがあるときは、同じ順・同じ件数の配列を任意キーnext_action_titlesに書く（見出しの要らない要素はnull）。`,
   '見出しは、もとの文を開かなくても何をするか・何を決めるかが分かる短い言い方にする（例: 「〜を決める」「〜へ連絡」）。もとの文にある言葉を使い、期限・数・固有名詞・完了を足したり変えたりしない。',

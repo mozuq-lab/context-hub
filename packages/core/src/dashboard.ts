@@ -23,6 +23,7 @@ import { insightsNotices,insightsSection,rebuildInsightsLocked } from './insight
 import { inspectPeople,peopleIndexPath } from './people.js';
 import { writeCalendarLocked } from './calendar.js';
 import { plain } from './dashboard/shared.js';
+import { todaySection } from './dashboard/today-section.js';
 import { secretInputRows } from './dashboard/secrets-section.js';
 import { candidateSections } from './dashboard/review-section.js';
 import { collectNextItems } from './dashboard/next-items.js';
@@ -152,7 +153,8 @@ export async function rebuildDashboardLocked(config:HubConfig,vault:Vault,option
   let periodLine='';
   try{const line=periodHomeLine((await rebuildPeriodsLocked(config,vault,clock,{projects,effective})).months,today);if(line)periodLine=`\n${line}`;}
   catch(error){sectionProblems.push(`- 月と年のふりかえりを作れませんでした: ${plain(error instanceof Error?error.message:String(error))}`);}
-  const lead=[dayNote,insightsText,goalText,nextText,revisitText,concernText,decisionCheckText,resumeText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
+  const selected=await todaySection(vault,sectionProblems,{today,projects,effective});
+  const lead=[dayNote,selected,insightsText,goalText,nextText,revisitText,concernText,decisionCheckText,resumeText,unassignedActions,promisedSection(next),waitingSection(next),blockedSection(next),somedayText,lookingBackText].filter(Boolean).map(x=>x+'\n\n').join('');
   // 秘密情報らしい文字列を含むメモ。原文は変えずモデルへ渡す前に伏せているが、同期先の端末には原文のまま残る。
   const secretRows=secretInputRows(config,effective.flatMap(u=>[u.chain.root,...u.chain.revisions]));
   // 似ているアイデアの索引。束ねの記録が壊れていてもHOMEは作り、壊れた記録を示す。
