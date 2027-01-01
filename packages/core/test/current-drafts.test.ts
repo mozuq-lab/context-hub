@@ -8,7 +8,7 @@ import { readEffectiveInputs } from '../src/effective-inputs.js';
 import { addProject, readProjects } from '../src/projects.js';
 import { readProjectCatalog } from '../src/knowledge-scope.js';
 import { setMemoSplit } from '../src/memo-split-actions.js';
-import { hash } from '../src/storage.js';
+import { hash, markdown } from '../src/storage.js';
 import { setProjectStatus } from '../src/project-status.js';
 import { capture, readInputs } from '../src/capture.js';
 import { correctInput } from '../src/corrections.js';
@@ -104,6 +104,32 @@ test('ツール名だけで本人と判定せず、出典不明・AI・ツール
   await read();
   expect((await runCurrentDrafts(config, llm, { now: at(0) })).ran).toBe(false);
   expect(llm.prompts).toEqual([]);
+});
+
+test('旧版の作業要約や生成元不明の原文にひも付く下書きは、再送信せずに表示して下げられる', async () => {
+  const { config, vault, read, draft } = await fixture(), llm = new Recorder();
+  const ids = [1, 2, 3].map(n => 'IN-' + String(n).padStart(26, '0'));
+  for (const [i, id] of ids.entries()) {
+    const date = at(i - 3).toISOString();
+    await vault.create(`00_inbox/${date.slice(0, 10)}_${id}.md`, markdown({
+      schema_version: 1, id, source_event_id: id, project: 'hub', occurred_at: date, received_at: date,
+      ...(i === 0 ? { kind: 'work-summary', source: 'file', tool: 'sample-ai', origin: 'ai-self-report' }
+        : { kind: 'memo', source: 'unknown', origin: 'user-note' }),
+    }, i === 0 ? '## 現在地\n- [確認済み] 検証を始めた' : '検証を進めた'));
+  }
+  await read();
+  const created = at(-0.5).toISOString(), text = '検証が進んでいる';
+  await vault.write(currentDraftsPath, JSON.stringify({
+    schema_version: 1, attempt: { at: created, status: 'done' },
+    drafts: [{ project_id: 'hub', created_at: created, until: at(-1).toISOString(), basis: hash('旧版'),
+      lines: [{ text, sources: ids.map(id => ({ input_id: id, latest_id: id })) }] }],
+  }));
+  await capture(config, { source: 'cli', kind: 'action', project: 'hub', text: '案内を作る', occurredAt: at(-0.1).toISOString() });
+  expect((await draft())?.lines).toEqual([{ text, input_ids: ids }]);
+  expect((await runCurrentDrafts(config, llm, { now: at(8) })).ran).toBe(false);
+  expect(llm.prompts).toEqual([]);
+  await setProjectCurrent(config, { projectId: 'hub', base: null, text: '', writtenAt: new Date().toISOString(), source: 'cli' });
+  expect(await draft()).toBeUndefined();
 });
 
 test('生成元を記録する前のアプリでも、対象外のメモを除いてから直近10件を選ぶ', async () => {

@@ -106,7 +106,9 @@ export function shownCurrentDraft(state: CurrentDraftState | undefined, projects
   const draft = state?.drafts.find(d => d.project_id === projectId);
   if (!draft || lastWrittenAt(currents, projects, projectId) >= Date.parse(draft.created_at)) return undefined;
   if (mine.some(u => u.chain.root.kind === 'work-summary' && Date.parse(u.chain.root.occurred_at) >= Date.parse(draft.until))) return undefined;
-  const latest = new Map(mine.filter(isPersonalMemo).map(u => [u.chain.root.id, u.chain.latest.id]));
+  // 生成元の欄がない旧版の原文は、保存済みの下書きの表示に限り、以前と同じく根拠のIDで照合する。
+  const latest = new Map(mine.filter(u => isPersonalMemo(u) || (u.chain.root.authorship === undefined && !u.pendingCorrection))
+    .map(u => [u.chain.root.id, u.chain.latest.id]));
   const lines = draft.lines.filter(l => l.sources.every(s => latest.get(s.input_id) === s.latest_id)).map(l => ({ text: l.text, input_ids: l.sources.map(s => s.input_id) }));
   return lines.length ? { created_at: draft.created_at, lines } : undefined;
 }
