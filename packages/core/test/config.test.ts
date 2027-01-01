@@ -39,6 +39,11 @@ describe('廃止したlockStaleSec', () => {
     expect(() => validateConfig({ ...base, organize: { ...base.organize, lockStaleSec: 3600 } })).not.toThrow();
   });
 });
+test('Discord連携があった版の設定（許可した送信者・返信の文字数）が残っていても読み込め、既定値には含めない', () => {
+  const base = defaultConfig('/tmp/ctx-vault', '/tmp/ctx-state');
+  expect('allowedSenderIds' in base.capture).toBe(false); expect('discordMaxChars' in base.retrieve).toBe(false);
+  expect(() => validateConfig({ ...base, capture: { ...base.capture, allowedSenderIds: ['100000000000000001'] }, retrieve: { ...base.retrieve, discordMaxChars: 1900 } })).not.toThrow();
+});
 describe('policyの部分指定', () => {
   test('reviewDaysだけを書いた設定でも読み込め、projectRootsは既定の空になる', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ctx-config-')); roots.push(root);

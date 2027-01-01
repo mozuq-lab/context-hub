@@ -41,7 +41,7 @@ async function fixture(text = TEXT, extra: Record<string, unknown> = {}) {
   const { config, vault } = await workflowSetup(roots);
   await addProject(config, { id: 'hub', title: '集約ツール' });
   await addProject(config, { id: 'shop', title: '店のサイト' });
-  const { inputId } = await capture(config, { source: 'quickadd', kind: 'memo', occurredAt: '2026-11-02T10:00:00+09:00', text, ...extra });
+  const { inputId } = await capture(config, { source: 'app', kind: 'memo', occurredAt: '2026-11-02T10:00:00+09:00', text, ...extra });
   await organize(config, new MockLlm([result({ summary: '配布と写真の話', project_candidates: [{ id: 'hub', confidence: 0.9 }, { id: 'shop', confidence: 0.8 }], extracted: open('配布方法を相談する', '写真を差し替える') })]));
   const items = async (id: string): Promise<NowItem[]> => (await readNowItems(vault, id))?.items ?? [];
   const split = (sourceEventId = 'split-1', parts: MemoSplitPart[] = [{ ...at(text, TOOL), project: 'hub' }, { ...at(text, SITE), project: 'shop' }]) => setMemoSplit(config, { action: 'split', inputId, textInputId: inputId, textHash: hash(text), parts, source: 'cli', sourceEventId });
@@ -70,7 +70,7 @@ test('分けた話は元の本文をそのまま写した新しいメモにな�
   const parts = (await readInputs(config)).filter(i => i.split_from);
   expect(parts.map(p => p.id).sort()).toEqual([...done.partIds!].sort());
   const original = (await readInputs(config)).find(i => i.id === inputId)!;
-  for (const p of parts) expect(p).toMatchObject({ kind: 'memo', source: 'quickadd', origin: 'user-note', occurred_at: original.occurred_at, happened_on: '2026-10-30', recorded_at: original.recorded_at, split_from: { input_id: inputId, text_input_id: inputId } });
+  for (const p of parts) expect(p).toMatchObject({ kind: 'memo', source: 'app', origin: 'user-note', occurred_at: original.occurred_at, happened_on: '2026-10-30', recorded_at: original.recorded_at, split_from: { input_id: inputId, text_input_id: inputId } });
   expect(done.partIds!.map(id => parts.find(p => p.id === id)).map(p => [p!.text, p!.project])).toEqual([[TOOL, 'hub'], [SITE, 'shop']]);
   // 元のメモは原文のまま。項目はすぐに外れ、整理すると分けたメモから出る。
   expect(await vault.read(original.path)).toBe(before);
@@ -258,7 +258,7 @@ test('受付から分け、途中で止まった依頼の再送では二重に�
   await rm(`${config.vaultPath}/${memoSplitPath(records[0]!.id)}`);
   const state = await readMemoSplitState(vault);
   expect((await readInputs(config)).filter(i => !hiddenBySplit(state, i)).map(i => i.id)).toEqual([inputId]);
-  const done = await setMemoSplit(config, { action: 'split', inputId, textInputId: inputId, textHash: hash(TEXT), parts: [{ ...at(TEXT, TOOL), project: 'hub' }, at(TEXT, SITE)], source: 'quickadd', sourceEventId: first.requestId });
+  const done = await setMemoSplit(config, { action: 'split', inputId, textInputId: inputId, textHash: hash(TEXT), parts: [{ ...at(TEXT, TOOL), project: 'hub' }, at(TEXT, SITE)], source: 'app', sourceEventId: first.requestId });
   expect(done.partIds!.sort()).toEqual(records[0]!.action === 'split' ? records[0]!.parts.map(p => p.input_id).sort() : []);
   expect((await readInputs(config)).length).toBe(3);
   expect(await items('hub')).toEqual([]);

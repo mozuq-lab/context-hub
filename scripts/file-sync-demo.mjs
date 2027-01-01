@@ -1,8 +1,7 @@
 import { resolve,join } from 'node:path';
-import { utimes,cp } from 'node:fs/promises';
+import { utimes } from 'node:fs/promises';
 import { defaultConfig,Vault,markdown,readInputs,readProjects,runCycle,MockLlm,listProjectCandidates,doctor } from '../packages/core/dist/index.js';
 const config=defaultConfig(resolve('.demo/file-sync-vault'),resolve('.demo/file-sync-state')),vault=new Vault(config);await vault.init();
-await cp('examples/quickadd',join(config.vaultPath,'_ContextHub'),{recursive:true});
 const proposal={category:'idea',summary:'家庭菜園を続ける計画',project_candidates:[],next_action_suggestions:[],extracted:{current:[],next:[],open:[]},knowledge_candidate:null,new_project_hint:null,project_proposal:{title:'家庭菜園',aliases:['菜園'],keywords:['栽培'],rationale:'公開サンプルの継続的な活動'}};
 const llm={complete:async(prompt,opts)=>{const data=JSON.parse(prompt.split('\n入力データ(JSON):\n')[1]);return data.operation!=='association'&&data.source_text.includes('プロジェクト化')?{text:JSON.stringify(proposal),model:'mock'}:new MockLlm().complete(prompt,opts);}};
 async function submit(letter,fields,text=''){

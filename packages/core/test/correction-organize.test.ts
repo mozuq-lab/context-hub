@@ -19,7 +19,7 @@ test('古い作業要約への訂正で後日の現在地を巻き戻さない',
  const old=await capture(config,{...base,occurredAt:'2026-10-01T10:00:00Z',text:'## 現在地\n- [確認済み] 旧状態'});
  await capture(config,{...base,occurredAt:'2026-10-02T10:00:00Z',text:'## 現在地\n- [確認済み] 新状態'});
  await organize(config,new MockLlm());const raw=await vault.read(`90_system/receipts/${old.inputId}.json`);
- const revision=await correctInput(config,old.inputId,{source:'quickadd',occurredAt:'2026-10-03T10:00:00Z',text:'## 現在地\n- [確認済み] 訂正した旧状態'});
+ const revision=await correctInput(config,old.inputId,{source:'app',occurredAt:'2026-10-03T10:00:00Z',text:'## 現在地\n- [確認済み] 訂正した旧状態'});
  await organize(config,new MockLlm());
  const now=await resume(config,'hub');expect(now.split('# 次の一手')[0]).toContain('新状態');expect(now.split('# 次の一手')[0]).not.toContain('訂正した旧状態');
  expect(now).toContain('訂正した旧状態');expect(now).toContain(old.inputId);expect(now).toContain(revision.inputId);
@@ -28,19 +28,19 @@ test('古い作業要約への訂正で後日の現在地を巻き戻さない',
 });
 test('訂正整理が失敗したら旧解釈と未反映の注意を併記する',async()=>{
  const{config,vault}=await setup();const original=await capture(config,{...base,occurredAt:'2026-10-01T10:00:00Z',text:'## 現在地\n- [確認済み] 旧解釈'});await organize(config,new MockLlm());
- const revision=await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-03T10:00:00Z',text:'旧解釈を訂正したい'});
+ const revision=await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-03T10:00:00Z',text:'旧解釈を訂正したい'});
  expect(await vault.read('10_projects/hub/NOW.md')).toContain('訂正未反映');
  expect(await context(config,'hub')).toContain('訂正未反映');
  expect((await organize(config,new MockLlm([new Error('失敗')]))).failed).toBe(1);
  expect(await vault.read('10_projects/hub/NOW.md')).toContain('訂正未反映');expect(await context(config,'hub')).toContain('旧解釈');expect(await find(config,'旧解釈')).toContain(revision.inputId);
 });
 test('モデル応答中の根拠変更は記録の確定を拒否する',async()=>{
- const{config,vault}=await setup();const original=await capture(config,{...base,occurredAt:'2026-10-01T10:00:00Z',text:'原文'});await organize(config,new MockLlm());const revision=await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-03T10:00:00Z',text:'訂正'});
+ const{config,vault}=await setup();const original=await capture(config,{...base,occurredAt:'2026-10-01T10:00:00Z',text:'原文'});await organize(config,new MockLlm());const revision=await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-03T10:00:00Z',text:'訂正'});
  const llm={complete:async(prompt:string,opts:any)=>{const result=await new MockLlm().complete(prompt,opts);await vault.write(original.path,(await vault.read(original.path))!.replace('原文','改変'));return result;}};
  await expect(organize(config,llm)).rejects.toThrow();expect(await vault.read(`90_system/receipts/${revision.inputId}.json`)).toBeUndefined();
 });
 test('アイデアの分類取消は原文と生成ノートを残して訂正へ案内する',async()=>{
  const{config,vault}=await setup();const original=await capture(config,{source:'cli',occurredAt:'2026-10-01T10:00:00Z',text:'アイデア 面白そう'});await organize(config,new MockLlm());
- const revision=await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-03T10:00:00Z',text:'分類を訂正、参考 https://example.com'});await organize(config,new MockLlm());
+ const revision=await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-03T10:00:00Z',text:'分類を訂正、参考 https://example.com'});await organize(config,new MockLlm());
  const note=await vault.read(`20_ideas/IDEA-${original.inputId.slice(3)}.md`);expect(note).toContain('分類取消');expect(note).toContain(revision.inputId);expect(await vault.read(original.path)).toContain('アイデア 面白そう');
 });

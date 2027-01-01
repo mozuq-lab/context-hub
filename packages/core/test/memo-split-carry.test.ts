@@ -34,7 +34,7 @@ async function fixture(cands = [{ id: 'hub', confidence: 0.9 }, { id: 'shop', co
   const { config, vault } = await workflowSetup(roots);
   if (projects.includes('hub')) await addProject(config, { id: 'hub', title: '集約ツール' });
   if (projects.includes('shop')) await addProject(config, { id: 'shop', title: '店のサイト' });
-  const { inputId } = await capture(config, { source: 'quickadd', kind: 'memo', occurredAt: '2026-11-02T10:00:00+09:00', text: TEXT });
+  const { inputId } = await capture(config, { source: 'app', kind: 'memo', occurredAt: '2026-11-02T10:00:00+09:00', text: TEXT });
   await organize(config, new MockLlm([result({ summary: '配布と写真の話', project_candidates: cands, extracted: open('配布方法を相談する', '写真を差し替える') })]));
   const items = async (id: string): Promise<NowItem[]> => (await readNowItems(vault, id))?.items ?? [];
   const split = (ev: string, parts: MemoSplitPart[] = [{ ...at(TEXT, TOOL), project: 'hub' }, { ...at(TEXT, SITE), project: 'shop' }]) => setMemoSplit(config, { action: 'split', inputId, textInputId: inputId, textHash: hash(TEXT), parts, source: 'cli', sourceEventId: ev });

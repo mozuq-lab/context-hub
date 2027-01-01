@@ -1,5 +1,5 @@
-import {join,dirname} from 'node:path';
-import {realpath,readFile} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {run,checked,readJson,fileHash,sha,atomicWrite} from './common.mjs';
 
 // OpenClawのread viewに追加される実行状態と派生revisionを、設定本体から分ける。
@@ -16,7 +16,7 @@ async function loaded(label,deps){
  if(r.code!==0){if(/Could not find.*service|No such process/i.test(r.stderr+r.stdout))return{loaded:false,running:false};throw new Error('LaunchAgentの状態を取得できません');}
  const state=/^\s*state = (.+)$/m.exec(r.stdout)?.[1],pid=Number(/^\s*pid = (\d+)$/m.exec(r.stdout)?.[1]);return{loaded:true,running:state==='running',pid:pid||null};
 }
-// SDKの型互換性とは別に、CLIとサービス制御を検証した版だけを許可する。
+// CLIとサービス制御を検証した版だけを許可する。
 const serviceVersions=new Set(['2026.9.9','2026.12.13']);
 export async function serviceVersion(c,deps={}){
  if(!c.openclaw)return null;
@@ -24,6 +24,12 @@ export async function serviceVersion(c,deps={}){
  const version=/^(?:OpenClaw )?(\d+\.\d+\.\d+)(?: \([a-f0-9]+\))?$/.exec(output.trim())?.[1];
  if(!serviceVersions.has(version))throw new Error('サービス操作が未対応のOpenClaw版です');
  return version;
+}
+// Discord連携のプラグインは、この版から本体に含めない。参照を残したまま入れ替えると、Gatewayが存在しないプラグインを読もうとするので、先に外してもらう。
+function assertPluginRemoved(original,roots){
+ if(!original||typeof original!=='object'||Array.isArray(original))throw new Error('OpenClaw設定を確認してください');
+ const entry=original.plugins?.entries?.['context-hub'],paths=original.plugins?.load?.paths,old=new Set(roots.map(r=>join(r,'packages/openclaw-plugin')));
+ if(entry&&entry.enabled!==false||Array.isArray(paths)&&paths.some(p=>typeof p==='string'&&old.has(resolve(p))))throw new Error('OpenClawにDiscord連携のプラグイン（context-hub）が残っています。docs/deployment.mdの「Discord連携を外す」の手順で外してから、planを作り直してください');
 }
 export async function inspectServices(c,fromRoot,deps={}){
  if((c.openclaw||Object.values(c.launchd).some(Boolean))&&(deps.platform??process.platform)!=='darwin')throw new Error('サービス制御はmacOSだけに対応しています');
@@ -39,8 +45,7 @@ export async function inspectServices(c,fromRoot,deps={}){
   snapshot.agents.push({role,path,label:value.Label,value,hash:await fileHash(path),...state});
  }
  if(c.openclaw){
-  const original=await readJson(c.openclaw.configPath),entry=original?.plugins?.entries?.['context-hub'];
-  if(entry?.enabled!==true||entry.config?.configPath!==c.hubConfigPath||original.plugins.load?.paths?.filter(p=>p===join(fromRoot,'packages/openclaw-plugin')).length!==1)throw new Error('OpenClawの既存plugin参照とHub設定が一致しません');
+  assertPluginRemoved(await readJson(c.openclaw.configPath),[fromRoot,join(c.installDir,'runtime'),c.repository,...(c.previousRuntimePath?[c.previousRuntimePath]:[])]);
   snapshot.openclawHash=await fileHash(c.openclaw.configPath);
   if(c.openclaw.automationId){
    if(!snapshot.agents.find(a=>a.role==='gateway')?.running)throw new Error('automationを扱うときはGatewayの稼働中に開始してください');
@@ -51,22 +56,12 @@ export async function inspectServices(c,fromRoot,deps={}){
  }
  return snapshot;
 }
-export async function hostPackage(c){
- let dir=dirname(await realpath(c.openclaw.executable));
- while(dirname(dir)!==dir){const p=await readJson(join(dir,'package.json'));if(p?.name==='openclaw')return dir;dir=dirname(dir);}
- throw new Error('OpenClawのパッケージを特定できません。実行ファイルの指定を確認してください');
-}
 export async function serviceChanges(c,s,fromRoot,folder,deps={}){
  const changes=[];const runtime=join(c.installDir,'runtime');
  async function add(path,after,fields){
   const beforeHash=await fileHash(path),afterHash=sha(after);if(beforeHash===afterHash)return;
   const afterFile=`after-${changes.length}.data`;await atomicWrite(join(folder,afterFile),after);
   changes.push({scope:'control',path,beforeHash,afterHash,afterFile,fields});
- }
- if(c.openclaw){
-  const v=await readJson(c.openclaw.configPath),paths=v.plugins.load.paths;
-  paths[paths.indexOf(join(fromRoot,'packages/openclaw-plugin'))]=join(runtime,'packages/openclaw-plugin');
-  await add(c.openclaw.configPath,Buffer.from(JSON.stringify(v,null,2)+'\n'),['plugins.load.paths']);
  }
  for(const a of s.agents){
   if(!['backupPlist','backupVerifyPlist','intakeWatchPlist'].includes(a.role))continue;
@@ -157,7 +152,4 @@ export async function verifyServices(c,s,deps={}){
  await waitReady(c,deps);
  const health=JSON.parse(await command(c,['gateway','health','--json'],deps));
  if(!health||typeof health!=='object'||Array.isArray(health)||health.ok!==true)throw new Error('Gatewayのhealth応答を確認できません');
- if([...(health.plugins?.errors??[]),...(health.plugins?.unavailable??[])].some(p=>p?.id==='context-hub'))throw new Error('Gateway内のcontext-hub登録を確認できません');
- const v=JSON.parse(await command(c,['plugins','inspect','context-hub','--runtime','--json'],deps)),p=v.plugin;
- if(p?.imported!==true||p?.source!==join(c.installDir,'runtime/packages/openclaw-plugin/dist/index.js'))throw new Error('新版pluginの登録を確認できません');
 }

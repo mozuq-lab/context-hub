@@ -200,7 +200,7 @@ export async function decideProject(config:HubConfig,request:ProjectDecisionRequ
  return vault.withLock(async()=>{
   const previous=await readDecision(vault,request.candidateId);
   // 同じ判断の再送は、同じ記録へまとめる。添えられた案が、記録した案と同じか、その一部（並びは問わない）なら同じ判断として扱う。
-  // まとめる案を添えない再送（QuickAdd・CLI・対応前のアプリ）も、記録済みの判断に含まれる。記録にない案を添えた再送は受け付けない。
+  // まとめる案を添えない再送（CLI・対応前のアプリ）も、記録済みの判断に含まれる。記録にない案を添えた再送は受け付けない。
   const recorded=(known:typeof covers)=>covers.every(c=>known.some(r=>r.candidate_id===c.candidate_id&&r.candidate_hash===c.candidate_hash));
   if(previous){if(previous.action!==request.action||previous.candidate_hash!==request.expectedHash||previous.confirmation_hash!==hash(request.confirmationToken)||!recorded(previous.covers??[])||(request.outcome!==undefined&&recordedOutcome(previous)!==outcome)||(request.notDoing!==undefined&&recordedNotDoing(previous)!==JSON.stringify(notDoing)))throw new ProposalDecisionError('decided','この候補には異なる承認・却下記録があります');await materialize(vault,previous);const meta=parseCandidate(candidatePath(request.candidateId),previous.candidate_snapshot);return{candidateId:request.candidateId,projectId:meta.project_id,decisionId:previous.id,deduped:true};}
   const coverage=await readProjectCoverage(vault);

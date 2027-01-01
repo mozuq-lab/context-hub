@@ -3,7 +3,7 @@ import {mkdir,rm,readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {loadConfig} from './config.mjs';
 import {sha,readJson,readBytes,fileHash,safePath,exists,privateDir,treeHash,writeJson,run,checked,within} from './common.mjs';
-import {inspectServices,serviceChanges,hostPackage} from './services.mjs';
+import {inspectServices,serviceChanges} from './services.mjs';
 import {coreDoctor} from './doctor.mjs';
 export {coreDoctor} from './doctor.mjs';
 
@@ -31,7 +31,6 @@ export async function preparePlan(configFile,{repository=resolve(import.meta.dir
  const archive=join(folder,'source.tar');await checked(execute,'git',['-C',repository,'archive','--format=tar','--output',archive,commit]);await checked(execute,'tar',['-xf',archive,'-C',candidate]);
  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!(/^(CONTEXT_HUB_|OPENCLAW_|OPENAI_|ANTHROPIC_)/.test(k))));
  const checks=[['ci'],['run','check'],['test','--','--maxWorkers=2'],['run','build'],['run','demo']];
- if(c.openclaw)checks.push(['run','check:sdk','--workspace=@context-hub/openclaw-plugin','--',await hostPackage(c)]);
  // 全テストは、Mac miniで常駐サービスと並べて回すと10分を超える。止まったままにならないための上限なので、余裕を持たせる。
  for(const [i,args]of checks.entries())await checked(execute,'npm',args,{cwd:candidate,env,timeout:(args[0]==='test'?60:10)*60_000,logFile:join(folder,`check-${i}.log`)});
  await rm(join(candidate,'.demo'),{recursive:true,force:true});
@@ -39,11 +38,11 @@ export async function preparePlan(configFile,{repository=resolve(import.meta.dir
  if(manifest?.schema_version!==1||manifest.vaultFormat!==1||!Array.isArray(manifest.assets)||previous&&previous.vaultFormat!==manifest.vaultFormat)throw new Error('Vault互換形式・配布manifestが未対応です');
  const ids=new Set(),targets=new Set(),assets=[],preserved=[],changes=[];
  for(const a of manifest.assets){
-  if(typeof a.id!=='string'||!/^[a-z0-9-]+$/.test(a.id)||ids.has(a.id)||!['vault','workspace'].includes(a.scope))throw new Error('配布manifestのID・対象が不正です');ids.add(a.id);
-  relativePath(a.source);relativePath(a.target);const root=a.scope==='vault'?c.vaultPath:c.workspacePath;if(!root)continue;
-  const allowed=a.scope==='vault'?/^(AGENTS\.md|CLAUDE\.md|_ContextHub\/(scripts|templates|docs)\/.+|\.claude\/skills\/[^/]+\/SKILL\.md)$/:/^(AGENTS\.md|skills\/[^/]+\/SKILL\.md)$/;
+  if(typeof a.id!=='string'||!/^[a-z0-9-]+$/.test(a.id)||ids.has(a.id)||a.scope!=='vault')throw new Error('配布manifestのID・対象が不正です');ids.add(a.id);
+  relativePath(a.source);relativePath(a.target);
+  const allowed=/^(AGENTS\.md|CLAUDE\.md|_ContextHub\/(scripts|docs)\/.+|\.claude\/skills\/[^/]+\/SKILL\.md)$/;
   if(!allowed.test(a.target))throw new Error('原文・生成物などへの配布先は許可されていません');
-  const path=join(root,a.target),key=path.normalize('NFC').toLowerCase();if(targets.has(key))throw new Error('配布先が重複しています');targets.add(key);await safePath(path);
+  const path=join(c.vaultPath,a.target),key=path.normalize('NFC').toLowerCase();if(targets.has(key))throw new Error('配布先が重複しています');targets.add(key);await safePath(path);
   const content=await readBytes(join(candidate,a.source));if(content===undefined)throw new Error('配布元のファイルがありません');const afterHash=sha(content),beforeHash=await fileHash(path);
   if(c.preserveAssets.includes(a.id)){preserved.push(a.id);continue;}
   const old=previous?.assets.find(v=>v.id===a.id&&v.path===path);
@@ -52,8 +51,10 @@ export async function preparePlan(configFile,{repository=resolve(import.meta.dir
   if(beforeHash!==afterHash)changes.push({...record,beforeHash});
  }
  if(c.preserveAssets.some(id=>!ids.has(id)))throw new Error('preserveAssetsに未知の配布IDがあります');
+ // 前の版が配り、この版では配らないファイル。更新では消さないので、残っているものを知らせる。
+ const retired=[];for(const a of previous?.assets??[])if(!ids.has(a.id)&&await exists(a.path))retired.push(a.path);
  const controlChanges=await serviceChanges(c,snapshot,fromRoot,folder,deps),doctor=await coreDoctor(candidate,c,{...deps,logFile:join(folder,'doctor-before.log')}),candidateHash=await treeHash(candidate);
  const plan={schema_version:1,planId,commit,repository,configFile:c.file,configHash:await fileHash(c.file),hubConfigHash:await fileHash(c.hubConfigPath),candidate,candidateHash,previous:previous??null,manifest,assets,preserved,changes,controlChanges,snapshot,doctor};
  const planPath=join(folder,'plan.json');await writeJson(planPath,plan);const planHash=await fileHash(planPath);
- return{planPath,planHash,summary:{commit,initialAdoption:!previous,checks:checks.map(v=>`npm ${v.join(' ')}`),changes:[...changes.map(a=>a.path),...controlChanges.map(a=>a.path)],preserved,existingIntakeIssues:doctor.issues,services:snapshot.agents.map(a=>({role:a.role,loaded:a.loaded})),note:!previous?'既存版不明・初回の基準登録':null}};
+ return{planPath,planHash,summary:{commit,initialAdoption:!previous,checks:checks.map(v=>`npm ${v.join(' ')}`),changes:[...changes.map(a=>a.path),...controlChanges.map(a=>a.path)],preserved,retiredFiles:retired,existingIntakeIssues:doctor.issues,services:snapshot.agents.map(a=>({role:a.role,loaded:a.loaded})),note:!previous?'既存版不明・初回の基準登録':null}};
 }

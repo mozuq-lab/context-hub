@@ -49,7 +49,7 @@ test('失敗した受付が件数枠を占めても後続の正常入力を受�
 test('古い対象への訂正の拒否理由と最新IDをHOMEとdoctorへ伝える',async()=>{
  const{config,vault}=await workflowSetup(roots);
  const original=await capture(config,{source:'cli',occurredAt:'2026-10-01T10:00:00Z',text:'元のメモ'}),before=await vault.read(original.path);
- const latest=await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
+ const latest=await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
  const stale=await packet(config,{operation:'correct',target_id:original.inputId},'別端末からの矛盾する訂正');
  expect((await ingest(config)).rejected).toBe(1);expect(await readInputs(config)).toHaveLength(2);expect(await vault.read(original.path)).toBe(before);
  const[path]=await vault.files('90_system/intake-errors'),record=JSON.parse((await vault.read(path))!);
@@ -62,7 +62,7 @@ test('古い対象への訂正の拒否理由と最新IDをHOMEとdoctorへ伝�
 test('断った依頼の停止回復記録は、拒否の記録を確かめてから片付け、別の内容の記録は残す',async()=>{
  const{config,vault}=await workflowSetup(roots);
  const original=await capture(config,{source:'cli',occurredAt:'2026-10-01T10:00:00Z',text:'元のメモ'});
- await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
+ await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
  const stale=await packet(config,{operation:'correct',target_id:original.inputId},'別端末からの矛盾する訂正');
  const pending=`90_system/intake/pending/${stale.requestId}.json`,raw=(await vault.read(stale.path))!;
  await ingest(config);expect(await vault.read(pending)).toBeUndefined();
@@ -86,7 +86,7 @@ test('断った依頼の停止回復記録は、拒否の記録を確かめて�
 test('理由付きの拒否は数日だけHOMEとdoctorの注意に示し、記録は依頼の結果として残す',async()=>{
  const{config,vault}=await workflowSetup(roots);
  const original=await capture(config,{source:'cli',occurredAt:'2026-10-01T10:00:00Z',text:'元のメモ'});
- await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
+ await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
  const stale=await packet(config,{operation:'correct',target_id:original.inputId},'別端末からの矛盾する訂正');
  await ingest(config);const[path]=await vault.files('90_system/intake-errors'),record=JSON.parse((await vault.read(path!))!);
  // 拒否からREFUSAL_NOTICE_DAYS日を過ぎた記録は、HOMEにもdoctorにも出さない。
@@ -121,7 +121,7 @@ test('受付済みの依頼は次のingestでWriterロックを取らずに飛�
 test('理由付きで拒否した依頼は、同じ内容のままなら再実行せずエラー記録も書き直さない',async()=>{
  const{config,vault}=await workflowSetup(roots);const{utimes}=await import('node:fs/promises');
  const original=await capture(config,{source:'cli',occurredAt:'2026-10-01T10:00:00Z',text:'元のメモ'});
- const latest=await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
+ const latest=await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-02T10:00:00Z',text:'最初の訂正'});
  const stale=await packet(config,{operation:'correct',target_id:original.inputId},'別端末からの訂正');
  expect((await ingest(config)).rejected).toBe(1);const[path]=await vault.files('90_system/intake-errors'),record=await vault.read(path!);
  const lock=vi.spyOn(Vault.prototype,'withLock');const run=await ingest(config);

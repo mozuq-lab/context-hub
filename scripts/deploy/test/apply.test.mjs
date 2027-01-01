@@ -66,6 +66,14 @@ test('初回を配置し、原文を変えずに通常更新し、同版の再�
  expect((await applyPlan(p2.planPath,p2.planHash,{run:f.execute})).unchanged).toBe(true);
  expect((await deploymentStatus(f.file)).drift).toEqual([]);
 },30000);
+test('配布をやめたファイルは消さず、残っているものをplanで知らせる',async()=>{
+ const f=await setup(),manifest=join(f.repository,'scripts/deploy/manifest.json'),before=await readFile(manifest,'utf8'),old=join(f.vault,'_ContextHub/scripts/old.js'),parsed=JSON.parse(before);
+ parsed.assets.push({id:'old-script',scope:'vault',source:'code.txt',target:'_ContextHub/scripts/old.js'});await writeFile(manifest,JSON.stringify(parsed));f.git('commit','-qam','配布物が2つの版');
+ const p=await preparePlan(f.file,options(f));expect(p.summary.retiredFiles).toEqual([]);await applyPlan(p.planPath,p.planHash,{run:f.execute});
+ await writeFile(manifest,before);f.git('commit','-qam','1つの配布をやめた版');
+ const next=await preparePlan(f.file,options(f));expect(next.summary.retiredFiles).toEqual([old]);await applyPlan(next.planPath,next.planHash,{run:f.execute});
+ expect(await readFile(old,'utf8')).toBe('version one\n');expect((await deploymentStatus(f.file)).drift).toEqual([]);
+},30000);
 test('未確認plan・plan後の配布物変更・候補改変は本番書き込み前に拒否する',async()=>{
  const f=await setup(),p=await preparePlan(f.file,options(f));
  await expect(applyPlan(p.planPath,'wrong',{run:f.execute})).rejects.toThrow(/確認/);
@@ -85,7 +93,7 @@ test('復旧用ファイルが欠損していても、元から存在した配�
 },30000);
 test('Gateway再開後にRPCが壊れてもGatewayと同期の停止を試みる',async()=>{
  const f=await setup(),fake=await fakeServices(f),deps={run:fake.execute,platform:'darwin',ready:fake.ready};const p=await preparePlan(f.file,{repository:f.repository,...deps});let broken=false;
- const fail=async(exe,args,o)=>{if(exe===f.config.openclaw.executable&&args[0]==='plugins')broken=true;if(broken&&exe===f.config.openclaw.executable)return{code:1,stdout:'',stderr:'RPC unavailable'};return fake.execute(exe,args,o);};
+ const fail=async(exe,args,o)=>{if(exe===f.config.openclaw.executable&&args[0]==='gateway')broken=true;if(broken&&exe===f.config.openclaw.executable)return{code:1,stdout:'',stderr:'RPC unavailable'};return fake.execute(exe,args,o);};
  await expect(applyPlan(p.planPath,p.planHash,{...deps,run:fail})).rejects.toThrow(/失敗/);expect([...fake.serviceState.values()]).toEqual([false,false]);expect((await deploymentStatus(f.file)).pending.phase).toBe('recovery-required');
 });
 test('rollbackの再開RPCが失敗しても、再開済みGatewayと同期を止めて診断を残す',async()=>{
@@ -127,11 +135,10 @@ test('同じcommitで新しくplanを作っても、再配置やサービス停�
  const f=await setup(),p=await preparePlan(f.file,options(f));await applyPlan(p.planPath,p.planHash,{run:f.execute});
  const next=await preparePlan(f.file,options(f));expect((await applyPlan(next.planPath,next.planHash,{run:f.execute})).unchanged).toBe(true);
 },30000);
-test('初回の既存参照を移し、認証・ジョブの周期とpayloadを保持する',async()=>{
+test('初回のジョブの参照を移し、周期とpayloadを保持して、OpenClawの設定ファイルは書き換えない',async()=>{
  const f=await setup(),fake=await fakeServices(f),deps={run:fake.execute,platform:'darwin',ready:fake.ready};
- const p=await preparePlan(f.file,{repository:f.repository,...deps}),before=fake.getJob();await applyPlan(p.planPath,p.planHash,deps);
- const cfg=JSON.parse(await readFile(f.config.openclaw.configPath,'utf8'));
- expect(cfg.channels.discord.token).toBe('fake-token-retained');expect(cfg.plugins.load.paths).toEqual([join(f.config.installDir,'runtime/packages/openclaw-plugin')]);
+ const p=await preparePlan(f.file,{repository:f.repository,...deps}),before=fake.getJob(),settings=await readFile(f.config.openclaw.configPath,'utf8');await applyPlan(p.planPath,p.planHash,deps);
+ expect(await readFile(f.config.openclaw.configPath,'utf8')).toBe(settings);
  expect(fake.getJob().schedule).toEqual(before.schedule);expect(fake.getJob().payload.env).toEqual(before.payload.env);expect(fake.getJob().payload.argv[1]).toBe(join(f.config.installDir,'runtime/packages/core/dist/cli.js'));expect(fake.getJob().enabled).toBe(true);
 },30000);
 test('切り替え前の失敗では元の状態へ戻し、Gateway再開後の失敗では巻き戻さず停止する',async()=>{
@@ -140,7 +147,7 @@ test('切り替え前の失敗では元の状態へ戻し、Gateway再開後の�
  await expect(applyPlan(p.planPath,p.planHash,{...deps,onProgress:async s=>{if(s.phase==='swapping')throw new Error('fixture failure');}})).rejects.toThrow(/fixture failure/);
  expect(fake.getJob().enabled).toBe(true);expect((await deploymentStatus(f.file)).pending).toBeNull();
  const p2=await preparePlan(f.file,{repository:f.repository,...deps});
- const bad=async(exe,args,o)=>args[0]==='plugins'?{code:1,stdout:'',stderr:'fixture plugin failure'}:fake.execute(exe,args,o);
+ const bad=async(exe,args,o)=>args[0]==='gateway'?{code:1,stdout:'',stderr:'fixture health failure'}:fake.execute(exe,args,o);
  await expect(applyPlan(p2.planPath,p2.planHash,{...deps,run:bad})).rejects.toThrow(/失敗/);
  const status=await deploymentStatus(f.file);expect(status.pending.writersResumed).toBe(true);expect(fake.getJob().enabled).toBe(false);expect([...fake.serviceState.values()]).toEqual([false,false]);
 },30000);

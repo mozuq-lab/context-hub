@@ -39,7 +39,7 @@ async function propose(config: HubConfig, titles: (string | [string, string[]])[
 }
 const byTitle = async (config: HubConfig) => new Map((await listProjectCandidates(config)).map(c => [c.proposal.title, c]));
 const cover = (c: ProjectCandidate) => ({ candidateId: c.candidateId, expectedHash: c.candidateHash });
-const request = (c: ProjectCandidate, action: 'approve' | 'reject', covers?: { candidateId: string; expectedHash: string }[]) => ({ candidateId: c.candidateId, expectedHash: c.candidateHash, confirmationToken: c.confirmationToken, action, source: 'quickadd', sourceEventId: `REQ-${action === 'approve' ? 'a' : 'b'}${c.candidateId.slice(-31)}`, confirmed: true as const, ...(covers ? { covers } : {}) });
+const request = (c: ProjectCandidate, action: 'approve' | 'reject', covers?: { candidateId: string; expectedHash: string }[]) => ({ candidateId: c.candidateId, expectedHash: c.candidateHash, confirmationToken: c.confirmationToken, action, source: 'app', sourceEventId: `REQ-${action === 'approve' ? 'a' : 'b'}${c.candidateId.slice(-31)}`, confirmed: true as const, ...(covers ? { covers } : {}) });
 const names = (title: string, aliases: string[] = []) => ({ title, aliases });
 const papr = (c: ProjectCandidate) => `90_system/project-approvals/PAPR-${c.candidateId.slice(5)}.json`;
 
@@ -316,7 +316,7 @@ describe('重複するプロジェクト案をまとめて確認する', () => {
     expect(await decideProject(config, request(main, 'reject', [cover(c.get('家庭菜園の水やり自動化')!), cover(c.get('ベランダ家庭菜園')!)]))).toMatchObject({ deduped: true });
     // まとめる案の並びが違うだけの再送も、同じ判断として扱う。
     expect(await decideProject(config, request(main, 'reject', [cover(c.get('ベランダ家庭菜園')!), cover(c.get('家庭菜園の水やり自動化')!)]))).toMatchObject({ deduped: true });
-    // 記録した案の一部だけを添えた再送と、添えない再送（QuickAdd・CLI・対応前のアプリ）も、同じ判断として扱う。
+    // 記録した案の一部だけを添えた再送と、添えない再送（CLI・対応前のアプリ）も、同じ判断として扱う。
     expect(await decideProject(config, request(main, 'reject', [cover(c.get('ベランダ家庭菜園')!)]))).toMatchObject({ deduped: true });
     expect(await decideProject(config, request(main, 'reject'))).toMatchObject({ deduped: true });
     // 記録にない案を添えた再送、内容の違う案を添えた再送、反対の判断は受け付けない。

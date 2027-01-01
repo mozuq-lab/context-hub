@@ -263,7 +263,7 @@ test('統合済みのプロジェクトへの状態・定義・項目の操作�
 
 test('記録の後・定義の書き込み前に止まっても、同じ受付IDの再送で統合を完了する', async () => {
   const { config, vault } = await fixture();
-  const fromBefore = await definition(vault, 'tool'), intoBefore = await definition(vault, 'hub'), request = { fromId: 'tool', intoId: 'hub', fromHash: hash(fromBefore), intoHash: hash(intoBefore), source: 'quickadd', sourceEventId: 'REQ-1' };
+  const fromBefore = await definition(vault, 'tool'), intoBefore = await definition(vault, 'hub'), request = { fromId: 'tool', intoId: 'hub', fromHash: hash(fromBefore), intoHash: hash(intoBefore), source: 'app', sourceEventId: 'REQ-1' };
   const first = await mergeProjects(config, request);
   const fromAfter = await definition(vault, 'tool'), intoAfter = await definition(vault, 'hub');
   // 統合先だけ、続いて両方が書き込み前の状態に戻った停止を再現する。
@@ -401,7 +401,7 @@ test('取り消しも、記録の後・定義の書き込み前に止まった�
   const { config, vault } = await fixture();
   await merge(config, vault);
   const fromBefore = await definition(vault, 'tool'), intoBefore = await definition(vault, 'hub');
-  const request = { fromId: 'tool', intoId: 'hub', fromHash: hash(fromBefore), intoHash: hash(intoBefore), source: 'quickadd', sourceEventId: 'REQ-undo' };
+  const request = { fromId: 'tool', intoId: 'hub', fromHash: hash(fromBefore), intoHash: hash(intoBefore), source: 'app', sourceEventId: 'REQ-undo' };
   const first = await unmergeProject(config, request);
   const fromAfter = await definition(vault, 'tool'), intoAfter = await definition(vault, 'hub');
   for (const stopped of [[fromAfter, intoBefore], [fromBefore, intoBefore]] as const) {

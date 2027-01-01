@@ -32,20 +32,27 @@ test('無効なジョブを有効にせず、未対応版と実行中ジョブ�
  fake.setJob({...fake.getJob(),state:{runningAtMs:1}});await expect(inspectServices(c,f.repository,deps)).rejects.toThrow(/実行中/);
  await expect(inspectServices(c,f.repository,{...deps,run:async()=>({code:0,stdout:'2027.1.1',stderr:''})})).rejects.toThrow(/未対応/);
 });
+test.each([
+ ['有効な登録',p=>({entries:{'context-hub':{enabled:true}}})],
+ ['有効・無効を書いていない登録',p=>({entries:{'context-hub':{}}})],
+ ['移行前のコードの参照',p=>({load:{paths:[join(p.repository,'packages/openclaw-plugin')]}})],
+ ['運用先のコードの参照',p=>({load:{paths:[join(p.installDir,'runtime/packages/openclaw-plugin')+'/']},entries:{'context-hub':{enabled:false}}})]
+])('Discord連携のプラグインが残っていれば、何も操作せずに外し方を案内する: %s',async(_kind,plugins)=>{
+ const f=await fixture();fs.push(f);const fake=await fakeServices(f),c=await loadConfig(f.file,f.repository);
+ await writeFile(c.openclaw.configPath,JSON.stringify({plugins:plugins(c)}));
+ await expect(inspectServices(c,f.repository,{run:fake.execute,platform:'darwin'})).rejects.toThrow(/Discord連携を外す/);
+ expect(fake.calls.some(([,op,verb])=>op==='bootout'||op==='automations'&&verb!=='show')).toBe(false);
+});
+test.each([['外した後に残る無効の印',{entries:{'context-hub':{enabled:false}},load:{paths:['/fake/other-plugin']}}],['プラグインの設定がない',undefined]])('プラグインを外した設定なら進める: %s',async(_kind,plugins)=>{
+ const f=await fixture();fs.push(f);const fake=await fakeServices(f),c=await loadConfig(f.file,f.repository);
+ await writeFile(c.openclaw.configPath,JSON.stringify({plugins}));
+ await expect(inspectServices(c,f.repository,{run:fake.execute,platform:'darwin'})).resolves.toMatchObject({version:'2026.9.9'});
+});
 test('停止済みGatewayへ問い合わせず、停止前に記録したジョブ休止状態から再開する',async()=>{
  const f=await fixture();fs.push(f);const fake=await fakeServices(f),c=await loadConfig(f.file,f.repository),deps={run:fake.execute,platform:'darwin',ready:fake.ready};
  const snapshot=await inspectServices(c,f.repository,deps);await stopServices(c,snapshot,deps);
  await expect(stopServices(c,snapshot,{...deps,jobPaused:true})).resolves.toBeUndefined();
  await resumeServices(c,snapshot,deps);expect(fake.getJob().enabled).toBe(true);
-});
-test.each([
- ['errors',{id:'context-hub',origin:'config',activated:true,activationSource:'explicit',error:'fixture registration failure'}],
- ['unavailable',{id:'context-hub',state:'configured-unavailable',diagnostic:{kind:'plugin-verification',reason:'fixture-verification-failed',detail:'fixture unavailable'}}]
-])('Gatewayのcontext-hub %sをCLI単独のimport成功で代用しない',async(field,diagnostic)=>{
- const f=await fixture();fs.push(f);const fake=await fakeServices(f),c=await loadConfig(f.file,f.repository),deps={run:fake.execute,platform:'darwin',ready:fake.ready};
- const snapshot=await inspectServices(c,f.repository,deps),health={ok:true,plugins:{errors:[],unavailable:[],[field]:[diagnostic]}};
- const execute=async(exe,args,o)=>exe===c.openclaw.executable&&args[0]==='gateway'&&args[1]==='health'?{code:0,stdout:JSON.stringify(health),stderr:''}:fake.execute(exe,args,o);
- await expect(verifyServices(c,snapshot,{...deps,run:execute})).rejects.toThrow(/context-hub/);
 });
 test('Gateway healthの不正なJSONを成功扱いしない',async()=>{
  const f=await fixture();fs.push(f);const fake=await fakeServices(f),c=await loadConfig(f.file,f.repository),deps={run:fake.execute,platform:'darwin',ready:fake.ready};
@@ -58,12 +65,6 @@ test.each([['boolean',true],['array',[]],['number',17],['null',null],['ok:false'
  const snapshot=await inspectServices(c,f.repository,deps);
  const execute=async(exe,args,o)=>exe===c.openclaw.executable&&args[0]==='gateway'&&args[1]==='health'?{code:0,stdout:JSON.stringify(health),stderr:''}:fake.execute(exe,args,o);
  await expect(verifyServices(c,snapshot,{...deps,run:execute})).rejects.toThrow();
-});
-test('対象外pluginの既知診断があってもcontext-hubの検証を続ける',async()=>{
- const f=await fixture();fs.push(f);const fake=await fakeServices(f),c=await loadConfig(f.file,f.repository),deps={run:fake.execute,platform:'darwin',ready:fake.ready};
- const snapshot=await inspectServices(c,f.repository,deps),health={ok:true,plugins:{errors:[{id:'other-plugin',activated:true,activationSource:'explicit',error:'fixture existing failure'}],unavailable:[{id:'another-plugin',state:'configured-unavailable',diagnostic:{kind:'plugin-verification',reason:'fixture-existing-failure',detail:'fixture unavailable'}}]}};
- const execute=async(exe,args,o)=>exe===c.openclaw.executable&&args[0]==='gateway'&&args[1]==='health'?{code:0,stdout:JSON.stringify(health),stderr:''}:fake.execute(exe,args,o);
- await expect(verifyServices(c,snapshot,{...deps,run:execute})).resolves.toBeUndefined();
 });
 test('同期bootstrap後にrunningへ戻らなければ期限付きで失敗し、ジョブを再開しない',async()=>{
  const f=await fixture();fs.push(f);const fake=await fakeServices(f),c=await loadConfig(f.file,f.repository),deps={run:fake.execute,platform:'darwin',ready:fake.ready};

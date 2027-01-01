@@ -100,7 +100,7 @@ test('休止したプロジェクトは整理の候補に出さず、人が指�
 
 test('別のプロジェクトを休止しても既存の関連付けを失わず、モデルを呼び直さない', async () => {
   const { config, vault } = await workflowSetup(roots);
-  const saved = await capture(config, { source: 'quickadd', kind: 'work-summary', occurredAt: '2026-10-01T10:00:00Z', text: '## 現在地\n- [確認済み] 菜園を栽培中' });
+  const saved = await capture(config, { source: 'app', kind: 'work-summary', occurredAt: '2026-10-01T10:00:00Z', text: '## 現在地\n- [確認済み] 菜園を栽培中' });
   await organize(config, new MockLlm());
   await addProject(config, { id: 'garden', title: '家庭菜園', keywords: ['菜園'] }); await addProject(config, { id: 'other', title: '別件' });
   await organize(config, new MockLlm());

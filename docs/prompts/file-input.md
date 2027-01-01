@@ -11,7 +11,7 @@ node --version
 node "<Vaultの絶対パス>/_ContextHub/scripts/submit-input.mjs" --vault "<Vaultの絶対パス>" --kind work-summary --source mac-agent --tool claude-code --file "<Vault外の本文ファイルの絶対パス>"
 ```
 
-Nodeが22未満または使えない場合は実行せず、本文を返して本人のQuickAddかアプリでの保存へ渡します。環境の制約で実行に失敗した場合も、下記の照合を済ませてから同じように渡します。
+Nodeが22未満または使えない場合は実行せず、本文を返して本人のアプリでの保存へ渡します。環境の制約で実行に失敗した場合も、下記の照合を済ませてから同じように渡します。
 
 ## オプション
 

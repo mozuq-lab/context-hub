@@ -16,7 +16,7 @@ const roots:string[]=[];
 afterEach(async()=>{vi.restoreAllMocks();await Promise.all(roots.splice(0).map(p=>rm(p,{recursive:true,force:true})));});
 async function setup(){const root=await mkdtemp(join(tmpdir(),'ctx-assoc-'));roots.push(root);const config=defaultConfig(join(root,'vault'),join(root,'state'));const vault=new Vault(config);await vault.init();return{config,vault};}
 test('新しい定義で未所属メモを関連付け同じ組を再呼び出ししない',async()=>{
- const{config,vault}=await setup();const saved=await capture(config,{source:'quickadd',kind:'work-summary',occurredAt:'2026-10-01T10:00:00Z',text:'## 現在地\n- [確認済み] 菜園を栽培中'});await organize(config,new MockLlm());const raw=await vault.read(`90_system/receipts/${saved.inputId}.json`);
+ const{config,vault}=await setup();const saved=await capture(config,{source:'app',kind:'work-summary',occurredAt:'2026-10-01T10:00:00Z',text:'## 現在地\n- [確認済み] 菜園を栽培中'});await organize(config,new MockLlm());const raw=await vault.read(`90_system/receipts/${saved.inputId}.json`);
  await addProject(config,{id:'garden',title:'家庭菜園',keywords:['菜園']});
  await organize(config,new MockLlm());expect(await vault.read(`90_system/receipts/${saved.inputId}.json`)).toBe(raw);expect(await vault.files('90_system/associations')).toHaveLength(1);
  expect(await resume(config,'garden')).toContain('菜園を栽培中');expect(await context(config,'garden')).toContain(saved.inputId);
@@ -35,7 +35,7 @@ test('dry-runは再関連付けも書かずモデルを呼ばない',async()=>{
  await organize(config,{complete:async()=>{throw new Error('禁止');}},{dryRun:true});expect(await vault.files('90_system/associations')).toHaveLength(0);
 });
 test('再関連付けされた入力の未処理訂正でも旧解釈と注意を残す',async()=>{
- const{config,vault}=await setup();const saved=await capture(config,{source:'cli',kind:'work-summary',occurredAt:'2026-10-01T10:00:00Z',text:'## 現在地\n- [確認済み] 菜園を栽培中'});await organize(config,new MockLlm());await addProject(config,{id:'garden',title:'菜園'});await organize(config,new MockLlm());await correctInput(config,saved.inputId,{source:'quickadd',occurredAt:'2026-10-03T10:00:00Z',text:'栽培の報告を訂正する'});const now=await vault.read('10_projects/garden/NOW.md');expect(now).toContain('栽培中');expect(now).toContain('訂正未反映');expect(await context(config,'garden')).toContain(saved.inputId);
+ const{config,vault}=await setup();const saved=await capture(config,{source:'cli',kind:'work-summary',occurredAt:'2026-10-01T10:00:00Z',text:'## 現在地\n- [確認済み] 菜園を栽培中'});await organize(config,new MockLlm());await addProject(config,{id:'garden',title:'菜園'});await organize(config,new MockLlm());await correctInput(config,saved.inputId,{source:'app',occurredAt:'2026-10-03T10:00:00Z',text:'栽培の報告を訂正する'});const now=await vault.read('10_projects/garden/NOW.md');expect(now).toContain('栽培中');expect(now).toContain('訂正未反映');expect(await context(config,'garden')).toContain(saved.inputId);
 });
 test('再関連付けの失敗は明示再試行と上限で扱う',async()=>{
  const{config,vault}=await setup();config.organize.maxAttempts=2;await capture(config,{source:'cli',occurredAt:'2026-10-01T10:00:00Z',text:'菜園'});await organize(config,new MockLlm());await addProject(config,{id:'garden',title:'菜園'});const failure={complete:async()=>{throw new Error('障害');}};
@@ -44,7 +44,7 @@ test('再関連付けの失敗は明示再試行と上限で扱う',async()=>{
 test('再関連付けされた入力の訂正成功で旧NOWの情報を取り消す',async()=>{
  const{config,vault}=await setup();const saved=await capture(config,{source:'cli',kind:'work-summary',occurredAt:'2026-10-01T10:00:00Z',text:'## 現在地\n- [確認済み] 菜園を栽培中'});
  await organize(config,new MockLlm());await addProject(config,{id:'garden',title:'菜園'});await organize(config,new MockLlm());
- await correctInput(config,saved.inputId,{source:'quickadd',occurredAt:'2026-10-03T10:00:00Z',text:'別件の報告だったため取り消す'});
+ await correctInput(config,saved.inputId,{source:'app',occurredAt:'2026-10-03T10:00:00Z',text:'別件の報告だったため取り消す'});
  await organize(config,new MockLlm());const now=await vault.read('10_projects/garden/NOW.md');expect(now).not.toContain('栽培中');expect(now).not.toContain('訂正未反映');expect(now).toContain('根拠となる入力がありません');
 });
 test('定義更新後の再関連付けで外れた旧NOWも再生成する',async()=>{
@@ -70,7 +70,7 @@ test('ID指定の再関連付けは対象だけを処理しdry-runと成功後�
 });
 test.each(['元ID','最新訂正ID'])('%s指定でも訂正済みの有効解釈を再関連付けする',async(targetKind)=>{
  const{config,vault}=await setup();const original=await capture(config,{source:'cli',occurredAt:'2026-10-01T10:00:00Z',text:'菜園の情報'});await organize(config,new MockLlm());
- const corrected=await correctInput(config,original.inputId,{source:'quickadd',occurredAt:'2026-10-02T10:00:00Z',text:'菜園の情報を訂正する'});await organize(config,new MockLlm());await addProject(config,{id:'garden',title:'菜園'});
+ const corrected=await correctInput(config,original.inputId,{source:'app',occurredAt:'2026-10-02T10:00:00Z',text:'菜園の情報を訂正する'});await organize(config,new MockLlm());await addProject(config,{id:'garden',title:'菜園'});
  const result=await organize(config,new MockLlm(),{id:targetKind==='元ID'?original.inputId:corrected.inputId,limit:1});expect(result.reassociated).toBe(1);expect(result.inputIds).toEqual([original.inputId]);
  const[path]=await vault.files('90_system/associations');expect(JSON.parse((await vault.read(path))!).input_id).toBe(original.inputId);expect(await context(config,'garden')).toContain(corrected.inputId);
 });
