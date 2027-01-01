@@ -76,12 +76,15 @@ v0.1.0までの本体には、Discordの専用チャンネルから保存・検�
 1. OpenClawの設定ファイルの写しを取ります。
 2. 専用チャンネルを止めます。`channels.discord.guilds.<guild ID>.channels.<channel ID>.enabled`を`false`にします。**プラグインより先に行ってください。** 先にプラグインを外すと、そのチャンネルの投稿にエージェントのモデルが答えるようになります。Discordをほかの用途にも使っている場合は、`channels.discord`の全体は止めないでください。
 3. `bindings`から、専用チャンネルを`hub`へ割り当てている行を消します。
-4. `openclaw plugins uninstall context-hub --dry-run`で消えるものを確かめてから、`--dry-run`なしで実行します。その後、`plugins.load.paths`に`packages/openclaw-plugin`で終わる行が残っていれば消します（初回移行で参照先を変えているため、残ることがあります）。`plugins.entries`に残る`"enabled": false`の印は、そのままで構いません。
+4. プラグインを外します。
+   1. 先に`plugins.load.paths`から、`packages/openclaw-plugin`で終わる行を消します。初回移行で参照先を変えているため、残したままだと次のコマンドが`no authoritative package-owner metadata`で止まります。この間、`openclaw config validate`はプラグインが見つからないと警告しますが、設定は有効なままです。
+   2. `openclaw plugins uninstall context-hub --dry-run`で消えるものを確かめてから、`--dry-run`なしで実行します。`plugins.entries`に残る`"enabled": false`の印は、そのままで構いません。
+   3. `is not associated with a tracked package install`と出て止まったら、OpenClawに導入の記録がありません。`plugins.entries`の`context-hub`を手で消してください。
 5. `hub`エージェントの`tools.alsoAllow`から`context-hub`を消します。**`hub`エージェントそのものは、Hub設定の`organize.llm.agent`が`hub`なら消さないでください**（メモの整理に使っています）。
 6. `openclaw config validate`で設定を確かめ、上の手順で更新します。
 7. 更新の後に、`retiredFiles`に出たファイル（Vaultの`_ContextHub/scripts/context-hub.js`・`_ContextHub/templates/`と、`hub`のworkspaceの`AGENTS.md`・`skills/ctx_*`）を、要らなければ消します。Vaultのファイルは1台で消せば、ほかの端末からも消えます。
 
-Hub設定の`capture.allowedSenderIds`・`retrieve.discordMaxChars`と、更新の設定の`workspacePath`は、残っていても読み込みます（使いません）。
+Hub設定の`capture.allowedSenderIds`・`retrieve.discordMaxChars`と、更新の設定の`workspacePath`、`preserveAssets`に書いた配布をやめたファイルのID（`quickadd`・`template-*`・`hub-*`）は、残っていても読み込みます（使いません）。
 
 ## 状態・復旧
 

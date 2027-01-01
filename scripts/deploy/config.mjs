@@ -7,6 +7,8 @@ function keys(v,allowed,required=allowed){
 }
 function path(v){if(typeof v!=='string'||!isAbsolute(v)||v.includes('\0'))throw new Error('設定のパスは絶対パスで明示してください');return resolve(v);}
 const optionalPath=v=>v===null?null:path(v);
+// 配布をやめたファイルのID。前の設定のpreserveAssetsに残っていても止めない。
+const retiredAssets=new Set(['quickadd','template-memo','template-summary','hub-agents','hub-find','hub-resume','hub-recent','hub-pending','hub-help']);
 const expand=v=>v==='~'?homedir():v?.startsWith('~/')?join(homedir(),v.slice(2)):v;
 export async function loadConfig(file,repository){
  file=path(file);repository=path(repository);await safePath(file,{owned:true});const c=await readJson(file);
@@ -16,6 +18,7 @@ export async function loadConfig(file,repository){
  const{workspacePath:_unused,...current}=c;
  const config={...current,file,repository,hubConfigPath:path(c.hubConfigPath),installDir:path(c.installDir),previousRuntimePath:optionalPath(c.previousRuntimePath??null),preserveAssets:c.preserveAssets??[]};
  if(!Array.isArray(config.preserveAssets)||config.preserveAssets.some(v=>typeof v!=='string')||new Set(config.preserveAssets).size!==config.preserveAssets.length)throw new Error('設定のpreserveAssetsを確認してください');
+ config.preserveAssets=config.preserveAssets.filter(id=>!retiredAssets.has(id));
  // intakeWatchPlistは後から足した項目。書いていない設定は、受付の見張りを使っていないものとして扱う。
  keys(c.launchd,['syncPlist','backupPlist','backupVerifyPlist','intakeWatchPlist'],['syncPlist','backupPlist','backupVerifyPlist']);config.launchd=Object.fromEntries(Object.entries({intakeWatchPlist:null,...c.launchd}).map(([k,v])=>[k,optionalPath(v)]));
  if(c.openclaw!==null){

@@ -27,6 +27,10 @@ test('Discord連携があった版の設定（workspacePath）も読み、その
  const f=await fixture();f.config.workspacePath=join(f.root,'workspace-hub');await writeFile(f.file,JSON.stringify(f.config));
  expect(await loadConfig(f.file,f.repository)).not.toHaveProperty('workspacePath');
 });
+test('配布をやめたファイルのIDがpreserveAssetsに残っていても、読んで無視する',async()=>{
+ const f=await fixture();f.config.preserveAssets=['quickadd','vault-agents','hub-find'];await writeFile(f.file,JSON.stringify(f.config));
+ expect((await loadConfig(f.file,f.repository)).preserveAssets).toEqual(['vault-agents']);
+});
 test('旧checkout内の運用先を拒否する',async()=>{
  const f=await fixture();const legacy=join(f.root,'legacy');await mkdir(legacy);f.config.previousRuntimePath=legacy;
  f.config.installDir=join(legacy,'runtime');await writeFile(f.file,JSON.stringify(f.config));await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/外|重な|包含/);
