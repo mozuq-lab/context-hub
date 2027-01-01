@@ -83,7 +83,17 @@ exports[`操作名は重ならず、端末向けの機能一覧は登録表の�
       "restore",
       "edit",
       "select",
-      "unselect"
+      "unselect",
+      "complete",
+      "reopen",
+      "hold",
+      "resume",
+      "close",
+      "decide",
+      "record_decision",
+      "reconsider",
+      "withdraw",
+      "undo_accept"
     ]
   },
   "capture_fields": [
