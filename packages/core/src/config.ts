@@ -26,10 +26,10 @@ export function defaultConfig(vaultPath: string, statePath = join(homedir(), 'Li
   return {
     schema_version: 1, vaultPath: expandPath(vaultPath), statePath: expandPath(statePath), timezone: 'Asia/Tokyo', dayStartHour: DAY_START_DEFAULT,
     policy: {projectRoots:[]},
-    capture: { maxInputChars: 8000, allowedSenderIds: [] },
+    capture: { maxInputChars: 8000 },
     organize: { maxItemsPerRun: 20, maxAttempts: 3, timeoutSec: 60, projectThreshold: 0.7,
       llm: { provider: 'mock', model: null, maxOutputChars: 12_000, executable: 'openclaw' } },
-    retrieve: { contextMaxChars: 6000, discordMaxChars: 1900, staleDays: 14, digestDays: 7 },
+    retrieve: { contextMaxChars: 6000, staleDays: 14, digestDays: 7 },
     logging: { dir: join(expandPath(statePath), 'logs'), retentionDays: 14 },
     git: { enabled: false, repos: [], maxCommits: 30, lookbackDays: 14 },
     synthesis: defaultSynthesis(),
@@ -46,12 +46,16 @@ const configSchema = z.object({
   // 1日の区切りの時刻。アプリの設定で決めた値があれば、そちらを使う（day-start.ts）。
   dayStartHour: z.number().int().min(0).max(DAY_START_MAX).default(DAY_START_DEFAULT),
   policy: z.object({projectRoots:z.array(z.object({path:z.string().refine(isAbsolute,'絶対パスが必要です'),projectId:projectIdSchema}).strict()).max(1000),reviewDays:z.number().int().min(0).max(3650).optional()}).strict(),
-  capture: z.object({ maxInputChars: positive.max(100_000), allowedSenderIds: z.array(z.string()), maxBackdateDays: positive.max(3650).optional(), maxFileBytes: z.number().int().min(1).max(MAX_FILE_BYTES_LIMIT).optional() }).strict(),
+  capture: z.object({ maxInputChars: positive.max(100_000), maxBackdateDays: positive.max(3650).optional(), maxFileBytes: z.number().int().min(1).max(MAX_FILE_BYTES_LIMIT).optional(),
+    // 旧版（Discord連携があった版）の設定を読めるよう受け付けるが使わない。
+    allowedSenderIds: z.array(z.string()).optional() }).strict(),
   organize: z.object({ maxItemsPerRun: positive.max(1000), maxAttempts: positive.max(10), timeoutSec: positive.max(600), projectThreshold: z.number().min(0).max(1),
     // 旧版の設定を読めるよう受け付けるが使わない。ロックは自動回収せず、ctx doctor --unlock で明示的に回収する。
     lockStaleSec: positive.optional(),
     llm: z.object({ provider: z.enum(['mock', 'openclaw-infer']), model: z.string().min(1).nullable(), maxOutputChars: positive.max(100_000), executable: z.string().min(1), agent: z.string().regex(/^[a-z0-9_-]+$/).optional(), thinking: z.enum(['off', 'minimal', 'low', 'medium', 'high']).optional() }).strict() }).strict(),
-  retrieve: z.object({ contextMaxChars: positive.min(200), discordMaxChars: positive.min(100).max(2000), staleDays: positive.max(3650).default(14), digestDays: positive.max(366).default(7) }).strict(),
+  retrieve: z.object({ contextMaxChars: positive.min(200), staleDays: positive.max(3650).default(14), digestDays: positive.max(366).default(7),
+    // 旧版（Discord連携があった版）の設定を読めるよう受け付けるが使わない。
+    discordMaxChars: positive.min(100).max(2000).optional() }).strict(),
   logging: z.object({ dir: z.string().min(1), retentionDays: positive.max(3650) }).strict(),
   // 既定では無効。本人が明示したローカルリポジトリだけを読み取り専用で参照する。
   git: z.object({ enabled: z.boolean(), repos: z.array(z.object({ projectId: projectIdSchema, path: z.string().refine(v => isAbsolute(v) || v === '~' || v.startsWith('~/'), '絶対パスが必要です'), name: z.string().min(1).max(100).regex(/^[^\r\n]+$/).optional() }).strict()).max(100),

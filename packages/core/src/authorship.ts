@@ -8,6 +8,7 @@ export const CLIENT_TOOL = 'context-hub-client';
 export const AI_SOURCES: ReadonlySet<string> = new Set(['mac-agent', 'linux-agent', 'windows-agent', 'ai-agent']);
 // アプリの通常の保存には、作業ツールの名前と、操作のUUID付きの出典がそろう。
 const appSource = /^context-hub-client\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+// quickaddとdiscordは、その入力経路があった版で保存したメモの出典。
 const personalSources = new Set(['cli', 'file', 'stdin', 'quickadd', 'discord']);
 
 type Source = Pick<Input, 'kind' | 'source' | 'tool' | 'meta' | 'origin' | 'authorship' | 'split_from'>;

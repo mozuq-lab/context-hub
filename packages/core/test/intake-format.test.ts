@@ -11,7 +11,7 @@ import { parseIntake, decodeIntake } from '../src/intake-format.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
 const id = 'REQ-aB012345678901234567890123456789';
-const meta = { schema_version: 1, request_id: id, operation: 'capture', source: 'quickadd', occurred_at: '2026-10-03T10:00:00+09:00', kind: 'memo' };
+const meta = { schema_version: 1, request_id: id, operation: 'capture', source: 'app', occurred_at: '2026-10-03T10:00:00+09:00', kind: 'memo' };
 test('受付本文の改行と引用符を保持する', () => {
   expect(parseIntake(`Input/${id}.md`, markdown(meta, '日本語\r\n"引用"\n'), 8000)).toMatchObject({ request_id: id, text: '日本語\r\n"引用"\n' });
   expect(parseIntake(`Input/${id.replace('aB','Cc')}.md`, markdown({ ...meta, request_id: id.replace('aB','Cc') }, '日本語\r\n"引用"\n'), 8000).request_id).not.toBe(id);

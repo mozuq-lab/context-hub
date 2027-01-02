@@ -12,7 +12,7 @@ async function fixture(){
  const repository=join(root,'source checkout'),vault=join(root,'vault'),file=join(root,'deployment.json');
  await mkdir(repository);await mkdir(vault);
  const hubConfigPath=join(root,'hub.json');await writeFile(hubConfigPath,JSON.stringify({vaultPath:vault,statePath:join(root,'state')}));
- const config={schema_version:1,hubConfigPath,installDir:join(root,'runtime area'),previousRuntimePath:repository,openclaw:null,launchd:{syncPlist:null,backupPlist:null,backupVerifyPlist:null},workspacePath:null,preserveAssets:[]};
+ const config={schema_version:1,hubConfigPath,installDir:join(root,'runtime area'),previousRuntimePath:repository,openclaw:null,launchd:{syncPlist:null,backupPlist:null,backupVerifyPlist:null},preserveAssets:[]};
  await writeFile(file,JSON.stringify(config));return{root,repository,vault,file,config};
 }
 test('空白を含むリポジトリ外の運用先を許可し、サービス未使用を明示できる',async()=>{
@@ -23,11 +23,17 @@ test('受付の見張りの項目がない設定（前の版で書いた設定�
  const f=await fixture();expect((await loadConfig(f.file,f.repository)).launchd).toEqual({syncPlist:null,backupPlist:null,backupVerifyPlist:null,intakeWatchPlist:null});
  f.config.launchd.unknownPlist=null;await writeFile(f.file,JSON.stringify(f.config));await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/サービス/);
 });
-test.each(['vault','source','legacy'])('workspaceと%sの包含、および旧checkout内の運用先を拒否する',async kind=>{
+test('Discord連携があった版の設定（workspacePath）も読み、その場所は使わない',async()=>{
+ const f=await fixture();f.config.workspacePath=join(f.root,'workspace-hub');await writeFile(f.file,JSON.stringify(f.config));
+ expect(await loadConfig(f.file,f.repository)).not.toHaveProperty('workspacePath');
+});
+test('配布をやめたファイルのIDがpreserveAssetsに残っていても、読んで無視する',async()=>{
+ const f=await fixture();f.config.preserveAssets=['quickadd','vault-agents','hub-find'];await writeFile(f.file,JSON.stringify(f.config));
+ expect((await loadConfig(f.file,f.repository)).preserveAssets).toEqual(['vault-agents']);
+});
+test('旧checkout内の運用先を拒否する',async()=>{
  const f=await fixture();const legacy=join(f.root,'legacy');await mkdir(legacy);f.config.previousRuntimePath=legacy;
- f.config.workspacePath=join(kind==='vault'?f.vault:kind==='source'?f.repository:legacy,'nested');await writeFile(f.file,JSON.stringify(f.config));
- await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/外|重な|包含/);
- f.config.workspacePath=null;f.config.installDir=join(legacy,'runtime');await writeFile(f.file,JSON.stringify(f.config));await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/外|重な|包含/);
+ f.config.installDir=join(legacy,'runtime');await writeFile(f.file,JSON.stringify(f.config));await expect(loadConfig(f.file,f.repository)).rejects.toThrow(/外|重な|包含/);
 });
 test('別の回収処理が持つ排他を無視して死亡ロックを回収しない',async()=>{
  const f=await fixture();await mkdir(f.config.installDir);const lock=join(f.config.installDir,'.deploy.lock'),reaper=join(f.config.installDir,'.deploy.reap');await mkdir(lock);await mkdir(reaper);
@@ -77,7 +83,6 @@ const caseAlias=p=>join(dirname(p),basename(p).toUpperCase());
 async function hasCaseAlias(p){try{return await realpath(caseAlias(p))===await realpath(p);}catch(e){if(e.code==='ENOENT')return false;throw e;}}
 test.for([
  ['installDir','vaultPath'],['installDir','repository'],['installDir','previousRuntimePath'],
- ['workspacePath','vaultPath'],['workspacePath','repository'],['workspacePath','previousRuntimePath'],['workspacePath','installDir'],
  ['vaultPath','repository'],['vaultPath','previousRuntimePath'],
 ])('既存祖先の大小文字aliasでも%sを%s内へ置けない',async([child,parent],ctx)=>{
  const f=await fixture(),paths={...f.config,vaultPath:f.vault,repository:f.repository,previousRuntimePath:join(f.root,'legacy checkout')};

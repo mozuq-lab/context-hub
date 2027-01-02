@@ -149,7 +149,7 @@ test('設定で検出規則を追加でき、不正な正規表現は設定の�
   const settings = secretSettings({ privacy: { redactSecrets: true, patterns: [{ label: '社員番号', pattern: 'EMP-\\d{6}' }] } });
   expect(redactText('担当 EMP-123456', settings).text).toBe('担当 [伏せ字:社員番号]');
   expect(findSecrets('担当 EMP-123456', settings)[0]?.rule).toBe('custom-1');
-  const base = { schema_version: 1, vaultPath: '/tmp/ctx-v', statePath: '/tmp/ctx-s', timezone: 'Asia/Tokyo', policy: { projectRoots: [] }, capture: { maxInputChars: 8000, allowedSenderIds: [] }, organize: { maxItemsPerRun: 20, maxAttempts: 3, timeoutSec: 60, projectThreshold: 0.7, llm: { provider: 'mock', model: null, maxOutputChars: 4000, executable: 'openclaw' } }, retrieve: { contextMaxChars: 6000, discordMaxChars: 1900 }, logging: { dir: '/tmp/ctx-s/logs', retentionDays: 14 } };
+  const base = { schema_version: 1, vaultPath: '/tmp/ctx-v', statePath: '/tmp/ctx-s', timezone: 'Asia/Tokyo', policy: { projectRoots: [] }, capture: { maxInputChars: 8000 }, organize: { maxItemsPerRun: 20, maxAttempts: 3, timeoutSec: 60, projectThreshold: 0.7, llm: { provider: 'mock', model: null, maxOutputChars: 4000, executable: 'openclaw' } }, retrieve: { contextMaxChars: 6000 }, logging: { dir: '/tmp/ctx-s/logs', retentionDays: 14 } };
   // 旧版の設定（privacyなし）は既定で有効になる。
   expect(validateConfig(base).privacy).toEqual({ redactSecrets: true, patterns: [] });
   expect(() => validateConfig({ ...base, privacy: { redactSecrets: true, patterns: [{ label: 'x', pattern: '(' }] } })).toThrow();

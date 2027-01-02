@@ -12,7 +12,7 @@ export async function fixture(){
  const root=await realpath(await mkdtemp(join(tmpdir(),'ctx-deploy-flow-'))),repository=join(root,'source checkout'),vault=join(root,'vault'),file=join(root,'deployment.json');
  await mkdir(repository);const hub=defaultConfig(vault,join(root,'state'));await new Vault(hub).init();
  const hubConfigPath=join(root,'hub.json');await writeFile(hubConfigPath,JSON.stringify(hub));
- const config={schema_version:1,hubConfigPath,installDir:join(root,'installation'),previousRuntimePath:repository,openclaw:null,launchd:{syncPlist:null,backupPlist:null,backupVerifyPlist:null},workspacePath:null,preserveAssets:[]};
+ const config={schema_version:1,hubConfigPath,installDir:join(root,'installation'),previousRuntimePath:repository,openclaw:null,launchd:{syncPlist:null,backupPlist:null,backupVerifyPlist:null},preserveAssets:[]};
  await writeFile(file,JSON.stringify(config));
  await mkdir(join(repository,'scripts/deploy'),{recursive:true});await writeFile(join(repository,'package.json'),'{"name":"deployment-fixture","type":"module","private":true}');
  await writeFile(join(repository,'scripts/deploy/manifest.json'),JSON.stringify({schema_version:1,vaultFormat:1,assets:[{id:'vault-agents',scope:'vault',source:'agents.md',target:'AGENTS.md'}]}));
@@ -53,7 +53,7 @@ export async function fakeServices(f,version='2026.9.9'){
  const sy={Label:'com.context-hub.sync',ProgramArguments:['/fake/syncthing','serve'],RunAtLoad:true};
  for(const [p,value]of [[gateway,gw],[sync,sy]]){await writeFile(p,JSON.stringify(value));plistValues.set(p,value);serviceState.set(value.Label,true);}
  f.config.openclaw={executable:join(host,'openclaw.mjs'),configPath:join(f.root,'openclaw.json'),gatewayPlist:gateway,automationId:'test-job'};f.config.launchd.syncPlist=sync;
- const oc={gateway:{port:18789},plugins:{load:{paths:[join(f.repository,'packages/openclaw-plugin')]},entries:{'context-hub':{enabled:true,config:{configPath:f.config.hubConfigPath}}}},channels:{discord:{token:'fake-token-retained'}}};
+ const oc={gateway:{port:18789},plugins:{load:{paths:['/fake/other-plugin']},entries:{'other-plugin':{enabled:true}}},channels:{fixture:{token:'fake-token-retained'}}};
  await writeFile(f.config.openclaw.configPath,JSON.stringify(oc));await configSave(f);
  let job={id:'test-job',name:'fixture-cycle',enabled:true,schedule:{kind:'every',everyMs:3600000,anchorMs:1234},payload:{kind:'command',argv:['/fake/node',join(f.repository,'packages/core/dist/cli.js'),'cycle','--limit','2'],env:{CONTEXT_HUB_CONFIG:f.config.hubConfigPath},timeoutSeconds:300},state:{lastStatus:'ok'}};
  async function execute(exe,args,options={}){
@@ -76,7 +76,6 @@ export async function fakeServices(f,version='2026.9.9'){
     if(args[1]==='edit')job.payload.argv=JSON.parse(args[args.indexOf('--command-argv')+1]);
     return{code:0,stdout:JSON.stringify({...job,status:job.enabled?'ok':'disabled'}),stderr:''};
    }
-   if(args[0]==='plugins')return{code:0,stdout:JSON.stringify({plugin:{id:'context-hub',status:'loaded',imported:true,source:join(f.config.installDir,'runtime/packages/openclaw-plugin/dist/index.js')}}),stderr:''};
    return{code:0,stdout:'{"valid":true,"ok":true}',stderr:''};
   }
   return f.execute(exe,args,options);

@@ -24,10 +24,10 @@ export async function applyPlan(planPath,confirmation,deps={}){
  if(planPath!==join(c.installDir,'updates',p.planId,'plan.json')||p.candidate!==candidate)throw new Error('planと運用先の対応が不正です');
  await matches(c.file,p.configHash);await matches(c.hubConfigPath,p.hubConfigHash);
  for(const a of [...p.assets,...p.changes]){
-  const m=p.manifest.assets.find(v=>v.id===a.id),root=a.scope==='vault'?c.vaultPath:c.workspacePath;
-  if(!m||!root||m.source!==a.source||m.target!==a.relative||m.scope!==a.scope||a.path!==join(root,m.target)||c.preserveAssets.includes(a.id))throw new Error('配布物とplanの対応が不正です');
+  const m=p.manifest.assets.find(v=>v.id===a.id);
+  if(!m||a.scope!=='vault'||m.source!==a.source||m.target!==a.relative||m.scope!==a.scope||a.path!==join(c.vaultPath,m.target)||c.preserveAssets.includes(a.id))throw new Error('配布物とplanの対応が不正です');
  }
- const allowedControls=[c.openclaw?.configPath,c.launchd.backupPlist,c.launchd.backupVerifyPlist,c.launchd.intakeWatchPlist].filter(Boolean);
+ const allowedControls=[c.launchd.backupPlist,c.launchd.backupVerifyPlist,c.launchd.intakeWatchPlist].filter(Boolean);
  for(const a of p.controlChanges){if(!allowedControls.includes(a.path)||!/^after-\d+\.data$/.test(a.afterFile))throw new Error('設定変更の対象が不正です');await matches(join(folder,a.afterFile),a.afterHash);}
  for(const a of p.snapshot.agents){const expected=a.role==='gateway'?c.openclaw?.gatewayPlist:c.launchd[a.role];if(a.path!==expected)throw new Error('サービス制御の対象が不正です');}
  return withUpdateLock(c.installDir,p.planId,async()=>{
@@ -61,7 +61,7 @@ export async function applyPlan(planPath,confirmation,deps={}){
    for(const a of [...p.changes,...p.controlChanges]){const h=await fileHash(a.path);if(h!==a.beforeHash&&!(partial&&h===a.afterHash))throw new Error('確認後に配布物・設定が変更されています');}
    for(const a of p.assets.filter(a=>!p.changes.some(v=>v.id===a.id)))await matches(a.path,a.afterHash);
    for(const a of p.snapshot.agents.filter(a=>!p.controlChanges.some(x=>x.path===a.path)))await matches(a.path,a.hash);
-   if(c.openclaw&&!p.controlChanges.some(a=>a.path===c.openclaw.configPath))await matches(c.openclaw.configPath,p.snapshot.openclawHash);
+   if(c.openclaw)await matches(c.openclaw.configPath,p.snapshot.openclawHash);
    const codeRoot=await exists(candidate)?candidate:runtime;if(await treeHash(codeRoot)!==p.candidateHash)throw new Error('確認後に候補コードが変更されています');
    for(const a of p.assets)await matches(join(codeRoot,a.source),a.afterHash);
    if(partial&&p.previous){const old=await exists(previous)?previous:await exists(candidate)?runtime:null;if(old&&await treeHash(old)!==p.previous.treeHash)throw new Error('中断中に旧運用コードが変更されています');}
@@ -107,7 +107,7 @@ export async function applyPlan(planPath,confirmation,deps={}){
      await durableRename(candidate,runtime);
     }
     await phase('installed');
-    for(const a of p.changes){const h=await fileHash(a.path);if(h!==a.beforeHash&&!(resuming&&h===a.afterHash))throw new Error('書き込み前に配布物が変更されています');const text=(await readBytes(join(runtime,a.source))).toString('utf8');if(a.scope==='vault')await vault.write(a.relative,text);else await atomicWrite(a.path,text);}
+    for(const a of p.changes){const h=await fileHash(a.path);if(h!==a.beforeHash&&!(resuming&&h===a.afterHash))throw new Error('書き込み前に配布物が変更されています');await vault.write(a.relative,(await readBytes(join(runtime,a.source))).toString('utf8'));}
     for(const a of p.controlChanges){const h=await fileHash(a.path);if(h!==a.beforeHash&&!(resuming&&h===a.afterHash))throw new Error('書き込み前に設定が変更されています');await atomicWrite(a.path,await readBytes(join(folder,a.afterFile)));}
     await phase('files-written');
    }),'organize');

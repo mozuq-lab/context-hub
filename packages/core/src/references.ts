@@ -92,7 +92,7 @@ const fileOf = (input: Input): ReferenceFile | null => input.attachment ? { path
 export function fileSizeLabel(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 }
-/** Markdownのリンク先を壊す文字（空白・括弧・#など）だけを符号化する。和文はそのまま残し、Obsidianでも開ける形にする。 */
+/** Markdownのリンク先を壊す文字（空白・括弧・#など）だけを符号化する。和文はそのまま残し、ほかのMarkdownの閲覧アプリでも開ける形にする。 */
 const linkTarget = (path: string) => path.replace(/[%\s()[\]#^]/gu, c => c.charCodeAt(0) < 0x80 ? `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}` : encodeURIComponent(c));
 /** 本文の最初の空でない行（伏せ字にした後）。AIがまだ読み取っていない資料の表示に使う。 */
 function firstLine(text: string): string {

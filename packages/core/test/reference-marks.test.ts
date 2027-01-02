@@ -126,7 +126,7 @@ test('アプリの依頼で資料として保存し、保存済みのメモを�
   await ingest(config);
   const [input] = await readInputs(config);
   expect(input!.text).toBe('あとで読む記事のメモ');
-  expect((await readReferenceMarks(vault)).records).toEqual([expect.objectContaining({ input_id: input!.id, action: 'add', title: 'アプリの資料', source: 'quickadd', source_event_id: saved.requestId, decided_at: '2026-10-03T10:00:00.000Z' })]);
+  expect((await readReferenceMarks(vault)).records).toEqual([expect.objectContaining({ input_id: input!.id, action: 'add', title: 'アプリの資料', source: 'app', source_event_id: saved.requestId, decided_at: '2026-10-03T10:00:00.000Z' })]);
   const removal = await packet(config, { operation: 'reference-mark', input_id: input!.id, action: 'remove', confirmed: true }, '');
   await ingest(config);
   expect(JSON.parse((await vault.read(`90_system/intake/${removal.requestId}.json`))!).result).toMatchObject({ inputId: input!.id, action: 'remove', deduped: false });

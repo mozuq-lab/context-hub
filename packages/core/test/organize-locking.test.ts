@@ -81,7 +81,7 @@ describe('モデル呼び出し中はVaultのwriterロックを保持しない',
     await add(config, '一件目'); await add(config, '二件目');
     const { llm, started, release } = pausedLlm();
     const running = organize(config, llm); await started;
-    await decideProject(config, { candidateId: candidate.candidateId, expectedHash: candidate.candidateHash, confirmationToken: candidate.confirmationToken, action: 'approve', source: 'quickadd', sourceEventId: 'REQ-' + 'a'.repeat(32), confirmed: true });
+    await decideProject(config, { candidateId: candidate.candidateId, expectedHash: candidate.candidateHash, confirmationToken: candidate.confirmationToken, action: 'approve', source: 'app', sourceEventId: 'REQ-' + 'a'.repeat(32), confirmed: true });
     release();
     // 以前は承認後の方針manifest不一致で整理全体が例外になっていた。
     await expect(running).resolves.toBeDefined();

@@ -16,7 +16,7 @@ async function setup(){const root=await mkdtemp(join(tmpdir(),'ctx-project-'));r
 const proposal={title:'家庭菜園',aliases:['菜園'],keywords:['栽培'],rationale:'継続した活動の記録'};
 const result={category:'idea' as const,summary:'菜園を試したい',project_candidates:[],next_action_suggestions:[],extracted:{current:[],next:[],open:[]},knowledge_candidate:null,new_project_hint:null,project_proposal:proposal};
 async function candidate(config:any){await capture(config,{source:'cli',occurredAt:'2026-10-03T10:00:00Z',text:'家庭菜園を始めたい'});await organize(config,new MockLlm([result]));return(await listProjectCandidates(config))[0];}
-function request(c:any,action:'approve'|'reject'='approve'){return{candidateId:c.candidateId,expectedHash:c.candidateHash,confirmationToken:c.confirmationToken,action,source:'quickadd',sourceEventId:'REQ-'+'a'.repeat(32),confirmed:true as const};}
+function request(c:any,action:'approve'|'reject'='approve'){return{candidateId:c.candidateId,expectedHash:c.candidateHash,confirmationToken:c.confirmationToken,action,source:'app',sourceEventId:'REQ-'+'a'.repeat(32),confirmed:true as const};}
 test('候補だけでは定義を作らず古い候補の承認を拒否する',async()=>{
  const{config}=await setup();const c=await candidate(config);expect(c).toBeDefined();expect(await readProjects(config)).toHaveLength(0);
  await organize(config,new MockLlm());expect(await listProjectCandidates(config)).toHaveLength(1);

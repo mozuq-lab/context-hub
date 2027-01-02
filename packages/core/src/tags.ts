@@ -5,7 +5,7 @@ import { redactText, secretSettings, type SecretSettings } from './secrets.js';
 import type { HubConfig } from './types.js';
 
 /**
- * メモに本人が書いた #タグ。モデルを使わず、Obsidianと同じ書き方の #タグ を本文からコードで拾い、タグから記録を引けるようにする。
+ * メモに本人が書いた #タグ。モデルを使わず、本文からコードで拾い、タグから記録を引けるようにする。
  * タグはプロジェクトの結び付け・NOW・整理の結果を変えない（記録を引く手がかりにだけ使う）。
  *
  * 拾う規則（アプリの lib/core/tags.dart と同じ。両方を変えるときは test/fixtures の例も直す）:

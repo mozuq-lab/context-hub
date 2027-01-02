@@ -4,8 +4,7 @@
   "statePath": ".ctx-state/demo",
   "timezone": "Asia/Tokyo",
   "capture": {
-    "maxInputChars": 8000,
-    "allowedSenderIds": []
+    "maxInputChars": 8000
   },
   "organize": {
     "maxItemsPerRun": 20,
@@ -20,8 +19,7 @@
     }
   },
   "retrieve": {
-    "contextMaxChars": 6000,
-    "discordMaxChars": 1900
+    "contextMaxChars": 6000
   },
   "logging": {
     "dir": ".ctx-state/demo/logs",

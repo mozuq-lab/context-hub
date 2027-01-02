@@ -26,9 +26,9 @@ test('Inputからプロジェクトを作り、最初のメモをそのプロジ
   const receipt = (await readIntakeReceipts(config)).find(r => r.request_id === p.requestId)!;
   expect(receipt).toMatchObject({ operation: 'project-create', result: { projectId: id, deduped: false } });
   const inputId = (receipt.result as { firstMemoInputId?: string }).firstMemoInputId;
-  expect((await readInputs(config)).find(i => i.id === inputId)).toMatchObject({ kind: 'memo', project: id, text: 'トマトの苗を植えた', source: 'quickadd', occurred_at: '2026-10-03T10:00:00Z' });
+  expect((await readInputs(config)).find(i => i.id === inputId)).toMatchObject({ kind: 'memo', project: id, text: 'トマトの苗を植えた', source: 'app', occurred_at: '2026-10-03T10:00:00Z' });
   const [record] = await readProjectCreations(vault);
-  expect(record).toMatchObject({ project_id: id, title: '家庭菜園', source: 'quickadd', source_event_id: p.requestId });
+  expect(record).toMatchObject({ project_id: id, title: '家庭菜園', source: 'app', source_event_id: p.requestId });
   // 同じ受付の再処理は重複して作らない。
   expect((await ingest(config)).deduped).toBeGreaterThanOrEqual(1);
   expect(await readProjectCreations(vault)).toHaveLength(1);
@@ -114,7 +114,7 @@ test('プロジェクト未定の行動からプロジェクトを作り、そ�
   expect((await readProjects(config)).map(x => x.title)).toEqual(['引っ越し']);
   const receipt = (await readIntakeReceipts(config)).find(r => r.request_id === p.requestId)!;
   const actionId = (receipt.result as { firstActionInputId?: string }).firstActionInputId!;
-  expect((await readInputs(config)).find(i => i.id === actionId)).toMatchObject({ kind: 'action', project: id, text: '引っ越し業者に見積もりを頼む', source: 'quickadd', meta: { action_from_input: added.inputId, action_from_text: '引っ越しの準備を進める', action_from_key: key } });
+  expect((await readInputs(config)).find(i => i.id === actionId)).toMatchObject({ kind: 'action', project: id, text: '引っ越し業者に見積もりを頼む', source: 'app', meta: { action_from_input: added.inputId, action_from_text: '引っ越しの準備を進める', action_from_key: key } });
   // 元の行動はプロジェクト未定の一覧から外れ、付けていた期日は移した先の行動に引き継ぐ。
   expect(await open(vault, UNASSIGNED_SCOPE)).toEqual([]);
   expect(await open(vault, id)).toMatchObject([{ text: '引っ越し業者に見積もりを頼む', input_id: actionId, action: { from: { input_id: added.inputId } }, schedule: { due: '2026-12-01' } }]);

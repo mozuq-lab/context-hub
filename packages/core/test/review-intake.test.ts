@@ -25,7 +25,7 @@ test.each(['knowledge','decision','preference'] as const)('Inputから%sを採�
  expect(await vault.read(p.path)).toBe(before);expect(await readInputs(config)).toHaveLength(0);expect((await doctor(config)).issues.join(' ')).not.toContain('受付記録が不正');
 });
 test('確認・hash・本文・結果型の組合せを厳密に検証する',()=>{
- const id='REQ-'+'a'.repeat(32),meta={schema_version:1,request_id:id,operation:'knowledge-approve',scope:'global',candidate_id:'CAN-'+'0'.repeat(26),candidate_hash:'a'.repeat(64),confirmed:true,source:'quickadd',occurred_at:'2026-11-01T00:00:00Z'},path=`Input/${id}.md`;
+ const id='REQ-'+'a'.repeat(32),meta={schema_version:1,request_id:id,operation:'knowledge-approve',scope:'global',candidate_id:'CAN-'+'0'.repeat(26),candidate_hash:'a'.repeat(64),confirmed:true,source:'app',occurred_at:'2026-11-01T00:00:00Z'},path=`Input/${id}.md`;
  expect(parseIntake(path,markdown(meta,''),8000).operation).toBe('knowledge-approve');
  for(const extra of [{confirmed:false},{candidate_hash:'x'},{candidate_id:'PCAN-'+'0'.repeat(26)}])expect(()=>parseIntake(path,markdown({...meta,...extra},''),8000)).toThrow();
  expect(()=>parseIntake(path,markdown(meta,'採用する'),8000)).toThrow();

@@ -4,10 +4,7 @@
   "statePath": "~/Library/Application Support/context-hub",
   "timezone": "Asia/Tokyo",
   "capture": {
-    "maxInputChars": 8000,
-    "allowedSenderIds": [
-      "YOUR_DISCORD_USER_ID"
-    ]
+    "maxInputChars": 8000
   },
   "organize": {
     "maxItemsPerRun": 20,
@@ -22,8 +19,7 @@
     }
   },
   "retrieve": {
-    "contextMaxChars": 6000,
-    "discordMaxChars": 1900
+    "contextMaxChars": 6000
   },
   "logging": {
     "dir": "~/Library/Application Support/context-hub/logs",

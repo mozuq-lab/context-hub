@@ -55,12 +55,12 @@ function rootOf(inputs: readonly Input[]): (input: Input) => Input {
 }
 /** 別のAIへ渡す一覧の抜粋にかける処理（秘密情報の伏せ字）。抜粋を切る前の本文全体にかける。 */
 export interface ExcerptOptions { hide?: (text: string) => string }
-export async function recent(config: HubConfig, n = 10, options: ExcerptOptions = {}): Promise<string> {
+export async function recent(config: HubConfig, n = 10): Promise<string> {
   if (!Number.isSafeInteger(n) || n < 1 || n > 1000) throw new Error('件数は1〜1000にしてください');
   const splits = await readMemoSplitState(new Vault(config)), all = await readInputs(config), root = rootOf(all);
   // 話ごとに分けた元のメモ（分けたメモの方を示す）と、分けるのをやめたメモは示さない。
   const inputs = all.filter(i => !hiddenBySplit(splits, root(i))).sort((a,b)=>Date.parse(b.received_at)-Date.parse(a.received_at) || b.id.localeCompare(a.id));
-  return inputs.length ? inputs.slice(0,n).map(x=>inputLine(x,200,options.hide)).join('\n\n') : '見つかりません';
+  return inputs.length ? inputs.slice(0,n).map(x=>inputLine(x)).join('\n\n') : '見つかりません';
 }
 export async function pending(config: HubConfig, options: ExcerptOptions = {}): Promise<string> {
   const vault = new Vault(config), lines: string[] = [];

@@ -93,7 +93,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   // 続けて、気づきへの本人の反応と答えの件数を出す（ふりかえりだけに出す）。
   let insights = '', feedback = '';
   if (config.synthesis.enabled) try { const build = await readInsights(config, vault, effective, now); insights = insightsSection(config, build.insights, now); feedback = insightFeedbackSection(config, build); } catch { /* HOMEで示す。 */ }
-  // 週次レビューの点検（HOMEとアプリと同じ一覧）。今週の気づきの後、件数の集計より前に置き、Obsidianだけでも同じ順で確かめられるようにする。
+  // 週次レビューの点検（HOMEとアプリと同じ一覧）。今週の気づきの後、件数の集計より前に置き、アプリを使わずにMarkdownだけを読むときも同じ順で確かめられるようにする。
   let weekly: string[] = [];
   try { weekly = weeklyReviewDigestLines(await buildWeeklyReview(config, vault, now, { projects, effective }), now, config); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
   const lines: string[] = [

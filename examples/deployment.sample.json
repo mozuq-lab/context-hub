@@ -15,6 +15,5 @@
     "backupVerifyPlist": null,
     "intakeWatchPlist": null
   },
-  "workspacePath": "/path/to/openclaw/workspace-hub",
   "preserveAssets": []
 }

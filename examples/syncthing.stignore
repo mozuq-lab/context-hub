@@ -1,7 +1,7 @@
 // Vaultルートへ .stignore として配置する除外例
 .stfolder
 .stversions
-// Obsidianの設定は初期段階では端末ごとに登録する
+// Obsidianで開いたことがあるVaultに残る、端末ごとの設定
 /.obsidian
 /.ctx-state
 /node_modules

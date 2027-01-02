@@ -6,12 +6,12 @@ export interface HubConfig {
   /** 1日の区切りの時刻（0〜6時。既定4）。この時刻までは前の日の続きとして扱う。アプリの設定（client-preferencesのday）があれば、読み込みのときにその値で置き換える（day-start.ts）。 */
   dayStartHour: number;
   policy: { projectRoots: {path:string;projectId:string}[]; /** 採用した方針（判断・好み）を、採用か前回「まだ有効」と確かめてからこの日数でHOMEの見直しに出す。0で出さない。既定90。 */ reviewDays?: number };
-  capture: { maxInputChars: number; allowedSenderIds: string[]; /** 出来事の日付として受け付ける、記録した日からの日数の上限（既定365）。 */ maxBackdateDays?: number; /** メモに添えられるファイルの大きさの上限（バイト。既定25MiB、最大200MiB）。 */ maxFileBytes?: number };
+  capture: { maxInputChars: number; /** 出来事の日付として受け付ける、記録した日からの日数の上限（既定365）。 */ maxBackdateDays?: number; /** メモに添えられるファイルの大きさの上限（バイト。既定25MiB、最大200MiB）。 */ maxFileBytes?: number };
   organize: {
     maxItemsPerRun: number; maxAttempts: number; timeoutSec: number; projectThreshold: number; /** 非推奨・未使用。旧設定の互換のため受け付ける。 */ lockStaleSec?: number;
     llm: { provider: 'mock' | 'openclaw-infer'; model: string | null; maxOutputChars: number; executable: string; agent?: string; thinking?: ThinkingLevel };
   };
-  retrieve: { contextMaxChars: number; discordMaxChars: number; /** 最終根拠からこの日数を超えた進行中プロジェクトをHOMEで停滞と表示する。 */ staleDays: number; /** ふりかえり（REVIEW.md）の集計日数。 */ digestDays: number };
+  retrieve: { contextMaxChars: number; /** 最終根拠からこの日数を超えた進行中プロジェクトをHOMEで停滞と表示する。 */ staleDays: number; /** ふりかえり（REVIEW.md）の集計日数。 */ digestDays: number };
   logging: { dir: string; retentionDays: number };
   /** 作業記録の下書きに使うローカルリポジトリ。本人が設定したものだけを読み取り専用で参照する。 */
   git: { enabled: boolean; repos: { projectId: string; path: string; name?: string }[]; maxCommits: number; lookbackDays: number };

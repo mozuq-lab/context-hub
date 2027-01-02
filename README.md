@@ -1,6 +1,6 @@
 # ContextHub
 
-AIとの作業要約や日々の思いつきをMarkdownに集め、数日後でも「現在地・次の一手・未解決」を確認するための仕組みです。Obsidianで読めるVaultを正本にし、各端末からの入力をMac miniへ同期して整理します。
+AIとの作業要約や日々の思いつきをMarkdownに集め、数日後でも「現在地・次の一手・未解決」を確認するための仕組みです。Markdownのフォルダー（Vault）を正本にし、各端末からの入力をMac miniへ同期して整理します。
 
 現在は実験的な0.1系です。ソースは[mozuq-lab/context-hub](https://github.com/mozuq-lab/context-hub)で管理します。
 
@@ -101,7 +101,7 @@ flowchart LR
   C --> D[LLMが整理候補を返す]
   D --> E[Writerが検証して更新]
   E --> F[HOME・NOW・アイデアを同期]
-  F --> G[ObsidianやAIで参照]
+  F --> G[アプリやAIで参照]
 ```
 
 | 用途 | 必要なもの |
@@ -109,16 +109,15 @@ flowchart LR
 | ローカルデモ・開発 | Node 24、npm |
 | 実AIでの整理 | OpenClaw、利用者が設定したモデルと認証 |
 | 端末間の入力・返送 | 常時稼働するMac mini、Syncthing互換の同期環境 |
-| モバイル入力 | ObsidianとQuickAdd、共有フォルダーへのアクセス |
 | Mac・Androidアプリでの閲覧・入力（任意） | [ContextHub Flutter](https://github.com/mozuq-lab/context-hub-flutter-client)、同期済みVault。ビルド済みアプリは配布していないため、FlutterとXcode/Android SDKで各自ビルド |
 | Codex・Claude CodeのMCP接続（任意） | Node 24、このリポジトリのビルド（`npm ci && npm run build`）、同期済みVault |
 | CLIバックアップ例 | macOSのsh、tar、BSD stat。暗号化する場合は[age](docs/operations.md#バックアップを暗号化する任意) |
 
-ファイル同期・QuickAdd・再起動・復旧にはMac mini/Mac/Androidでの確認実績があります。OS、同期アプリ、Obsidian/QuickAdd、OpenClawの版や権限が異なる環境では、サンプルから確認してください。ほかのOSでの本番運用を保証するものではありません。
+ファイル同期・再起動・復旧にはMac mini/Mac/Androidでの確認実績があります。OS、同期アプリ、OpenClawの版や権限が異なる環境では、サンプルから確認してください。ほかのOSでの本番運用を保証するものではありません。
 
 ## Mac・Androidアプリ
 
-[mozuq-lab/context-hub-flutter-client](https://github.com/mozuq-lab/context-hub-flutter-client)は、このVaultを読むためのMac（Apple Silicon、macOS 12以降）・Android用のクライアントアプリです。別リポジトリで管理しています。Obsidianを使わずに、次の操作ができます。
+[mozuq-lab/context-hub-flutter-client](https://github.com/mozuq-lab/context-hub-flutter-client)は、このVaultを読むためのMac（Apple Silicon、macOS 12以降）・Android用のクライアントアプリです。別リポジトリで管理しています。次の操作ができます。
 
 - プロジェクトの「現在地・次の一手・未解決・提案」と、元のメモ・出典の確認
 - 最近のメモ・アイデアの一覧、本文検索、出典付きcontextのコピー

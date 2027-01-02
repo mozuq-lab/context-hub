@@ -213,7 +213,7 @@ test('プロジェクト案の採用で望む結果を書き添えられ、同�
   await capture(config, { source: 'cli', occurredAt: '2026-10-03T10:00:00Z', text: '家庭菜園を始めたい' });
   await organize(config, new MockLlm([{ category: 'idea', summary: '菜園を試したい', project_candidates: [], next_action_suggestions: [], extracted: { current: [], next: [], open: [] }, knowledge_candidate: null, new_project_hint: null, project_proposal: proposal }]));
   const c = (await listProjectCandidates(config))[0]!;
-  const request = { candidateId: c.candidateId, expectedHash: c.candidateHash, confirmationToken: c.confirmationToken, action: 'approve' as const, source: 'quickadd', sourceEventId: 'REQ-' + 'a'.repeat(32), confirmed: true as const };
+  const request = { candidateId: c.candidateId, expectedHash: c.candidateHash, confirmationToken: c.confirmationToken, action: 'approve' as const, source: 'app', sourceEventId: 'REQ-' + 'a'.repeat(32), confirmed: true as const };
   await expect(decideProject(config, { ...request, action: 'reject', outcome: 'x' })).rejects.toThrow();
   await decideProject(config, { ...request, outcome: '夏に収穫する' });
   expect((await readProjects(config))[0]).toMatchObject({ title: '家庭菜園', outcome: '夏に収穫する' });
