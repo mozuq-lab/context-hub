@@ -1,4 +1,5 @@
 import type { EffectiveInput } from './effective-inputs.js';
+import { sourceParts } from './extraction.js';
 import { candidateProjects } from './project-status.js';
 import type { ExtractionSegment, HubConfig, OrganizeResult, Project } from './types.js';
 
@@ -56,23 +57,54 @@ export function withTopicProjects(unit: EffectiveInput, projects: Project[], tar
     // 競合を休止や除外で勝手に解消しない。元の関連先がすべて失われても別の仕事にしない。
     const original = new Set(ids.map(id => targets.get(id) ?? id));
     const id = explicit ?? (original.size === 1 ? related[0] : undefined);
-    const suppressed = id ? !allowed(id) || outside(offered.get(id)!, quote)
-      : ids.length > 0 && related.every(p => outside(offered.get(p)!, quote));
-    const owner = role !== 'observation' && id && !suppressed ? id : null;
+    // 「やらないこと」は提案を抑えるためのもの。その方針を決めた事実など、週報の実績は残す。
+    const fact = role === 'observation' && unit.chain.root.kind === 'work-summary';
+    const excluded = (p: string) => !fact && outside(offered.get(p)!, quote);
+    const suppressed = id ? !allowed(id) || excluded(id) : ids.length > 0 && related.every(excluded);
+    const owner = (role !== 'observation' || fact) && id && !suppressed ? id : null;
     return { source_ref, role, related, owner, ...(suppressed ? { suppressed: true } : {}) };
   });
   const project_candidates = [...links].map(([id, confidence]) => ({ id, confidence }));
   return { ...unit, topics, topicBindings: bindings, receipt: { ...receipt, result: { ...result, project_candidates } } };
 }
 
+/** 現在地は引用の一部でなく、確認済みの原行を載せる。同じ行の所属が割れたら行ごと保留する。 */
+function projectCurrent(unit: EffectiveInput, result: OrganizeResult, project: string) {
+  const { chain, topics, receipt } = unit, { segments, extracted: { current } } = result;
+  if (!current.length || chain.root.kind !== 'work-summary') return current;
+  if (!segments) {
+    // 位置のない旧記録は、本人の指定か関連先が一つの報告だけを使う。
+    const owner = chain.root.project ?? (result.project_candidates.length === 1 ? result.project_candidates[0]!.id : undefined);
+    // 未確認や提案の旧項目には本人が印を付けていることがある。今回振り分けるのは実績だけ。
+    return owner === project ? current : current.filter(item => item.status !== 'confirmed');
+  }
+  // 訂正待ちでは、最後に整理できた版の位置を照合する。別の欄の同文や別の版を根拠にしない。
+  const source = [chain.root, ...chain.revisions].find(i => i.id === receipt?.input_id);
+  if (!source || !topics) return [];
+  const parts = sourceParts({ kind: 'work-summary', text: source.text });
+  const owners = new Map<number, string | null>();
+  for (const [i, { part, role, quote, source_ref: ref }] of segments.entries()) {
+    const line = parts[part];
+    if (role !== 'observation' || line?.section !== 'current' || line.status !== 'confirmed') continue;
+    const offset = ref.start - line.start;
+    const valid = ref.input_id === chain.root.id && ref.revision === source.id && offset >= 0 &&
+      ref.end - ref.start === [...quote].length && [...line.text].slice(offset, ref.end - line.start).join('') === quote;
+    const owner = valid ? topics[i]?.owner ?? null : null;
+    owners.set(part, owners.has(part) && owners.get(part) !== owner ? null : owner);
+  }
+  const lines = new Set([...owners].filter(([, id]) => id === project).map(([part]) => parts[part]!.text));
+  return current.filter(item => lines.has(item.text) && (!item.input_id || item.input_id === source.id));
+}
+
 /** 以前の項目キーを保つため、候補本文は元の引用のまま。所属の決まらない問いを行動には変えない。 */
 export function forProject(unit: EffectiveInput, result: OrganizeResult, project: string): OrganizeResult {
   const { topics } = unit, { segments, extracted } = result;
-  if (!topics || !segments) return result;
+  const current = projectCurrent(unit, result, project);
+  if (!topics || !segments) return { ...result, extracted: { ...extracted, current } };
   const selected = (role: ExtractionSegment['role'], text: string) =>
     segments.some((s, i) => s.role === role && s.quote === text && topics[i]?.owner === project);
   return { ...result, extracted: {
-    current: extracted.current,
+    current,
     next: extracted.next.filter(i => selected('task_candidate', i.text)),
     open: extracted.open.filter(i => selected('question_candidate', i.text)),
   } };

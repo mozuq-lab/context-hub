@@ -1,3 +1,4 @@
+import { forProject } from './topic-projects.js';
 import { clipText, listText } from './markdown-text.js';
 import { z } from 'zod';
 import { Vault, hash, parseMarkdown } from './storage.js';
@@ -107,8 +108,9 @@ async function readSources(config: HubConfig, vault: Vault): Promise<HistorySour
 
 const confirmed = (items: { text: string; status: string }[]) => [...new Set(items.filter(i => i.status === 'confirmed').map(i => i.text))];
 /** NOWと同じく、原文の印と照合した確認済みだけを信じる（古い・手で変えた処理記録のモデルの申告をそのまま使わない）。 */
-function groundedCurrent(u: EffectiveInput): string[] {
-  return confirmed(groundedResult(u.chain, u.receipt!.input_id, u.receipt!.result!).extracted.current);
+function groundedCurrent(u: EffectiveInput, project: string): string[] {
+  const result = groundedResult(u.chain, u.receipt!.input_id, u.receipt!.result!);
+  return confirmed(forProject(u, result, project).extracted.current);
 }
 const kindLabels: Record<string, string> = { knowledge: '知識', decision: '方針', preference: '好み' };
 
@@ -127,12 +129,14 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
   const events: Event[] = [], inputsByMonth = new Map<string, EffectiveInput[]>();
   for (const u of mine) { const key = month(u.chain.root.occurred_at); const list = inputsByMonth.get(key); if (list) list.push(u); else inputsByMonth.set(key, [u]); }
 
-  // 現在地の移り変わり。NOWと同じく作業要約を発生日時の順に並べ、直前の作業要約と比べて変わったときだけ載せる。
-  let previous: string[] | undefined;
+  // 現在地の移り変わり。NOWと同じく作業要約を発生日時の順に並べ、直前の実績と比べて変わったときだけ載せる。
+  let previous: string[] | undefined, lastSummary: EffectiveInput | undefined;
   for (const u of mine.filter(u => u.chain.root.kind === 'work-summary' && u.receipt?.result)) {
-    const current = groundedCurrent(u), input = u.chain.root;
+    const current = groundedCurrent(u, id), input = u.chain.root;
+    if (!current.length) continue;
+    lastSummary = u;
     if (previous === undefined) {
-      if (current.length) events.push({ at: input.occurred_at, order: 1, line: `- ${day(input.occurred_at)} 現在地（最初の作業要約 ${ref(input)}）: ${current.slice(0, CHANGES_PER_SUMMARY).map(t => clip(t, 80)).join(' / ')}${current.length > CHANGES_PER_SUMMARY ? ` ほか${current.length - CHANGES_PER_SUMMARY}件` : ''}` });
+      events.push({ at: input.occurred_at, order: 1, line: `- ${day(input.occurred_at)} 現在地（最初の作業要約 ${ref(input)}）: ${current.slice(0, CHANGES_PER_SUMMARY).map(t => clip(t, 80)).join(' / ')}${current.length > CHANGES_PER_SUMMARY ? ` ほか${current.length - CHANGES_PER_SUMMARY}件` : ''}` });
       previous = current; continue;
     }
     const added = current.filter(t => !previous!.includes(t)), removed = previous.filter(t => !current.includes(t));
@@ -260,8 +264,7 @@ async function buildHistoryText(sources: HistorySources, vault: Vault, project: 
   else if (lifecycle !== 'active') {
     let items: Awaited<ReturnType<typeof readNowItems>>;
     try { items = await readNowItems(vault, id); } catch { items = undefined; }
-    const lastSummary = mine.filter(u => u.chain.root.kind === 'work-summary' && u.receipt?.result).at(-1);
-    const current = lastSummary ? groundedCurrent(lastSummary) : [];
+    const current = previous ?? [];
     const left = (section: 'next' | 'open') => items?.items.filter(i => i.section === section && i.resolution === null) ?? [];
     // 切り替えた時点ではなく、今の記録で残っているもの（休止中に届いた入力や報告も反映する）。
     lines.push(`## いま残っているもの（${projectStatusLabels[lifecycle]}）`);
