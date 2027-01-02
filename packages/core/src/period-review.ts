@@ -341,9 +341,9 @@ export function periodHomeLine(months: ReadonlyMap<string, PeriodMonth>, today: 
   });
   return parts.length ? `ふりかえり: ${parts.join('、')}をまとめて読めます。アプリでは「日付から振り返る」の「月」「年」から開けます。` : '';
 }
-const line = (value: string, max = 200) => clipText(value, max, x => x);
 /** 期間のまとめの文（CLI・MCP）。personalがfalseなら、本人のひとこと・選んだ案・理由を省く。allで片付けた項目を全部並べる。 */
-export function periodText(v: PeriodView, { personal, all = false }: { personal: boolean; all?: boolean }): string {
+export function periodText(v: PeriodView, { personal, all = false, hide }: { personal: boolean; all?: boolean; hide?: (text: string) => string }): string {
+  const line = (value: string, max = 200) => clipText(hide?.(value) ?? value, max, x => x);
   const out = [`# ${periodLabel(v.period)}のふりかえり${v.complete ? '' : '（途中）'}`, ''], quote = (value: string) => value.split('\n').map(l => `> ${l}`);
   const said = (value: string | undefined) => personal && value !== undefined ? `（${line(value.replace(/\n/g, ' / '))}）` : '';
   const section = (title: string, rows: string[]) => { if (rows.length) out.push(`## ${title}（${rows.length}件）`, ...rows.map(r => `- ${r}`), ''); };

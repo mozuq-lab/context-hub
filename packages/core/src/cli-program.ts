@@ -1,8 +1,9 @@
+import { usesWork } from './work/activation.js';
 import { Command } from 'commander';
 import { loadConfig } from './config.js';
 import { Vault } from './storage.js';
 import { assertLegacyWritable, undoChangesItem } from './work/legacy-guard.js';
-import type { LoadConfig, RegisterCommand } from './cli-shared.js';
+import { output, type LoadConfig, type RegisterCommand } from './cli-shared.js';
 import { registerInit, registerAdd, registerCorrect } from './commands/capture.js';
 import { registerProject } from './commands/project.js';
 import { registerGoal } from './commands/goals.js';
@@ -61,7 +62,13 @@ export function createProgram(): Command {
     override createCommand(name?: string): Command { return new HubCommand(name); }
     override action(fn: Parameters<Command['action']>[0]): this {
       return super.action(async (...args: unknown[]) => {
-        if (!legacyWrite(this, args)) return fn.apply(this, args);
+        if (!legacyWrite(this, args)) {
+          // 旧キーの一覧・詳細を、移行後の項目や委任の根拠にしない。
+          if ((this.parent?.name() === 'item' || this.parent?.parent?.name() === 'item') && await usesWork(new Vault(await config()))) {
+            return output({ notice: '旧版の項目の参照です。本人の一覧は ctx work で確認してください。' });
+          }
+          return fn.apply(this, args);
+        }
         const vault = new Vault(await config());
         await vault.withLock(async () => {
           await assertLegacyWritable(vault);

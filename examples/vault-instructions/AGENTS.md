@@ -4,6 +4,8 @@
 
 本人操作 `work-change` はAIから送信しない。移行・再整理の `work-migrate` と `work-reread` は本人専用。`90_system/work/` は個人用のため、直接読み書きしない。提案を本人の確定事項として扱わない。本人の項目の確認を依頼されたときは読取専用の `contexthub_work` を使う。候補は本人に求められたときだけ指定し、更新中の件数を確定値として扱わない。
 
+本人の一覧へ切り替えた後は、`contexthub_resume` と `contexthub_context` で業務日と世代を確認する。`contexthub_today` は共有された今日の順で読み、`contexthub_decisions` は有効な決定の参照先として使う。本人用の補足を許した設定でも、結論と理由は非公開。内容が必要なら本人に確かめる。準備中・停止中・同期途中は待ち、従来のHOME・NOWや旧キーで現在の項目を推測しない。
+
 ## 1. 仕組みと用語
 
 端末が `Input/REQ-*.md`（受付要求）を保存 → Syncthing等で同期 → Mac mini（Mini）が受領して `00_inbox/日付_IN-*.md`（正式原文）を作成 → AIが整理し、HOME・NOW・候補・POLICYを更新します。

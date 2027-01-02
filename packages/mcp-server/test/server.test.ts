@@ -681,6 +681,7 @@ test('T17 引き継いだ本人項目をHOME・NOW・CLI・MCPで照合し、補
   const base = { source: 'cli', occurredAt: new Date().toISOString(), project: 'context-hub' };
   await capture(config, { ...base, kind: 'action', text: '印刷する' });
   await capture(config, { ...base, kind: 'action', text: '会場はどこにするか', meta: { action_section: 'open' } });
+  const long = await capture(config, { ...base, text: 'あ'.repeat(56) + '架空の連絡先' });
   await capture(config, { ...base, text: '掲示を終えた' });
   const vault = new Vault(config);
   const rows = (await readNowItems(vault, base.project))!.items;
@@ -711,4 +712,38 @@ test('T17 引き継いだ本人項目をHOME・NOW・CLI・MCPで照合し、補
     expect(JSON.stringify(screen)).toContain(word);
     expect(result.text).not.toContain(word);
   }
+  // 個人用の補足を許した端末でも、新しい一覧の引き継ぎには結論や理由を出さない。
+  config.mcp = { includePersonalNotes: true };
+  const other = await connect(config);
+  const project = base.project;
+  for (const tool of ['resume', 'context', 'today', 'decisions']) {
+    const response = await call(other, 'contexthub_' + tool, { project });
+    expect(response.isError).toBe(false);
+    expect(response.text).toContain(gate.generation);
+    expect(response.text).not.toMatch(/青い会議室|非公開の検討理由|架空の連絡先/);
+    if (tool !== 'today') expect(response.text).toContain(screen.summary.decision_ids[0]);
+  }
+  for (const args of [['decisions', project, '--all'], ['decisions', '--json'], ['decisions', project, '--json'], ['context', project], ['resume', project]]) {
+    const out = await cli(configPath, args);
+    expect(out).toContain(screen.summary.decision_ids[0]);
+    expect(out).not.toMatch(/青い会議室|非公開の検討理由|架空の連絡先/);
+  }
+  for (const query of ['青い会議室', '非公開の検討理由']) {
+    expect((await call(other, 'contexthub_find', { query })).text).toContain('見つかりません');
+    expect(await cli(configPath, ['find', query])).toContain('見つかりません');
+  }
+  for (const [name, args] of [['item', { project, item: '印刷' }], ['delegated', { project }]] as const) {
+    const old = await call(other, 'contexthub_' + name, args);
+    expect(old.text).toContain('contexthub_work');
+    expect(old.text).not.toMatch(/青い会議室|非公開の検討理由|架空の連絡先/);
+  }
+  const links = await call(other, 'contexthub_links', { target: long.inputId });
+  expect(links.text).toContain('非公開');
+  expect(links.text).not.toContain('架空');
+  for (const tool of ['period', 'day']) {
+    const old = await call(other, 'contexthub_' + tool);
+    expect(old.text).toContain('履歴');
+    expect(old.text).not.toMatch(/青い会議室|非公開の検討理由|架空の連絡先/);
+  }
+  expect(await cli(configPath, ['item', 'list', project])).toContain('ctx work');
 }, 60000);

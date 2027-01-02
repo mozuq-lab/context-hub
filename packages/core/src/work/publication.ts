@@ -125,16 +125,17 @@ export async function refreshWork(config: HubConfig): Promise<WorkScreen> {
   return vault.withLock(() => refreshWorkLocked(config, vault));
 }
 
-export async function readWorkScreen(config: HubConfig) {
+export async function readWorkScreen(config: HubConfig, { forSharing = false } = {}) {
   const vault = new Vault(config);
   return vault.withLock(async () => {
     const current = await load(vault, workCurrent);
     const screen = current?.screen ?? (await load(vault, previous))?.screen ?? null;
     const gate = await readActivation(vault);
-    if (gate && (gate.mode === 'paused' || gate.mode === 'staging' || gate.generation !== screen?.generation)) {
-      return { screen, updating: true };
-    }
-    const latest = current ? await collect(config, vault, new Date()).catch(() => undefined) : undefined;
-    return { screen, updating: !latest || latest.generation !== screen?.generation };
+    const blocked = gate && (gate.mode === 'paused' || gate.mode === 'staging' || gate.generation !== screen?.generation);
+    const latest = current && !blocked ? await collect(config, vault, new Date()).catch(() => undefined) : undefined;
+    const updating = !latest || latest.generation !== screen?.generation;
+    // 控えからの復旧や切り替え前の比較には以前の一覧も使う。AIには撤回済みの行を返さない。
+    if (forSharing && updating && gate && gate.mode !== 'legacy') return { screen: null, updating };
+    return { screen, updating };
   });
 }

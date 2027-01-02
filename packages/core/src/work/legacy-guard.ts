@@ -2,7 +2,7 @@ import { ItemUnchangedError } from '../item-resolutions.js';
 import { answerUndoKind } from '../answer-undos.js';
 import type { IntakeRequest } from '../intake/operations/index.js';
 import type { Vault } from '../storage.js';
-import { readActivation } from './activation.js';
+import { usesWork } from './activation.js';
 
 /** 方針・プロジェクト案の却下を取り消しても、本人の項目や選択には書き込まない。 */
 export function undoChangesItem(answer: string) {
@@ -12,8 +12,7 @@ export function undoChangesItem(answer: string) {
 
 /** 移行と同じ受付ロック、または書き込みロックを取った後で確かめる。 */
 export async function assertLegacyWritable(vault: Vault) {
-  const gate = await readActivation(vault);
-  if (gate && gate.mode !== 'legacy') {
+  if (await usesWork(vault)) {
     throw new ItemUnchangedError('本人の項目は新版で管理しています。アプリを更新して最新の内容を確認してください。');
   }
 }

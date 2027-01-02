@@ -1,3 +1,4 @@
+import { readHandoff, sharedDecisions } from '../work/handoff.js';
 import type { Command } from 'commander';
 import { Vault } from '../storage.js';
 import { readProjects, resolveProject } from '../projects.js';
@@ -13,6 +14,15 @@ export const registerDecisions: RegisterCommand = (program, config) => {
     .option('--json', 'JSONで表示する')
     .action(async (project: string | undefined, opts: { all?: boolean; json?: boolean }) => {
       const c = await config(), vault = new Vault(c), today = todayIn(c), projects = await readProjects(c), title = (id: string) => `${projects.find(p => p.id === id)?.title ?? id}（${id}）`;
+      if (project !== undefined && !projects.some(p => p.id === project)) throw new Error('プロジェクトが見つかりません');
+      const handoff = await readHandoff(c);
+      if (handoff) {
+        if ('notice' in handoff) { output(opts.json ? { updating: true, generation: null, notice: handoff.notice } : handoff.notice); return; }
+        const work = handoff.select({ project_id: project === undefined ? undefined : resolveProject(projects, project) });
+        const { generation, day, decisions } = work;
+        output(opts.json ? { generation, day, decisions } : sharedDecisions(work));
+        return;
+      }
       if (project === undefined) {
         const { decisions: list, problems } = await buildDecisions(c, vault);
         if (opts.json) { output({ ...list, problems }); return; }
@@ -23,7 +33,6 @@ export const registerDecisions: RegisterCommand = (program, config) => {
         ].join('\n'));
         return;
       }
-      if (!projects.some(p => p.id === project)) throw new Error('プロジェクトが見つかりません');
       const found = await readProjectDecisions(c, vault, resolveProject(projects, project));
       if (opts.json) { output(opts.all ? found : { current: found.current, repeats: found.repeats }); return; }
       output([

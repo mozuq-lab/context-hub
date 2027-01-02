@@ -5,7 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { RootsListChangedNotificationSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
-  DEFAULT_MAX_BACKDATE_DAYS, Vault, applyDayStart, calendarDateSchema, periodSchema, periodText, periodView, context, decisionsReport, find, findKinds, formatPolicies, happenedOnMessage, happenedOnProblem,
+  DEFAULT_MAX_BACKDATE_DAYS, Vault, usesWork, sharedPolicies, readHandoff, applyDayStart, calendarDateSchema, periodSchema, periodText, periodView, context, decisionsReport, find, findKinds, formatPolicies, happenedOnMessage, happenedOnProblem,
   lifecycleOf, missingRootsWarning, parseIntake, pending, policyProjectFor, projectIdSchema, projectStatusLabels, readPolicies, readProjects, readPublicWork,
   redactText, resolvePolicyTarget, resolveProject, resume, secretSettings, userFacingError, type FindKind, type HubConfig,
   UNASSIGNED_SCOPE, dayView, itemDetail, itemScopeSchema, linksReport, itemSummary, readNowItems, todayIn, todayOverview, type NowItem,
@@ -65,6 +65,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     instructions: [
       'ContextHub（個人の記録とプロジェクトの現在地）を読むためのツールです。',
       '作業を始めるときは contexthub_policies で有効方針を、contexthub_resume で現在地・次の一手・未解決を確かめてください。詳しい経緯が要るときは contexthub_context、記録を探すときは contexthub_find を使います。',
+      '本人の一覧に切り替えた後は、世代を確かめて使ってください。更新中・停止中は旧項目で補わず、決定の本文や理由を推測しないでください。',
       '本人の行動・問い・決定と共有された今日の選択は contexthub_work で確認できます。候補を求められた場合だけ candidates を指定し、本人の項目と区別してください。',
       '今日やるべきこと（期日・取りかかり中・連絡待ちの確認）は contexthub_today、1つの次の一手の手順・資料・先に済ませること・経緯は contexthub_item、ある日に何をしたかは contexthub_day で確かめられます。',
       '本人がAIエージェントに任せた項目は contexthub_delegated で受け取れます。任された項目でも、作業を始めるのは本人に頼まれたときだけにし、任された項目以外を勝手に始めないでください。作業したら、作業要約の items でその項目を名指ししてください（完了・解決の確定は本人だけ）。',
@@ -77,6 +78,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   const hide = (value: string) => redactText(value, secretSettings(config)).text;
   /** 本人のメモを返すか（設定mcp.includePersonalNotes）。 */
   const personal = config.mcp?.includePersonalNotes === true;
+  const oldItem = '旧版の項目キーは履歴用です。本人の一覧は contexthub_work で確認してください。';
   /** 文字列の値ごとに伏せてからJSONにする（JSONにしてから伏せると、引用符・改行のエスケープで規則に当たらない値が残り、JSONも壊れうる）。 */
   const hideValues = (value: unknown): unknown => typeof value === 'string' ? hide(value)
     : Array.isArray(value) ? value.map(hideValues)
@@ -127,7 +129,10 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   /** 選べるプロジェクトの一覧。統合済みのプロジェクトは統合先で選ぶため出さない。 */
   async function projectLines(): Promise<string> {
     const projects = await readProjects(config), listed = projects.filter(p => resolveProject(projects, p.id) === p.id);
-    const lines = listed.map(p => `- ${p.id}: ${hide(p.title.replace(/[\r\n]+/g, ' '))}（${projectStatusLabels[lifecycleOf(p)]}）`);
+    const handoff = await readHandoff(config);
+    if (handoff && 'notice' in handoff) return handoff.notice;
+    const safe = handoff?.safe ?? hide;
+    const lines = listed.map(p => `- ${p.id}: ${safe(p.title.replace(/[\r\n]+/g, ' '))}（${projectStatusLabels[lifecycleOf(p)]}）`);
     return `登録済みのプロジェクト:\n${lines.join('\n') || '（ありません）'}`;
   }
   /** 対象を決められないときに返す文と一覧。 */
@@ -144,7 +149,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_resume', {
     title: 'プロジェクトの現在地',
-    description: `プロジェクトの望む結果・やらないこと（本人が決めた範囲の外）・現在地・次の一手・未解決と、本人が決めたことの直近の数件を返す（ctx resumeと同じ）。作業を再開する前に読む。本人が見送った案を勧め直すときや、決めた問いを考え直すときは、前の結論に触れる。${personal ? '' : personalNotice}${dataNotice}`,
+    description: `切り替え後は本人の一覧のやること・検討中・保留中と決定の参照先を返す。切り替え前はプロジェクトの望む結果・やらないこと（本人が決めた範囲の外）・現在地・次の一手・未解決と、本人が決めたことの直近の数件を返す（ctx resumeと同じ）。作業を再開する前に読む。本人が見送った案を勧め直すときや、決めた問いを考え直すときは、前の結論に触れる。${personal ? '' : personalNotice}${dataNotice}`,
     inputSchema: { project: projectArg },
     annotations: { title: 'プロジェクトの現在地', ...readOnly },
   }, async ({ project }) => guard(async () => {
@@ -155,7 +160,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_context', {
     title: 'プロジェクトの文脈',
-    description: `有効方針・現在地・未整理の記録・関連メモを、上限の文字数に収めて返す（ctx contextと同じ）。経緯まで知りたいときに使う。${dataNotice}`,
+    description: `切り替え後は有効方針と再開用の資料に限る。切り替え前は有効方針・現在地・未整理の記録・関連メモを、上限の文字数に収めて返す（ctx contextと同じ）。経緯まで知りたいときに使う。${dataNotice}`,
     inputSchema: { project: projectArg, max_chars: z.number().int().min(200).max(100_000).optional().describe(`返す最大文字数。省くと設定retrieve.contextMaxChars（${config.retrieve.contextMaxChars}）`) },
     annotations: { title: 'プロジェクトの文脈', ...readOnly },
   }, async ({ project, max_chars }) => guard(async () => {
@@ -166,7 +171,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_decisions', {
     title: '決めたことの一覧',
-    description: `プロジェクトで本人が決めたこと（選択肢から決めた・本人が決めたことを書いた未解決と、答え合わせの日を付けて解決にした未解決など）を新しい順に返す（ctx decisionsと同じ記録）。問い・選んだ案・理由・見送った案・決めた日・答え合わせの結果と、決め直した前の結論を含む。案を勧める前に、もう決めた問いか、見送った案かを確かめるのに使う。前に見送った案を勧めるときは、前の結論と理由に触れてから、何が変わったかを示す。採用済みの方針はcontexthub_policiesで読む。${personal ? '' : personalNotice}${dataNotice}`,
+    description: `切り替え後は有効な決定の件数と参照先だけを返す。切り替え前はプロジェクトで本人が決めたこと（選択肢から決めた・本人が決めたことを書いた未解決と、答え合わせの日を付けて解決にした未解決など）を新しい順に返す（ctx decisionsと同じ記録）。問い・選んだ案・理由・見送った案・決めた日・答え合わせの結果と、決め直した前の結論を含む。案を勧める前に、もう決めた問いか、見送った案かを確かめるのに使う。前に見送った案を勧めるときは、前の結論と理由に触れてから、何が変わったかを示す。採用済みの方針はcontexthub_policiesで読む。${personal ? '' : personalNotice}${dataNotice}`,
     inputSchema: {
       project: projectArg,
       limit: z.number().int().min(1).max(200).optional().describe('返す件数（省くと50）'),
@@ -181,7 +186,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_find', {
     title: '記録を探す',
-    description: `原文・アイデア・知識・NOW・片付けた項目（完了・解決にした項目。kinds: done）を検索する（ctx findと同じ）。projectを省くとすべてのプロジェクトから探す（作業フォルダーでは絞らない）。${personal ? '' : '決めたことのある未解決の、選んだ案（か本人が書いた決めたこと）と理由は返しません（設定mcp.includePersonalNotesを有効にしたときだけ返します）。'}${dataNotice}`,
+    description: `切り替え後は旧版の行動や解決報告を履歴として区別し、結論・理由を検索しない。切り替え前は原文・アイデア・知識・NOW・片付けた項目（完了・解決にした項目。kinds: done）を検索する（ctx findと同じ）。projectを省くとすべてのプロジェクトから探す（作業フォルダーでは絞らない）。${personal ? '' : '決めたことのある未解決の、選んだ案（か本人が書いた決めたこと）と理由は返しません（設定mcp.includePersonalNotesを有効にしたときだけ返します）。'}${dataNotice}`,
     inputSchema: {
       query: z.string().max(500).optional().describe('検索語。絞り込み条件があれば省略可'),
       project: projectIdSchema.optional().describe('このプロジェクトに帰属・関連する記録だけにする'),
@@ -221,12 +226,12 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     inputSchema: { project: projectIdSchema.optional().describe('ContextHubのプロジェクトID。省くと作業フォルダーと設定policy.projectRootsの対応から決める') },
     annotations: { title: '有効方針', ...readOnly },
   }, async ({ project }) => guard(async () => {
-    if (project !== undefined) return text(hide(formatPolicies(await readPolicies(config, await policyProjectFor(config, project)))));
+    if (project !== undefined) return text(hide(formatPolicies(await sharedPolicies(config, await readPolicies(config, await policyProjectFor(config, project))))));
     const target = await folderTarget(), read = await readPolicies(config, target.kind === 'one' ? target.projectId : undefined);
     const unmapped = target.kind === 'ambiguous' || target.kind === 'unregistered';
     const warnings = [...read.warnings.filter(w => !unmapped || w !== UNMAPPED_POLICY_WARNING), ...(target.missingRoots ? [missingRootsWarning(target.missingRoots)] : []),
       ...(unmapped ? [`${undecided(target)}。共通方針のみ示しています。projectを指定するとプロジェクトの方針も読めます。`] : [])];
-    return text(hide(formatPolicies({ ...read, warnings })));
+    return text(hide(formatPolicies(await sharedPolicies(config, { ...read, warnings }))));
   }));
 
   server.registerTool('contexthub_pending', {
@@ -250,7 +255,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
 
   server.registerTool('contexthub_today', {
     title: '今日の見通し',
-    description: `本人がAIに任せた項目（相手と頼むときのひとことを含む。秘密情報らしい文字列は伏せる）、取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、返事が来たかもしれない連絡待ち（相手の名前と抜き書きはincludePersonalNotesのときだけ）、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。1日の締めの明日へのひとことは、projectを省いたときだけ載せる。${personal ? '' : personalNotice}${dataNotice}`,
+    description: `切り替え後は共有した選択・期日・取りかかり中を本人の一覧の順に返す。切り替え前は本人がAIに任せた項目（相手と頼むときのひとことを含む。秘密情報らしい文字列は伏せる）、取りかかり中の次の一手、先に済ませることが片付いて動けるようになった項目、返事が来たかもしれない連絡待ち（相手の名前と抜き書きはincludePersonalNotesのときだけ）、見直す日が来た連絡待ちと、期限切れ・今日・7日以内の期日を返す（HOMEの「次の一手」の先頭と期日の欄と同じ規則）。作業を始める前に、今日やるべきことを確かめるのに使う。projectを省くとすべてのプロジェクトとプロジェクト未定の行動から集める（作業フォルダーでは絞らない）。1日の締めの明日へのひとことは、projectを省いたときだけ載せる。${personal ? '' : personalNotice}${dataNotice}`,
     inputSchema: { project: itemScopeSchema.optional().describe(`このプロジェクトの項目だけにする（統合したプロジェクトは統合先）。プロジェクト未定の行動だけなら ${UNASSIGNED_SCOPE}`) },
     annotations: { title: '今日の見通し', ...readOnly },
   }, async ({ project }) => guard(async () => {
@@ -271,6 +276,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     },
     annotations: { title: '項目の詳細', ...readOnly },
   }, async ({ project, item }) => guard(async () => {
+    if (await usesWork(new Vault(config))) return text(oldItem);
     let scope: string = project;
     if (project !== UNASSIGNED_SCOPE) {
       const projects = await readProjects(config);
@@ -329,6 +335,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     annotations: { title: 'AIに任された項目', ...readOnly },
   }, async ({ project, to }) => guard(async () => {
     if (project !== undefined && project !== UNASSIGNED_SCOPE && !(await readProjects(config)).some(p => p.id === project)) return text(`プロジェクト ${project} は登録されていません。\n\n${await projectLines()}`, true);
+    if (await usesWork(new Vault(config))) return text(oldItem);
     const list = await listDelegated(config, { ...(project !== undefined ? { projectId: project } : {}), ...(to !== undefined ? { to } : {}), ...(options.now ? { now: options.now() } : {}) });
     return json({
       ...list,
@@ -355,6 +362,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     const refuse = (reason: string) => text(`質問を残しませんでした（受付ファイルは作っていません）: ${reason}`, true);
     let id: string, content: string, about: string;
     try {
+      if (await usesWork(new Vault(config))) return refuse(oldItem);
       const asked = questionTextSchema.parse(question.trim()), candidates = choices === undefined ? undefined : questionChoicesSchema.parse(choices.map(c => c.trim()));
       if ([asked, ...(candidates ?? [])].some(value => hide(value) !== value)) return refuse('秘密情報らしい文字列が含まれています。除いてから聞いてください');
       if (!(await intakeSupports(config, 'item-question'))) return refuse('Mac miniの本体が対応していません（本体を更新すると質問を残せます）');
@@ -387,7 +395,11 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     annotations: { title: 'メモの [[ ]] リンクをたどる', ...readOnly },
   }, async ({ target, unresolved }) => guard(async () => {
     if (!unresolved && target === undefined) return text('targetを指定するか、unresolved: true で解決できないリンクを確かめてください', true);
-    return text(hide(await linksReport(config, target, unresolved ? { unresolved: true } : {})));
+    const handoff = await readHandoff(config);
+    if (handoff && 'notice' in handoff) return text(handoff.notice);
+    const safe = handoff?.safe ?? hide;
+    if (handoff && target && safe(target) !== target) return text('見つかりません');
+    return text(safe(await linksReport(config, target, { unresolved, hide: handoff?.safe })));
   }));
 
   server.registerTool('contexthub_day', {
@@ -398,7 +410,17 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   }, async ({ date }) => guard(async () => {
     const day = date ?? todayIn(config, options.now?.() ?? new Date());
     if (!calendarDateSchema.safeParse(day).success) return text('dateはYYYY-MM-DDの実在する日付で指定してください', true);
-    const view = await dayView(config, day, { hide });
+    const handoff = await readHandoff(config);
+    if (handoff && 'notice' in handoff) return text(handoff.notice);
+    const view = await dayView(config, day, { hide: handoff?.safe ?? hide });
+    if (handoff) {
+      const { safe } = handoff;
+      return json({ ...view, notice: '従来の記録の履歴です。現在の項目は contexthub_work で確認してください。',
+        projects: Object.fromEntries(Object.entries(view.projects).map(([id, title]) => [id, safe(title)])),
+        resolved: view.resolved.map(r => ({ ...r, text: safe(r.text) })),
+        occurrences: view.occurrences.map(r => ({ ...r, text: safe(r.text) })), problems: view.problems.map(safe),
+        day_close: view.day_close && { id: view.day_close.id, note: null, note_hidden: true } });
+    }
     if (personal || view.day_close === null || view.day_close.note === null) return json(view);
     return json({ ...view, day_close: { ...view.day_close, note: null, note_hidden: true } });
   }));
@@ -411,7 +433,10 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
   }, async ({ period, all }) => guard(async () => {
     const now = options.now?.() ?? new Date(), value = period ?? todayIn(config, now).slice(0, 7);
     if (!periodSchema.safeParse(value).success) return text('periodは月（YYYY-MM）か年（YYYY）で指定してください', true);
-    return text(hide(periodText(await periodView(config, value, { now }), { personal, all: all === true })));
+    const handoff = await readHandoff(config);
+    if (handoff && 'notice' in handoff) return text(handoff.notice);
+    const report = periodText(await periodView(config, value, { now }), { personal: !handoff && personal, all: all === true, hide: handoff?.safe });
+    return text(handoff ? '従来の記録の履歴です。現在の項目は contexthub_work で確認してください。\n' + handoff.safe(report) : hide(report));
   }));
 
   server.registerTool('contexthub_save_reference', {

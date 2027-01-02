@@ -41,6 +41,11 @@ export async function readActivation(vault: Vault): Promise<Activation | undefin
   return mirror;
 }
 
+export async function usesWork(vault: Vault) {
+  const gate = await readActivation(vault);
+  return !!gate && gate.mode !== 'legacy';
+}
+
 export async function publishActivation(vault: Vault, state: Activation, generation: string | null) {
   const next = activation.parse({ ...state, generation });
   const body = JSON.stringify(next) + '\n';
