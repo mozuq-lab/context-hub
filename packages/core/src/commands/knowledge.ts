@@ -1,3 +1,4 @@
+import { sharedPolicies } from '../work/handoff.js';
 import { Option } from 'commander';
 import { listCandidates, approve, reject, propose } from '../approvals.js';
 import { readInputs } from '../capture.js';
@@ -20,7 +21,8 @@ export const registerPolicies: RegisterCommand = (program, config) => {
       const target = !opts.project && opts.cwd ? await resolvePolicyTarget(c, opts.cwd) : undefined;
       const id = opts.project ? await policyProjectFor(c, opts.project) : target?.projectId, read = await readPolicies(c, id);
       const b = target?.missingRoots ? { ...read, warnings: [...read.warnings, missingRootsWarning(target.missingRoots)] } : read;
-      output(opts.json ? b : formatPolicies(b));
+      const shared = await sharedPolicies(c, b);
+      output(opts.json ? shared : formatPolicies(shared));
     });
 };
 

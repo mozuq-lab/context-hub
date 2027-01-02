@@ -1,3 +1,4 @@
+import { readHandoff, sharedToday } from './work/handoff.js';
 import { readDayCloses, dayNoteSection } from './day-closes.js';
 import { readEffectiveInputs } from './effective-inputs.js';
 import { itemScopeSchema, readNowItems, UNASSIGNED_SCOPE, type NowItem } from './item-resolutions.js';
@@ -41,6 +42,9 @@ export async function todayOverview(config: HubConfig, options: TodayOptions): P
     else if (!projects.some(p => p.id === options.projectId)) return '見つかりません（プロジェクト未登録）';
     else target = resolveProject(projects, options.projectId);
   }
+  const handoff = await readHandoff(config);
+  if (handoff) return 'notice' in handoff ? handoff.notice :
+    sharedToday(handoff.select({ project_id: target === UNASSIGNED_SCOPE ? null : target }));
   const effective = await readEffectiveInputs(config);
   // プロジェクト未定の行動は、cycleが書いた一覧を読む（HOMEのようには作り直さない）。読めなくても、プロジェクトの項目は示す。
   let unassignedProblem = false;

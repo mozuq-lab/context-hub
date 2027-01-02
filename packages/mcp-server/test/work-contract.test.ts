@@ -36,3 +36,17 @@ test('MCPの見本は本人画面と同じ世代・件数・選択順で、結�
     unverified: true, source_ref: { input_id: candidate.source_ref.input_id, revision: candidate.source_ref.revision },
   }]);
 });
+
+test('移行時に保存した相手名は、別の行にも候補の引用にも出さず検索させない', async () => {
+  const { view }: WorkScreen = await fixture('work-screen.json');
+  const item = view.items[0]!;
+  item.legacy_marks = { promise: { who: '展示の担当', since: view.day }, agenda: 'wind-contact' };
+  for (const name of ['展示の担当', 'wind-contact']) {
+    item.text = name + 'に確認';
+    view.candidates[0]!.quote = item.text;
+    expect(JSON.stringify(publicWork(config, view, [], { candidates: true }))).not.toContain(name);
+    const filtered = publicWork(config, view, [], { candidates: true, query: name });
+    expect(filtered.items).toEqual([]);
+    expect(filtered.candidates).toEqual([]);
+  }
+});

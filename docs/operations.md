@@ -30,6 +30,12 @@ node packages/core/dist/cli.js --config "<設定ファイル>" digest
 
 `ctx work` と MCP の `contexthub_work` は、本人の行動・検討中の問い・有効な決定と、共有した今日の選択を同じJSONで返します。端末内だけの選択は対象外です。個人用の補足や相手名は含めません。決定は件数と参照先を示し、結論と理由は返しません。検索語を指定すると、決定は検索対象から外れます。
 
+利用開始後は、`ctx resume` と `ctx context` でも同じ世代の「やること」「検討中」「保留中」と有効な決定の参照先を示します。現在地は従来の NOW のうち、自動領域を確認できた現在地の欄だけを使います。AIの下書きや関連メモを自動で足しません。原文が必要なら本人が選んで `ctx bundle` で渡せます。準備中・停止中・同期途中は、旧項目で補わず状態を表示します。切り戻すと従来の表示に戻ります。
+
+- `ctx decisions` は有効な決定だけを返します。`--all` でも結論・理由・過去の結論は出しません。`--json` は `generation`、`day`、`decisions` を返します。以前の判断はアプリの「履歴」で確認します。
+- 今日の項目は `ctx work` の `today` の順に `items` を参照します。旧キーを使う `ctx item` の一覧や委任は、本人の一覧の確認先を案内します。
+- `ctx find` は旧版の行動や解決報告を履歴として区別します。現在の項目だけを検索するには `ctx work --query` を使います。決定の本文と理由はどちらでも検索できません。
+
 ```sh
 node packages/core/dist/cli.js --config "<設定ファイル>" work
 node packages/core/dist/cli.js --config "<設定ファイル>" work --project "<project-id>" --query "<検索語>" --candidates

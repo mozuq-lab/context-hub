@@ -125,16 +125,18 @@ export async function refreshWork(config: HubConfig): Promise<WorkScreen> {
   return vault.withLock(() => refreshWorkLocked(config, vault));
 }
 
-export async function readWorkScreen(config: HubConfig) {
+export async function readWorkScreen(config: HubConfig, purpose: 'display' | 'client' | 'handoff' = 'display') {
   const vault = new Vault(config);
   return vault.withLock(async () => {
     const current = await load(vault, workCurrent);
     const screen = current?.screen ?? (await load(vault, previous))?.screen ?? null;
     const gate = await readActivation(vault);
-    if (gate && (gate.mode === 'paused' || gate.mode === 'staging' || gate.generation !== screen?.generation)) {
-      return { screen, updating: true };
-    }
-    const latest = current ? await collect(config, vault, new Date()).catch(() => undefined) : undefined;
-    return { screen, updating: !latest || latest.generation !== screen?.generation };
+    const blocked = gate && (gate.mode === 'paused' || gate.mode === 'staging' || gate.generation !== screen?.generation);
+    const latest = current && !blocked ? await collect(config, vault, new Date()).catch(() => undefined) : undefined;
+    const updating = !latest || latest.generation !== screen?.generation;
+    // 停止時に確認した世代だけは端末の復旧確認にも使う。控えの世代やAIへの引き継ぎには適用しない。
+    const paused = purpose === 'client' && gate?.mode === 'paused' && gate.generation === current?.screen.generation;
+    if (purpose !== 'display' && updating && gate && gate.mode !== 'legacy' && !paused) return { screen: null, updating };
+    return { screen, updating };
   });
 }

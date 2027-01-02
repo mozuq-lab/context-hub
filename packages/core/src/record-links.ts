@@ -153,12 +153,12 @@ const kindLabels: Record<LinkKind, string> = { input: '記録', idea: 'アイデ
  * `ctx links`とMCPのcontexthub_linksが返す文。targetは記録ID（IN-…）・アイデアID（IDEA-…）・「project:ID」・「person:ID」か、
  * [[ ]] に書くのと同じ名前。unresolvedを指定したら、解決できないリンクの一覧を返す。記録の題は本文の1行目（訂正があれば最新）。
  */
-export async function linksReport(config: HubConfig, target: string | undefined, options: { unresolved?: boolean } = {}): Promise<string> {
+export async function linksReport(config: HubConfig, target: string | undefined, options: { unresolved?: boolean; hide?: (text: string) => string } = {}): Promise<string> {
   const vault = new Vault(config), units = await readEffectiveInputs(config), projects = await readProjects(config);
   const ideas = (await readIdeas(vault)).map(i => i.id), people = (await inspectPeople(vault)).people;
   const targets = linkTargets(units, ideas, projects, people), list = buildRecordLinks(units, targets);
   const byRoot = new Map(units.map(u => [u.chain.root.id, u]));
-  const title = (id: string) => { const u = byRoot.get(id); if (!u) return id; const line = u.chain.latest.text.split(/\r?\n/).map(l => l.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+)/, '').trim()).find(Boolean) ?? '（本文なし）'; return `${id}（${localDate(u.chain.root.occurred_at, config)}・${Array.from(line).length > 60 ? `${Array.from(line).slice(0, 59).join('')}…` : line}）`; };
+  const title = (id: string) => { const u = byRoot.get(id); if (!u) return id; const line = (options.hide?.(u.chain.latest.text) ?? u.chain.latest.text).split(/\r?\n/).map(l => l.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+)/, '').trim()).find(Boolean) ?? '（本文なし）'; return `${id}（${localDate(u.chain.root.occurred_at, config)}・${Array.from(line).length > 60 ? `${Array.from(line).slice(0, 59).join('')}…` : line}）`; };
   const names = new Map<string, string>([...projects.map(p => [`project\n${p.id}`, p.title] as const), ...people.map(p => [`person\n${p.id}`, p.name] as const)]);
   const label = (kind: LinkKind, id: string) => kind === 'input' ? `記録 ${title(id)}` : `${kindLabels[kind]} ${names.has(`${kind}\n${id}`) ? `${names.get(`${kind}\n${id}`)}（${id}）` : id}`;
   if (options.unresolved) {
