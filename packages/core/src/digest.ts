@@ -1,4 +1,5 @@
-import { forProject } from './topic-projects.js';
+import { redirectMerged } from './associations.js';
+import { forProject, withTopicProjects } from './topic-projects.js';
 import { clipText, listText } from './markdown-text.js';
 import { z } from 'zod';
 import { Vault } from './storage.js';
@@ -37,7 +38,7 @@ export interface DigestOptions { days?: number; now?: Date }
 
 interface Unit { input: Input; unit: EffectiveInput; projects: string[] }
 function confirmed(items: ExtractedItem[]): string[] { return [...new Set(items.filter(i => i.status === 'confirmed').map(i => i.text))]; }
-/** 作業要約の確定済み項目を、期間開始時点と現在とで比べる。NOWと同じく最新の作業要約を現在地とする。 */
+/** 作業要約の確定済み項目を、期間開始時点と現在とで比べる。NOWと同じく、そのプロジェクトの最新の実績を現在地とする。 */
 function diff(before: string[], after: string[]): { added: string[]; removed: string[] } {
   return { added: after.filter(x => !before.includes(x)), removed: before.filter(x => !after.includes(x)) };
 }
@@ -70,10 +71,13 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   const evidenceOf = (u: Unit) => [u.unit.chain.root, ...u.unit.chain.revisions];
   const corrected = (u: Unit) => u.unit.chain.revisions.some(i => inWindow(i.received_at));
   const recent = units.filter(u => evidenceOf(u).some(i => inWindow(i.received_at)));
+  const merged = mergeTargets(projects);
   const organizedById = new Map(receipts.filter(r => r.status === 'organized' && r.result).map(r => [r.input_id, r]));
-  /** 期間開始の時点で有効だった解釈。開始までに届いた根拠のうち、最後に整理されたものを使う。 */
-  // NOW・経緯と同じく、原文の印と照合した結果を使う（古い・手で変えた処理記録のモデルの申告をそのまま信じない）。
-  const resultThen = (u: Unit) => evidenceOf(u).filter(i => before(i.received_at)).flatMap(i => { const r = organizedById.get(i.id)?.result; return r ? [groundedResult(u.unit.chain, i.id, r)] : []; }).at(-1);
+  // 期間開始までに届いた根拠のうち、最後に整理された版を使う。訂正後の位置と所属を旧版に重ねない。
+  const thenUnit = (u: Unit) => {
+    const receipt = evidenceOf(u).filter(i => before(i.received_at)).map(i => organizedById.get(i.id)).findLast(r => r?.result);
+    if (receipt) return withTopicProjects(redirectMerged({ ...u.unit, receipt }, merged), projects, merged, new Set(), []);
+  };
   // 本人が直接追加した行動はモデルで整理しないため、整理済み・整理待ちとは分けて数える。
   const state = (u: Unit) => { if (u.input.kind === 'action') return actionSection(u.input) === 'open' ? 'question' : 'action'; const latest = receipts.find(r => r.input_id === u.unit.chain.latest.id); return latest?.status === 'organized' ? 'organized' : skipped.has(u.unit.chain.latest.id) ? 'skipped' : latest?.status === 'failed' ? 'failed' : 'waiting'; };
   const count = (status: string) => recent.filter(u => state(u) === status).length;
@@ -113,7 +117,7 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
   // 増えた・片付けたの週ごとの推移（HOMEで積んだ残りの記録と、本人の記録から数える）。作れなければ省く。
   try { lines.push(...itemFlowDigestLines(await buildItemFlow(config, vault, now, { projects }))); } catch { /* 壊れた記録はHOMEとdoctorで示す。 */ }
 
-  const active: string[] = [], quiet: string[] = [], inactive: string[] = [], merged = mergeTargets(projects);
+  const active: string[] = [], quiet: string[] = [], inactive: string[] = [];
   for (const project of [...projects].sort((a, b) => a.id.localeCompare(b.id))) {
     const lifecycle = lifecycleOf(project), last = await lastEvidenceAt(vault, project.id);
     const nowPath = `10_projects/${project.id}/NOW.md`, target = await vault.read(nowPath) !== undefined ? nowPath : `10_projects/${project.id}/project.md`;
@@ -135,16 +139,29 @@ export async function buildDigest(config: HubConfig, options: DigestOptions = {}
     // NOWと同じ基準で、発生日時の順に最新の作業要約を選ぶ。期間開始時点は、その時点までに届いていた入力だけで決める。
     const byOccurred = (a: Unit, b: Unit) => Date.parse(a.input.occurred_at) - Date.parse(b.input.occurred_at) || a.input.id.localeCompare(b.input.id);
     const summaries = mine.filter(u => u.input.kind === 'work-summary').sort(byOccurred);
-    const latestNow = summaries.at(-1), latestThen = summaries.filter(u => resultThen(u)).at(-1), thenResult = latestThen ? resultThen(latestThen) : undefined;
+    // 問いしかない週報で前の実績が外れたと数えない。「次の一手」は最新の週報のまま。
+    const snapshot = (then: boolean) => {
+      let next: string[] | undefined;
+      for (const u of summaries.toReversed()) {
+        const unit = then ? thenUnit(u) : u.unit;
+        if (!unit?.receipt?.result) continue;
+        const result = groundedResult(unit.chain, unit.receipt.input_id, unit.receipt.result);
+        next ??= confirmed(result.extracted.next);
+        const current = confirmed(forProject(unit, result, project.id).extracted.current);
+        if (current.length) return { current, next, report: u.input };
+      }
+      return { current: [], next: next ?? [], report: undefined };
+    };
+    const startOfPeriod = snapshot(true), endOfPeriod = snapshot(false);
     const own = fresh.filter(u => u.input.kind === 'action' && inWindow(u.input.received_at) && !movedAt.has(u.input.id));
     const added = own.filter(u => actionSection(u.input) === 'next'), asked = own.filter(u => actionSection(u.input) === 'open');
     const out = [`### ${head}`, `- ${outcomeLine(project)}`, `- 新しい入力: ${fresh.length}件（作業要約 ${fresh.filter(u => u.input.kind === 'work-summary').length} / メモ ${fresh.filter(u => u.input.kind === 'memo').length}${added.length ? ` / 行動 ${added.length}` : ''}${asked.length ? ` / 問い ${asked.length}` : ''}${fresh.some(corrected) ? ` / うち期間内の訂正 ${fresh.filter(corrected).length}` : ''}）`];
     if (rewritten) out.push(`- 本人が書いた現在地（${label(rewritten.written_at)}）: ${rewritten.lines.map(l => clip(l)).join(' / ')}`);
     for (const [title, key] of [['現在地', 'current'], ['次の一手', 'next']] as const) {
-      const then = thenResult ? confirmed(thenResult.extracted[key]) : [], current = latestNow ? confirmed(groundedResult(latestNow.unit.chain, latestNow.unit.receipt!.input_id, latestNow.unit.receipt!.result!).extracted[key]) : [];
-      const change = diff(then, current);
+      const change = diff(startOfPeriod[key], endOfPeriod[key]);
+      const source = key === 'current' ? endOfPeriod.report : summaries.at(-1)?.input;
       if (!change.added.length && !change.removed.length) { out.push(`- ${title}の変化: なし`); continue; }
-      out.push(`- ${title}の変化（${latestNow ? ref(latestNow.input) : '根拠なし'}）:`);
+      out.push(`- ${title}の変化（${source ? ref(source) : '根拠なし'}）:`);
       for (const text of change.added.slice(0, 10)) out.push(`  - 追加: ${clip(text)}`);
       for (const text of change.removed.slice(0, 10)) out.push(`  - 外れた: ${clip(text)}`);
     }

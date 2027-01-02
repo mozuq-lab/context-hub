@@ -207,10 +207,13 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   const evidenceIds = new Set(evidence.map(e => e.input.id));
   const draft = writtenRecords && shownCurrentDraft((await readCurrentDrafts(vault)).state, projects, writtenRecords, projectId, units.filter(u => evidenceIds.has(u.chain.root.id)));
   const current = written ? projectCurrentRows(written, config) : [];
+  // 問いだけ届いた週報や、別のプロジェクトの実績で現在地を消さない。次の一手の基準は変えない。
+  const hasCurrent = (s: typeof summaries[number]) => s.result.extracted.current.some(i => i.status === 'confirmed');
+  const report = summaries.findLast(hasCurrent);
   // 本人が書く前の作業要約は経緯に残し、その後の報告だけを出典付きで添える。
-  if (latest && (!written || Date.parse(latest.input.occurred_at) > Date.parse(written.written_at))) {
-    for (const item of latest.result.extracted.current) {
-      if (item.status === 'confirmed') current.push(row(item.text, latest.input, written ? 'その後の報告: ' : ''));
+  if (report && (!written || Date.parse(report.input.occurred_at) > Date.parse(written.written_at))) {
+    for (const item of report.result.extracted.current) {
+      if (item.status === 'confirmed') current.push(row(item.text, report.input, written ? 'その後の報告: ' : ''));
     }
   }
   // 本人が追加した行動を先に、作業要約の次の一手を後に並べる。
@@ -252,7 +255,8 @@ export async function rebuildNowLocked(vault: Vault, config: HubConfig, projectI
   }
   // 旧版で本人が印を付けた可能性のある差異だけを、旧版同士の比較で残す。
   // 位置付きで読んだ作業要約は、前の報告と異なるというだけで問いを増やさない。
-  const legacy = summaries.filter(s => !s.result.segments), lastLegacy = legacy.at(-1);
+  // このプロジェクトの実績がない報告を差異とみなすと、残した現在地が同時に未解決にもなる。
+  const legacy = summaries.filter(s => !s.result.segments && hasCurrent(s)), lastLegacy = legacy.at(-1);
   if (lastLegacy) {
     const latestTexts = new Set(lastLegacy.result.extracted.current.filter((item) => item.status === 'confirmed').map((item) => item.text));
     for (const old of legacy.slice(0, -1)) for (const item of old.result.extracted.current) {
