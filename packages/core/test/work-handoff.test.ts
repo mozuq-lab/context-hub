@@ -75,9 +75,31 @@ test('引き継ぐ行動・問い・決定・今日の順は同じ世代。旧�
   await expect(context(config, project_id)).rejects.toThrow(/検査規則/);
 }, 60000);
 
+test('停止中も端末が照合する世代・件数・今日の一覧を保つ', async () => {
+  const { config, vault, plan } = await prepare();
+  const { epoch } = await migrateWork(config, 'activate', plan, true);
+  const { item_id } = await applyWork(config, 'REQ-' + '1'.repeat(32), {
+    activation_epoch: epoch, action: 'create', project_id: 'wind', kind: 'task',
+    text: '案内図を印刷する', today: todayIn(config),
+  });
+  const { generation, summary } = await refreshWork(config);
+  await applyWork(config, 'REQ-' + '2'.repeat(32), {
+    activation_epoch: epoch, action: 'complete', item_id, expected_revision: 1,
+  });
+  expect((await refreshWork(config)).summary.counts.tasks).toBe(0);
+  // 停止すると完了前の世代が復旧確認用に戻る。現在の行動としては案内しない。
+  await migrateWork(config, 'pause', plan);
+  const paused = await readPublicWork(config);
+  expect(paused).toMatchObject({ generation, updating: true, counts: summary.counts, today: summary.today });
+  expect(paused.counts.tasks).toBe(1);
+  expect(await readPublicWork(config, {}, 'handoff')).toMatchObject({ generation: null, items: [], today: [] });
+  await vault.remove(workCurrent);
+  expect(await readPublicWork(config)).toMatchObject({ generation: null, items: [], today: [] });
+});
+
 test('準備中・停止・同期途中は旧NOWを現行として渡さない。切り戻したときだけ従来の表示', async () => {
   const { config, vault, plan } = await prepare();
-  const pending = async () => expect(await readPublicWork(config, { candidates: true })).toMatchObject({
+  const pending = async () => expect(await readPublicWork(config, { candidates: true }, 'handoff')).toMatchObject({
     updating: true, generation: null, items: [], today: [], decisions: [], candidates: [],
   });
   expect(await resume(config, 'wind')).toContain('準備中');

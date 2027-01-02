@@ -251,7 +251,7 @@ export function createServer(config: HubConfig, options: ServerOptions = {}): Mc
     }).strict(),
     annotations: { title: '本人の行動・問い・決定', ...readOnly },
   }, async ({ project, query, candidates }) => guard(async () =>
-    json(await readPublicWork(config, { project_id: project, query, candidates }))));
+    json(await readPublicWork(config, { project_id: project, query, candidates }, 'handoff'))));
 
   server.registerTool('contexthub_today', {
     title: '今日の見通し',

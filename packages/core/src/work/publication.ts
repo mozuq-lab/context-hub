@@ -125,7 +125,7 @@ export async function refreshWork(config: HubConfig): Promise<WorkScreen> {
   return vault.withLock(() => refreshWorkLocked(config, vault));
 }
 
-export async function readWorkScreen(config: HubConfig, { forSharing = false } = {}) {
+export async function readWorkScreen(config: HubConfig, purpose: 'display' | 'client' | 'handoff' = 'display') {
   const vault = new Vault(config);
   return vault.withLock(async () => {
     const current = await load(vault, workCurrent);
@@ -134,8 +134,9 @@ export async function readWorkScreen(config: HubConfig, { forSharing = false } =
     const blocked = gate && (gate.mode === 'paused' || gate.mode === 'staging' || gate.generation !== screen?.generation);
     const latest = current && !blocked ? await collect(config, vault, new Date()).catch(() => undefined) : undefined;
     const updating = !latest || latest.generation !== screen?.generation;
-    // 控えからの復旧や切り替え前の比較には以前の一覧も使う。AIには撤回済みの行を返さない。
-    if (forSharing && updating && gate && gate.mode !== 'legacy') return { screen: null, updating };
+    // 停止時に確認した世代だけは端末の復旧確認にも使う。控えの世代やAIへの引き継ぎには適用しない。
+    const paused = purpose === 'client' && gate?.mode === 'paused' && gate.generation === current?.screen.generation;
+    if (purpose !== 'display' && updating && gate && gate.mode !== 'legacy' && !paused) return { screen: null, updating };
     return { screen, updating };
   });
 }

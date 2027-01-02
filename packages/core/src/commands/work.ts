@@ -15,6 +15,6 @@ export const registerWork: RegisterCommand = (program, config) => {
       if (opts.query !== undefined && (!opts.query.trim() || opts.query.length > 500)) throw new Error('検索語は空白だけにせず500文字以内で入力してください');
       const c = await config();
       if (opts.refresh) await refreshWork(c);
-      output(await readPublicWork(c, { project_id: opts.project, query: opts.query?.trim(), candidates: opts.candidates }));
+      output(await readPublicWork(c, { project_id: opts.project, query: opts.query?.trim(), candidates: opts.candidates }, 'handoff'));
     });
 };

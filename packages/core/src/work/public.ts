@@ -59,8 +59,9 @@ function projectWork(view: WorkView, safe: (text: string) => string, options: Wo
   };
 }
 
-export async function readPublicWork(config: HubConfig, options: WorkQuery = {}) {
-  const { screen, updating } = await readWorkScreen(config, { forSharing: true });
+/** 端末の復旧確認では停止時の一覧も照合する。MCP・CLIには更新中の一覧を渡さない。 */
+export async function readPublicWork(config: HubConfig, options: WorkQuery = {}, purpose: 'client' | 'handoff' = 'client') {
+  const { screen, updating } = await readWorkScreen(config, purpose);
   if (!screen) return { schema_version: 1 as const, generation: null, day: null, updating: true, selection_scope: 'shared' as const,
     counts: { tasks: 0, questions: 0, decisions: 0 }, items: [], decisions: [], today: [], ...(options.candidates ? { candidates: [] } : {}) };
   const { select } = await shareWork(config, screen.view);

@@ -746,4 +746,11 @@ test('T17 引き継いだ本人項目をHOME・NOW・CLI・MCPで照合し、補
     expect(old.text).not.toMatch(/青い会議室|非公開の検討理由|架空の連絡先/);
   }
   expect(await cli(configPath, ['item', 'list', project])).toContain('ctx work');
+  await migrateWork(config, 'pause', plan);
+  const paused = await call(other, 'contexthub_work', { candidates: true });
+  expect(paused.isError).toBe(false);
+  expect(JSON.parse(paused.text)).toEqual(JSON.parse(await cli(configPath, ['work', '--candidates'])));
+  expect(JSON.parse(paused.text)).toMatchObject({
+    generation: null, updating: true, items: [], today: [], decisions: [], candidates: [],
+  });
 }, 60000);
